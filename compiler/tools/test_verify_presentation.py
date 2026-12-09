@@ -628,7 +628,8 @@ class PublicationPageCoverageTests(unittest.TestCase):
         self.assertEqual(report['reviewed_xml_main_redirects'],4)
         self.assertEqual(report['reviewed_page_identities_sha256'],census['page_identities_sha256'])
         original = builder.inspect_page_index(data,shard_pages=317)
-        self.assertEqual(original,builder.inspect_page_index(data,shard_pages=317,reviewed_xml=census))
+        self.assertEqual(dict(original,reviewed_text_ranges=report['reviewed_text_ranges']),
+                         builder.inspect_page_index(data,shard_pages=317,reviewed_xml=census))
         self.assertEqual(original['sha256'],seal['page_index_sha256'])
         swapped=dict(edges)
         a,b = next((a,b) for a in edges for b in edges if edges[a]!=edges[b])
@@ -719,6 +720,25 @@ class PublicationPageCoverageTests(unittest.TestCase):
                         before_shards()
                 else:
                     self.assertEqual(before_shards()['rows'],1560)
+                if not streamed:
+                    # Model the direct bundle's same-filesystem rename: this
+                    # must be the Writer's reported index, not an equal-sized copy.
+                    with tempfile.TemporaryDirectory(dir=tmp) as out:
+                        root=Path(out); review=root/'.coverage-index'; review.mkdir()
+                        identity=builder.index_identity(index.stat())
+                        index.rename(review/'page-index.tsv')
+                        (root/'page-coverage.json').write_text(json.dumps(dict(version=1,start_page=0,
+                            requested_limit=None,index_byte_offset=0,pages_seen=1560,page_index_identity=identity)))
+                        selected=lambda: builder.direct_page_coverage(root,1560,census,root/'block-directory.json',
+                            {'version':builder.FRESH_BZIP2_INPUT_VERSION})
+                        if swapped:
+                            with self.assertRaisesRegex(ValueError,'text ranges differ'):
+                                selected()
+                            self.assertTrue((review/'page-index.tsv').is_file())
+                        else:
+                            result=selected()
+                            self.assertEqual(result['page_index_sha256'],seal['page_index_sha256'])
+                            self.assertFalse(review.exists())
             for streamed in (False,True):
                 for swapped in (False,True):
                     with self.subTest(streamed=streamed,swapped=swapped):
@@ -3057,6 +3077,21 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 return manifest
 
             audit.edition_publication.verify_whole_page_coverage(root, seal(full))
+            name='gvwiktionary-20261001-pages-meta-current.xml.bz2'
+            original=json.loads(audit.edition_publication.REVIEWED_SOURCE_PAGE_COUNTS.read_bytes())['single_xml_members'][name]
+            selected=dict(build_inputs={'files':[['gvwiktionary','20261001',name,original['size'],original['sha1']]]},
+                          input_pages=1560)
+            indexed=dict(full,pages_seen=1560,page_index_rows=1560,expected_input_pages=1560,
+                         page_index_sha256='fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540')
+            for key in ('absolute_sum256','shape_sum256'):
+                proof={key:original['original_text_ranges'][key]}
+                claimed=dict(indexed,reviewed_text_ranges=proof)
+                self.assertEqual(audit.edition_publication.verify_whole_page_coverage(root,seal(claimed,**selected)),claimed)
+                for wrong in [{key:'0'*64},dict(proof,extra=1),None]:
+                    with self.assertRaisesRegex(ValueError,'text ranges differ'):
+                        audit.edition_publication.verify_whole_page_coverage(root,seal(dict(indexed,reviewed_text_ranges=wrong),**selected))
+                with self.assertRaisesRegex(ValueError,'text ranges differ'):
+                    audit.edition_publication.verify_whole_page_coverage(root,seal(claimed,input_pages=1560))
             for record, changes, error in [
                     (dict(full, start_page=430, requested_limit=10, pages_seen=10), {}, 'Page selection mismatch'),
                     (dict(full, pages_seen=499), {}, 'Incomplete page coverage'),
