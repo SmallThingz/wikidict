@@ -1930,6 +1930,7 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
   }
   if (entry.preamble_spans?.length) { const preamble=fold('About this entry',entry.kind==='alias'||!settings.collapseOtherSections);preamble.append(spans(entry.preamble_spans,followLink,false,explanations));root.append(preamble); }
   const etymologySections = new Set((entry.organization?.lexemes ?? []).map(lexeme => lexeme.etymology));
+  let hasVisibleSection=false;
   for (const [index, section] of entry.sections.entries()) {
     if(section===emptyOwner)continue;
     const containsDefinition=block=>previewBlocks([block]).some(value=>value.kind==='definition');
@@ -1947,7 +1948,16 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
     el.classList.toggle('meaning',meaning);destination(el,section,legacy.get(section)||'');
     const body=companion?section.blocks.slice(1):section.blocks;
     appendBlocks(el,body,block=>blockView(block,followLink,explanations,legacy.get(block)||''),sourceAnchors);
-    if(sectionIsRendered(section,companion,sourceAnchors))root.append(el);
+    if(sectionIsRendered(section,companion,sourceAnchors)){
+      root.append(el);hasVisibleSection=true;
+    }
+  }
+  // Unlike a structurally bodyless record, some real language records carry
+  // paragraphs that paint nothing. Explain this selection, not its siblings;
+  // keep titles, fragment owners, and sections with actual content untouched.
+  if(entry.kind==='language' && entry.alias==null && entry.sections.length && !hasVisibleSection &&
+     !entry.preamble_spans?.length && !entry.references?.length && !entry.media?.length){
+    root.append(node('p','No visible entry content in this dictionary selection.','entry-empty-notice'));
   }
   if (entry.references?.length) {
     const section=fold('References',!settings.collapseOtherSections);
