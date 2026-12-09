@@ -5670,21 +5670,22 @@ test('Hungarian study card stops at the native limit while Read retains the whol
   assert.ok((await meaning.innerText()).includes(full),'Reading lost the tail present in the Writer record');
 });
 
-async function savedSelectionPage(t,members,saved,listed,reads,history=[]){
+async function savedSelectionPage(t,members,saved,listed,reads,history=[],setupState){
   return readerPage(t,{app:true,setup:async p=>{
     await p.exposeFunction('readSelected',input=>readEntry(members,input,async(m,r)=>{
       reads.push([m.id,r.raw_key??r.title]);
       return m.source.read(r.offset,r.length);
     },{restoreSelection:true}));
+    if(setupState)await setupState(p);
     await p.addInitScript(({saved,listed,history})=>{
-      window.saves=[];
+      const StateWorker=window.Worker;window.saves=[];
       window.Worker=class {
         async postMessage({id,type,args}){
           let value,error;
           try {
             if(type==='list')value=listed;
-            else if(type==='state')value={saved,history};
-            else if(type==='saveState'){window.saves.push(args);value=true;}
+            else if(type==='state')value=window.statePort?await window.statePort(type,{saved,history},StateWorker):{saved,history};
+            else if(type==='saveState'){if(window.statePort)await window.statePort(type,args,StateWorker);window.saves.push(args);value=true;}
             else if(type==='search')value=args.includeCollectionState?{hits:[],hasDictionaries:true}:[];
             else if(type==='read')value=await window.readSelected(args);
             else throw Error('Unexpected request '+type);
@@ -7653,4 +7654,67 @@ test('Saved and History keep both Cherokee arrivals when the redirect key and di
   assert.equal(await article.locator('.entry-language').textContent(),owners[0].metadata.language);
   assert.equal(await article.getByRole('button',{name:'Bookmark'}).getAttribute('aria-pressed'),'false');
   assert.deepEqual(await page.evaluate(()=>window.saves.at(-1).saved.map(h=>h.context)),[owners[1].id]);
+});
+
+test('removing a saved redirect survives a Reader reload without removing its other language or History',async t=>{
+  const members=await retainedCherokeeMembers(true),views=collections(members),owners=members.filter(m=>m.metadata.kind==='language');
+  const hits=owners.map(m=>exact(views,{context:m.id,title:'Abstinence'}));
+  const {build}=await import('esbuild');
+  const {outputFiles:[worker]}=await build({entryPoints:[fileURLToPath(new URL('./import-worker.js',import.meta.url))],
+    platform:'browser',format:'esm',bundle:true,write:false});
+  const reads=[],page=await savedSelectionPage(t,members,hits,members.map(m=>({id:m.id,name:m.name,...m.metadata,count:m.rows.length})),reads,hits,
+    p=>p.addInitScript(code=>{
+      // Only state/saveState reach the actual worker. All dictionary reads use
+      // the retained members in place; no dictionary is inserted or imported.
+      let port;
+      window.statePort=async(type,initial,StateWorker)=>{
+        if(!port){
+          const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));
+          const w=new StateWorker(url,{type:'module'}),pending=new Map();let id=0;
+          w.onerror=e=>{for(const {reject} of pending.values())reject(Error(e.message));pending.clear();};
+          w.onmessage=({data})=>{URL.revokeObjectURL(url);const {resolve,reject}=pending.get(data.id);pending.delete(data.id);
+            data.error?reject(Error(data.error)):resolve(data.value);};
+          port=(type,args)=>new Promise((resolve,reject)=>{pending.set(++id,{resolve,reject});w.postMessage({id,type,args});});
+        }
+        if(type==='state' && !sessionStorage.getItem('seeded')){
+          await port('saveState',initial);sessionStorage.setItem('seeded','yes');
+        }
+        if(type==='saveState' && window.holdWrite){window.writeEntered=true;await window.holdWrite;}
+        return port(type,type==='state'?{}:initial);
+      };
+    },worker.text));
+  const open=page.getByRole('button',{name:'Open Abstinence',exact:true});
+  const go=name=>page.getByRole('button',{name,exact:true}).press('Enter');
+  await page.locator('#query').waitFor();await go('Saved');await open.first().waitFor();assert.equal(await open.count(),2);
+  const remove=page.getByRole('button',{name:'Remove Abstinence',exact:true}).and(
+    page.locator('[aria-description^="'+owners[0].metadata.language+' ·"]'));
+  const sibling=open.and(page.locator('[aria-description^="'+owners[1].metadata.language+' ·"]'));
+  const hold=()=>page.evaluate(()=>{window.writeEntered=false;window.holdWrite=new Promise((ok,no)=>{
+    window.settleWrite=fail=>{window.holdWrite=null;fail?no(Error('Save rejected')):ok();};
+  });});
+  const start=async()=>{
+    await remove.evaluate(b=>{const original=b.onclick;b.onclick=e=>{b.onclick=original;return window.removing=original.call(b,e);};});
+    await remove.press('Enter');await page.waitForFunction(()=>window.writeEntered);
+  };
+  const settle=failed=>page.evaluate(async fail=>{window.settleWrite(fail);await window.removing;},failed);
+  // Failed storage must not lose the selected row or move another control's focus.
+  await hold();await start();await sibling.focus();await settle(true);
+  assert.equal(await open.count(),2);assert.equal(await page.locator('#status').textContent(),'Save rejected');
+  assert.ok(await sibling.evaluate(b=>b===document.activeElement));
+  // Completion of the normal action, not a timeout waiting for autosave.
+  await hold();await start();assert.equal(await open.count(),2);await sibling.focus();await settle(false);
+  assert.equal(await open.count(),1);assert.ok(await sibling.evaluate(b=>b===document.activeElement));
+  assert.equal(await page.locator('#status').textContent(),'');
+  const byOwner=rows=>rows.map(r=>r.context);
+  const after=await page.evaluate(()=>window.statePort('state'));
+  assert.deepEqual(byOwner(after.saved),[owners[1].id]);assert.deepEqual(byOwner(after.history),byOwner(hits));
+  await page.reload();await page.locator('#query').waitFor();await go('Saved');await open.waitFor();
+  assert.equal(await open.getAttribute('aria-description'),owners[1].metadata.language+' · chr.wiktionary.org');
+  await go('History');assert.equal(await open.count(),2);
+  await open.and(page.locator('[aria-description^="'+owners[0].metadata.language+' ·"]')).press('Enter');
+  const article=page.getByRole('article',{name:'Dictionary entry'});
+  await article.getByRole('heading',{name:'abstinence',exact:true}).waitFor();
+  assert.equal(await article.locator('.entry-language').textContent(),owners[0].metadata.language);
+  assert.equal(await article.getByRole('button',{name:'Bookmark'}).getAttribute('aria-pressed'),'false');
+  assert.deepEqual(reads,[['aliases','1\tAbstinence'],[owners[0].id,'abstinence']]);
 });
