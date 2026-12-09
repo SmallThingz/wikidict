@@ -6,6 +6,8 @@ dependency. Input files must come from the same dated dump as the page XML.
 """
 
 import argparse
+import bz2
+from contextlib import ExitStack, closing
 import gzip
 import os
 import re
@@ -75,9 +77,18 @@ def rows(path, wanted, *, table=None):
     if indexes is None or in_schema or in_insert:raise ValueError(f"Missing schema or incomplete SQL insert: {path}")
 
 def namespaces(xml):
-    for _, element in ET.iterparse(xml, events=("end",)):
-        if element.tag.rsplit("}", 1)[-1] == "namespaces":
-            return {int(child.attrib["key"]): (child.text or "").encode() for child in element}
+    # Captured headers are plain XML; original dump members can be bzip2
+    # regardless of their local filename. Read only through siteinfo.
+    with ExitStack() as stack:
+        raw = stack.enter_context(Path(xml).open("rb"))
+        source = (stack.enter_context(bz2.BZ2File(raw))
+                  if raw.peek(3).startswith(b"BZh") else raw)
+        for _, element in ET.iterparse(source, events=("end",)):
+            tag = element.tag.rsplit("}", 1)[-1]
+            if tag == "namespaces":
+                return {int(child.attrib["key"]): (child.text or "").encode() for child in element}
+            if tag in ("siteinfo", "page"):
+                break
     raise ValueError("XML has no namespace table")
 
 
@@ -106,7 +117,13 @@ def build(args):
     if args.database.exists() or args.output.exists() or staging.exists():
         raise ValueError("Use new scratch database and output paths")
     os.environ["SQLITE_TMPDIR"] = str(args.database.parent.resolve())
-    db = sqlite3.connect(args.database)
+    with closing(sqlite3.connect(args.database)) as db:
+        _write_snapshot(db, args, ns, staging)
+    staging.rename(args.output)
+    print(f"Snapshot complete: {args.output}", flush=True)
+
+
+def _write_snapshot(db, args, ns, staging):
     db.execute("PRAGMA journal_mode=OFF")
     db.execute("PRAGMA synchronous=OFF")
     db.execute("PRAGMA cache_size=-65536")
@@ -121,19 +138,21 @@ def build(args):
     """)
 
     def pages():
-        for page_id, namespace, title in rows(args.page, ("page_id", "page_namespace", "page_title")):
+        for page_id, namespace, title in rows(
+                args.page, ("page_id", "page_namespace", "page_title"), table=b"page"):
             prefix = ns[namespace]
             yield page_id, namespace, (prefix + b":" if prefix else b"") + title.replace(b"_", b" "), title if namespace == 14 else None
 
     import_rows(db, "INSERT INTO pages VALUES (?,?,?,?)", pages(), "pages")
     import_rows(db, "INSERT INTO targets VALUES (?,?)",
                 ((page_id, title) for page_id, namespace, title in rows(
-                    args.linktarget, ("lt_id", "lt_namespace", "lt_title")) if namespace == 14), "categories")
+                    args.linktarget, ("lt_id", "lt_namespace", "lt_title"), table=b"linktarget") if namespace == 14), "categories")
     db.execute("CREATE UNIQUE INDEX target_title ON targets(title)")
     import_rows(db, "INSERT INTO links VALUES (?,?,?,?)",
                 ((target, 0 if kind == b"page" else 1, key, page_id)
                  for page_id, key, kind, target in rows(
-                     args.categorylinks, ("cl_from", "cl_sortkey", "cl_type", "cl_target_id"))
+                     args.categorylinks, ("cl_from", "cl_sortkey", "cl_type", "cl_target_id"),
+                     table=b"categorylinks")
                  if kind in (b"page", b"subcat")), "memberships")
     print("Indexing category members in MediaWiki order", flush=True)
     db.execute("CREATE INDEX member_order ON links(target,kind,sortkey,from_id)")
@@ -181,9 +200,6 @@ def build(args):
             (SELECT 1 FROM targets t WHERE t.title=p.category_key)
         """):
             write_category(out, title, [], [])
-    db.close()
-    staging.rename(args.output)
-    print(f"Snapshot complete: {args.output}", flush=True)
 
 
 def main():

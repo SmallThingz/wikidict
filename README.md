@@ -581,7 +581,9 @@ enumeration; exact observed extras can be supplied with `--messages` alongside
 `--complete-messages`. An unobserved key is not an authoritative missing value.
 
 CategoryTree snapshots can be generated from matching Wikimedia SQL/XML dumps with
-`compiler/tools/category_tree_snapshot.py`.
+`compiler/tools/category_tree_snapshot.py`. Pass the dated pages XML member
+(`.bz2`) directly to `--xml`, or use its retained plain XML header. Only the
+namespace table is needed here; this is not a whole-dump integrity check.
 
 `compiler/tools/category_stats_snapshot.py` streams category counts from a dated
 `category.sql.gz` file. It verifies the compressed source against the download

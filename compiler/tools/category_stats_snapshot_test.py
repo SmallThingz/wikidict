@@ -11,14 +11,14 @@ sys.dont_write_bytecode = True
 from category_stats_snapshot import build
 
 
-def fixture(root):
+def fixture(root, insert_table=b"category"):
     wiki, date = "enwiktionary", "20260901"
     source = root / f"{wiki}-{date}-category.sql.gz"
     with gzip.open(source, "wb") as out:
         out.write(b"CREATE TABLE `category` (\n")
         for field in ("cat_id", "cat_title", "cat_pages", "cat_subcats", "cat_files"):
             out.write(f"  `{field}` blob,\n".encode())
-        out.write(b");\nINSERT INTO `category` VALUES\n")
+        out.write(b");\nINSERT INTO `" + insert_table + b"` VALUES\n")
         out.write(b"(1,'English_words',17,2,1),\n")
         out.write(b"(2,'A\\'s_words',3,0,0);\n")
     raw = source.read_bytes()
@@ -57,6 +57,15 @@ class CategoryStatsSnapshotTest(unittest.TestCase):
                 build(args)
             self.assertFalse(args.output.exists())
             self.assertFalse(args.output_manifest.exists())
+
+    def test_reject_insert_for_another_table_even_when_input_hash_matches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args = fixture(Path(directory), insert_table=b"other")
+            with self.assertRaisesRegex(ValueError, "Unexpected SQL insert table"):
+                build(args)
+            self.assertFalse(args.output.exists())
+            self.assertFalse(args.output_manifest.exists())
+            self.assertFalse(args.output.with_name(args.output.name + ".incomplete").exists())
 
     def test_reject_impossible_counts(self):
         with tempfile.TemporaryDirectory() as directory:
