@@ -32,6 +32,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import edition_publication
 import missing_snapshot
+from missing_snapshot import script_error_span
 import page_index_audit
 import reviewed_nonlexical as nonlexical
 from audit_checkpoint import AuditCheckpoint, CheckpointRows, file_binding
@@ -80,13 +81,6 @@ def diagnostic_categories(text):
 # A localized missing-module message can have no recognizable English prose.
 # This is evidence from the decoded span, not proof of the source of the error.
 _SCRIPT_ERROR = object()
-_SCRIPT_CLASS = re.compile(r'(?:^|[ \t\n\f\r])scribunto-error(?:$|[ \t\n\f\r])')
-
-
-def script_error_span(span):
-    classes = span.get('classes')
-    return (isinstance(classes, str) and 'scribunto-error' in classes
-            and span.get('kind') in ('text', 'link', 'external_link') and _SCRIPT_CLASS.search(classes) is not None)
 
 
 def inline_text_parts(spans, path, start=0):
@@ -195,10 +189,8 @@ def attribute_fields(value, path='entry', *, note_labels=None):
     """Walk decoded annotations and link destinations independently of visible prose."""
     if isinstance(value, dict):
         if 'kind' in value and 'text' in value:
-            if script_error_span(value):
-                missing = missing_snapshot.missing_snapshot(value['text'])
-                if missing:
-                    yield 'missing_snapshot', path + '.text', missing[1]
+            if (missing := missing_snapshot.marked_request(value)) is not None:
+                yield 'missing_snapshot', path + '.text', missing
             if isinstance(value.get('explanation'), str) and value['explanation']:
                 yield 'explanation', path + '.explanation', value['explanation']
             clipped = value.get('clipped_absolute')

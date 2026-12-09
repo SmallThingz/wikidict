@@ -41,6 +41,9 @@ BASE_ARTIFACTS = frozenset(('wikibase-seeds.json', 'wikibase-dependencies.json',
     'wikibase-entities.tsv', 'wikibase-entity-terms.tsv'))
 META_FIELDS = frozenset(('pageid', 'ns', 'title', 'lastrevid', 'modified', 'redirects'))
 ENTITY_ID = re.compile(r'(?:[QPL][1-9][0-9]*|L[1-9][0-9]*-[FS][1-9][0-9]*)')
+SITELINK_SEED_SCHEMA = 'wikidict-wikibase-sitelink-seeds-v1'
+SITE_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}')
+SEED_LOOKUP_ARTIFACT = 'wikibase-seed-lookup.raw.json'
 
 
 def digest(raw):
@@ -165,7 +168,8 @@ class _ReplayArtifacts:
 
     @staticmethod
     def limit(name):
-        return MAX_OUTPUT_BYTES if name.endswith('.tsv') else MAX_PROOF_BYTES if name in BASE_ARTIFACTS else MAX_RESPONSE_BYTES
+        return (MAX_OUTPUT_BYTES if name.endswith('.tsv') else
+                MAX_PROOF_BYTES if name in BASE_ARTIFACTS or name == SEED_LOOKUP_ARTIFACT else MAX_RESPONSE_BYTES)
 
     def chunks(self, name):
         total = 0
@@ -218,6 +222,39 @@ def valid_id(value):
     return value
 
 
+def sitelink_seed_ids(proof):
+    requests = proof.get('requests')
+    fields = {'schema', 'wiki', 'date', 'reason', 'requests'}
+    if (set(proof) - {'source_lookup'} != fields
+            or not isinstance(requests, list) or not 0 < len(requests) <= MAX_ENTITIES):
+        raise ValueError('Invalid sitelink seed inventory')
+    if 'source_lookup' in proof:
+        source = proof['source_lookup']
+        if (not isinstance(source, dict) or set(source) != {'sha256', 'bytes', 'query'}
+                or not isinstance(source['sha256'], str) or not re.fullmatch('[0-9a-f]{64}', source['sha256'])
+                or type(source['bytes']) is not int or not 0 < source['bytes'] <= MAX_PROOF_BYTES
+                or not isinstance(source['query'], str) or not source['query']):
+            raise ValueError('Invalid sitelink seed lookup provenance')
+    previous = None
+    ids = []
+    for row in requests:
+        if not isinstance(row, dict) or set(row) != {'entity_id', 'site'}:
+            raise ValueError('Invalid sitelink seed request')
+        entity, site = row['entity_id'], row['site']
+        if (not isinstance(entity, str) or len(entity) > 64 or not ENTITY_ID.fullmatch(entity)
+                or not isinstance(site, str) or not SITE_ID.fullmatch(site)):
+            raise ValueError('Invalid sitelink seed entity or site')
+        pair = entity, site
+        if previous is not None and pair <= previous:
+            raise ValueError('Typed sitelink seed requests must be unique and sorted')
+        if previous is None or entity != previous[0]:
+            ids.append(entity)
+        previous = pair
+    # Fetch each complete entity once without a site filter. The original
+    # pairs stay in the hashed seed artifact, never in fabricated result rows.
+    return ids
+
+
 def seed_ids(proof, wiki, date):
     if not isinstance(proof, dict):
         raise ValueError('Invalid entity seed proof')
@@ -239,12 +276,15 @@ def seed_ids(proof, wiki, date):
         if (proof.get('mainspace_entity_ids') != ids or proof.get('mainspace_entity_count') != len(ids)
                 or proof.get('mainspace_invocation_count') != len(selected)):
             raise ValueError('Entity seed inventory differs from literal proofs')
-    elif proof.get('schema') == 'wikidict-wikibase-seeds-v1':
+    elif proof.get('schema') in ('wikidict-wikibase-seeds-v1', SITELINK_SEED_SCHEMA):
         if proof.get('wiki') != wiki or proof.get('date') != date or not isinstance(proof.get('reason'), str) or not proof['reason'].strip():
             raise ValueError('Explicit seed identity or reason missing')
-        ids = proof.get('ids')
-        if not isinstance(ids, list) or ids != sorted(set(valid_id(value) for value in ids)):
-            raise ValueError('Seed IDs must be unique and sorted')
+        if proof['schema'] == SITELINK_SEED_SCHEMA:
+            ids = sitelink_seed_ids(proof)
+        else:
+            ids = proof.get('ids')
+            if not isinstance(ids, list) or ids != sorted(set(valid_id(value) for value in ids)):
+                raise ValueError('Seed IDs must be unique and sorted')
     else:
         raise ValueError('Unknown entity seed proof schema')
     if not ids or len(ids) > MAX_ENTITIES:
@@ -252,14 +292,69 @@ def seed_ids(proof, wiki, date):
     return ids
 
 
-def validate_seed_source(proof, complete, wiki, date):
+def validate_seed_source(proof, complete, wiki, date, *, lookup_raw=None):
     ids = seed_ids(proof, wiki, date)
+    if 'source_lookup' in proof or lookup_raw is not None:
+        if proof['schema'] != SITELINK_SEED_SCHEMA or 'source_lookup' not in proof:
+            raise ValueError('Unexpected native lookup evidence for this seed type')
+        if lookup_raw is None:
+            raise ValueError('Lookup-derived seed requires its original native lookup bytes')
+        source = proof['source_lookup']
+        if len(lookup_raw) != source['bytes']:
+            raise ValueError('Native lookup byte count differs from seed provenance')
+        derived = _sitelink_seed_from_lookup_bytes(lookup_raw, source['sha256'], wiki, date)
+        if derived['source_lookup'] != source or derived['requests'] != proof['requests']:
+            raise ValueError('Sitelink seed pairs or provenance differ from native lookup evidence')
     if proof.get('schema') == 'wikidict-arabic-wikibase-direct-seed-audit-v1':
         fields = ('wiki', 'date', 'name', 'url', 'size', 'sha1')
         source = complete.get('source_xml')
         if not isinstance(source, dict) or any(source.get(key) != proof['dump'].get(key) for key in fields):
             raise ValueError('Literal seed source differs from namespace capture dump')
     return ids
+
+
+def sitelink_seed_from_lookup(path, expected_sha256, wiki, date):
+    """Bind requests from an existing exact native lookup; do not read the API."""
+    return _sitelink_seed_from_lookup_bytes(regular(path, MAX_PROOF_BYTES), expected_sha256, wiki, date)
+
+
+def _sitelink_seed_from_lookup_bytes(raw, expected_sha256, wiki, date):
+    from build_disk_limits import PRESENTATION_KINDS
+    from missing_snapshot import marked_requests
+
+    identity(wiki, date)
+    if not isinstance(expected_sha256, str) or not re.fullmatch('[0-9a-f]{64}', expected_sha256):
+        raise ValueError('Expected native lookup SHA-256')
+    if digest(raw) != expected_sha256:
+        raise ValueError('Native lookup SHA-256 differs from selected evidence')
+    report = parse_json(raw)
+    if not isinstance(report, dict):
+        raise ValueError('Expected one exact native lookup result')
+    query, entries = report.get('query'), report.get('entries')
+    if (report.get('schema') != 'dict.results.v1' or report.get('operation') != 'lookup'
+            or report.get('match_mode') != 'exact-utf8' or not isinstance(query, str) or not query
+            or type(report.get('record_count')) is not int or report['record_count'] < 1
+            or type(report.get('offset')) is not int or report['offset'] != 0
+            or type(report.get('total_matches')) is not int or report['total_matches'] != 1
+            or report.get('has_more') is not False or report.get('matches') != []
+            or any(report.get(key) is not None for key in ('audit_reference', 'audit_reused'))
+            or not isinstance(entries, list) or len(entries) != 1 or not isinstance(entries[0], dict)):
+        raise ValueError('Expected one exact native lookup result')
+    entry = entries[0]
+    if (entry.get('title') != query or entry.get('kind') != report.get('kind')
+            or entry.get('kind') not in PRESENTATION_KINDS
+            or entry.get('language') != report.get('language')
+            or any(entry.get(key) is not None for key in ('alias', 'redirect'))):
+        raise ValueError('Native lookup entry differs from direct selection')
+    pairs = {(key['entity'], key['site']) for key in marked_requests(entry) if key['operation'] == 'sitelink'}
+    if not pairs:
+        raise ValueError('Native lookup has no marked sitelink requests')
+    proof = dict(schema=SITELINK_SEED_SCHEMA, wiki=wiki, date=date,
+                 reason='Native lookup sitelink diagnostics; target wiki/date select capture, not historical data',
+                 source_lookup=dict(sha256=expected_sha256, bytes=len(raw), query=query),
+                 requests=[dict(entity_id=entity, site=site) for entity, site in sorted(pairs)])
+    seed_ids(proof, wiki, date)
+    return proof
 
 
 def query_url(ids, mode, content_language):
@@ -507,12 +602,14 @@ class _ReplayEntity:
         return parse_json(self.payload)
 
 
-def replay(blobs, requests, seeds, content_language):
+def replay(blobs, requests, seeds, content_language, *, lookup_bound=False):
     records, term_records = {}, {}
     total_raw = 0
     canonical_records = {}
     seed_set = set(seeds)
     expected_names = set(BASE_ARTIFACTS)
+    if lookup_bound:
+        expected_names.add(SEED_LOOKUP_ARTIFACT)
     for index, request in enumerate(requests, 1):
         prefix = 'wikibase-request-' + format(index, '06d')
         if (not isinstance(request, dict) or set(request) != {'mode', 'ids', 'request', 'response'}
@@ -638,12 +735,14 @@ def validate_snapshot(path, wiki=None, date=None, *, _storage_out=None):
         blobs['wikibase-namespace-capture.complete.json'], actual_wiki, actual_date)
     if manifest.get('content_language') != content_language:
         raise ValueError('Entity capture content language differs')
+    lookup_bound = SEED_LOOKUP_ARTIFACT in artifacts
     seeds = validate_seed_source(parse_json(blobs['wikibase-seeds.json']),
-        parse_json(blobs['wikibase-namespace-capture.complete.json']), actual_wiki, actual_date)
+        parse_json(blobs['wikibase-namespace-capture.complete.json']), actual_wiki, actual_date,
+        lookup_raw=blobs[SEED_LOOKUP_ARTIFACT] if lookup_bound else None)
     requests = manifest.get('requests')
     if not isinstance(requests, list) or not requests or len(requests) > 2 * MAX_ENTITIES:
         raise ValueError('Invalid entity request count')
-    records, terms, dependencies = replay(blobs, requests, seeds, content_language)
+    records, terms, dependencies = replay(blobs, requests, seeds, content_language, lookup_bound=lookup_bound)
     receipts = [parse_json(blobs[row['request']]) for row in requests]
     if (manifest.get('seed_count') != len(seeds) or manifest.get('entity_count') != len(records)
             or manifest.get('missing_count') != sum(value is None for value in records.values())
@@ -710,7 +809,7 @@ def fetch_response(url):
     raise AssertionError('Unreachable request loop')
 
 
-def capture_snapshot(capture_root, wiki, date, seeds_path, output=None, fetcher=None):
+def capture_snapshot(capture_root, wiki, date, seeds_path, output=None, fetcher=None, *, seed_lookup_path=None):
     identity(wiki, date)
     capture_root = Path(capture_root)
     output = Path(output) if output is not None else capture_root / DIRECTORY
@@ -718,19 +817,22 @@ def capture_snapshot(capture_root, wiki, date, seeds_path, output=None, fetcher=
     pinned_complete = regular(capture_root / 'capture.complete.json')
     content_language = namespace_input(pinned_raw, pinned_complete, wiki, date)
     seed_raw = regular(seeds_path, MAX_PROOF_BYTES)
-    seeds = validate_seed_source(parse_json(seed_raw), parse_json(pinned_complete), wiki, date)
+    proof = parse_json(seed_raw)
+    lookup_raw = regular(seed_lookup_path, MAX_PROOF_BYTES) if seed_lookup_path is not None else None
+    inputs = {'wikibase-seeds.json': seed_raw, 'wikibase-namespace-siteinfo.raw.json': pinned_raw,
+              'wikibase-namespace-capture.complete.json': pinned_complete}
+    if lookup_raw is not None:
+        inputs[SEED_LOOKUP_ARTIFACT] = lookup_raw
     if output.exists() or output.is_symlink():
         old = validate_snapshot(output, wiki, date)
-        for name, raw in (('wikibase-seeds.json', seed_raw),
-                          ('wikibase-namespace-siteinfo.raw.json', pinned_raw),
-                          ('wikibase-namespace-capture.complete.json', pinned_complete)):
-            if old['artifacts'][name] != digest(raw):
+        for name, raw in inputs.items():
+            if old['artifacts'].get(name) != digest(raw):
                 raise ValueError('Existing entity capture uses different source inputs')
         return old, False
+    seeds = validate_seed_source(proof, parse_json(pinned_complete), wiki, date, lookup_raw=lookup_raw)
     if digest(Path(__file__).read_bytes()) != PRODUCER_SHA256:
         raise ValueError('Entity capture generator changed')
-    blobs = {'wikibase-seeds.json': seed_raw, 'wikibase-namespace-siteinfo.raw.json': pinned_raw,
-             'wikibase-namespace-capture.complete.json': pinned_complete}
+    blobs = inputs
     output.mkdir(parents=True, exist_ok=False)
     def persist(name, raw):
         path = output / name
@@ -794,7 +896,7 @@ def capture_snapshot(capture_root, wiki, date, seeds_path, output=None, fetcher=
         terms[requested] = resolved_terms(entity, response, content_language)
     blobs['wikibase-dependencies.json'] = document(dependencies)
     blobs.update(render_outputs(records, terms, wiki, date, content_language))
-    replay(blobs, requests, seeds, content_language)
+    replay(blobs, requests, seeds, content_language, lookup_bound=lookup_raw is not None)
     receipts = [parse_json(blobs[row['request']]) for row in requests]
     common = dict(version=1, schema='wikidict-wikibase-capture-v1', wiki=wiki, date=date,
         content_language=content_language, repository=REPOSITORY, temporal_scope='current-at-retrieval',
@@ -806,7 +908,8 @@ def capture_snapshot(capture_root, wiki, date, seeds_path, output=None, fetcher=
     if (digest(Path(__file__).read_bytes()) != PRODUCER_SHA256
             or regular(capture_root / 'namespace-siteinfo.raw.json') != pinned_raw
             or regular(capture_root / 'capture.complete.json') != pinned_complete
-            or regular(seeds_path, MAX_PROOF_BYTES) != seed_raw):
+            or regular(seeds_path, MAX_PROOF_BYTES) != seed_raw
+            or (seed_lookup_path is not None and regular(seed_lookup_path, MAX_PROOF_BYTES) != lookup_raw)):
         raise ValueError('Capture producer or source input changed')
     manifests = {}
     for name in NAMES:
@@ -826,15 +929,33 @@ def main():
     parser.add_argument('--date')
     parser.add_argument('--seeds', type=Path)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--verify', action='store_true')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--verify', action='store_true')
+    modes.add_argument('--lookup-json', type=Path, help='Create an offline seed from a native exact lookup')
+    parser.add_argument('--lookup-sha256', help='Expected SHA-256 of the owned lookup JSON')
+    parser.add_argument('--seed-lookup-json', type=Path, help='Original lookup evidence for a fresh lookup-derived capture')
     args = parser.parse_args()
+    if args.lookup_json is not None:
+        if not all((args.lookup_sha256, args.wiki, args.date)) or args.capture_root or args.seeds or args.seed_lookup_json:
+            parser.error('Offline seed creation requires --lookup-sha256, --wiki and --date, without capture options')
+        proof = sitelink_seed_from_lookup(args.lookup_json, args.lookup_sha256, args.wiki, args.date)
+        with args.output.open('xb') as stream:
+            stream.write(document(proof))
+        print(json.dumps(dict(phase='wikibase_seed', requests=len(proof['requests']),
+                              source_sha256=args.lookup_sha256)), flush=True)
+        return
+    if args.lookup_sha256 is not None:
+        parser.error('--lookup-sha256 requires --lookup-json')
     if args.verify:
+        if args.seed_lookup_json is not None:
+            parser.error('Verification reads sealed lookup evidence from the capture')
         manifest = validate_snapshot(args.output, args.wiki, args.date)
         created = False
     else:
         if not all((args.capture_root, args.wiki, args.date, args.seeds)):
             parser.error('Capture requires --capture-root, --wiki, --date and --seeds')
-        manifest, created = capture_snapshot(args.capture_root, args.wiki, args.date, args.seeds, args.output)
+        manifest, created = capture_snapshot(args.capture_root, args.wiki, args.date, args.seeds, args.output,
+                                             seed_lookup_path=args.seed_lookup_json)
     print(json.dumps(dict(phase='wikibase_complete', created=created, wiki=manifest['wiki'],
                          entity_count=manifest['entity_count'], seed_count=manifest['seed_count'],
                          missing_count=manifest['missing_count'], output_sha256=manifest['output_sha256'])), flush=True)
