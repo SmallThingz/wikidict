@@ -7104,3 +7104,8 @@ test('Reader keeps the focused selection after a damaged alias and opens its int
   assert.deepEqual(reads[1],['supplemental','supplemental',direct]);assert.equal(reads.length,2);
   assert.deepEqual(writes,[[direct]]);
 });
+
+test('Malagasy Japanese pitch marks preserve nested and adjacent rings and the final drop stroke',async t=>{
+  const {checkMalagasyPitch}=await import('./malagasy-pitch.browser-case.mjs');
+  await checkMalagasyPitch(await readerPage(t));
+});
