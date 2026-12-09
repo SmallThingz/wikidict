@@ -5101,3 +5101,39 @@ test('Serbian source body addresses reach the right rendered meaning or translat
     }
   }
 });
+
+test('Back keeps the focused Betawi inflection link inside its horizontal scrollport',async t=>{
+  const base=new URL('../tests/fixtures/',import.meta.url);
+  const contract=JSON.parse(await readFile(new URL('bew-pisany-contract01.json',base)));
+  const name=contract.member_relative;
+  const {source,index}=await openPublicationIndex(fileURLToPath(new URL('bew-pisany/',base)),name,
+    {size:contract.member.bytes,sha256:contract.member.sha256});
+  const {page,article,reads,lookups}=await oneRecordBack(t,source,{...index,id:name,name},'pisany');
+  await page.setViewportSize({width:360,height:600});
+  const table=article.locator('table').filter({hasText:contract.expected.caption_text});
+  await table.locator('caption button').press('Enter');
+  // Select a real, initially off-screen dictionary link. Capture its occurrence
+  // rather than identifying it only by a name shared by several grammatical cells.
+  const ordinal=await table.evaluate(el=>{
+    const clip=el.closest('.table-scroll').getBoundingClientRect();
+    return [...el.querySelectorAll('a')].findIndex(a=>a.getClientRects().length && a.getBoundingClientRect().left>clip.right);
+  });
+  assert.ok(ordinal>=0,'expected a link beyond the right edge at 360px');
+  const link=table.locator('a').nth(ordinal);
+  const position=()=>link.evaluate(a=>{
+    const port=a.closest('.table-scroll'),edge=port.getBoundingClientRect().left+port.clientLeft;
+    const r=a.getBoundingClientRect();
+    return {offset:port.scrollLeft,inside:r.left>=edge-1 && r.right<=edge+port.clientWidth+1,href:a.getAttribute('href')};
+  });
+  await link.focus();
+  const before=await position();assert.ok(before.inside && before.offset>0);
+  await page.evaluate(()=>window.revisitWord()); // another real read of the one installed key
+  await article.getByRole('button',{name:'Back',exact:true}).press('Enter');
+  await page.waitForFunction(()=>document.activeElement?.matches('.table-scroll a'));
+  assert.ok(await link.evaluate(a=>document.activeElement===a));
+  assert.deepEqual(await position(),before);
+  await page.keyboard.press('Enter');
+  await page.getByText('Word is not installed in this dictionary.',{exact:true}).waitFor();
+  assert.deepEqual(lookups,[[decodeURIComponent(before.href.slice(1)),undefined]]);
+  assert.deepEqual(reads,['pisany','pisany','pisany']);
+});
