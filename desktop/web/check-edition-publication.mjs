@@ -1067,6 +1067,9 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
         nouns.other_language_pages<=report.records-nouns.organized_pages && (!nouns.other_language_pages || report.status==='failed'),
         'Invalid native single-owner noun comparison');
     }
+    if (Object.hasOwn(nouns,'exclusive_sense_roles'))
+      assert.ok(nouns.exclusive_sense_roles===true && Object.hasOwn(nouns,'other_language_pages'),
+        'Invalid native exclusive noun sense roles');
     scan.nativeDirectNounLists=nouns;
   }
   if (Object.hasOwn(report, 'producer_page_index')) {

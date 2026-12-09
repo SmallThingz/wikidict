@@ -3195,7 +3195,9 @@ test('reviewed native Writer frames distinguish correct noun bodies from missing
       const id=required.get(c.title).page;
       for(const change of [e=>e.organization.lexemes[0].definitions[0].block=0,
                            e=>e.organization.lexemes[0].kind='Verb',e=>e.organization.lexemes[0].section=0,
-                           e=>e.organization.other_sections.push(1),e=>e.organization.lexemes[0].definitions[0].block_path=[0]]){
+                           e=>e.organization.other_sections.push(1),e=>e.organization.lexemes[0].definitions[0].block_path=[0],
+                           e=>e.organization.lexemes[0].other_blocks.push(1),
+                           ...['examples','quotations','notes'].map(role=>e=>e.organization.lexemes[0].definitions[0][role].push(1))]){
         const e=structuredClone(updated);change(e);const seen={};
         observeDirectNoun(required,seen,e);assert.equal(seen[id],'noun-organization');
       }
@@ -3226,6 +3228,11 @@ test('Reader noun organization is distinct from a matching gloss count and canno
   // Old reports attest organization in the expected member, not absence
   // of a conflicting copy under a different language.
   assert.equal((await read(scope)).nativeDirectNounLists.other_language_pages,undefined);
+  const exclusive={...scope,other_language_pages:0,exclusive_sense_roles:true};
+  assert.deepEqual((await read(exclusive)).nativeDirectNounLists,exclusive);
+  assert.equal((await read({...scope,other_language_pages:0})).nativeDirectNounLists.exclusive_sense_roles,undefined);
+  await assert.rejects(read({...scope,exclusive_sense_roles:true}),/exclusive noun sense/);
+  await assert.rejects(read({...exclusive,exclusive_sense_roles:1}),/exclusive noun sense/);
   const conflict={...partial,other_language_pages:1};
   assert.deepEqual((await read(conflict,'failed')).nativeDirectNounLists,conflict);
   await assert.rejects(read({...partial,organized_pages:1,other_language_pages:1},'failed',source,undefined,1),/single-owner noun/);
