@@ -47,17 +47,41 @@ function readingPosition(){
   return {hit:{...currentHit},nativeRow:__WIKIDICT_NATIVE_ARTICLE__.snapshot(),scroll:[window.scrollX,window.scrollY]};
  else return stockReadingPosition();
 }
+const articleTablePorts='.table-scroll,table.compiled-caption-scroll';
+function tablePortOwner(port){
+ const section=port.closest('details[id]'),table=port.matches('table')?port:port.querySelector(':scope > table');
+ if(!section?.id||!table?.rows.length)return null;
+ return [section.id,port.localName,table.rows.length,table.rows[0].cells.length,table.rows[table.rows.length-1].cells.length];
+}
+function scrolledReadingTables(link){
+ const all=entryView.querySelectorAll(articleTablePorts),saved=[];
+ for(let index=0;index<all.length;++index){
+  const port=all[index],x=port.scrollLeft,y=port.scrollTop;
+  if(!(x||y)||(link&&port.contains(link)))continue;
+  const owner=tablePortOwner(port);
+  if(owner)saved.push({index,owner,x,y});
+ }
+ return saved;
+}
+function restoreScrolledTables(saved){
+ if(!saved?.length)return;
+ const all=entryView.querySelectorAll(articleTablePorts);
+ for(const {index,owner,x,y} of saved){
+  const port=all[index],now=port&&tablePortOwner(port);
+  if(now&&now.every((field,i)=>field===owner[i]))port.scrollTo({left:x,top:y,behavior:'instant'});
+ }
+}
 function stockReadingPosition(){
  const links=[...entryView.querySelectorAll('a')],index=links.indexOf(document.activeElement);
  const link=index<0?null:links[index],ports=[];
  // A page may be scrolled inside an inflection table, independently of the
- // window. Retain offsets only on the focused link's path, never DOM nodes.
+ // window. A focused link also owns reflow adjustment along its path.
  for(let el=link?.parentElement,depth=0;el&&el!==entryView;el=el.parentElement,++depth){
   const width=el.classList.contains('table-scroll')?el.clientWidth:undefined;
   if(width!==undefined||el.scrollLeft||el.scrollTop)
    ports.push({depth,tag:el.localName,cls:el.getAttribute('class'),x:el.scrollLeft,y:el.scrollTop,width});
  }
- return {hit:{...currentHit},disclosures:readingDisclosureState(entryView),details:[...entryView.querySelectorAll('details')].map(el=>el.open),
+ return {hit:{...currentHit},tables:scrolledReadingTables(link),disclosures:readingDisclosureState(entryView),details:[...entryView.querySelectorAll('details')].map(el=>el.open),
   scroll:[window.scrollX,window.scrollY],link:link&&{index,href:link.getAttribute('href'),ports,
    viewport:exposedReadingLink(link)?[window.innerWidth,window.innerHeight]:null}};
 }
@@ -66,6 +90,7 @@ function restoreReadingPosition(previous){
  const details=[...entryView.querySelectorAll('details')];
  if(details.length===previous.details.length)details.forEach((el,i)=>{el.open=previous.details[i];});
  restoreReadingDisclosures(entryView,previous.disclosures);
+ restoreScrolledTables(previous.tables);
  const link=previous.link&&entryView.querySelectorAll('a')[previous.link.index];
  if(link&&link.getAttribute('href')===previous.link.href){
   revealReadingAncestors(entryView,link);

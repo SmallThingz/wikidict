@@ -4231,12 +4231,16 @@ test('an unevaluated Hungarian E number cannot qualify an otherwise reviewed edi
 });
 
 async function oneRecordBack(t,source,member,title,settings={historyLimit:0,collapseOtherSections:false}){
-  const views=collections([member]),load=(_,r)=>source.read(r.offset,r.length),reads=[],lookups=[];
   assert.deepEqual(member.rows.map(r=>r.title),[title]);
+  return compiledMemberVisit(t,source,member,title,settings,true);
+}
+
+async function compiledMemberVisit(t,source,member,title,settings,revisit=false){
+  const views=collections([member]),load=(_,r)=>source.read(r.offset,r.length),reads=[],lookups=[];
   const page=await readerPage(t);
   await page.exposeFunction('tableReader',async({type,args})=>{
     if(type==='state')return {settings};
-    if(type==='list')return [{id:member.id,name:member.name,kind:member.metadata.kind,count:1}];
+    if(type==='list')return [{id:member.id,name:member.name,kind:member.metadata.kind,count:member.rows.length}];
     if(type==='search')return {hits:search(views,args.query),hasDictionaries:true};
     if(type==='exact'){lookups.push([args.title,args.fragment]);return readingLink(views,args,h=>readEntry([member],h,load));}
     assert.equal(type,'read');reads.push(args.raw_key);return readEntry([member],args,load);
@@ -4249,7 +4253,7 @@ async function oneRecordBack(t,source,member,title,settings={historyLimit:0,coll
   };});
   // There is one genuine record in the member. Admit a second visit to that
   // same key to exercise the real trail/Back, not a fabricated inflection entry.
-  await page.route('https://reader.test/app.js',async route=>route.fulfill({contentType:'text/javascript',
+  if(revisit)await page.route('https://reader.test/app.js',async route=>route.fulfill({contentType:'text/javascript',
     body:(await readFile(new URL('./app.js',import.meta.url),'utf8'))+'\nwindow.revisitWord=()=>open(currentHit,undefined,{fromLink:true});'}));
   await page.route('https://reader.test/app',async route=>route.fulfill({contentType:'text/html',
     body:await readFile(new URL('./index.html',import.meta.url))}));
@@ -7372,4 +7376,34 @@ test('legacy English edition grids stay bound to their unique Reader section, ne
     mount();const ambiguousId=main.querySelector('[id="See_also"]');return {good,dropped,ambiguousId:!!ambiguousId,ambiguous:issues()};
   },entry);
   assert.deepEqual(result,{good:[],dropped:[{section:'See_also',row:3,expectedCells:7,actualCells:6}],ambiguousId:false,ambiguous:[]});
+});
+
+test('Reader Back restores the chess table column visited before following an outside elephant link',async t=>{
+  const name='English-extreme.wikblb.xz',root=fileURLToPath(new URL('../../android/app/src/androidTest/assets/',import.meta.url));
+  const {source,index}=await openPublicationIndex(root,name,{size:305804,sha256:'90a581c7a87a985818d62c0a10300aa8f7153ab5c14a755a4e5d513ef72f3fde'});
+  const {page,article,reads,lookups}=await compiledMemberVisit(t,source,{...index,id:name,name},'elephant',
+    {historyLimit:0,collapseOtherSections:false,collapseEtymology:false});
+  await page.setViewportSize({width:360,height:720});
+  const port=article.locator('#See_also > .table-scroll');
+  const outside=article.locator('#Etymology a').filter({hasText:/^elephant$/u}).first();
+  const offset=()=>port.evaluate(p=>p.scrollLeft);
+  assert.equal(await offset(),0);
+  await port.hover();await page.mouse.wheel(1100,0);
+  await page.waitForFunction(()=>{const p=document.querySelector('#See_also > .table-scroll');return p.scrollLeft>0 && p.scrollLeft+p.clientWidth>=p.scrollWidth-1;});
+  const right=await offset();await page.mouse.move(0,0);
+  // Match focus as well as geometry: the article's own focus ring paints
+  // over the table's two outermost pixels when the article has focus.
+  await outside.focus();
+  const painted=()=>port.screenshot({animations:'disabled'});
+  const expected=await painted();
+  await outside.press('Enter');
+  const back=article.getByRole('button',{name:'Back',exact:true});await back.waitFor();
+  assert.equal(await offset(),0,'new visit must start at its own initial column');
+  await back.press('Enter');await back.waitFor({state:'detached'});
+  await page.waitForFunction(()=>document.activeElement?.closest('#Etymology'));
+  assert.deepEqual(lookups,[['elephant','Middle French']]);
+  assert.deepEqual(reads,['elephant','elephant','elephant']);
+  assert.equal(await outside.evaluate(a=>a===document.activeElement),true);
+  assert.equal(await offset(),right,'Back lost the independently scrolled last column');
+  assert.equal(createHash('sha256').update(await painted()).digest('hex'),createHash('sha256').update(expected).digest('hex'));
 });
