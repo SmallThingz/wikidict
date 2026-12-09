@@ -1714,7 +1714,7 @@ export function editionCoverage(stat, scan, members, mainSources) {
   }
   // A current paired intake needs a native scan bound to these same sources.
   // Absence is incomplete evidence, not a failed native test or a lost Web view.
-  if (stat.sourceInventorySha256 !== undefined && coverage.nativeComparison !== 'matched')
+  if (coverage.nativeComparison === 'no-reader-table' || (stat.sourceInventorySha256 !== undefined && coverage.nativeComparison !== 'matched'))
     coverage.nativeScanEvidenceMissing = true;
   return coverage;
 }
