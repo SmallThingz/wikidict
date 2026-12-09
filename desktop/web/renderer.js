@@ -622,6 +622,9 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
       }else link.append(el);
       el=link;
     }
+    // A keyboard user focuses the action, not the text run nested inside it.
+    // Keep the compiled label language on both without changing the surrounding prose.
+    if (el.tagName==='A' && span.language) el.lang=span.language;
     if(described.has(i) && el.tagName==='A')el.setAttribute('aria-describedby',described.get(i));
     if(span.tooltip!=null){if(typeof span.tooltip!=='string')throw Error('Invalid compiled tooltip');el.title=span.tooltip;}
     if(creditSup){
