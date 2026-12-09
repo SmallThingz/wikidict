@@ -221,6 +221,9 @@ export function publicationMembers(bytes, edition, status, sha) {
   return publicationInventory(bytes, edition, status, sha).members;
 }
 
+const writerIdentityFiles = new Set(['.build-inputs.json', '.build-now-unix.json',
+  '.interwiki-map.sha256', '.auxiliary-snapshots.sha256.json', '.native-tool-roles.json.gz']);
+
 async function checkReaderDirectory(directory, prefix, files, status) {
   const entries = await readdir(directory, {withFileTypes:true});
   for (const entry of entries) {
@@ -230,6 +233,7 @@ async function checkReaderDirectory(directory, prefix, files, status) {
       assert.ok(entry.isFile(), `Expected regular publication file: ${member}`);
       continue;
     }
+    if (writerIdentityFiles.has(member)) throw Error('Unlisted Writer identity file: '+member);
     const alternate = alternateRepresentation(member);
     if (alternate === null) continue;
     if (Object.hasOwn(files, alternate)) throw Error(`Unlisted dictionary representation: ${path.join(directory, name)}`);

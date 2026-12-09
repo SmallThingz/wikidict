@@ -841,6 +841,13 @@ def check_language_member_names(data, files):
         raise ValueError('Language catalog and publication members differ: ' + detail)
 
 
+# Writer identity sidecars are optional on legacy editions, but an existing
+# root record may not be dropped from the authenticated file inventory.
+WRITER_IDENTITY_FILES = frozenset(('.build-inputs.json', '.build-now-unix.json',
+                                   '.interwiki-map.sha256', '.auxiliary-snapshots.sha256.json',
+                                   '.native-tool-roles.json.gz'))
+
+
 def _check_reader_directory(directory, prefix, files, empty):
     names = set()
     with os.scandir(directory) as entries:
@@ -851,6 +858,8 @@ def _check_reader_directory(directory, prefix, files, empty):
                 if not entry.is_file(follow_symlinks=False):
                     raise ValueError(f'Expected regular publication file: {member}')
                 continue
+            if member in WRITER_IDENTITY_FILES:
+                raise ValueError(f'Unlisted Writer identity file: {member}')
             alternate = _alternate(member)
             if alternate is None:
                 continue
