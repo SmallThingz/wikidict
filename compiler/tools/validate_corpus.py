@@ -96,6 +96,49 @@ def compare_namespace_records(expected, summary, member_counts):
             raise ValueError(f'Namespace record count differs for {kind}: expected {relation} {wanted}, got {actual}')
 
 
+def check_record_extent(name, kind, metrics):
+    """Reject impossible native verifier measurements without reading the member again."""
+    fields = ('header_bytes', 'native_index_bytes', 'largest_record_bytes')
+    if not any(key in metrics for key in fields):
+        return  # Older envelopes reported only totals.
+
+    def invalid(reason):
+        raise ValueError(f'Invalid verifier record extent for {name}: {reason}')
+
+    for key in fields:
+        if key in metrics and (type(metrics[key]) is not int or not 0 <= metrics[key] < 1 << 64):
+            invalid(f'invalid {key}')
+    size, count = metrics['logical_bytes'], metrics['records']
+    # WIKBLB08 + kind; languages additionally have code/NUL and nonempty heading/NUL.
+    fixed = kind != 'language'
+    min_header = 9 if fixed else 12
+    header = metrics.get('header_bytes', min_header)
+    if not min_header <= header <= size or (fixed and header != min_header):
+        invalid('header does not fit the member kind or length')
+
+    # Native index: 16 bytes per record plus its nonempty key and NUL.
+    index = metrics.get('native_index_bytes')
+    keys = 2 * count if index is None else index - 16 * count
+    largest = metrics.get('largest_record_bytes')
+    if count == 0:
+        if keys or largest or ((fixed or 'header_bytes' in metrics) and header != size):
+            invalid('empty member has record bytes')
+        return
+    if keys < 2 * count:
+        invalid('native index cannot hold every key')
+
+    # Every verified payload begins with at least a four-byte magic. Each is
+    # preceded by its canonical unsigned varint length. Unknown header/key
+    # sizes give only an upper bound on the available payload space.
+    available = size - header - keys
+    framed_largest = 5 if largest is None else largest + (largest.bit_length() + 6) // 7
+    if (largest is not None and largest < 4) or available < framed_largest + 5 * (count - 1):
+        invalid('record lengths exceed available space')
+    if (largest is not None and index is not None and (fixed or 'header_bytes' in metrics)
+            and available > count * framed_largest):
+        invalid('largest payload leaves record bytes unaccounted for')
+
+
 def compare_verified_counts(log_path, start, written, root, files, *, minimum_records=None, by_kind=None):
     # Read only the verifier's output: a prefix in the encoder log (including
     # a dictionary diagnostic) cannot witness a verifier result.
@@ -150,6 +193,7 @@ def compare_verified_counts(log_path, start, written, root, files, *, minimum_re
                     if type(value) is not int or not 0 < value < 1 << 64 or (expected is not None and value != expected):
                         raise ValueError(f'Invalid verifier {field} for {name}: {value!r}'
                                          + (f' (expected {expected})' if expected is not None else ''))
+                check_record_extent(name, kind, metrics)
                 if raw_size is None:
                     xz_measurements.append((physical, metrics['logical_bytes']))
                 if name == reserved_path:

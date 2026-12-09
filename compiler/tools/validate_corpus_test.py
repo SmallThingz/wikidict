@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.dont_write_bytecode = True
-from validate_corpus import check_main_pages, compare_verified_counts, validate, verifier_inputs
+from validate_corpus import check_main_pages, check_record_extent, compare_verified_counts, validate, verifier_inputs
 from audit_checkpoint import file_binding
 from edition_publication import check_language_members, fallback_record_counts
 
@@ -95,6 +95,57 @@ class CorpusPublicationTest(unittest.TestCase):
             for logical,catalog in ((8367,17),(8368,18),(17,8368),(8368,True),(8368.0,17)):
                 with self.subTest(logical=logical,catalog=catalog), self.assertRaisesRegex(ValueError,'bytes'):
                     compare(logical,catalog)
+
+    def test_single_writer_record_must_fill_the_verifiers_reported_extent(self):
+        # A genuine one-row raw member, not a whole Italian edition or a verifier run.
+        root = Path(__file__).resolve().parents[2]/'desktop/tests/fixtures/it-cediglia-disclosure'
+        files = verifier_inputs(root, check_catalog=True)
+        name, = (path for path in files if path.endswith('.wikblb'))
+        raw = (root/name).read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),
+                         '43cd39cdfbd3cf14a1dee5e925a872e5b718184d27446690d8e3c6007ff80ee0')
+        self.assertEqual(raw[21:32], b'cediglia\0\x90A')  # canonical varint for 8336
+        measured = dict(records=1, logical_bytes=len(raw), catalog_bytes=17, header_bytes=21,
+                        native_index_bytes=25, largest_record_bytes=8336)
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp)/'verifier.log'
+            def compare(**changes):
+                row = dict(schema='wikidict.verified-blob-reader-envelope.v1', path=str(root/name),
+                           kind='language', measurements=measured | changes)
+                log.write_text('BLOB_READER_ENVELOPE '+json.dumps(row)+'\n'
+                               'verified compiled blobs: language_blobs=1 language_records=1\n')
+                return compare_verified_counts(log, 0, {}, root, files)
+            self.assertEqual(compare()[1], 1)
+            for field, wrong in (('largest_record_bytes',8335), ('largest_record_bytes',8337),
+                                 ('header_bytes',20), ('header_bytes',22), ('native_index_bytes',24),
+                                 ('native_index_bytes',26), ('native_index_bytes',False),
+                                 ('largest_record_bytes',1 << 64)):
+                with self.subTest(field=field, wrong=wrong), self.assertRaisesRegex(ValueError, 'record extent'):
+                    compare(**{field:wrong})
+
+    def test_record_extent_bounds_respect_varint_width_and_unreported_measurements(self):
+        # A fixed member has a known 9-byte header and each single-character
+        # key uses two bytes on disk (18 in the native index).
+        def check(count, size, **measurements):
+            check_record_extent('supplemental.wikblb', 'supplemental',
+                                dict(records=count, logical_bytes=size, **measurements))
+        check(0, 9, header_bytes=9, native_index_bytes=0, largest_record_bytes=0)
+        for wrong in (dict(header_bytes=10), dict(native_index_bytes=1), dict(largest_record_bytes=1)):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, 'record extent'):
+                check(0, 9, **wrong)
+        for maximum, width in ((127,1),(128,2),(16383,2),(16384,3)):
+            minimum = 9 + 4 + (4 + 1) + maximum + width
+            maximum_size = 9 + 4 + 2 * (maximum + width)
+            for size in (minimum, maximum_size):
+                check(2, size, native_index_bytes=36, largest_record_bytes=maximum)
+            for size in (minimum - 1, maximum_size + 1):
+                with self.subTest(size=size), self.assertRaisesRegex(ValueError, 'record extent'):
+                    check(2, size, native_index_bytes=36, largest_record_bytes=maximum)
+            # Without an exact key length, extra bytes can belong to a title.
+            check(2, maximum_size + 1, largest_record_bytes=maximum)
+        with self.assertRaisesRegex(ValueError, 'record extent'):
+            check(1 << 62, 8368, largest_record_bytes=4)
+        check(1, 1)  # Legacy totals alone never claim these measurements.
 
     def test_publication_requires_complete_encoding_and_verification(self):
         self.run_scenarios(("pass", "encode_failure", "short_corpus", "missing_count", "repeated_count", "verify_failure",
