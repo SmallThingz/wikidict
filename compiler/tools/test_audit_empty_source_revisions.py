@@ -1,5 +1,6 @@
 import bz2
 from collections import Counter
+import gzip
 import hashlib
 import io
 from pathlib import Path
@@ -8,6 +9,7 @@ import unittest
 import zipfile
 
 from audit_empty_source_revisions import audit_selection
+from source_redirect_graph import SourceRedirectGraph
 from source_definition_audit import RevisionMetadataMismatch, SourcePageAudit
 
 
@@ -63,6 +65,63 @@ class EmptySourceRevisionTests(unittest.TestCase):
             self.assertEqual(dict(seen),issues['mismatched_fields'])
             with self.assertRaisesRegex(ValueError,'standalone source census'):
                 SourcePageAudit().read_member(io.BytesIO(a[0]),'aawiktionary',on_revision_mismatch=observe,visit=lambda *a: None)
+
+    def test_redirect_collection_binds_both_members_and_preserves_body_disagreement(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td)/'selected.zip'
+            rows = []
+            with zipfile.ZipFile(path, 'w') as out:
+                for edition, stale, bad in [('aawiktionary',False,True),('abwiktionary',True,False),('acwiktionary',False,False)]:
+                    xml, _, row = export(edition,bad)
+                    xml = xml.replace(b'</siteinfo>',b'<namespaces><namespace key="0" case="case-sensitive"/>'
+                        b'<namespace key="8" case="first-letter">MediaWiki</namespace></namespaces></siteinfo>')
+                    xml = xml.replace(b'<id>589</id>',b'<id>589</id><redirect title="MediaWiki:Control591"/>')
+                    xml = bz2.compress(xml)
+                    source = row['sources'][0]
+                    source.update(bytes=len(xml),sha256=hashlib.sha256(xml).hexdigest())
+                    out.writestr(source['path'],xml)
+                    sql = gzip.compress(b'CREATE TABLE `redirect` (\n  `rd_from` int,\n  `rd_namespace` int,\n'
+                        b'  `rd_title` varbinary(255),\n  `rd_interwiki` varbinary(255),\n  `rd_fragment` varbinary(255)\n);\n'
+                        b"INSERT INTO `redirect` VALUES (589,8,'Control591',NULL,'section');\n")
+                    sqlpath = source['path'].replace('pages-meta-current.xml.bz2','redirect.sql.gz')
+                    out.writestr(sqlpath,sql)
+                    row['sources'].append(dict(path=sqlpath,bytes=len(sql),sha256='0'*64 if stale else hashlib.sha256(sql).hexdigest()))
+                    rows.append(row)
+            bad, stale, clean = list(audit_selection(path,rows,redirects=True))
+            self.assertEqual([r['status'] for r in (bad,stale,clean)],['source-mismatch','not-verified','checked'])
+            self.assertNotIn('source_redirect_graph',stale)
+            self.assertIn('Compressed redirect SQL',stale['error'])
+            self.assertEqual(bad['mismatched_pages'],2)
+            for r in (bad,clean):
+                g = r['source_redirect_graph']
+                self.assertEqual((g['destinations'],g['matched_targets'],g['sql_fragment_rows']),({'page':1},1,1))
+                self.assertEqual(g['main_destinations'],{})
+            self.assertEqual(list(audit_selection(path,[rows[1]]))[0]['status'],'checked')
+
+    def test_trace_shared_paths_cycles_and_case_distinct_targets_without_recursion(self):
+        # 1..1600 share terminal 1601. Another page joins the middle;
+        # two paths enter a two-node cycle and a self-loop respectively.
+        edges = {pid:(0,str(pid+1),'') for pid in range(1,1601)}
+        edges.update({1602:(0,'900',''),1603:(0,'1604',''),1604:(0,'1603',''),1605:(0,'1603',''),
+                      1606:(0,'1606',''),1607:(0,'1606',''),1608:(0,'Foo',''),
+                      1609:(0,'foo',''),1610:(0,'Foo','w'),1611:(-1,'List',''),1612:(0,'1610','')})
+        graph = SourceRedirectGraph((pid,ns,title.encode(),iw.encode(),None) for pid,(ns,title,iw) in reversed(edges.items()))
+        names = [(0,'','case-sensitive'),(-1,'Special','first-letter')]
+        graph.declarations(names)
+        graph.declarations(reversed(names))
+        with self.assertRaisesRegex(ValueError,'across XML parts'):
+            graph.declarations([(0,'','first-letter'),names[1]])
+        for pid,(ns,title,iw) in edges.items():
+            graph.page(pid,0,str(pid),(iw+':' if iw else '')+('Special:' if ns else '')+title)
+        graph.page(1601,0,'1601',None)
+        graph.page(2000,0,'Foo',None)
+        totals = graph.summary()
+        self.assertEqual(totals['destinations'],dict(page=1602,missing=1,interwiki=2,virtual=1,cycle=5))
+        self.assertEqual(totals['main_destinations'],totals['destinations'])
+        self.assertEqual(totals['distinct_cycles'],2)
+        self.assertEqual(totals['acyclic_chain_lengths'][1600],1)
+        self.assertEqual(totals['acyclic_chain_lengths'][702],2)
+        self.assertEqual(totals['acyclic_chain_lengths'][2],2)
 
     def test_size_contradiction_requires_two_eligible_matching_digests_on_this_body(self):
         xml = export('aawiktionary',True)[0]

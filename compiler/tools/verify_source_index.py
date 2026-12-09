@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import prepare_page_redirects as redirects
+from source_redirect_graph import SourceRedirectGraph, target_name
 import re
 import stat
 import xml.etree.ElementTree as ET
@@ -145,7 +146,7 @@ class RedirectDestinations:
         return dict(distinct_local_titles=len(self.local), **counts)
 
 
-def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_slices=None, writer_dump=None, redirect_destinations=None, collect_sql_rows=None, xml_only=False):
+def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_slices=None, writer_dump=None, redirect_destinations=None, collect_sql_rows=None, xml_only=False, redirect_graph=None):
     # Discovery has already validated every member name and role: only
     # metacurrentdump may end in .bz2. Do not infer completeness from a glob.
     selected = {name:(size, sha1) for _, _, name, size, sha1 in source_files if name.endswith('.bz2')}
@@ -202,7 +203,7 @@ def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_
                         source = MatchedWriterStream(xml, staged) if staged is not None else xml
                         try:
                             pages.read_member(source, edition, ranges.get(name), id_masks=ids, original_slices=measured,
-                                revision_bands=revision_bands, collect_sql_rows=collect_sql_rows, measure_original=measure_original,
+                                revision_bands=revision_bands, collect_sql_rows=collect_sql_rows, measure_original=measure_original, redirect_graph=redirect_graph,
                                 on_revision_mismatch=issues.record if xml_only else None,
                                 indexed_page=redirect_destinations.page if redirect_destinations is not None else None)
                         except RevisionMetadataMismatch as error:
@@ -277,7 +278,7 @@ def _compare_redirect_sql(path, edition, date, files, page_ids, *, owner, writer
             raise ValueError(f'Unknown redirect target namespace {ns} at page ID {key}')
         # The XML target is prefixed, localized and uses spaces for DB-key
         # underscores. The SQL fragment is NOT part of the XML target string.
-        target = (interwiki + b':' if interwiki else b'') + (names[ns] + b':' if ns else b'') + local.replace(b'_', b' ')
+        target = target_name(names, ns, local, interwiki)
         if target != indexed[1]:
             raise ValueError(f'Redirect SQL target differs from {owner} at page ID {key}')
         if destinations is not None:
@@ -368,11 +369,20 @@ def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_s
         raise ValueError('Selected page SQL is required for a table comparison')
     if source_only or xml_only:
         if (index is not None or index_sha256 is not None or verify_xml_pages or verify_original_offsets
-                or (xml_only and redirect_sql is not None) or writer_redirects is not None):
+                or writer_redirects is not None):
             raise ValueError('Source-only verification cannot attest a producer index, offsets or redirect provider')
         if xml_only:
-            return dict(scope='original-xml-only', edition=edition, date=date, source_inventory_sha256=inventory_sha256,
-                        **verify_source_xml(source_xml, rows, registry, xml_only=True))
+            graph = None
+            if redirect_sql is not None:
+                with selected_sql_input(redirect_sql, edition, date, rows, 'redirect', wire_digest=True,
+                                        size_limit=redirects.MAX_SQL_BYTES) as (stream, sha1, digest):
+                    graph = SourceRedirectGraph(redirects.source_records(stream))
+            result = dict(scope='original-xml-only' if graph is None else 'original-xml-vs-redirect-sql',
+                          edition=edition, date=date, source_inventory_sha256=inventory_sha256,
+                          **verify_source_xml(source_xml, rows, registry, xml_only=True, redirect_graph=graph))
+            if graph is not None:
+                result['source_redirect_graph'] = dict(graph.summary(), redirect_sql_sha1=sha1, redirect_sql_sha256=digest)
+            return result
         if redirect_sql is not None and registry is None:
             raise ValueError('Redirect SQL comparison requires the dated namespace registry')
         export_rows = ExportSqlRows(registry, compare_redirects=redirect_sql is not None)
@@ -444,7 +454,7 @@ def main(argv=None):
                         help='Also stream every original XML page against the selected index; no unpacked copy or compiled output')
     parser.add_argument('--verify-original-offsets', action='store_true',
                         help='Implies --verify-xml-pages. Compare absolute raw index offsets, lengths and decode flags with one original XML stream')
-    parser.add_argument('--source-redirect-sql', type=Path, help='Compare dated redirect IDs and targets to the selected index or the original XML in --source-only mode')
+    parser.add_argument('--source-redirect-sql', type=Path, help='Compare dated redirect IDs and targets to the selected index or to original XML; --xml-only also traces chains without a page table')
     parser.add_argument('--writer-redirects', type=Path, help='Also compare every existing provider row, including SQL-only fragments; requires --source-redirect-sql')
     args = parser.parse_args(argv)
     try:
