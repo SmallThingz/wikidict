@@ -843,7 +843,8 @@ class CorpusPublicationTest(unittest.TestCase):
         head = b'# dict-page-index-v3\tmultistream-zstd\n'
         class AtEncoder(Exception): pass
         for mode in ('past_end','empty_past_end','wrong_member','truncated','two_in_one','bad_footer',
-                     'unknown_size','skippable','over_limit','needs_dictionary','wrong_index','raw_index','ok','empty_at_end'):
+                     'unknown_size','skippable','over_limit','needs_dictionary','payload_checksum','unselected_checksum',
+                     'wrong_index','raw_index','ok','empty_at_end'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 offset,count = (size-1,1)
@@ -857,6 +858,13 @@ class CorpusPublicationTest(unittest.TestCase):
                 if mode=='two_in_one': parts=[frame+footer]
                 if mode=='bad_footer': parts[1]=b'not a zstd frame'
                 if mode=='unknown_size': parts[1]=zstd.compress(b'footer',options={zstd.CompressionParameter.content_size_flag:0})
+                if mode in ('payload_checksum','unselected_checksum'):
+                    # Same original blocks and declared size. Damage only the
+                    # retained frame's checksum; a header/size check still passes.
+                    self.assertTrue(frame[4] & 4)
+                    changed=frame[:-1]+bytes([frame[-1]^1])
+                    self.assertEqual(zstd.get_frame_size(changed),len(frame))
+                    parts[0 if mode=='payload_checksum' else 1]=changed
                 # Empty final block with either a declared 128MiB+1 output or
                 # a nonzero dictionary ID; no giant allocation/encoder needed.
                 if mode=='over_limit': parts[1]=bytes.fromhex('28b52ffda001000008010000')
@@ -881,7 +889,7 @@ class CorpusPublicationTest(unittest.TestCase):
                         with self.assertRaises(AtEncoder):validate(args)
                         obs=json.loads((args.report/'status.json').read_bytes())['selected_stream_table']['zstd_frames']
                         self.assertEqual(obs,dict(start=len(prefix),compressed_bytes=len(frame)+len(footer),
-                            declared_bytes=size,sha256=hashlib.sha256(frame+footer).hexdigest()))
+                            declared_bytes=size,decoded_bytes=size,sha256=hashlib.sha256(frame+footer).hexdigest()))
                     else:
                         with self.assertRaisesRegex(ValueError,'Zstd'): validate(args)
                         spawn.assert_not_called()
