@@ -4410,6 +4410,29 @@ test('dated Zhuang source owners keep the authored levels, including every part 
   }
   const wrong=plan.finish(damaged,false);assert.equal(wrong.matched,4);
   assert.equal(wrong.issues.find(x=>x.title==='Canton').examples[0].reason,'missing-section');
+  // Retain the exact title, heading, role, and visible definition; only change
+  // the link target or move/duplicate its definition. None is a source match.
+  for(const change of ['wrong target','added fragment','nested definition','wrong section','extra definition']){
+    const changed=plan.start();
+    for(const e of decoded){
+      const record=structuredClone(e);
+      if(record.title==='Canton' && record.language_code==='en'){
+        const owner=record.sections.find(s=>s.title==='Yinghyij (en)');
+        const index=owner.blocks.findIndex(b=>b.kind==='definition'), block=owner.blocks[index];
+        assert.equal(block.spans[0].text,'Gvangjcouh');
+        if(change==='wrong target')block.spans[0].target='Elsewhere';
+        if(change==='added fragment')block.spans[0].target_fragment='Other';
+        if(change==='nested definition')block.path='##';
+        if(change==='wrong section')record.sections[0].blocks.push(...owner.blocks.splice(index,1));
+        if(change==='extra definition')owner.blocks.push(structuredClone(block));
+      }
+      plan.observe(changed,record,record.language);
+    }
+    const result=plan.finish(changed,false);
+    assert.equal(result.matched,4,change);
+    assert.equal(result.issues.find(x=>x.title==='Canton').examples[0].reason,'different-definitions');
+  }
+  assert.deepEqual(result.directDefinitions,{expected:175,matched:5});
   const shifted=plan.start();for(const e of decoded)plan.observe(shifted,{...e,language_code:'unrelated'},'moved');
   assert.equal(plan.finish(shifted,true).issues.find(x=>x.title==='Canton').unexpected,3);
   for(const level of [0,7,'1',null])assert.throws(()=>sourcePartitionReview([{title:'A',owners:[{code:'en',section:'A',level}]}]),/partition/);
