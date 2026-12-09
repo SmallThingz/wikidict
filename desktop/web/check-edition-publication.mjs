@@ -1318,6 +1318,12 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     assert.ok(proof && Number.isSafeInteger(proof.count) && proof.count >= 0 && (report.records > 0 || proof.count === 0) && validDigest(proof.sha256),
       `Invalid native ${label} comparison`);
     scan[destination] = {count:proof.count,sha256:proof.sha256};
+    if (key==='direct_tables' && Object.hasOwn(proof,'link_languages')) {
+      const tags=proof.link_languages;
+      assert.ok(tags && Number.isSafeInteger(tags.count) && tags.count >= 0 &&
+        (proof.count > 0 || tags.count === 0) && validDigest(tags.sha256),'Invalid native table link language comparison');
+      scan[destination].linkLanguages = {count:tags.count,sha256:tags.sha256};
+    }
   }
   if (Object.hasOwn(report,'section_destinations_sha256')) {
     assert.ok(validDigest(report.section_destinations_sha256),'Invalid native section destination fingerprint');
@@ -1395,6 +1401,7 @@ export async function resolveMainTitleOverflow(stat,members,openIndex){
 
 const emptyKeys = Buffer.alloc(32);
 const emptyCounted = () => ({sha256:emptyKeys.toString('hex'),count:0});
+const emptyTables = withLanguages => withLanguages ? {...emptyCounted(),linkLanguages:emptyCounted()} : emptyCounted();
 const extendKeys = (previous,title) => createHash('sha256').update(previous).update(title,'utf8').digest();
 
 // Mirror the native auditor's two ordered sequences per Reader view. A
@@ -1414,7 +1421,7 @@ export function recordIndexSearchKeys(inventory, index, includeSections = false,
     if (includeDefinitions || includeSenseOwners || includeBodyIds || includeTables) view.push(includeDefinitions ? emptyCounted() : null);
     if (includeSenseOwners || includeBodyIds || includeTables) view.push(includeSenseOwners ? emptyCounted() : null);
     if (includeBodyIds || includeTables) view.push(includeBodyIds ? emptyCounted() : null);
-    if (includeTables) view.push(emptyCounted());
+    if (includeTables) view.push(emptyTables(includeTables.linkLanguages));
     inventory.ordinary.push(view);
   }
 }
@@ -1435,39 +1442,48 @@ const spanFields = s => [s.kind,s.text ?? '',s.trail ?? '',s.target ?? '',s.targ
 const runFields = b => b.spans.map(spanFields);
 const extendFrame = (hash,frame) => createHash('sha256').update(hash,'hex').update(JSON.stringify(frame)).digest('hex');
 
-function tableRuns(spans) {
-  return spans.map(s=>{
-    const fields = spanFields(s);
-    if (s.ruby) fields.push(s.ruby.segments.map(seg=>[tableRuns(seg.gap_before),
-      seg.bases.map(b=>[tableRuns(b.gap_before),tableRuns(b.spans)]),
-      seg.annotations.map(a=>[a.base_start,a.base_count,a.level,a.explicit_fallback,tableRuns(a.gap_before),
-        tableRuns(a.spans),tableRuns(a.fallback_before),tableRuns(a.fallback_after)])]));
-    return fields;
-  });
-}
-
 // Mirror extend_direct_tables. Each array is a complete UTF-8 JSON frame;
 // never pool text across cells (which would lose ownership of moved links).
 export function extendDirectTables(state, entry) {
-  let {count,sha256} = state;
+  let {count,sha256,linkLanguages} = state;
   for (const [sec,section] of entry.sections.entries()) for (const [pos,b] of section.blocks.entries()) {
     if (b.kind !== 'table' || !b.table) continue;
     const hash = createHash('sha256').update(sha256,'hex');
     const frame = value => hash.update(JSON.stringify(value));
+    let ordinal=0, languageHash, languageCount=0;
+    function runs(spans) {
+      return spans.map(s=>{
+        if (linkLanguages) {
+          if (s.language && (s.kind==='link' || s.kind==='external_link')) {
+            languageHash ??= createHash('sha256').update(linkLanguages.sha256,'hex').update(JSON.stringify([entry.title,sec,pos]));
+            languageHash.update(JSON.stringify([ordinal,s.language]));
+            ++languageCount;
+          }
+          ++ordinal;
+        }
+        const fields = spanFields(s);
+        if (s.ruby) fields.push(s.ruby.segments.map(seg=>[runs(seg.gap_before),
+          seg.bases.map(b=>[runs(b.gap_before),runs(b.spans)]),
+          seg.annotations.map(a=>[a.base_start,a.base_count,a.level,a.explicit_fallback,runs(a.gap_before),
+            runs(a.spans),runs(a.fallback_before),runs(a.fallback_after)])]));
+        return fields;
+      });
+    }
     const t = b.table;
-    frame(['table',entry.title,sec,section.title,pos,t.rows.length,tableRuns(t.caption)]);
+    frame(['table',entry.title,sec,section.title,pos,t.rows.length,runs(t.caption)]);
     for (const row of t.rows) {
       frame(['row',row.cells.length]);
       for (const c of row.cells) {
         const children = c.blocks ?? [];
-        frame(['cell',c.header,c.colspan,c.rowspan,tableRuns(c.spans),children.length]);
-        for (const child of children) frame(['block',child.kind,tableRuns(child.spans)]);
+        frame(['cell',c.header,c.colspan,c.rowspan,runs(c.spans),children.length]);
+        for (const child of children) frame(['block',child.kind,runs(child.spans)]);
       }
     }
+    if (languageHash) linkLanguages = {count:linkLanguages.count+languageCount,sha256:languageHash.digest('hex')};
     sha256 = hash.digest('hex');
     ++count;
   }
-  return {sha256,count};
+  return linkLanguages ? {sha256,count,linkLanguages} : {sha256,count};
 }
 
 // Mirror extend_direct_blocks, keeping the older definition frame unchanged.
@@ -1570,7 +1586,7 @@ function aliasSelections(sources, physical, kinds) {
 }
 
 function compareReaderViews(inventory, scan, edges, decoded, aliasSources, physicalAliasCount, routes) {
-  const result = {nativeSearchKeyComparison:'unreported', nativeRedirectEdgeComparison:'unreported', nativeSectionDestinationComparison:'unreported',nativeDefinitionRunComparison:'unreported',nativeSenseOwnerComparison:'unreported',nativeDirectTableComparison:'unreported',nativeBodyDestinationComparison:'unreported'};
+  const result = {nativeSearchKeyComparison:'unreported', nativeRedirectEdgeComparison:'unreported', nativeSectionDestinationComparison:'unreported',nativeDefinitionRunComparison:'unreported',nativeSenseOwnerComparison:'unreported',nativeDirectTableComparison:'unreported',nativeTableLinkLanguageComparison:'unreported',nativeBodyDestinationComparison:'unreported'};
   if (!scan.nativeSearchKeysSha256 && !scan.nativeRedirectEdgesSha256 && !scan.nativeSectionDestinationsSha256 && !scan.nativeDefinitionRuns && !scan.nativeSenseOwners && !scan.nativeBodyDestinations && !scan.nativeDirectTables) return result;
   const views = [...inventory.ordinary], kinds = new Set(views.map(([kind])=>kind));
   for (const kind of Object.keys(inventory.redirects)) {
@@ -1580,15 +1596,16 @@ function compareReaderViews(inventory, scan, edges, decoded, aliasSources, physi
       if (scan.nativeRedirectEdgesSha256) result.nativeRedirectEdgeComparison = 'unselectable-redirect-kind';
       if (scan.nativeSectionDestinationsSha256) result.nativeSectionDestinationComparison = 'unselectable-redirect-kind';
       if (scan.nativeBodyDestinations) result.nativeBodyDestinationComparison = 'unselectable-redirect-kind';
+      if (scan.nativeDirectTables?.linkLanguages) result.nativeTableLinkLanguageComparison = 'unselectable-redirect-kind';
       if (scan.nativeDirectTables) result.nativeDirectTableComparison = 'unselectable-redirect-kind';
       if (scan.nativeSenseOwners) result.nativeSenseOwnerComparison = 'unselectable-redirect-kind';
       if (scan.nativeDefinitionRuns) result.nativeDefinitionRunComparison = 'unselectable-redirect-kind';
       return {...result,nativeUnselectableKind:kind};
     }
-    views.push([kind,'',emptyKeys.toString('hex'),emptyKeys.toString('hex'),emptyCounted(),emptyCounted(),emptyCounted(),emptyCounted()]);
+    views.push([kind,'',emptyKeys.toString('hex'),emptyKeys.toString('hex'),emptyCounted(),emptyCounted(),emptyCounted(),emptyTables(!!scan.nativeDirectTables?.linkLanguages)]);
   }
   const descriptors = views.map(([kind,heading,ordinary,sections,definitions,senseOwners,bodyDestinations,tables]) => ({
-    kind, ordinary, sections, definitions, senseOwners, bodyDestinations, tables, owner:Buffer.from(kind + '\0' + heading + '\0')
+    kind, ordinary, sections, definitions, senseOwners, bodyDestinations, tables, tableLinkLanguages:tables?.linkLanguages, owner:Buffer.from(kind + '\0' + heading + '\0')
   })).sort((a,b)=>Buffer.compare(a.owner,b.owner));
   if (scan.nativeSearchKeysSha256) {
     const keys = createHash('sha256');
@@ -1617,6 +1634,7 @@ function compareReaderViews(inventory, scan, edges, decoded, aliasSources, physi
   }
   compareCounted('definitions',scan.nativeDefinitionRuns,'nativeDefinitionRunComparison','webDefinitionRuns','no-direct-definitions');
   compareCounted('bodyDestinations',scan.nativeBodyDestinations,'nativeBodyDestinationComparison','webBodyDestinations','no-direct-body-destinations');
+  compareCounted('tableLinkLanguages',scan.nativeDirectTables?.linkLanguages,'nativeTableLinkLanguageComparison','webTableLinkLanguages','no-tagged-table-links');
   compareCounted('tables',scan.nativeDirectTables,'nativeDirectTableComparison','webDirectTables','no-direct-tables');
   compareCounted('senseOwners',scan.nativeSenseOwners,'nativeSenseOwnerComparison','webSenseOwners','no-organized-senses');
   if (scan.nativeSectionDestinationsSha256) {
@@ -1881,6 +1899,7 @@ export function editionCoverage(stat, scan, members, mainSources) {
           if (scan.nativeSearchKeysSha256) coverage.nativeSearchKeyComparison = 'unselectable-native-member';
           if (scan.nativeRedirectEdgesSha256) coverage.nativeRedirectEdgeComparison = 'unselectable-native-member';
           if (scan.nativeBodyDestinations) coverage.nativeBodyDestinationComparison = 'unselectable-native-member';
+          if (scan.nativeDirectTables?.linkLanguages) coverage.nativeTableLinkLanguageComparison = 'unselectable-native-member';
           if (scan.nativeDirectTables) coverage.nativeDirectTableComparison = 'unselectable-native-member';
           if (scan.nativeSenseOwners) coverage.nativeSenseOwnerComparison = 'unselectable-native-member';
           if (scan.nativeDefinitionRuns) coverage.nativeDefinitionRunComparison = 'unselectable-native-member';
@@ -2000,6 +2019,10 @@ export function editionCoverage(stat, scan, members, mainSources) {
   }
   if (scan.nativeBodyDestinations && !['matched','no-direct-body-destinations'].includes(coverage.nativeBodyDestinationComparison)) {
     coverage.nativeBodyDestinationComparison ??= coverage.nativeComparison;
+    coverage.readerReviewPending = true;
+  }
+  if (scan.nativeDirectTables?.linkLanguages && !['matched','no-tagged-table-links'].includes(coverage.nativeTableLinkLanguageComparison)) {
+    coverage.nativeTableLinkLanguageComparison ??= coverage.nativeComparison === 'matched' ? 'incomplete-web-decode' : coverage.nativeComparison;
     coverage.readerReviewPending = true;
   }
   if (scan.nativeDirectTables && !['matched','no-direct-tables'].includes(coverage.nativeDirectTableComparison)) {

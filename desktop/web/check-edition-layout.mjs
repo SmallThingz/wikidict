@@ -26,6 +26,7 @@ if (process.argv.slice(2).join(' ') === '--help') {
   console.log('--require-source-pages requires source-bound selections and a distinct page and revision ID for every selected XML page, matched to the sealed producer index by page and counted by namespace. This does not attest content fidelity.');
   console.log('A --scroll-review row may specify sourceSense:{heading,code,section,text} for one directly owned visible definition. Add etymology (a compiled section anchor or explicit null for no origin) to require its recorded lexical owner. Its group must also match sourceInventorySha256 in the inventory.');
   console.log('An optional sourceLookup:{heading,code,section,name,target} checks one visible and keyboard-accessible lookup against the same source selection. Add fragment to require the exact dispatched section or sense; this does not attest that the destination exists. Optional tableCell:[table,row,cell] uses one-based direct section table, physical row and cell positions (not expanded spans).');
+  console.log('When the native scan reports direct_tables.link_languages, the edition scan also compares explicit language tags on links in the covered tables, including ruby readings. Older grid fingerprints alone do not check these tags.');
   console.log('A sourceTableCell:{heading,code,section,tableCell:[table,row,cell],text,header,rowspan,colspan} checks the drawn text and shape of one physical cell, including unlinked forms. Indices are one-based; nested tables and neighboring cells cannot supply the text.');
   console.log('--source-partitions reads [{edition,completeHash,sourceInventorySha256,titles:[{title,owners:[{code,section}],exhaustive:false}]}]. Each code needs one direct record with its own literal level-2 section and no other reviewed owner’s section. Set exhaustive only if all source owners are known. Results are in editions.jsonl and issues.jsonl; not source derivation or layout evidence. An optional owner.heading also requires the exact Reader language name, which can differ from the authored H2. Reviewed Lithuanian and Tswana cases are in desktop/web/testdata/{lt,tn}-20261001-source-partitions.json; supply a matching private selection, not a guessed digest.');
   console.log('A standalone scroll-review row nativeLookup:{file,sha256,memberSha256} compares a pinned native exact-lookup JSON with the selected ordinary record at width. The group must bind sourceInventorySha256. file is relative to the review file (or absolute). Checks initial Web disclosures, accessibility and viewport pixels, then expanded text, inherited reading languages, paint, ordered links and visible internal keyboard actions; not a new native run or native UI parity.');
@@ -714,7 +715,7 @@ try {
           }
           if(keepMainTitles&&kind==='language')stat.mainTitleUnion=extendMainTitleUnion(stat.mainTitleUnion,index);
           if (stat.languageCatalog) recordLanguageMember(stat.languageCatalog,index);
-          if (stat.searchKeyIndexes) recordIndexSearchKeys(stat.searchKeyIndexes,index,!!scan.nativeSectionDestinationsSha256,!!scan.nativeDefinitionRuns,!!scan.nativeSenseOwners,!!scan.nativeBodyDestinations,!!scan.nativeDirectTables);
+          if (stat.searchKeyIndexes) recordIndexSearchKeys(stat.searchKeyIndexes,index,!!scan.nativeSectionDestinationsSha256,!!scan.nativeDefinitionRuns,!!scan.nativeSenseOwners,!!scan.nativeBodyDestinations,scan.nativeDirectTables);
         }
         // The current ordinary member is the last indexed view, including on
         // resume. Checkpoint section/body IDs, definitions and sense owners at the same cursor.
@@ -968,6 +969,8 @@ try {
       await issue({completeHash},{nativeBodyDestinations:stat.nativeBodyDestinationComparison});
     if (scan.nativeDefinitionRuns && !['matched','no-direct-definitions'].includes(stat.nativeDefinitionRunComparison))
       await issue({completeHash},{nativeDefinitionRuns:stat.nativeDefinitionRunComparison});
+    if (scan.nativeDirectTables?.linkLanguages && !['matched','no-tagged-table-links'].includes(stat.nativeTableLinkLanguageComparison))
+      await issue({completeHash},{nativeTableLinkLanguages:stat.nativeTableLinkLanguageComparison});
     if (scan.nativeDirectTables && !['matched','no-direct-tables'].includes(stat.nativeDirectTableComparison))
       await issue({completeHash},{nativeDirectTables:stat.nativeDirectTableComparison});
     if (scan.nativeSenseOwners && !['matched','no-organized-senses'].includes(stat.nativeSenseOwnerComparison))
