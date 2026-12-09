@@ -5349,3 +5349,63 @@ test('Japanese day-counter table renders the expanded source readings and links 
     assert.deepEqual(await page.evaluate(()=>window.followed.splice(0)),[['二日#Јапански']]);
   }
 });
+
+test('Macedonian aller disclosure keeps the retained conjugation cells and links keyboard-accessible',async t=>{
+  const qt=await readFile(new URL('../tests/fixtures/mk-aller-caption.expected.qz',import.meta.url));
+  const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+  assert.equal(sha(qt),'1ff368babb026e0eac86a0cf6151e800f74fb0be18505ea3e7c841f3f508fd3f');
+  const raw=inflateSync(qt.subarray(4),{maxOutputLength:426058});
+  assert.deepEqual([qt.readUInt32BE(),raw.length,sha(raw)],[426058,426058,'deac77542e07accf7f7fe600357348a054d013648b980996b60f9039e665079d']);
+  const ref=JSON.parse(raw), grid=ref.sections[4].blocks[32].table;
+  const bytes=await readFile(new URL('../../android/app/src/androidTest/assets/mk-caption/aller.dpr',import.meta.url));
+  assert.equal(sha(bytes),'5a9c68c51bf556afa18a69e677a0def0c2875d70eae0ebbfa780e9b464b820b0');
+  const entry=decode(bytes,{kind:'language',title:'aller',language:'Француски',language_code:'fr'});
+  // The stock renderer elides a whitespace-only edge span. Otherwise keep
+  // every character, and compare literal hrefs (including local note IDs).
+  const text=runs=>{const value=runs.map(s=>s.text+s.trail).join('');return value.trim()?value:'';};
+  const href=s=>s.target_fragment==null ? '#'+encodeURIComponent(s.target.replace(/^#/,'')) :
+    '#'+(s.target?encodeURIComponent(s.target)+'#':'')+encodeURIComponent(s.target_fragment);
+  const expected=grid.rows.map(r=>r.cells.map(c=>[c.header?'TH':'TD',c.colspan,c.rowspan,text(c.spans),
+    c.spans.filter(s=>s.kind==='link').map(href)]));
+  assert.deepEqual([expected.length,expected.flat().length,expected.flat().reduce((n,c)=>n+c[4].length,0)],[27,125,65]);
+  const page=await readerPage(t);
+  await page.evaluate(async entry=>{
+    const {renderEntry}=await import('/renderer.js');
+    window.followed=[];
+    document.querySelector('main').replaceChildren(renderEntry(entry,target=>window.followed.push(target),
+      {collapseOtherSections:false,allowAudio:false,allowImages:false}));
+  },entry);
+  const table=page.locator('table').filter({has:page.locator('caption .table-caption-disclosure')});
+  const button=table.getByRole('button');
+  for (const width of [360,900]) {
+    await page.setViewportSize({width,height:720});
+    assert.equal(await button.getAttribute('aria-expanded'),'false');
+    assert.equal(await button.innerText(),grid.caption_disclosure.expand_label);
+    assert.match(await table.locator('caption').innerText(),/Коњугација на глаголот aller/u);
+    assert.equal(await table.getByRole('row').count(),0);
+    await button.focus();await page.keyboard.press('Tab');
+    assert.equal(await table.locator('tbody :focus').count(),0);
+    await button.focus();await page.keyboard.press('Enter');
+    assert.equal(await button.getAttribute('aria-expanded'),'true');
+    assert.equal(await button.innerText(),grid.caption_disclosure.collapse_label);
+    assert.equal(await table.getByRole('row').count(),27);
+    const actual=await table.evaluate(el=>Array.from(el.rows,r=>Array.from(r.cells,c=>[c.tagName,c.colSpan,c.rowSpan,c.textContent,
+      Array.from(c.querySelectorAll('a[href]'),a=>a.getAttribute('href'))])));
+    assert.deepEqual(actual,expected);
+    const person=table.locator('tr').nth(8).getByRole('link',{name:'vont',exact:true});
+    await person.focus();
+    const focus=await person.evaluate(link=>{
+      const port=link.closest('.table-scroll'), box=port.getBoundingClientRect(), rect=link.getBoundingClientRect();
+      return {active:link===document.activeElement, inView:rect.right>Math.max(box.left,0) &&
+        rect.left<Math.min(box.right,innerWidth) && rect.bottom>0 && rect.top<innerHeight,
+        overflow:port.scrollWidth-port.clientWidth,offset:port.scrollLeft};
+    });
+    assert.ok(focus.active&&focus.inView,`Focused last person is clipped at ${width}px: ${JSON.stringify(focus)}`);
+    if (width===360) assert.ok(focus.overflow>0&&focus.offset>0,'Wide table did not reveal its last column');
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await page.evaluate(()=>window.followed.splice(0)),['vont']);
+    await button.focus();await page.keyboard.press('Space');
+    assert.equal(await button.evaluate(b=>document.activeElement===b),true);
+    assert.equal(await table.getByRole('row').count(),0);
+  }
+});
