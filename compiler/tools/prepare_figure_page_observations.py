@@ -20,6 +20,10 @@ NAMESPACE = ROLE + '.namespace-registry.tsv'
 DEFAULTS = ROLE + '.figure-siteinfo.raw.json'
 MAX_INPUT = 16 * 1024 * 1024
 MAX_MANIFEST = 1024 * 1024
+# Last packer with the same manifest/contract and two-pass verification. It
+# was accepted before the verifier split; authenticate its bytes and replay
+# the full document under the stricter rules, without resealing old captures.
+PREVIOUS_PACKER = '84366ca6e1854caed3988118f1161554de2863275c9568a2800b6daf59108608'
 MAX_RESPONSE = 2 * 1024 * 1024
 MISSING_LINK_PROFILE = 'vector_new_link_v1'
 MISSING_LINK_SHA256 = 'ecbc7435843a302ddba3652426b60f876a56950eeebdd1b9df0332aefeabd5fb'
@@ -416,7 +420,8 @@ def decode(raw):
 
 
 def descriptor(raw, record):
-    if record.get('bytes') != len(raw) or record.get('sha256') != digest(raw):
+    if (not isinstance(record, dict) or type(record.get('bytes')) is not int or
+            record['bytes'] != len(raw) or record.get('sha256') != digest(raw)):
         raise ValueError('Observation descriptor mismatch')
 
 
@@ -2543,40 +2548,53 @@ def producer():
     return {'generator_sha256': digest(Path(__file__).read_bytes())}
 
 
-def validate_snapshot(path, edition=None, date=None):
+def validated_capture(path, edition=None, date=None):
+    """Replay the selected observation once and bind its inventory to those same bytes."""
     path = Path(path)
     if path.name != SNAPSHOT or path.parent.is_symlink():
         raise ValueError('Invalid observation snapshot path')
-    record = decode(regular(path.with_name(MANIFEST), MAX_MANIFEST))
-    if (record.get('schema') != 'wikidict.figure-page-observation-capture.v1' or
-            record.get('generator_sha256') != producer()['generator_sha256'] or
+    root = path.parent
+    manifest = regular(root / MANIFEST, MAX_MANIFEST)
+    record = decode(manifest)
+    if (not isinstance(record, dict) or record.get('schema') != 'wikidict.figure-page-observation-capture.v1' or
+            record.get('generator_sha256') not in (producer()['generator_sha256'], PREVIOUS_PACKER) or
             (edition is not None and record.get('wiki') != edition) or
             (date is not None and record.get('date') != date)):
         raise ValueError('Observation capture identity mismatch')
-    capture_artifacts(path, record)
-    return record
-
-
-def capture_artifacts(path, record):
-    root = Path(path).parent
-    if set(record.get('artifacts', {})) != {SNAPSHOT, NAMESPACE, DEFAULTS}:
+    artifacts = record.get('artifacts')
+    if not isinstance(artifacts, dict) or set(artifacts) != {SNAPSHOT, NAMESPACE, DEFAULTS}:
         raise ValueError('Incomplete observation capture inventory')
-    raw = {}
-    for name, declared in record['artifacts'].items():
+    raw, inventory = {}, {}
+    for name, declared in artifacts.items():
         raw[name] = regular(root / name, MAX_INPUT if name == SNAPSHOT else MAX_RESPONSE)
         descriptor(raw[name], declared)
+        inventory[name] = declared['sha256']
     doc = validate_document(raw[SNAPSHOT], raw[NAMESPACE], raw[DEFAULTS])
     if (doc['wiki'], doc['date'], doc['namespace_sha256']) != (record.get('wiki'), record.get('date'), record.get('namespace_registry_sha256')):
         raise ValueError('Observation capture namespace or edition mismatch')
-    if record.get('output_sha256') != digest(raw[SNAPSHOT]):
+    if record.get('source_contract') != observation_source_contract(doc):
+        raise ValueError('Observation source contract mismatch')
+    if record.get('output_sha256') != inventory[SNAPSHOT]:
         raise ValueError('Observation output digest mismatch')
-    manifest = regular(root / MANIFEST, MAX_MANIFEST)
-    if decode(manifest) != record:
+    if regular(root / MANIFEST, MAX_MANIFEST) != manifest:
         raise ValueError('Observation manifest changed')
-    complete = decode(regular(root / COMPLETE, MAX_MANIFEST))
-    if complete != {'schema': 'wikidict.figure-page-observation-capture.v1', 'manifest_sha256': digest(manifest)}:
+    inventory[MANIFEST] = digest(manifest)
+    complete = regular(root / COMPLETE, MAX_MANIFEST)
+    if decode(complete) != {'schema': record['schema'], 'manifest_sha256': inventory[MANIFEST]}:
         raise ValueError('Observation COMPLETE mismatch')
-    return {**{name: digest(value) for name, value in raw.items()}, MANIFEST: digest(manifest), COMPLETE: digest(regular(root / COMPLETE, MAX_MANIFEST))}
+    inventory[COMPLETE] = digest(complete)
+    return record, inventory
+
+
+def validate_snapshot(path, edition=None, date=None):
+    return validated_capture(path, edition, date)[0]
+
+
+def capture_artifacts(path, record):
+    current, inventory = validated_capture(path)
+    if current != record:
+        raise ValueError('Observation manifest changed')
+    return inventory
 
 
 def observation_source_contract(doc):

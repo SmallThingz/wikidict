@@ -1433,7 +1433,7 @@ def require_auxiliary_tooling(snapshots):
 def validated_auxiliary_capture(name, path, edition=None, date=None):
     helper=auxiliary_capture_helper(name,path)
     if helper is None:return None
-    if name=='page-language':return helper.validated_capture(path,edition,date)
+    if name in ('page-language','figure-page-observations'):return helper.validated_capture(path,edition,date)
     if name in FIGURE_SNAPSHOT_FILES:
         paths={role:Path(path).with_name(filename) for role,filename in FIGURE_SNAPSHOT_FILES.items()}
         return verified_figure_tuple(helper,paths,edition,date)[name]
