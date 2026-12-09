@@ -3595,6 +3595,20 @@ class BuildTest(PreparedToolsFixture):
                         b.build_sharded(root/'dump',root/'staging',workspace,root/'registry','zig',1,[{'wiki':'test','date':'20260901'}],123)
                     run.assert_not_called()
 
+    def test_staged_page_markers_cross_decoder_chunks_but_not_frame_boundaries(self):
+        from page_index_audit import FramePageMarkers
+        xml = b'<mediawiki><page>&lt;page&gt;</page><page>word</page></mediawiki>'
+        for step in range(1, len(xml)+1):
+            markers = FramePageMarkers()
+            for start in range(0,len(xml),step):
+                markers.feed(xml[start:start+step])
+            self.assertEqual(markers.finish(0), 2, step)
+        for frame in (b'<page>open', b'</page>'):
+            markers = FramePageMarkers()
+            markers.feed(frame)
+            with self.assertRaisesRegex(ValueError,'splits an XML page'):
+                markers.finish(0)
+
     def test_reviewed_repack_checks_contents_and_offset_rows_before_reuse_or_first_writer(self):
         import edition_publication as publication
         wiki, date = 'testwiktionary', '20260901'
@@ -3613,7 +3627,11 @@ class BuildTest(PreparedToolsFixture):
             cache=workspace/'input'; index=cache/'pages-index.txt.bz2'; marker=cache/'.complete.json'; dump=cache/'pages.xml.zst'
             def write_parts(parts, offsets=None):
                 frames=[zstd.compress(part) for part in parts]; dump.write_bytes(b''.join(frames))
-                rows = offsets if offsets is not None else f'0:1:member0\n{len(frames[0])}:2:member1\n'.encode()
+                rows = offsets
+                if rows is None:
+                    rows = bytearray(); at = 0
+                    for i, frame in enumerate(frames):
+                        rows.extend(f'{at}:{i+1}:member{i}\n'.encode()); at += len(frame)
                 index.write_bytes(bz2.compress(rows))
                 return {k+s:v for k,path in [('index',index),('dump',dump)]
                         for s,v in [('_size',path.stat().st_size),('_sha256',b.sha256_file(path))]}
@@ -3625,7 +3643,16 @@ class BuildTest(PreparedToolsFixture):
                 bind(bodies)
                 self.assertEqual(b.validated_staged_dump([item],cache)[0]['source_pages'],2)
                 wrong=[bodies[0].replace(b'red',b'blu'),bodies[1].replace(b'blu',b'red')]
-                for parts, offsets, reason in [(wrong,None,'original XML'),(bodies,b'1:1:member0\n','frame offset'),
+                # Same decoded bytes and valid text ranges. The Writer starts a
+                # new page iterator at each frame, so the second page is lost.
+                cut_after_open = len(bodies[0])+len(b'<page>')
+                split = [xml[:cut_after_open],xml[cut_after_open:]]
+                # Neither delimiter of the first page is visible to a single
+                # iterator. Every frame is locally balanced, yet a page vanished.
+                x,y=xml.index(b'<page>')+2,xml.index(b'</page>')+3
+                lost=[xml[:x],xml[x:y],xml[y:]]
+                for parts, offsets, reason in [(lost,None,'Frame-local page count'),(split,None,'splits an XML page'),
+                        (wrong,None,'original XML'),(bodies,b'1:1:member0\n','frame offset'),
                         (bodies,b'0:2:member0\n','offset row'),(bodies,b'0:1:member0','Incomplete staging'),
                         (bodies,b'0:1:member0\n','frame bounds')]:
                     with self.subTest(reason=reason):
@@ -3643,15 +3670,20 @@ class BuildTest(PreparedToolsFixture):
                 pages.write_bytes(ZSTD_HEADER+b'\n'+b''.join(
                     f'{n}\t{off}\t3\tw{n}\t\t{n+1}\t{n+1}\tT\tu\twikitext\t0\t1\t0\n'.encode()
                     for n,off in enumerate([start,stop])))
-                for parts in [bodies,wrong]:
+                for parts in [bodies,wrong,split]:
                     bind(parts)
                     cut=len(zstd.compress(parts[0]))
                     table.write_text(f'# dict-dump-streams-v1\n0\t0\t{cut}\n1\t{cut}\t{dump.stat().st_size-cut}\n')
+                    # Keep both text pointers valid even after moving the boundary.
+                    if parts is split:
+                        pages.write_bytes(pages.read_bytes().replace(f'1\t{stop}\t'.encode(),b'1\t0\t',1))
                     with dump.open('rb') as raw:
                         def strict():
                             return selected_index_census(pages,raw_dump=raw,dump_size=dump.stat().st_size,
                                                          zstd_table=table,reviewed_xml=selected)
-                        if parts is wrong:
+                        if parts is split:
+                            with self.assertRaisesRegex(ValueError,'splits an XML page'):strict()
+                        elif parts is wrong:
                             with self.assertRaisesRegex(ValueError,'original XML'):strict()
                         else:self.assertEqual(strict()['selected_stream_table']['zstd_frames']['decoded_xml_sha256'],
                                               review['decoded_xml_sha256'])

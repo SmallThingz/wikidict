@@ -583,11 +583,12 @@ def selected_index_census(path, *, page_ids=None, dump_size=None, raw_dump=None,
         text_frames = TextFrameMap(selected_ranges['xml_bytes'] if selected_ranges is not None else None)
         pinned_digest = (reviewed_xml or {}).get('decoded_xml_sha256')
         checker = ZstdFrameCheck(raw_dump, ranges, stage_offsets=stage_offsets, text_frames=text_frames,
-                                 hash_xml=original_slices is not None or pinned_digest is not None)
+                                 hash_xml=original_slices is not None or pinned_digest is not None,
+                                 count_pages=pinned_digest is not None)
         stream_table = check_stream_table(zstd_table, dump_size, -1, frame_check=checker)
         text_frames.finish()
-        if pinned_digest is not None and checker.xml_hash.hexdigest() != pinned_digest:
-            raise ValueError('Decoded repack differs from reviewed original XML')
+        if pinned_digest is not None:
+            checker.verify_original(reviewed_xml)
     result = _scan_producer_index(path, None, page_ids, None, dump_size, raw_dump, owners, templates, modules,
                                   module_redirects=module_redirects, zstd_ranges=ranges, original_slices=original_slices, reviewed_xml=reviewed_xml, text_frames=text_frames)
     if ranges is not None:
@@ -675,9 +676,35 @@ class CompressedTextRanges:
                     largest_end=max(self.ends.values(), default=0))
 
 
+class FramePageMarkers:
+    """Count the Writer's literal page delimiters inside one physical member.
+
+    PageIterator starts fresh for each member; a hash of the concatenated XML
+    alone cannot tell whether that iterator would ever see a whole page.
+    """
+    def __init__(self):
+        self.opened = self.closed = 0
+        self.tail = b''
+
+    def feed(self, chunk):
+        # Count matches wholly inside this decoder chunk in C. The six-byte
+        # overlap also counts a delimiter straddling a decoder chunk, but
+        # never one split across two independently opened Zstd frames.
+        n = len(self.tail)
+        bridge = self.tail + chunk[:6]
+        self.opened += chunk.count(b'<page>') + bridge.count(b'<page>', max(0,n-5), n+5)
+        self.closed += chunk.count(b'</page>') + bridge.count(b'</page>', max(0,n-6), n+6)
+        self.tail = chunk[-6:] if len(chunk) >= 6 else bridge[-6:]
+
+    def finish(self, sid):
+        if self.opened != self.closed:
+            raise ValueError(f'Staged Zstd stream {sid} splits an XML page')
+        return self.closed
+
+
 class ZstdFrameCheck:
     """Check SourceReader framing; optionally hash decoded XML without staging it."""
-    def __init__(self, dump, ranges, *, stage_offsets=False, text_frames=None, hash_xml=False):
+    def __init__(self, dump, ranges, *, stage_offsets=False, text_frames=None, hash_xml=False, count_pages=False):
         try:
             from compression import zstd
         except ImportError as error:
@@ -685,6 +712,7 @@ class ZstdFrameCheck:
         self.zstd, self.dump, self.ranges = zstd, dump, ranges
         self.text_frames = text_frames
         self.xml_hash = hashlib.sha256() if hash_xml else None
+        self.pages = 0 if count_pages else None
         self.start = None
         self.compressed = self.declared = 0
         self.digest = hashlib.sha256()
@@ -726,12 +754,15 @@ class ZstdFrameCheck:
         if self.xml_hash is not None:
             # Do not allocate a second whole decoded member, even for a large page.
             decoder = self.zstd.ZstdDecompressor()
+            markers = FramePageMarkers() if self.pages is not None else None
             data, decoded = frame, 0
             try:
                 while not decoder.eof:
                     chunk = decoder.decompress(data, 1024 * 1024)
                     data = b''
                     self.xml_hash.update(chunk)
+                    if markers is not None:
+                        markers.feed(chunk)
                     decoded += len(chunk)
                     if decoded > size or (not decoder.eof and decoder.needs_input):
                         raise ValueError(f'Incomplete or oversized Zstd XML frame at stream {sid}')
@@ -739,13 +770,22 @@ class ZstdFrameCheck:
                 raise ValueError(f'Cannot decode selected Zstd XML frame at stream {sid}') from exc
             if decoded != size or decoder.unused_data:
                 raise ValueError(f'Zstd XML frame length differs at stream {sid}')
+            if markers is not None:
+                self.pages += markers.finish(sid)
         self.digest.update(frame)
         self.compressed += length
         self.declared += size
 
+    def verify_original(self, census):
+        if self.xml_hash.hexdigest() != census['decoded_xml_sha256']:
+            raise ValueError('Decoded repack differs from reviewed original XML')
+        if self.pages != census['pages']:
+            raise ValueError('Frame-local page count differs from reviewed original XML')
+
     def summary(self):
         return dict(start=self.start, compressed_bytes=self.compressed, declared_bytes=self.declared,
                     sha256=self.digest.hexdigest(),
+                    **({'frame_local_pages':self.pages} if self.pages is not None else {}),
                     **({'decoded_xml_sha256':self.xml_hash.hexdigest()} if self.xml_hash is not None else {}),
                     **(dict(offset_rows_bytes=self.offset_bytes,
                     offset_rows_sha256=self.offset_digest.hexdigest()) if self.offset_digest is not None else {}))
@@ -783,7 +823,7 @@ def check_reviewed_repack(dump, index, record, census):
     index_hash = hashlib.sha256()
     with dump.open('rb') as source, index.open('rb') as offsets:
         dump_size = os.fstat(source.fileno()).st_size
-        checker = ZstdFrameCheck(source, CompressedTextRanges(), text_frames=bounds, hash_xml=True)
+        checker = ZstdFrameCheck(source, CompressedTextRanges(), text_frames=bounds, hash_xml=True, count_pages=True)
         previous, count, tail = None, 0, b''
         for chunk in staging_offset_chunks(offsets, index_hash):
             lines = (tail + chunk).split(b'\n')
@@ -812,8 +852,7 @@ def check_reviewed_repack(dump, index, record, census):
         if (checker.digest.hexdigest() != record.get('dump_sha256') or
                 index_hash.hexdigest() != record.get('index_sha256')):
             raise ValueError('Staged input identity or bytes differ')
-        if checker.xml_hash.hexdigest() != census['decoded_xml_sha256']:
-            raise ValueError('Decoded repack differs from reviewed original XML')
+        checker.verify_original(census)
 
 
 def check_stream_table(path, dump_size, highest_id, *, frame_check=None):
