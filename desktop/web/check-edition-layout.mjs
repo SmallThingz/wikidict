@@ -15,7 +15,7 @@ import {decode, decodeAlias} from './blob.js';
 import {activateLink,parityObservation} from './check-edition-viewport.mjs';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
 import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifyMemberLookup, verifySourceSense, reviewedBannerCheck, reviewedNativeLookup, sourcePartitionReview, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
-import {isAliasMember, isReaderMember, aliasDestinationJoin, aliasOverlayKeys, aliasOverlayCollisions, recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationInventory, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, extendDirectTables, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
+import {isAliasMember, isReaderMember, aliasDestinationJoin, aliasOverlayKeys, aliasOverlayCollisions, extendMainTitleUnion, recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationInventory, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, extendDirectTables, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(web, '../..');
@@ -647,9 +647,10 @@ try {
       stat.sqlMainRedirectIds ??= [];
       break;
     }
+    const keepMainTitles=scan.nativeMainTitles&&!reviewed&&members.filter(([name])=>name.startsWith('languages/')).length>1;
     const nativeReview = scan.nativeReviewedLanguageRecords;
-    if (scan.nativeLanguageCatalogSha256) stat.languageCatalog ??= [];
-    if (scan.nativeSearchKeysSha256 || scan.nativeRedirectEdgesSha256 || scan.nativeSectionDestinationsSha256 || scan.nativeDefinitionRuns || scan.nativeSenseOwners || scan.nativeDirectTables || scan.nativeBodyDestinations) stat.searchKeyIndexes ??= {ordinary:[],redirects:{}};
+    if (scan.nativeLanguageCatalogSha256 || scan.nativeMainTitles) stat.languageCatalog ??= [];
+    if (scan.nativeMainTitles || scan.nativeSearchKeysSha256 || scan.nativeRedirectEdgesSha256 || scan.nativeSectionDestinationsSha256 || scan.nativeDefinitionRuns || scan.nativeSenseOwners || scan.nativeDirectTables || scan.nativeBodyDestinations) stat.searchKeyIndexes ??= {ordinary:[],redirects:{}};
     if (scan.nativeRedirectEdgesSha256) stat.redirectEdges ??= {};
     if (scan.nativeSourceRedirectSql?.namespaceRoutesSha256) stat.namespaceRoutes ??= {};
     if (scan.nativeXmlMainRedirectTargets) {
@@ -709,6 +710,7 @@ try {
             const evidence = reviewedMember(reviewed, index);
             if (evidence) stat.reviewedMembers.push(evidence);
           }
+          if(keepMainTitles&&kind==='language')stat.mainTitleUnion=extendMainTitleUnion(stat.mainTitleUnion,index);
           if (stat.languageCatalog) recordLanguageMember(stat.languageCatalog,index);
           if (stat.searchKeyIndexes) recordIndexSearchKeys(stat.searchKeyIndexes,index,!!scan.nativeSectionDestinationsSha256,!!scan.nativeDefinitionRuns,!!scan.nativeSenseOwners,!!scan.nativeBodyDestinations,!!scan.nativeDirectTables);
         }
@@ -919,6 +921,9 @@ try {
     }
     if (stat.nativeEmptyLanguageComparison==='different')
       await issue({completeHash},{nativeEmptyLanguageMismatch:{native:stat.nativeEmptyLanguageRecords,web:stat.webEmptyLanguageRecords}});
+    if(stat.nativeMainTitleComparison && !['matched','within-bounds'].includes(stat.nativeMainTitleComparison))
+      await issue({completeHash,sourceInventorySha256:sourceHash},{nativeMainTitles:stat.nativeMainTitles,
+        webMainTitleBounds:stat.webMainTitleBounds,comparison:stat.nativeMainTitleComparison});
     if (stat.nativeDirectRecordMismatch)
       await issue({completeHash},{nativeDirectRecordMismatch:stat.nativeDirectRecordMismatch});
     if(stat.nativeDestinationCountComparison==='different')
@@ -946,6 +951,7 @@ try {
       await issue({completeHash,sourceInventorySha256:sourceHash},{nativeDefinitionExample:stat.nativeDefinitionExample,views:stat.definitionExampleViews});
     if (pendingDefinitions)
       await issue({completeHash},{nativeSourceDefinitionsRequiringReview:stat.nativeSourceDefinitions});
+    delete stat.mainTitleUnion;
     delete stat.languageCatalog;
     delete stat.searchKeyIndexes;
     delete stat.redirectEdges;

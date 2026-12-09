@@ -896,6 +896,21 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
   if (Object.hasOwn(report, 'namespace_coverage_totals'))
     assert.deepEqual(report.namespace_coverage_totals, namespaceTotals, 'Native namespace totals differ from publication');
   const scan = {nativeComparison:'matched', nativeScanStatus:report.status, nativeDistinctDestinations:report.records};
+  if (Object.hasOwn(report,'main_title_counts') || Object.hasOwn(report,'main_title_count_mismatch')) {
+    const counts=report.main_title_counts, expected=counts?.expected_distinct, observed=counts?.observed_distinct;
+    const includesAliases=counts?.basis==='source_keys_including_aliases';
+    assert.ok([expected,observed].every(n=>Number.isSafeInteger(n)&&n>=0) &&
+      (counts.basis===undefined || includesAliases) && (includesAliases || observed<=report.records) &&
+      (!Object.hasOwn(report,'main_title_count_mismatch') || report.main_title_count_mismatch===(expected!==observed)) &&
+      (expected===observed || report.status==='failed'),'Invalid native distinct main-title counts');
+    if(pageCounts?.dispositions){
+      const main=pageCounts.dispositions.filter(row=>row.kind==='language');
+      assert.equal(includesAliases,main.some(row=>!Object.hasOwn(row,'alias_pages')),'Native main-title basis differs from publication');
+      assert.equal(expected,main.reduce((n,r)=>n+r.expanded_pages+r.fallback_pages-(includesAliases?0:r.alias_pages),0),
+        'Native main-title expectation differs from publication');
+    }
+    scan.nativeMainTitles={expected,observed,includesAliases};
+  }
   if (Object.hasOwn(report,'empty_language_records')) {
     const n=report.empty_language_records;
     assert.ok(Number.isSafeInteger(n) && n>=0 && n<=report.records && (!n || report.status==='failed'),
@@ -1320,6 +1335,23 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
 export function recordLanguageMember(rows, index) {
   const {kind,language,language_code} = index.metadata;
   if (kind === 'language') rows.push([language,language_code,index.rows.length]);
+}
+
+// An exact cross-heading union for small selections, bounded even in the
+// resumable journal. null means over budget, never "zero distinct titles".
+export function extendMainTitleUnion(state,index){
+  if(state===null||index.metadata.kind!=='language')return state;
+  const budget=64*1024;
+  if(index.rows.length*3>budget)return null; // Even empty JSON strings need two quotes and a separator.
+  const seen=new Set(state?.keys);let bytes=state?.bytes??2;
+  for(const {title} of index.rows){
+    if(seen.has(title))continue;
+    if(title.length>budget-bytes)return null;
+    bytes+=Buffer.byteLength(JSON.stringify(title))+1;
+    if(bytes>budget)return null;
+    seen.add(title);
+  }
+  return {keys:[...seen],bytes};
 }
 
 const emptyKeys = Buffer.alloc(32);
@@ -1762,6 +1794,38 @@ export function editionCoverage(stat, scan, members, mainSources) {
     if (proof.status === 'count-mismatch')
       (coverage.namespaceRecordMismatches ??= []).push({kind:'language',relation:'exact',
         expected:proof.expectedCompleted,distinctMainSourceKeys:proof.indexed});
+  }
+  if(scan.nativeMainTitles){
+    const {includesAliases,observed}=scan.nativeMainTitles;
+    const catalog=stat.languageCatalog??[], keys=stat.searchKeyIndexes?.ordinary.filter(([kind])=>kind==='language')??[];
+    const named=members.filter(([name])=>name.startsWith('languages/')).length;
+    const sizes=new Map(catalog.map(([name,,n])=>[name,n]));
+    let verdict;
+    if(!enumerated||stat.decoded!==stat.indexed||keys.length!==named||sizes.size!==named||keys.some(([,name])=>!sizes.has(name)))verdict='incomplete-web-decode';
+    else if(members.some(([name])=>!isReaderMember(name)))verdict='unselectable-native-member';
+    else if(stat.aliasOverlay?.collisions)verdict='reader-key-collision';
+    else {
+      // Rows are unique and sorted within each heading. Identical ordered key
+      // fingerprints represent the same title set, even for different languages.
+      // Partial intersections are not an exact count: retain the bounds as such.
+      const groups=new Map();
+      for(const [,name,hash] of keys)groups.set(hash,sizes.get(name));
+      let lower=0,upper=0,ties=0;
+      for(const count of groups.values()){
+        upper+=count;
+        if(count>lower){lower=count;ties=1;}else if(count===lower)ties++;
+      }
+      if(ties>1)lower++; // different largest sets of equal size cannot coincide
+      const aliases=Object.entries(stat.decodedAliasSources??{}).reduce((n,[key,count])=>n+(key.endsWith('/language')?count:0),0);
+      if(stat.mainTitleUnion)lower=upper=stat.mainTitleUnion.keys.length;
+      if(includesAliases){lower+=aliases;upper+=aliases;}
+      const credited=coverage.reviewedMainSources;
+      if(credited)lower=upper=credited.indexed-(includesAliases?0:aliases);
+      coverage.webMainTitleBounds={minimum:lower,maximum:upper};
+      verdict=observed<lower||observed>upper?'different':lower===upper?'matched':'within-bounds';
+    }
+    coverage.nativeMainTitleComparison=verdict;
+    if(!['matched','within-bounds'].includes(verdict))coverage.readerReviewPending=true;
   }
   if (scan.nativeComparison === 'matched') {
     if (!enumerated) coverage.nativeComparison = 'incomplete-web-index';

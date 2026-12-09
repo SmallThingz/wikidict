@@ -62,6 +62,9 @@ test('edition review follows the dispatched same-member fragment or refuses its 
   }
 });
 
+const greek855Pins={nl:'919e1c01698ceadf0e74eb930c22c0d997dfb568ed39dc73c89b42707e390736',
+    en:'def554892d541c98b58f51e6c64de548a0da00ff49b70649d7849311e708f266',de:'9fb88cc9a50ab5e9ef3de92e861222a8e8cecf24d0108ae5df05e816811e4bb2'};
+
 test('edition scan notices an absent language even when every supplied Greek record renders',async t=>{
   const {gunzipSync}=await import('node:zlib');
   const bytes=gunzipSync(await readFile(path.join(repo,'compiler/tools/testdata/el-wiktionary855/paired-phonos-source.json.gz')));
@@ -78,8 +81,7 @@ test('edition scan notices an absent language even when every supplied Greek rec
   const input='<test-selection revision="5601861"/>';
   const rows=[[edition,date,'selection.xml',Buffer.byteLength(input),createHash('sha1').update(input).digest('hex')]];
   const sourceHash=hash(JSON.stringify(rows));
-  const pins={nl:'919e1c01698ceadf0e74eb930c22c0d997dfb568ed39dc73c89b42707e390736',
-    en:'def554892d541c98b58f51e6c64de548a0da00ff49b70649d7849311e708f266',de:'9fb88cc9a50ab5e9ef3de92e861222a8e8cecf24d0108ae5df05e816811e4bb2'};
+
   const tmp=await mkdtemp(path.join(repo,'.tmp','p-'));t.after(()=>rm(tmp,{recursive:true,force:true}));
   for (const omit of [true,false]){
     const dir=path.join(tmp,omit?'omit':'full'),root=path.join(dir,'generation');await mkdir(root,{recursive:true});
@@ -89,7 +91,7 @@ test('edition scan notices an absent language even when every supplied Greek rec
       const name=hash(section.slice(0,section.lastIndexOf(' (')))+'.wikblb';
       const file=path.join(repo,'android/app/src/test/resources/el-p855',name);
       const content=await readFile(file),sha256=hash(content);
-      assert.equal(sha256,pins[code]);
+      assert.equal(sha256,greek855Pins[code]);
       await link(file,path.join(root,name));files[name]={size:content.length,sha256};
     }
     const manifest=JSON.stringify({edition,date,status:'built',blobs:Object.keys(files).length,publication_files:files,build_inputs:{files:rows}});
@@ -486,5 +488,50 @@ test('an edition with title-only language results cannot pass as readable, even 
     assert.equal(sample.completeHash,seal);assert.equal(sample.memberSha256,inventory[member].sha256);
     assert.equal(sample.title,'Bare');
     assert.equal(issues.filter(i=>i.problems.nativeEmptyLanguageMismatch).length,count?0:1);
+  }
+});
+
+test('three rendered language records of the same original headword cannot qualify three distinct main titles',async t=>{
+  const {buildIndex,RawSource}=await import('./blob.js'),{readdir}=await import('node:fs/promises');
+  const dir=await mkdtemp(path.join(repo,'.tmp','title-union-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const root=path.join(dir,'generation'),original=path.join(repo,'android/app/src/test/resources/el-p855');
+  const catalog=[],files={},date='20261001',edition='elwiktionary';
+  await mkdir(path.join(root,'languages'),{recursive:true});
+  for(const file of (await readdir(original)).filter(n=>n.endsWith('.wikblb'))){
+    const bytes=await readFile(path.join(original,file)),{rows,metadata}=await buildIndex(new RawSource(new Blob([bytes])));
+    assert.deepEqual(rows.map(r=>r.title),['Wiktionary']);assert.equal(hash(bytes),greek855Pins[metadata.language_code]);
+    catalog.push([metadata.language,metadata.language_code,1]);
+    const member='languages/'+file;await link(path.join(original,file),path.join(root,member));
+    files[member]={size:bytes.length,sha256:hash(bytes)};
+  }
+  assert.equal(catalog.length,3);catalog.sort(([a],[b])=>Buffer.compare(Buffer.from(a),Buffer.from(b)));
+  const headings=['heading',...catalog.map(([n])=>n),''].join('\n');await writeFile(path.join(root,'languages.tsv'),headings);
+  files['languages.tsv']={size:Buffer.byteLength(headings),sha256:hash(headings)};
+  // Original bytes and three real headwords; generation, source envelope and
+  // the two alternative compact native summaries are controlled test inputs.
+  const inputs=[[edition,date,'scope.xml',1,createHash('sha1').update('x').digest('hex')]],src=hash(JSON.stringify(inputs));
+  const raw=JSON.stringify({edition,date,status:'built',blobs:3,publication_files:files,build_inputs:{files:inputs}}),seal=hash(raw);
+  await writeFile(path.join(root,'complete.json'),raw);
+  const list=path.join(dir,'editions.tsv');await writeFile(list,'edition\tstatus\toutput_directory\tcomplete_sha256\tsource_inventory_sha256\n'+[edition,'built',root,seal,src].join('\t')+'\n');
+  for(const count of [3,1]){
+    const report=JSON.stringify({records:3,scan_complete:true,status:'passed',publication_manifest_sha256:seal,
+      source_inventory_sha256:src,language_catalog_sha256:hash(JSON.stringify(catalog)),
+      main_title_counts:{expected_distinct:count,observed_distinct:count},main_title_count_mismatch:false});
+    await writeFile(path.join(dir,'summary'),report);
+    await writeFile(path.join(dir,'local-edition-reader-checks.tsv'),'edition\tselected_complete_sha256\trecords\tscan_summary\tscan_summary_sha256\n'+[edition,seal,3,'summary',hash(report)].join('\t')+'\n');
+    const out=path.join(dir,'out-'+count);
+    const run=(...flags)=>promisify(execFile)(process.execPath,[path.join(web,'check-edition-layout.mjs'),list,out,edition,...flags],
+      {env:{...process.env,TMPDIR:dir,XDG_CONFIG_HOME:path.join(dir,'c'),XDG_DATA_HOME:path.join(dir,'d'),XDG_CACHE_HOME:path.join(dir,'k')}})
+      .then(()=>({code:0}),e=>e);
+    if(count===3){const mid=await run('--pause-after-members','1');assert.equal(mid.code,75,mid.stderr);}
+    const done=count===3?await run('--resume'):await run();
+    const stat=JSON.parse(await readFile(path.join(out,'editions.jsonl')));
+    assert.equal(stat.nativeMainTitleComparison,count===1?'matched':'different');assert.deepEqual(stat.webMainTitleBounds,{minimum:1,maximum:1});
+    assert.deepEqual(stat.views,[3,3]);assert.equal(stat.fullLayoutAtBothWidths,true);
+    const issues=(await readFile(path.join(out,'issues.jsonl'),'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse);
+    assert.deepEqual(issues.filter(i=>i.problems.nativeMainTitles).map(i=>[i.completeHash,i.sourceInventorySha256]),count===1?[]:[[seal,src]]);
+    if(count===3)assert.equal(done.code,2,done.stderr);
+    // Native-title agreement does not excuse unrelated rendering findings.
+    else assert.equal(done.code,issues.length?2:0,done.stderr);
   }
 });
