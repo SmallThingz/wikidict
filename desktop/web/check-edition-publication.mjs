@@ -18,9 +18,23 @@ const fixedMember = /^(aliases|supplemental|thesaurus|citations|reconstruction|r
 
 // A matching hash authenticates bytes, not their text encoding. Do not turn
 // a malformed headword or path into the distinct literal U+FFFD.
-function publicationJson(bytes, name) {
+function publicationJson(bytes, name, reviver) {
   if (typeof bytes !== 'string') assert.ok(isUtf8(bytes), `Invalid UTF-8 in ${name}`);
-  return JSON.parse(bytes);
+  return JSON.parse(bytes, reviver);
+}
+
+// The Writer accepts a positive signed i64 or null. Preserve its JSON
+// integer lexeme: Number rounds adjacent seconds above 2^53 to the same value.
+function reviveBuildTime(key, value, context) {
+  if ((key === 'now_unix' || key === '') && typeof value === 'number' &&
+      /^[1-9][0-9]{0,18}$/.test(context.source)) return BigInt(context.source);
+  return value;
+}
+
+function validateBuildTime(value) {
+  assert.ok(value === null || (typeof value === 'bigint' && value <= 0x7fffffffffffffffn),
+    'Invalid publication build time');
+  return value;
 }
 
 async function requireAbsent(filename, diagnostic) {
@@ -150,7 +164,8 @@ async function checkRoutingSidecars(root, manifest, files) {
 
 function publicationInventory(bytes, edition, status, sha, sourceHash) {
   assert.equal(digest(bytes), sha, `Published manifest changed for ${edition}`);
-  const manifest = publicationJson(bytes, 'complete.json');
+  const manifest = publicationJson(bytes, 'complete.json', reviveBuildTime);
+  validateBuildTime(manifest.now_unix ?? null);
   assert.equal(manifest.edition, edition, 'Publication edition differs');
   assert.equal(manifest.status, status, 'Publication status differs');
   assert.ok(validPublicationDate(manifest.date), 'Invalid publication date');
@@ -354,6 +369,13 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
   if (status === 'empty') checkEmptyCatalog(names, files);
   const declared = ['languages.tsv', 'page-coverage.json', 'namespace-coverage.json'].filter(name => Object.hasOwn(files, name));
   const evidence = {verifiedMetadata:[...declared, ...await checkRoutingSidecars(root,manifest,files)]};
+  const clock = '.build-now-unix.json';
+  if (Object.hasOwn(files, clock)) {
+    const raw = await verifyPublishedFile(path.join(root,clock),files[clock],'Publication metadata differs',64);
+    const recorded = validateBuildTime(publicationJson(raw,clock,reviveBuildTime));
+    assert.equal(recorded,manifest.now_unix ?? null,'Publication build time differs from the stored expansion clock');
+    evidence.verifiedMetadata.push(clock);
+  }
   const envelope = '.build-inputs.json';
   if (sourceHash !== undefined && Object.hasOwn(files,envelope)) {
     const saved = await verifyPublishedFile(path.join(root,envelope),files[envelope],'Publication metadata differs',64*1024*1024);

@@ -732,7 +732,7 @@ from compress_blobs import SHARD_BATCH_BYTES, SHARD_BATCH_FILES, compress, compr
 from build_disk_limits import FEATURE_MEMBER_KINDS, BUILD_DISK_RESERVE_BYTES, XZ_LIST_BATCH, require_merge_disk_space, compressed_blob_sizes
 from build_artifact_root import configure_artifact_root, artifact_path, remove_artifact_tree, unlink_artifact, execution_paths, refuse_execution_destinations, PRODUCER_SOURCE_FILES, PRODUCER_SOURCE_DIRECTORIES, producer_source_inputs, producer_source_path, producer_relative_path, source_inventory_key
 from download_wiktionaries import digest, language_registry_snapshot, validate_item, write_language_registry, select_manifest_files, derived_registry_paths, load_input_manifest
-from edition_publication import (WIKIBASE_PROVIDER_ROLES, require_matching_wikibase_captures, FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, MISSING_EXPANSION_INPUT_ERRORS,
+from edition_publication import (NOW_UNIX_NAME, validate_now_unix, verify_publication_build_time, WIKIBASE_PROVIDER_ROLES, require_matching_wikibase_captures, FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, MISSING_EXPANSION_INPUT_ERRORS,
                                  fallback_record_counts, published_fallback_report, MAX_NAMESPACE_COVERAGE_BYTES, MAX_PAGE_COVERAGE_BYTES, check_language_members,
                                  language_headings, namespace_totals, read_language_registry, registry_content_language, validate_page_coverage_record)
 import reviewed_nonlexical as nonlexical
@@ -4570,12 +4570,6 @@ def dump_input_fingerprint(items, *, part_order=None):
     state={'version':DUMP_STAGING_VERSION,'files':files}
     if part_order is not None:state['part_order']=part_order
     return hashlib.sha256(json.dumps(state,sort_keys=True,separators=(',',':')).encode()).hexdigest()
-
-
-def validate_now_unix(value):
-    if value is not None and (type(value) is not int or not 0 < value <= (1 << 63) - 1):
-        raise ValueError('Build time must be a positive signed 64-bit Unix timestamp')
-    return value
 
 
 RAW_SHARD_OWNER = '.wikidict-raw-shards.json'
@@ -10652,7 +10646,6 @@ VERIFIED_MARKER = '.verified-blobs'
 VERIFIED_INVENTORY_NAME = '.verified-publication-inventory.json'
 INTERWIKI_SHA_NAME = '.interwiki-map.sha256'
 AUXILIARY_SHA_NAME = '.auxiliary-snapshots.sha256.json'
-NOW_UNIX_NAME = '.build-now-unix.json'
 # Bump this when page framing, member encoding or index semantics change; the
 # input cache identity and published artifacts both include this contract.
 DUMP_STAGING_VERSION = 'page-aligned-zstd-parallel-v2'
@@ -11349,6 +11342,9 @@ def _build_locked(items, downloads, output, zig, compression_workers=None, expan
         require_current_staging_version(target,metadata.get('dump_staging_version'),metadata)
         if metadata.get('edition')!=edition or metadata.get('date')!=date:
             raise ValueError('Existing output identifies a different edition or date')
+        recorded_files = metadata.get('publication_files')
+        if isinstance(recorded_files, dict):
+            verify_publication_build_time(target, metadata, recorded_files)
         if now_unix is not None and metadata.get('now_unix')!=now_unix:
             raise ValueError('Existing output uses a different or unrecorded build time; choose a new output directory')
         if metadata.get('interwiki_map_sha256')!=interwiki_sha:
@@ -11380,7 +11376,7 @@ def _build_locked(items, downloads, output, zig, compression_workers=None, expan
                            ('namespace_coverage_report','namespace-coverage.json')):
             if metadata.get(field)!=name:raise ValueError('Existing output identifies a different coverage report')
         inventory=publication_inventory(target,hash_member=_hash_existing_publication_member)
-        recorded=metadata.get('publication_files')
+        recorded=recorded_files
         if (not isinstance(recorded,dict) or any(not isinstance(value,dict) or
                 type(value.get('size')) is not int for value in recorded.values()) or recorded!=inventory):
             raise ValueError('Existing output publication inventory is missing or changed')

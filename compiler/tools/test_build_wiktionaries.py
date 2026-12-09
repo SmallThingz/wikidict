@@ -4229,6 +4229,28 @@ class PublicationCompilerFixture(unittest.TestCase):
 
 
 class PublicationResumeTests(PublicationCompilerFixture):
+    def test_existing_output_must_match_sealed_generation_clock_before_cleanup(self):
+        # The existing-output route must not discard recovery files just
+        # because complete.json repeats the caller's requested timestamp.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(b, 'PROJECT', root), patch.object(b, 'run_checked') as native:
+                item, target, workspace = self.prepare(root)
+                clock = target / b.NOW_UNIX_NAME
+                clock.write_bytes(b'1791731560\n')
+                manifest = target / 'complete.json'
+                doc = json.loads(manifest.read_bytes())
+                doc['publication_files'][clock.name] = {'size':clock.stat().st_size,'sha256':b.sha256_file(clock)}
+                def reuse(timestamp):
+                    doc['now_unix'] = timestamp
+                    manifest.write_text(json.dumps(doc))
+                    return b.build_locked([item], root, root/'output', 'zig', 1, now_unix=timestamp)
+                with self.assertRaisesRegex(ValueError, 'build time'):
+                    reuse(1791817960)
+                self.assertTrue((workspace/'sentinel').is_file())
+                self.assertEqual(reuse(1791731560), 'existing_output')
+                native.assert_not_called()
+
     def test_existing_output_replays_auxiliary_inputs_once_after_verifying_downloads(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
