@@ -1052,6 +1052,39 @@ def check_saved_status(selected, jobs, filename, expected):
     return pin
 
 
+def check_local_inputs(directory, selected):
+    """Verify only final, originally selected bytes. Never stage or resume them."""
+    count = size = 0
+    issues = []
+    def stamp(info):
+        return (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    for row in selected:
+        path = directory / row['name']  # validated by select_manifest_files
+        try:
+            before = path.lstat()
+            if not stat.S_ISREG(before.st_mode):
+                raise ValueError('not a regular file')
+            if before.st_size != row['size']:
+                raise ValueError('size mismatch')
+            flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+            with os.fdopen(os.open(path, flags | getattr(os, 'O_BINARY', 0)), 'rb') as stream:
+                if stamp(os.fstat(stream.fileno())) != stamp(before):
+                    raise ValueError('file changed before verification')
+                if hashlib.file_digest(stream, 'sha1').hexdigest() != row['sha1']:
+                    raise ValueError('SHA-1 mismatch')
+                if stamp(os.fstat(stream.fileno())) != stamp(before) or stamp(path.lstat()) != stamp(before):
+                    raise ValueError('file changed during verification')
+        except FileNotFoundError:
+            issues.append(f'{path.name}: missing')
+        except (OSError, ValueError) as error:
+            issues.append(f'{path.name}: {error}')
+        else:
+            count += 1
+            size += before.st_size
+    wiki, date = selected[0]['wiki'], selected[0]['date']
+    return f'{wiki}/{date}: {count}/{len(selected)} input files verified ({size} bytes)', issues
+
+
 def select_manifest_files(manifest, requested=None):
     """Fail closed on incomplete discovery; explicit subsets may exclude failures."""
     if not isinstance(manifest, dict) or not isinstance(manifest.get('files'), list):
@@ -1141,6 +1174,9 @@ def main():
     parser.add_argument("--resume", action="store_true", help="Use the saved manifest, preserving snapshot dates across restarts")
     parser.add_argument('--check-dumpstatus', action='append', nargs=2, metavar=('FILE','SHA256'),
                         help='Offline proof: repeat once per --wikis edition, in that order, with its original dumpstatus JSON (plain or gzip) and uncompressed SHA-256')
+    parser.add_argument('--check-input-directory', type=Path, action='append', metavar='DIR',
+                        help='With --check-dumpstatus, verify the actual compressed files without downloading. '
+                             'Repeat in --wikis order; each DIR contains the final files for one snapshot.')
     parser.add_argument("--interwiki-map-only", action="store_true",
                         help="Capture the current siteinfo interwiki map for exactly one --wikis edition")
     parser.add_argument('--derive-reviewed-language-aliases', type=Path, metavar='SOURCE_MANIFEST',
@@ -1155,6 +1191,8 @@ def main():
     if args.check_dumpstatus and not (args.resume and args.plan and args.wikis and
             len(set(args.wikis)) == len(args.wikis) == len(args.check_dumpstatus)):
         parser.error('--check-dumpstatus requires --resume --plan and one FILE SHA256 pair per distinct --wikis edition, in order')
+    if args.check_input_directory and (not args.check_dumpstatus or len(args.check_input_directory) != len(args.check_dumpstatus)):
+        parser.error('--check-input-directory requires one directory per --check-dumpstatus')
     args.output = args.output.expanduser().resolve()
     if args.derive_reviewed_language_aliases is not None:
         if args.resume or args.plan or args.xml_only or args.interwiki_map_only or args.input_manifest is not None:
@@ -1214,6 +1252,14 @@ def main():
             path = registry_paths.get((item["wiki"], item["date"]), args.output / item["wiki"] / item["date"] / item["name"])
             _validate_registry_file_path(path, item)
         if args.plan:
+            if args.check_input_directory:
+                reports = [check_local_inputs(directory, groups[wiki])
+                           for wiki, directory in zip(args.wikis, args.check_input_directory, strict=True)]
+                if any(issues for _, issues in reports):
+                    raise SystemExit('Input payload verification failed:\n' +
+                                     '\n'.join(line for summary, issues in reports for line in (summary, *issues)))
+                for summary, _ in reports:
+                    print(summary)
             print(f"{len(selected_files)} files in saved manifest")
             if args.check_dumpstatus:
                 for wiki, pin in pins.items():
