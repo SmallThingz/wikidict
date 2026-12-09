@@ -3953,3 +3953,81 @@ test('Tswana French selection must keep both the registry heading and the differ
     'controlled header only, not a regenerated edition');
   for(const heading of [null,'',3])assert.throws(()=>sourcePartitionReview([{title,owners:[{...owner,heading}]}]),/source partition/);
 });
+
+test('compact destination join agrees with every returned Cherokee identity across both member orders and restart',async()=>{
+  const {aliasDestinationJoin,aliasOverlayKeys}=await import('./check-edition-publication.mjs');
+  const {collections,readEntry}=await import('./library.js');
+  const root=fileURLToPath(new URL('./testdata/chr-redirect/',import.meta.url)),models=[],members=[],routes=[];
+  for(const [stem,size,sha256] of [
+    ['aliases',1088,'bcb8c77ae938fe9c95c4a43f22d259662bdac9ee6263bf89e7b7e3fd35a133e3'],
+    ['a63b467cfe34b2b81bf4eda43f46823b638c6a991826756b803c86bb22eea3cf',4100,'02bf63c6f22891dd26b69fc71cfec79c8d5bd9dad7c805123d421dd72ddc0171'],
+    ['1372a3810da5224a8d1007de41ff5f9bc16030f824f09ed65e954e00a1ade1a6',8928,'ce11146ae96dc59d247d4dbd36b9162eba77d40eb6bba52e936072f75ee3911a']]){
+    const file=stem+'.wikblb.xz',o=await openPublicationIndex(root,file,{size,sha256},null,null,a=>routes.push(a));
+    models.push({...o.index,source:o.source,id:stem,name:'chrwiktionary-20261001-'+file});
+    members.push([stem==='aliases'?file:'languages/'+file]);
+  }
+  const identities=new Set(),aliases=new Set();let visits=0;
+  for(const view of collections(models))for(const hit of view.hits){
+    const e=await readEntry(models,hit,(m,r)=>m.source.read(r.offset,r.length));++visits;
+    identities.add(JSON.stringify([e.kind,e.language,e.title]));if(e.kind==='alias')aliases.add(e.title);
+  }
+  assert.deepEqual([visits,identities.size,aliases.size],[315,263,50]);
+  const [sidecar,one,two]=models,keys=aliasOverlayKeys(sidecar),counts={'0/language':51};
+  const stat={selectedStatus:'built',members:3,completedMembers:3,indexFailures:0,indexed:264,decoded:264,views:[264,264],
+    aliasOverlay:{checked:213,collisions:0},byKind:{language:213,alias:51},decodedAliasSources:counts};
+  for(const [first,last] of [[one,two],[two,one]]){
+    const firstPass=aliasDestinationJoin(routes,keys,members);firstPass.observe(first);
+    const saved=JSON.parse(JSON.stringify(firstPass.state));
+    assert.equal(saved.checkedMembers,1);assert.ok(Buffer.from(saved.missing,'base64').length<=Math.ceil(51/8));
+    const restored=aliasDestinationJoin(routes,keys,members,saved);restored.observe(last);firstPass.observe(last);
+    assert.deepEqual(restored.state,firstPass.state);
+    for(const [records,comparison] of [[262,'different'],[263,'matched'],[264,'different']]){
+      const scan={nativeComparison:'matched',nativeDistinctDestinations:records,nativeAliasViews:102,nativeScanStatus:'passed'};
+      const row=editionCoverage({...stat,aliasDestinationState:restored.state},scan,members);
+      assert.equal(row.nativeDestinationBoundsMismatch,undefined);
+      assert.deepEqual([row.nativeDestinationCountComparison,row.webDistinctDestinations,row.webAliasDestinations],
+        [comparison,identities.size,aliases.size]);assert.equal(!!row.readerReviewPending,records!==263);
+      for(const drift of [{decoded:263},{aliasOverlay:{checked:213,collisions:1}},{aliasDestinationState:saved}]){
+        const partial=editionCoverage({...stat,aliasDestinationState:restored.state,...drift},scan,members);
+        assert.equal(partial.webDistinctDestinations,undefined);assert.equal(partial.nativeDestinationCountComparison,undefined);
+      }
+    }
+  }
+});
+
+test('Reader count joins fixed, neutral and cross-kind aliases without counting a chained destination twice',async()=>{
+  const {aliasCases,aliasPayload}=await import('./alias-fixtures.mjs');
+  const {aliasDestinationJoin,aliasOverlayKeys}=await import('./check-edition-publication.mjs');
+  const {publicationMemberStem}=await import('./library.js');
+  async function model(bytes){
+    const source=new RawSource(new Blob([bytes])),routes=[];
+    const index=await buildIndex(source,{publication:true,onAlias:a=>routes.push(a)}),kind=index.metadata.kind,stem=publicationMemberStem(index.metadata);
+    return {...index,source,routes,id:stem,name:'testwiktionary-20000101-'+stem+'.wikblb',file:(kind==='language'?'languages/':'')+stem+'.wikblb'};
+  }
+  const alias=await model(aliasCases()),english=await model(dictionaryBlob(1,[['cat',presentation()]])),
+    neutralFeature=await model(dictionaryBlob(2,[['animal',presentation()]])),supplemental=await model(dictionaryBlob(7,[['Annexe:école',presentation()]]));
+  for(const subset of [[alias],[alias,english],[alias,supplemental],[alias,neutralFeature],[alias,english,neutralFeature,supplemental]]){
+    const join=aliasDestinationJoin(alias.routes,aliasOverlayKeys(alias),subset.map(m=>[m.file]));
+    for(const m of subset.slice(1))join.observe(m);
+    const observed=new Set();
+    for(const v of collections(subset))for(const hit of v.hits){
+      const e=await readEntry(subset,hit,(m,r)=>m.source.read(r.offset,r.length));
+      observed.add(JSON.stringify([e.kind,e.language,e.title]));
+    }
+    assert.equal(subset.slice(1).reduce((n,m)=>n+m.rows.length,0)+join.state.aliasDestinations,observed.size);
+  }
+  for(const [target,targetNamespace] of [['Thesaurus:animal',111],['Other:animal',110]]){
+    // The local key exists; the declared namespace or complete title does not agree.
+    const a=await model(dictionaryBlob(8,[
+      ['1\tTo feature',aliasPayload({source:'To feature',target,targetNamespace,targetKind:2})],
+      ['2\tanimal',aliasPayload({source:'Thesaurus:animal',sourceKind:2,sourceNamespace:110,target:'cat'})]]));
+    const hit=exact(collections([a]),{title:'To feature'});
+    await assert.rejects(readEntry([a],hit,(m,r)=>m.source.read(r.offset,r.length)),/Invalid compiled alias target identity/);
+    const members=[[a.file]],state=aliasDestinationJoin(a.routes,aliasOverlayKeys(a),members).state;
+    const row=editionCoverage({members:1,completedMembers:1,indexFailures:0,indexed:2,decoded:2,views:[2,2],
+      byKind:{alias:2},decodedAliasSources:{'0/language':1,'110/thesaurus':1},aliasOverlay:{checked:0,collisions:0},
+      aliasDestinationState:state},{nativeComparison:'no-reader-table'},members);
+    assert.deepEqual(row.invalidAliasTargets,{count:1,first:{ordinal:0,targetOrdinal:1}});
+    assert.ok(row.readerReviewPending);assert.equal(row.webDistinctDestinations,undefined);
+  }
+});

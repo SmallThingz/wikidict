@@ -14,7 +14,7 @@ import {decode, decodeAlias} from './blob.js';
 import {activateLink,parityObservation} from './check-edition-viewport.mjs';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
 import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifyMemberLookup, verifySourceSense, reviewedBannerCheck, reviewedNativeLookup, sourcePartitionReview, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
-import {isAliasMember, isReaderMember, aliasOverlayKeys, aliasOverlayCollisions, recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationInventory, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, extendDirectTables, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
+import {isAliasMember, isReaderMember, aliasDestinationJoin, aliasOverlayKeys, aliasOverlayCollisions, recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationInventory, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, extendDirectTables, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(web, '../..');
@@ -123,8 +123,8 @@ const selected = editions.map(id => {
 });
 const scans = new Map();
 const exclusions = new Map();
-function openEditionIndex(edition, root, name, authority) {
-  return openPublicationIndex(root, name, authority, memberStamps.get(edition), exclusions.get(edition));
+function openEditionIndex(edition, root, name, authority, onAlias) {
+  return openPublicationIndex(root, name, authority, memberStamps.get(edition), exclusions.get(edition), onAlias);
 }
 // Read the one shared overlay before its consuming members without changing
 // the order within either group. Resume uses exactly the same member prefix.
@@ -615,7 +615,18 @@ try {
     const root = path.resolve(repo, relative);
     const {members,manifest:{date}} = publicationInventory(await readPublicationManifest(root),edition,selectedStatus,completeHash);
     aliasFirst(members);
-    let overlayKeys;
+    let overlayKeys, destinations;
+    const canonical=members.every(([name])=>isReaderMember(name));
+    async function openOverlay(name,pin){
+      const routes=canonical ? [] : null;
+      const opened=await openEditionIndex(edition,root,name,pin,routes ? a=>routes.push(a) : undefined);
+      overlayKeys=aliasOverlayKeys(opened.index);
+      if(routes){
+        destinations=aliasDestinationJoin(routes,overlayKeys,members,stat.aliasDestinationState);
+        stat.aliasDestinationState=destinations.state;
+      }
+      return opened;
+    }
 
     const checkBanner = reviewedBannerCheck(edition,date);
     const partitions = partitionsByEdition.get(edition);
@@ -657,7 +668,7 @@ try {
       let source, index;
       const memberStarted=performance.now();
       try {
-        const opened = await openEditionIndex(edition, root, member, authority);
+        const opened = isAliasMember(member) ? await openOverlay(member,authority) : await openEditionIndex(edition,root,member,authority);
         if (reviewed && !active) stat.mainSourceMask = creditMainSources(mainSources,opened.index,stat.mainSourceMask);
         ({source,index} = opened);
       } catch(e) {
@@ -668,7 +679,6 @@ try {
       if (index) {
         const kind = index.metadata.kind;
         if (isAliasMember(member)) {
-          overlayKeys=aliasOverlayKeys(index);
           stat.aliasOverlay ??= {member,sha256:authority.sha256,checked:0,collisions:0};
         } else if (!active && stat.aliasOverlay && isReaderMember(member)) {
           // On a later invocation re-open only the previously credited alias
@@ -676,8 +686,9 @@ try {
           if(!overlayKeys){
             const [name,pin]=members[0];
             assert.equal(name,stat.aliasOverlay.member);assert.equal(pin.sha256,stat.aliasOverlay.sha256);
-            overlayKeys=aliasOverlayKeys((await openEditionIndex(edition,root,name,pin)).index);
+            await openOverlay(name,pin);
           }
+          destinations?.observe(index);
           const result=aliasOverlayCollisions(overlayKeys,index);
           stat.aliasOverlay.checked+=index.rows.length;
           stat.aliasOverlay.collisions+=result.count;
@@ -891,6 +902,11 @@ try {
       await issue({completeHash},{nativeScanEvidenceMissing:stat.nativeComparison});
     if (stat.nativeDirectRecordMismatch)
       await issue({completeHash},{nativeDirectRecordMismatch:stat.nativeDirectRecordMismatch});
+    if(stat.nativeDestinationCountComparison==='different')
+      await issue({completeHash},{nativeDestinationCountMismatch:{web:stat.webDistinctDestinations,native:scan.nativeDistinctDestinations}});
+    if(stat.invalidAliasTargets)
+      await issue({completeHash,member:stat.aliasOverlay.member,memberSha256:stat.aliasOverlay.sha256},{invalidAliasTargets:stat.invalidAliasTargets});
+    delete stat.aliasDestinationState;
     if (stat.nativeDestinationBoundsMismatch)
       await issue({completeHash},{nativeDestinationBoundsMismatch:stat.nativeDestinationBoundsMismatch});
     if (stat.nativeAliasSelectionComparison && stat.nativeAliasSelectionComparison!=='matched')
