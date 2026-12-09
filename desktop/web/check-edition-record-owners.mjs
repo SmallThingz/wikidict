@@ -523,9 +523,13 @@ export function sourcePartitionReview(cases) {
   for (const [index,{title,owners,exhaustive=false}] of cases.entries()) {
     assert.ok(nonblank(title) && !byTitle.has(title) && typeof exhaustive==='boolean' &&
       Array.isArray(owners) && owners.length,'Invalid source partition case');
-    const codes=new Map(), labels=new Map();
-    for (const [i,{code,section}] of owners.entries()) {
+    const codes=new Map(), labels=new Map(), headings=new Set();
+    for (const [i,{code,section,heading}] of owners.entries()) {
       assert.ok(nonblank(code) && nonblank(section) && !codes.has(code) && !labels.has(section),'Ambiguous source partition');
+      if (heading!==undefined) {
+        assert.ok(nonblank(heading) && !headings.has(heading),'Invalid or repeated source partition heading');
+        headings.add(heading);
+      }
       codes.set(code,i);labels.set(section,i);
     }
     byTitle.set(title,{index,codes,labels,exhaustive});
@@ -562,13 +566,17 @@ export function sourcePartitionReview(cases) {
         ++row.unexpected;reason='unexpected-owner';
       } else {
         const stats=row.owners[own];++stats.rows;
-        if (matching===1 && foreign===0) ++stats.intact;
+        const heading=cases[index].owners[own].heading;
+        const named=heading===undefined || entry.language===heading;
+        if (matching===1 && foreign===0 && named) ++stats.intact;
         if (stats.rows>1) reason='duplicate-owner';
+        else if (!named) reason='different-heading';
         else if (foreign) reason='foreign-section';
         else if (matching!==1) reason=matching?'duplicate-section':'missing-section';
       }
       if (reason && row.examples.length<4)
-        row.examples.push({member,code:entry.language_code,matching,foreign,reason});
+        row.examples.push({member,code:entry.language_code,matching,foreign,reason,
+          ...(reason==='different-heading' && {heading:entry.language})});
     },
     finish(state,complete) {
       const issues=[];let expected=0,matched=0;

@@ -344,3 +344,23 @@ test('edition intake denies a good-looking receipt whose final inflection speaks
   assert.equal(JSON.parse(await readFile(path.join(tmp,'language/checkpoint.json'))).state.scrollDigest,null);
   assert.equal(await readFile(path.join(tmp,'language/scroll-review.jsonl'),'utf8'),'');
 });
+
+test('source partition heading mismatch is reported even when the pinned native and Web lookup agree',async t=>{
+  const {tmp,receipt,native,select,run,seal,sourceHash}=await nativePisanySelection(t);
+  await writeFile(receipt,native);await select(hash(native));
+  const spec=path.join(tmp,'owners.json'),edition='bewwiktionary';
+  // Deliberately wrong expected catalogue label. Body, H2 and language code match.
+  const expected={code:'pl',section:'Basa Pol',heading:'Basa Pol'};
+  await writeFile(spec,JSON.stringify([{edition,completeHash:seal,sourceInventorySha256:sourceHash,
+    titles:[{title:'pisany',exhaustive:true,owners:[expected]}]}]));
+  const done=await run('labels',['--source-partitions',spec]);assert.equal(done.code,2,done.stderr);
+  const result=JSON.parse(await readFile(path.join(tmp,'labels/editions.jsonl')));
+  assert.ok(result.fullLayoutAtBothWidths);assert.ok(result.readerReviewPending);assert.equal(result.sourcePartitions.status,'different');
+  const evidence=JSON.parse(await readFile(path.join(tmp,'labels/scroll-review.jsonl')));
+  assert.equal(evidence.nativeLookupSha256,hash(native));
+  const issue=(await readFile(path.join(tmp,'labels/issues.jsonl'),'utf8')).trim().split('\n').map(JSON.parse).find(x=>x.problems.sourcePartitions);
+  assert.deepEqual([issue.completeHash,issue.sourceInventorySha256],[seal,sourceHash]);
+  const [bad]=issue.problems.sourcePartitions.issues;
+  assert.deepEqual(bad.unresolved,[{...expected,rows:1,intact:0}]);
+  assert.deepEqual(bad.examples,[{member:evidence.member,code:'pl',matching:1,foreign:0,reason:'different-heading',heading:'Pol'}]);
+});
