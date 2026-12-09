@@ -6465,3 +6465,73 @@ test('Malay 替える keeps all conjugated forms in their authored script column
     assert.ok(lines.every(([w,top,bottom])=>w>0&&top<bottom)&&lines[1][1]>=lines[0][2]-1);
   }
 });
+
+async function auditReaderPage(t) {
+  const page=await readerPage(t);
+  await page.evaluate(async()=>{
+    window.Product=Object.assign({},...await Promise.all([
+      import('/renderer.js'),import('/media.js'),import('/check-edition-text.js'),import('/check-edition-link-name.js')
+    ]));
+    await document.fonts.ready;
+  });
+  return page;
+}
+
+test('edition figure witness measures the actual upload label of both retained missing thumbnail layouts',async t=>{
+  const serbian=await readFile(new URL('../../compiler/src/encoder/testdata/sr-fuhe-senses/reader.json',import.meta.url));
+  const sindhi=await readFile(new URL('./testdata/sd-malh-missing.dpr',import.meta.url));
+  assert.equal(createHash('sha256').update(serbian).digest('hex'),'4379aa83d54f857cdd571419dd38d698296476921b584c91c3779882b43697e6');
+  assert.equal(createHash('sha256').update(sindhi).digest('hex'),'2f4cd974cd7b1b611e1cdeec461851449f1afd1ff384b8878ff986d4aba9bfda');
+  const [sr]=JSON.parse(serbian).entries;
+  const sd=decode(sindhi,{title:'مَلهَہ',kind:'language',language:'Sindhi',language_code:'sd',source_edition:'sdwiktionary'});
+  const page=await auditReaderPage(t);
+  for(const [edition,entry,caption,box] of [
+    ['srwiktionary',sr,'Редослед писања карактера 符.',202],
+    ['sdwiktionary',sd,'مَلھَہ مَلھَہ (راند)',182]
+  ]) for(const width of [1000,640]) {
+    await page.setViewportSize({width,height:800});
+    const [row]=await page.evaluate(inspectBatch,{edition,entries:[{...entry,source_edition:edition}],measureFigure:true});
+    assert.ifError(row.error);
+    assert.ok(row.bodyNodes>0);
+    assert.equal(row.figure?.caption,caption);
+    assert.equal(row.figure.imageBoxWidth,box);
+    assert.deepEqual(row.figure.words,Array.from(caption.matchAll(/[\p{L}\p{M}]+/gu),m=>({text:m[0],lines:1})));
+  }
+});
+
+test('viewport parity refuses a genuine retained reader failure instead of comparing two blank views',async t=>{
+  const {parityObservation}=await import('./check-edition-viewport.mjs');
+  const bytes=await readFile(new URL('../../compiler/src/encoder/testdata/el-lekani-synonym/reader.json',import.meta.url));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),'b8caa414f8444e0ee84b70aa13fa7fd32fcdda994ca4af9c52c0e42265959e61');
+  const [entry]=JSON.parse(bytes).entries;
+  const page=await auditReaderPage(t);
+  await assert.rejects(parityObservation(page,'elwiktionary',entry),/λεκάνη.*Invalid compiled container/u);
+});
+
+test('viewport proof distinguishes paint-only changes and blocked keyboard dispatch on a compiled member',async t=>{
+  const {parityObservation}=await import('./check-edition-viewport.mjs');
+  const root=fileURLToPath(new URL('../tests/fixtures/',import.meta.url)), name='el-wiktionary-p855-dutch.wikblb';
+  const {source,index}=await openPublicationIndex(root,name,{
+    size:3371,sha256:'919e1c01698ceadf0e74eb930c22c0d997dfb568ed39dc73c89b42707e390736'
+  });
+  const member={source,...index,id:name,name};
+  const hit=exact(collections([member]),{title:'Wiktionary',context:name});
+  const entry=await readEntry([member],hit,(owner,row)=>owner.source.read(row.offset,row.length));
+  const page=await auditReaderPage(t);
+  const observe=()=>parityObservation(page,'elwiktionary',entry);
+  await page.setViewportSize({width:1000,height:800});
+  const original=await observe();
+  assert.match(original.viewportPngSha256,/^[0-9a-f]{64}$/);
+  assert.equal(original.activation?.unconfirmed,false);
+  await page.setViewportSize({width:640,height:800});
+  const narrow=await observe();
+  assert.notEqual(original.viewportPngSha256,narrow.viewportPngSha256);
+  await page.setViewportSize({width:1000,height:800});
+  assert.deepEqual(await observe(),original);
+  await page.addStyleTag({content:'main h1 {color:rgb(211,0,119) !important}'});
+  const {viewportPngSha256:before,...old}=original,{viewportPngSha256:after,...next}=await observe();
+  assert.deepEqual(old,next);
+  assert.notEqual(before,after);
+  await page.evaluate(()=>document.addEventListener('keydown',e=>{if(e.key==='Enter')e.preventDefault();},true));
+  await assert.rejects(observe(),/Keyboard activation unconfirmed.*Wiktionary/);
+});

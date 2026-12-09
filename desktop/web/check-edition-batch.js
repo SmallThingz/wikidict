@@ -60,9 +60,13 @@ export async function inspectBatch(payload) {
       Object.assign(problems, Product.entryTextProblems(entry, text, bodyNodes, alternateText, main));
       let figure = null;
       if (measureFigure) {
-        const frame = main.querySelector('figure.compiled-figure');
-        const caption = frame?.querySelector('figcaption');
+        const frame = main.querySelector('figure.compiled-figure, figure.compiled-missing-figure');
+        const caption = frame?.querySelector(':scope > figcaption');
         if (caption) {
+          // Missing thumbnails size their upload label, not an image wrapper.
+          // Never take a box from media embedded in this figure's caption.
+          const box = frame.querySelector(':scope > .compiled-figure-image, :scope > .compiled-missing-label, :scope > :not(figcaption) .compiled-missing-label');
+          if (box?.closest('figure') !== frame) throw Error('Compiled figure has no measurable media box');
           const words = [];
           const iterator = document.createTreeWalker(caption, NodeFilter.SHOW_TEXT);
           let part;
@@ -70,7 +74,7 @@ export async function inspectBatch(payload) {
             const r = document.createRange(); r.setStart(part, m.index); r.setEnd(part, m.index + m[0].length);
             words.push({text:m[0],lines:new Set([...r.getClientRects()].map(rect=>rect.top)).size});
           }
-          figure = {caption:caption.innerText, imageBoxWidth:frame.querySelector('.compiled-figure-image').getBoundingClientRect().width, words};
+          figure = {caption:caption.innerText, imageBoxWidth:box.getBoundingClientRect().width, words};
         }
       }
       results.push({figure, problems, cells: cells.length, links: links.length, bodyNodes, keyboardLink: links.some(a => a.getAttribute('href')?.startsWith('#') && normalize(a.textContent))});
