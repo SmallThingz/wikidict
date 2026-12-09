@@ -3388,3 +3388,66 @@ test('native namespace declarations require every selected XML member and the Wr
     await assert.rejects(compare(prefixes,{},{...proof,...patch}),/headers differ/);
   await assert.rejects(compare(undefined,{},proof),/headers differ/);
 });
+
+test('SQL-checked Reader overlays require matching Web DAL1 destinations, fragments and per-language visit counts',async t=>{
+  // A controlled Reader receipt exercises admission; all physical member reads below are real.
+  const root=await mkdtemp(path.join(tmpdir(),'source-redirect-views-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const selected=sha('controlled-manifest'),src=sha('selected-sources'),idx=sha('selected-index'),registry=sha('selected-registry');
+  const page='1'.repeat(40),sql='2'.repeat(40),proof={matched_targets:2,checked_alias_views:4,sql_fragment_rows:0,interwiki_rows:0,
+    nonmain_target_rows:0,namespace_registry_sha256:registry,page_index_sha256:idx,redirect_sql_sha1:sql,redirect_sql_sha256:sha('redirect-sql')};
+  const pageCounts={inputPages:2,producerIndexSha256:idx,namespaceRows:{0:2},namespaceRegistrySha256:registry,pageSqlSha1:page,redirectSqlSha1:sql};
+  const expectedEdges=[['An tSicil','an tSicil',''],['Yn Rank','yn Rank','']];
+  const group=expectedEdges.reduce((h,row)=>createHash('sha256').update(h).update(row.join('\0')).digest(),Buffer.alloc(32));
+  const edgeHash=createHash('sha256');
+  for(const h of ['Vietnamese','Welsh'])edgeHash.update('language\0'+h+'\0').update(group);
+  const fingerprint=edgeHash.digest('hex');
+  async function receive(extra={},alias_views=4,counts=pageCounts){
+    const report={status:'passed',scan_complete:true,publication_manifest_sha256:selected,source_inventory_sha256:src,records:74,alias_views,
+      redirect_edges_sha256:fingerprint,producer_page_index:{page_index_sha256:idx,input_pages:2,namespace_rows:{0:2},
+        namespaces_checked:true,redirect_rows:{0:2},rows_without_source:{},revision_size_proof_rows:0,
+        source_page_sql:{page_sql_sha1:page,page_index_sha256:idx,matched_local_titles:2,matched_explicit_models:2,
+          matched_single_slot_sizes:0,matched_pages:2,namespace_prefixes:{registry_sha256:registry,exact:0,other:0}},
+        source_redirect_sql:{...proof,...extra}}};
+    const bytes=JSON.stringify(report);await writeFile(path.join(root,'summary.json'),bytes);
+    return nativeScan({sha:selected,count:'74',summary:'summary.json',summarySha:sha(bytes)},selected,root,src,undefined,counts);
+  }
+  const scan=await receive();
+  for(const extra of [{page_index_sha256:sha('wrong-index')},{matched_targets:1},{sql_fragment_rows:3},{checked_alias_views:2},
+      {namespace_registry_sha256:sha('other-registry')},{redirect_sql_sha1:'3'.repeat(40)}])
+    await assert.rejects(receive(extra),/redirect SQL comparison/);
+  await assert.rejects(receive({},4,{...pageCounts,redirectSqlSha1:undefined}),/redirect SQL comparison/);
+  const captured=fileURLToPath(new URL('../../renderer/src/frontend/testdata/manx-plain-links/',import.meta.url));
+  const inventory={ordinary:[],redirects:{}},members=[],edges={},counts={},rows=[];
+  let indexed=0;
+  for(const [file,size,sha256] of [
+    ['welsh.wikblb.xz',2984,'2d3da53de557484de90d1ac65ee99b1de4c563be8e69d5483111d5fbdc937cae'],
+    ['vietnamese.wikblb',3114,'dfd5ab1337218111936d98bd38a737be2635374fe66c964940a322d6e4995446'],
+    ['aliases.wikblb',309,'6bb031ea0f2799c2a64ffdd4bc1d4a16b949d0b4eaca7ca197f54dc5529ede4c']]){
+    const {source,index}=await openPublicationIndex(captured,file,{size,sha256}),m=index.metadata;
+    members.push([m.kind==='alias'?file:'languages/'+sha(m.language)+'.wikblb'+(file.endsWith('.xz')?'.xz':'')]);
+    indexed+=index.rows.length;recordIndexSearchKeys(inventory,index);
+    for(const r of index.rows){
+      const bytes=await source.read(r.offset,r.length);
+      if(m.kind!=='alias'){decode(bytes,{...m,title:r.title});continue;}
+      const {alias}=decodeAlias(bytes,r.raw_key);rows.push(alias);
+      countAliasSource(counts,alias.source_namespace,alias.source_kind);recordRedirectEdge(edges,alias,true);
+    }
+  }
+  assert.deepEqual(rows.map(a=>[a.source_title,a.target_title,a.fragment]),expectedEdges);
+  const stat={members:3,completedMembers:3,indexFailures:0,indexed,decoded:indexed,views:[0,0],
+    searchKeyIndexes:inventory,redirectEdges:edges,decodedAliasSources:counts,byKind:{alias:2,language:indexed-2}};
+  const ok=editionCoverage(stat,scan,members);
+  assert.equal(ok.webSqlAliasViews,4);assert.equal(ok.sourceRedirectSelectionComparison,'matched-materialized');
+  assert.equal(ok.fullLayoutAtBothWidths,false);
+  for (const decodedAliasSources of [{},{'0/language':-1},{'0/missing':2}]) {
+    const partial=editionCoverage({...stat,decodedAliasSources},scan,members);
+    assert.equal(partial.sourceRedirectSelectionComparison,'incomplete-web-decode');assert.ok(partial.readerReviewPending);
+  }
+  const wrongCount=editionCoverage(stat,await receive({checked_alias_views:2},2),members);
+  assert.equal(wrongCount.sourceRedirectSelectionComparison,'different-alias-view-count');assert.ok(wrongCount.readerReviewPending);
+  const changed={};
+  for(const a of rows)recordRedirectEdge(changed,{...a,fragment:a===rows[0]?'wrong section':a.fragment},true);
+  assert.equal(editionCoverage({...stat,redirectEdges:changed},scan,members).sourceRedirectSelectionComparison,'different');
+  assert.throws(()=>recordRedirectEdge({},{...rows[0],xml_target:'Other'},true),/XML target differs/);
+  assert.equal(editionCoverage({...stat,decoded:indexed-1},scan,members).sourceRedirectSelectionComparison,'incomplete-web-decode');
+});

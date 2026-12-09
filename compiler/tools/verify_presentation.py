@@ -398,6 +398,37 @@ def check_source_redirect(entry, redirect, target, origin, reused):
                 f'Exported alias XML target differs from selected source ({origin}): {title!r}')
 
 
+class SourceRedirects:
+    """Source-selectable alias identities; no language-view duplication or record bodies."""
+    def __init__(self, registry):
+        self.routes = registry.routes
+        self.targets = {}
+
+    def observe(self, namespace, source, target, fragment):
+        require(namespace in self.routes, 'Unregistered source redirect namespace')
+        kind = self.routes[namespace][1]
+        if kind is None:
+            return  # A compile-only namespace has no Reader view.
+        title = source.decode()
+        key = kind, source_lookup_key(kind, title)
+        require(key not in self.targets, f'Ambiguous source redirect selection: {title!r}')
+        self.targets[key] = title, target.decode(), fragment.decode()
+
+    def check(self, kind, title, entry, redirect, reused):
+        expected = self.targets.get((kind.replace('-', '_'), title))
+        if redirect is None:
+            require(expected is None, f'Source redirect exported as an ordinary record: {title!r}')
+            return
+        require(expected is not None and expected[0] == redirect.get('source_title'),
+                f'Reader alias absent from selected redirect SQL/index: {title!r}')
+        source, target, fragment = expected
+        check_source_redirect(entry, redirect, target, 'selected redirect SQL/index', reused)
+        require(redirect.get('fragment') == fragment, f'Reader redirect fragment differs from selected SQL: {source!r}')
+        if not redirect['followed'] and reused is None:
+            require(entry['alias'].get('fragment') == fragment and entry['alias'].get('target_title') == target,
+                    f'Exported alias body differs from selected redirect SQL: {source!r}')
+
+
 def extend_section_destinations(previous, entry):
     # Only explicit section destinations. A shared omission in the compiled
     # data is not detected here; source/DOM checks have a separate contract.
@@ -612,7 +643,7 @@ def emitted_views(root, catalog, query, rows):
 
 def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=None, audit_references=False, row_factory=list,
          catalog_page_size=None, audit_alias_references=False, checkpoint=None, checkpoint_guard=None, browse_page=None,
-         source_namespace_rows=None, source_redirect_rows=None, source_availability=None, reviewed_records=None, sole_owners=None, validated_coverage=None, main_sources=None, main_fragments=None, xml_redirect_target=None, publication=False):
+         source_namespace_rows=None, source_redirect_rows=None, source_availability=None, reviewed_records=None, sole_owners=None, validated_coverage=None, main_sources=None, main_fragments=None, xml_redirect_target=None, publication=False, source_redirects=None):
     require(root.is_dir(), 'root does not exist')
     result = dict(records=0, issues=row_factory(), annotations=row_factory(), views=[], search_matches=0,
                   duplicate_destinations=0, alias_views=0, commands=0, image_alternatives=0,
@@ -792,6 +823,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                         require(entry.get('language_code') == view['code'],
                                 f"Exported language code differs from catalog: {owner!r}, {actual_title!r}")
                 redirect = entry.get('redirect')
+                if source_redirects is not None:
+                    source_redirects.check(view['kind'], title, entry, redirect, reused)
                 if main_sources is not None and view['kind'] == 'language':
                     target = main_sources.get(title)
                     if target is None:
@@ -1712,6 +1745,8 @@ def main():
                         help='Read the existing page index in place and reconcile its sealed bytes, namespace counts and declared fallback page titles; with --definition-dump, match every page ID and namespace exactly (requires --publication-sha256).')
     parser.add_argument('--source-page-sql', type=Path,
                         help='Compare every dated page SQL row to the sealed producer index; requires --producer-page-index and --source-inventory-sha256.')
+    parser.add_argument('--source-redirect-sql', type=Path,
+                        help='Compare Reader alias origins, destinations and section fragments to the dated redirect SQL and producer index in every view.')
     parser.add_argument('--namespace-registry', type=Path,
                         help='Compare literal producer namespace prefixes against the registry pinned by namespace coverage; requires --source-page-sql.')
     parser.add_argument('--source-inventory-sha256', help='Match the discovery digest for this edition against the published build inputs.')
@@ -1757,6 +1792,8 @@ def main():
         parser.error('--publication-sha256 requires a lowercase SHA-256 digest')
     if args.source_inventory_sha256 is not None and not re.fullmatch('[0-9a-f]{64}', args.source_inventory_sha256):
         parser.error('--source-inventory-sha256 requires a lowercase SHA-256 digest')
+    if args.source_redirect_sql and not args.namespace_registry:
+        parser.error('--source-redirect-sql requires --namespace-registry and --source-page-sql')
     if args.namespace_registry and not args.source_page_sql:
         parser.error('--namespace-registry requires --source-page-sql')
     if args.source_page_sql and not (args.producer_page_index and args.source_inventory_sha256):
@@ -1774,6 +1811,8 @@ def main():
             inputs.append(args.source_page_sql)
         if args.namespace_registry:
             inputs.append(args.namespace_registry)
+        if args.source_redirect_sql:
+            inputs.append(args.source_redirect_sql)
         reserved = ({checkpoint_path, *(Path(str(checkpoint_path) + suffix) for suffix in ('-journal', '-wal', '-shm'))}
                     if checkpoint_path is not None else set())
         if ((checkpoint_path is not None and checkpoint_path.is_relative_to(stage)) or report_path.is_relative_to(stage)
@@ -1802,6 +1841,8 @@ def run_audit(args, report_files):
         index_path = getattr(args, 'producer_page_index', None)
         sql_path = getattr(args, 'source_page_sql', None)
         registry_path = getattr(args, 'namespace_registry', None)
+        redirect_path = getattr(args, 'source_redirect_sql', None)
+        source_redirects = None
         verify_publication = bool(args.checkpoint or bound_publication)
         if verify_publication:
             require('.incomplete' not in os.listdir(args.root), 'Unfinished publication')
@@ -1843,7 +1884,7 @@ def run_audit(args, report_files):
                                 require(registry.routes.get(route['id']) == (route['name'], route['kind']),
                                         f"Published namespace {route['id']} routing differs from selected registry")
                         producer_ids = page_index_audit.PageIdMembership(retain_xml=bool(args.definition_dump),
-                            track_sql_titles=sql_path is not None, namespace_registry=registry)
+                            track_sql_titles=sql_path is not None, namespace_registry=registry, track_redirect_targets=redirect_path is not None)
                         if pending and args.definition_dump:
                             # The XML must witness each title independently of the index.
                             pending = {ns: titles.copy() for ns, titles in pending.items()}
@@ -1855,6 +1896,13 @@ def run_audit(args, report_files):
                         sql_before = file_binding(sql_path)
                         producer_index['source_page_sql'] = page_index_audit.verify_source_page_sql(
                             sql_path, publication['edition'], publication['date'], publication['build_inputs']['files'], producer_ids)
+                        if redirect_path is not None:
+                            from verify_source_index import verify_source_redirect_sql
+                            redirect_before = file_binding(redirect_path)
+                            source_redirects = SourceRedirects(registry)
+                            producer_index['source_redirect_sql'] = verify_source_redirect_sql(
+                                redirect_path, publication['edition'], publication['date'], publication['build_inputs']['files'],
+                                producer_ids, observe_target=source_redirects.observe)
                         if not args.definition_dump:
                             producer_ids = None
                     if exclusions:
@@ -1878,6 +1926,8 @@ def run_audit(args, report_files):
                 require(dictionary_snapshot(args.binary) == binary_before, 'CLI binary changed during audit')
                 if sql_path is not None:
                     require(file_binding(sql_path) == sql_before, 'Page SQL changed during audit')
+                if redirect_path is not None:
+                    require(file_binding(redirect_path) == redirect_before, 'Redirect SQL changed during audit')
                 if registry_path is not None:
                     require(file_binding(registry_path) == registry_before, 'Namespace registry changed during audit')
             if args.checkpoint:
@@ -1896,7 +1946,10 @@ def run_audit(args, report_files):
                 if registry_path is not None:
                     import build_wiktionaries
                     tooling.append(Path(build_wiktionaries.__file__))
-                    if args.definition_dump:
+                    if redirect_path is not None:
+                        import prepare_page_redirects
+                        tooling.append(Path(prepare_page_redirects.__file__))
+                    if args.definition_dump or redirect_path is not None:
                         import verify_source_index
                         tooling.append(Path(verify_source_index.__file__))
                 inputs = [*(args.definition_dump or []), *([args.definition_registry] if args.definition_registry else []), *tooling]
@@ -1906,6 +1959,8 @@ def run_audit(args, report_files):
                     inputs.append(sql_path)
                 if registry_path is not None:
                     inputs.append(registry_path)
+                if redirect_path is not None:
+                    inputs.append(redirect_path)
                 file_inputs = [file_binding(path) for path in inputs]
                 def checkpoint_guard():
                     unchanged()
@@ -2023,7 +2078,7 @@ def run_audit(args, report_files):
                                                                     main_sources=main_sources, include_source_cohort=True)
             result = scan(args.root, query, exports, observe_record=review.observe if review and (review.has_definitions or review.heading_pairs) else None,
                           reviewed_records=records, sole_owners=sole_owners, validated_coverage=validated_coverage, main_sources=main_sources, main_fragments=main_fragments,
-                          publication=verify_publication,
+                          publication=verify_publication, source_redirects=source_redirects,
                           source_namespace_rows=review.namespace_rows if xml_pages is not None and dispositions is not None else None,
                           source_redirect_rows=review.redirect_rows if xml_pages is not None else None,
                           source_availability=review.source_availability if xml_pages is not None else None,
@@ -2099,6 +2154,10 @@ def run_audit(args, report_files):
         if bound_publication and result['scan_complete']:
             result['publication_manifest_sha256'] = manifest_digest
             if producer_index is not None:
+                if source_redirects is not None:
+                    # Count selected exports, not distinct physical aliases: a
+                    # main-namespace alias may be selectable in several views.
+                    producer_index['source_redirect_sql']['checked_alias_views'] = result['alias_views']
                 result['producer_page_index'] = dict(producer_index, namespaces_checked=dispositions is not None)
             if args.source_inventory_sha256:
                 result['source_inventory_sha256'] = args.source_inventory_sha256
@@ -2136,7 +2195,7 @@ def run_audit(args, report_files):
                                           'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
                                           'fixed_source_count_mismatches', 'language_record_count_mismatches', 'language_destination_mismatches',
                                           'publication_manifest_sha256',
-                                          'source_inventory_sha256', 'producer_page_index', 'source_page_coverage', 'source_xml_page_coverage', 'source_xml_main_redirect_targets', 'source_sql_main_redirect_ids', 'source_xml_fallback_pages', 'source_xml_reviewed_exclusions', 'namespace_coverage_totals') if k in result}
+                                          'source_inventory_sha256', 'producer_page_index', 'alias_views', 'source_page_coverage', 'source_xml_page_coverage', 'source_xml_main_redirect_targets', 'source_sql_main_redirect_ids', 'source_xml_fallback_pages', 'source_xml_reviewed_exclusions', 'namespace_coverage_totals') if k in result}
         if 'reviewed_language_records' in result:
             summary['reviewed_language_records'] = {k:v for k,v in result['reviewed_language_records'].items() if k not in ('missing', 'unexpected_owner_examples')}
         if 'issues' in result:

@@ -311,6 +311,8 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
       const name = `${edition}-${manifest.date}-page.sql.gz`;
       const selected = manifest.build_inputs.files.find(row => row[2] === name);
       if (selected) evidence.pageCounts.pageSqlSha1 = selected[4];
+      const redirects=manifest.build_inputs.files.find(row=>row[2]===edition+'-'+manifest.date+'-redirect.sql.gz');
+      if (redirects) evidence.pageCounts.redirectSqlSha1=redirects[4];
       const prefix = edition+'-'+manifest.date+'-';
       const xml = manifest.build_inputs.files.filter(([, , filename]) => filename.startsWith(prefix) &&
         /^pages-meta-current[0-9]*\.xml(?:-p[0-9]+p[0-9]+)?\.bz2$/.test(filename.slice(prefix.length)));
@@ -710,6 +712,18 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
           p.other === nonMain - p.exact, 'Native namespace prefix comparison differs from publication');
         scan.nativeProducerPageSql.namespacePrefixes = {registrySha256:p.registry_sha256,exact:p.exact,other:p.other};
       }
+    }
+    if (Object.hasOwn(census,'source_redirect_sql')) {
+      const p=census.source_redirect_sql, registry=scan.nativeProducerPageSql?.namespacePrefixes?.registrySha256;
+      const count=Object.values(census.redirect_rows).reduce((total,n)=>total+n,0);
+      assert.ok(registry && p?.namespace_registry_sha256===registry && p.page_index_sha256===census.page_index_sha256 &&
+        /^[0-9a-f]{40}$/.test(p.redirect_sql_sha1) && p.redirect_sql_sha1===pageCounts.redirectSqlSha1 &&
+        validDigest(p.redirect_sql_sha256) && p.matched_targets===count &&
+        [p.interwiki_rows,p.nonmain_target_rows,p.sql_fragment_rows].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=count) &&
+        Number.isSafeInteger(p.checked_alias_views) && p.checked_alias_views>=0 && p.checked_alias_views===report.alias_views &&
+        (count>0 || p.checked_alias_views===0) && validDigest(report.redirect_edges_sha256),
+        'Native Reader redirect SQL comparison differs from selected generation or exports');
+      scan.nativeSourceRedirectSql={sha1:p.redirect_sql_sha1,selectedTargets:count,checkedAliasViews:p.checked_alias_views};
     }
     const overlap = census.redirect_rows_without_source;
     if (overlap !== undefined) {
@@ -1143,7 +1157,8 @@ export function extendSenseOwners(state, entry) {
 
 // Source, target and fragment are validated, NUL-free DAL1 strings. Store
 // one chain per source kind; the same main aliases overlay every named language.
-export function recordRedirectEdge(edges, {source_kind,source_title,target_title,fragment}) {
+export function recordRedirectEdge(edges, {source_kind,source_title,target_title,fragment,xml_target}, sourceBound=false) {
+  if (sourceBound) assert.equal(xml_target,target_title,'Compiled XML target differs from SQL-checked destination');
   const previous = edges[source_kind] ? Buffer.from(edges[source_kind], 'hex') : emptyKeys;
   edges[source_kind] = createHash('sha256').update(previous)
     .update(source_title + '\0' + target_title + '\0' + fragment, 'utf8').digest('hex');
@@ -1166,7 +1181,7 @@ export function recordXmlMainTarget(stat, alias) {
   if (alias.target_title !== alias.xml_target) ++stat.xmlMainDestinationMismatches;
 }
 
-function compareReaderViews(inventory, scan, edges, decoded) {
+function compareReaderViews(inventory, scan, edges, decoded, aliasSources, physicalAliasCount) {
   const result = {nativeSearchKeyComparison:'unreported', nativeRedirectEdgeComparison:'unreported', nativeSectionDestinationComparison:'unreported',nativeDefinitionRunComparison:'unreported',nativeSenseOwnerComparison:'unreported',nativeDirectTableComparison:'unreported',nativeBodyDestinationComparison:'unreported'};
   if (!scan.nativeSearchKeysSha256 && !scan.nativeRedirectEdgesSha256 && !scan.nativeSectionDestinationsSha256 && !scan.nativeDefinitionRuns && !scan.nativeSenseOwners && !scan.nativeBodyDestinations && !scan.nativeDirectTables) return result;
   const views = [...inventory.ordinary], kinds = new Set(views.map(([kind])=>kind));
@@ -1231,6 +1246,20 @@ function compareReaderViews(inventory, scan, edges, decoded) {
     for (const {kind,owner} of descriptors) hash.update(owner).update(edges[kind] ?? emptyKeys, 'hex');
     result.webRedirectEdgesSha256 = hash.digest('hex');
     result.nativeRedirectEdgeComparison = result.webRedirectEdgesSha256 === scan.nativeRedirectEdgesSha256 ? 'matched' : 'different';
+    if (scan.nativeSourceRedirectSql && aliasSources) {
+      // The same main alias appears once per language view. Compare selections,
+      // not the smaller physical alias count or the distinct destination count.
+      const byKind=new Map();
+      let physical=0;
+      for(const [key,n] of Object.entries(aliasSources)){
+        const kind=key.split('/')[1];
+        if (!Number.isSafeInteger(n) || n<0 || !descriptors.some(v=>v.kind===kind))
+          return result;
+        physical+=n;
+        byKind.set(kind,(byKind.get(kind)??0)+n);
+      }
+      if (physical===physicalAliasCount) result.webSqlAliasViews=descriptors.reduce((sum,v)=>sum+(byKind.get(v.kind)??0),0);
+    }
   }
   return result;
 }
@@ -1424,7 +1453,7 @@ export function editionCoverage(stat, scan, members, mainSources) {
           coverage.readerReviewPending = true;
         }
         Object.assign(coverage,compareReaderViews(stat.searchKeyIndexes, scan,
-          stat.decoded === stat.indexed ? stat.redirectEdges : undefined, stat.decoded === stat.indexed));
+          stat.decoded === stat.indexed ? stat.redirectEdges : undefined, stat.decoded === stat.indexed, stat.decodedAliasSources, stat.byKind?.alias ?? 0));
       }
     }
   }
@@ -1450,6 +1479,15 @@ export function editionCoverage(stat, scan, members, mainSources) {
       coverage.nativeLanguageCatalogIssue = coverage.nativeLanguageCatalogComparison;
       coverage.readerReviewPending = true;
     }
+  }
+  if (scan.nativeSourceRedirectSql) {
+    const edges=coverage.nativeRedirectEdgeComparison;
+    coverage.sourceRedirectSelectionComparison = edges!=='matched' ? (edges ?? (coverage.nativeComparison==='matched' ? 'incomplete-web-decode' : coverage.nativeComparison)) :
+      coverage.webSqlAliasViews===undefined ? 'incomplete-web-decode' :
+      coverage.webSqlAliasViews===scan.nativeSourceRedirectSql.checkedAliasViews ?
+        (coverage.webSqlAliasViews ? 'matched-materialized' : 'no-materialized-redirects') : 'different-alias-view-count';
+    if (!['matched-materialized','no-materialized-redirects'].includes(coverage.sourceRedirectSelectionComparison))
+      coverage.readerReviewPending=true;
   }
   if (scan.nativeDefinitionRuns && !['matched','no-direct-definitions'].includes(coverage.nativeDefinitionRunComparison)) {
     coverage.nativeDefinitionRunComparison ??= coverage.nativeComparison;

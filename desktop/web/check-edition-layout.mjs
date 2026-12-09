@@ -733,7 +733,7 @@ try {
               }
               if (scan.nativeXmlMainRedirectTargets) recordXmlMainTarget(stat,alias.alias);
               countAliasSource(stat.decodedAliasSources, alias.alias.source_namespace, alias.alias.source_kind);
-              if (stat.redirectEdges) recordRedirectEdge(stat.redirectEdges, alias.alias);
+              if (stat.redirectEdges) recordRedirectEdge(stat.redirectEdges, alias.alias, !!scan.nativeSourceRedirectSql);
             }
             const entry = alias ? alias.entry : decode(payload, {...index.metadata, title:row.title});
             if (directNouns.size && member.startsWith('languages/')) observeDirectNoun(directNouns,stat.directNounRows,entry);
