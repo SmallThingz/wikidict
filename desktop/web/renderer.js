@@ -1,4 +1,4 @@
-import {emptyLanguageBody,usesArticleFlowRoot} from './entry-body.js';
+import {emptySelectionNotice,usesArticleFlowRoot} from './entry-body.js';
 import {articleCredit} from './article-credit.js';
 import {appendRedirectNotices} from './redirect-notices.js';
 import {validateMissingFigure} from './missing-figure.js';
@@ -1899,7 +1899,6 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
   }
   root.append(title);
   appendRedirectNotices(root,entry);
-  if (emptyLanguageBody(entry)) root.append(node('p','No entry content in this dictionary.','entry-empty-notice'));
   function fold(title, open=false, rich=null, depth=0, level=0, normalizedEmphasis=false, destinations=[],contentDestination=null) {
     const el=node('details'),summary=node('summary',rich?null:title);el.open=open;
     if(rich){const authoredLevel=Number.isInteger(level)&&level>=1&&level<=6;
@@ -1943,13 +1942,8 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
       root.append(el);hasVisibleSection=true;
     }
   }
-  // Unlike a structurally bodyless record, some real language records carry
-  // paragraphs that paint nothing. Explain this selection, not its siblings;
-  // keep titles, fragment owners, and sections with actual content untouched.
-  if(entry.kind==='language' && entry.alias==null && entry.sections.length && !hasVisibleSection &&
-     !entry.preamble_spans?.length && !entry.references?.length && !entry.media?.length){
-    root.append(node('p','No visible entry content in this dictionary selection.','entry-empty-notice'));
-  }
+  const emptyNotice=emptySelectionNotice(entry,hasVisibleSection);
+  if(emptyNotice)root.append(node('p',emptyNotice,'entry-empty-notice'));
   if (entry.references?.length) {
     const section=fold('References',!settings.collapseOtherSections);
     const referenceIDs=new Set();
