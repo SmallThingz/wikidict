@@ -137,7 +137,7 @@ test('edition scan notices an absent language even when every supplied Greek rec
   }
 });
 
-test('edition intake binds the native pisany lookup and rejects a retargeted duplicate table link',async t=>{
+async function nativePisanySelection(t){
   const base=path.join(repo,'desktop/tests/fixtures');
   const contract=JSON.parse(await readFile(path.join(base,'bew-pisany-contract01.json')));
   const tmp=await mkdtemp(path.join(repo,'.tmp','n-'));t.after(()=>rm(tmp,{recursive:true,force:true}));
@@ -168,6 +168,11 @@ test('edition intake binds the native pisany lookup and rejects a retargeted dup
   const run=(id,args=[])=>promisify(execFile)(process.execPath,[path.join(web,'check-edition-layout.mjs'),list,path.join(tmp,id),
     edition,'--scroll-review',review,...args],{env:{...process.env,TMPDIR:tmp,XDG_CONFIG_HOME:path.join(tmp,'c'),
       XDG_DATA_HOME:path.join(tmp,'d'),XDG_CACHE_HOME:path.join(tmp,'k')}}).then(()=>({code:0}),e=>({code:e.code,stderr:e.stderr}));
+  return {tmp,receipt,native,select,run,seal,sourceHash,files,member};
+}
+
+test('edition intake binds the native pisany lookup and rejects a retargeted duplicate table link',async t=>{
+  const {tmp,receipt,native,select,run,seal,sourceHash,files,member}=await nativePisanySelection(t);
   const bad=JSON.parse(native),links=bad.entries[0].sections[1].blocks[5].table.rows[2].cells[6].spans;
   const word=links.find(s=>s.kind==='link');assert.deepEqual([word.text,word.target],['pisane','pisane']);
   word.target='pisana';
@@ -326,4 +331,16 @@ test('generation-bound intake distinguishes a missing native feature view from w
       assert.equal(bounds.completeHash,seal);assert.deepEqual(bounds.problems.nativeDestinationBoundsMismatch,{minimum:2,maximum:8,nativeDistinct:9});
     }
   }
+});
+
+
+test('edition intake denies a good-looking receipt whose final inflection speaks a different language',async t=>{
+  const {tmp,receipt,native,select,run}=await nativePisanySelection(t);
+  const altered=JSON.parse(native),span=altered.entries[0].sections[1].blocks[5].table.rows[7].cells[5].spans[0];
+  assert.deepEqual([span.text,span.language],['pisanych','']);span.language='fr';
+  const bytes=JSON.stringify(altered);await writeFile(receipt,bytes);await select(hash(bytes));
+  const wrong=await run('language');assert.equal(wrong.code,1,wrong.stderr);
+  assert.match(wrong.stderr,/Native lookup expanded reading languages differ/);
+  assert.equal(JSON.parse(await readFile(path.join(tmp,'language/checkpoint.json'))).state.scrollDigest,null);
+  assert.equal(await readFile(path.join(tmp,'language/scroll-review.jsonl'),'utf8'),'');
 });

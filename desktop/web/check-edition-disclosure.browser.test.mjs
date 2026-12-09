@@ -6985,3 +6985,31 @@ test('both Cherokee Reader selections open every shared redirect in its exact la
   }
   assert.equal(reads.length,204);
 });
+
+test('native lookup comparison detects a different reading language on a single expanded inflection',async t=>{
+  const {parityObservation}=await import('./check-edition-viewport.mjs');
+  const {reviewedNativeLookup}=await import('./check-edition-record-owners.mjs');
+  const root=fileURLToPath(new URL('../tests/fixtures/bew-pisany/',import.meta.url));
+  const name='languages/8370565179f520e7911be82a20f5e9817c307a83d330332c53b040f077991f94.wikblb';
+  const {source,index}=await openPublicationIndex(root,name,{size:5616,sha256:'f837afb12a46307490464f8604acd56b68f8c81b6bb35c9e67c18de7a517f2e7'});
+  const [row]=index.rows,edition='bewwiktionary',wire=decode(await source.read(row.offset,row.length),{...index.metadata,title:row.title});
+  Object.assign(wire,{source_edition:edition,source_title:row.title});
+  const native=reviewedNativeLookup(await readFile(root+'/lookup.expected.json'),'61dddeca2cd127ef498096682bd9f8f286a4c9e186ca3b932fc2d882a970b554',index,wire);
+  const changed=structuredClone(native),endpoint=changed.sections[1].blocks[5].table.rows[7].cells[5].spans[0];
+  assert.deepEqual([endpoint.text,endpoint.language],['pisanych','']);endpoint.language='fr';
+  for(const width of [640,1000]){
+    const page=await auditReaderPage(t);await page.setViewportSize({width,height:800});
+    async function observe(entry){
+      await page.evaluate(()=>{document.querySelector('main').replaceChildren();scrollTo(0,0);});
+      return parityObservation(page,edition,entry,{reviewAllLinks:true});
+    }
+    const original=await observe(native);assert.deepEqual(await observe(wire),original);
+    const altered=await observe(changed),word=page.getByText('pisanych',{exact:true}).last();
+    assert.equal(await word.evaluate(e=>e.closest('[lang]')?.lang),'fr');
+    const {readingLanguages:a,...before}=original,{readingLanguages:b,...after}=altered;
+    assert.deepEqual(after,before,'default view, expanded text, pixels and link actions did not change');
+    assert.notDeepEqual(a,b,'expanded reading-language observation lost the endpoint change');
+    assert.match(a.sha256,/^[0-9a-f]{64}$/);assert.ok(a.textUnits>=8&&a.runs>0);
+    await page.close();
+  }
+});
