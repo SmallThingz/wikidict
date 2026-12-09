@@ -36,11 +36,17 @@
 #dock-status{position:fixed;bottom:0;left:50%;transform:translateX(-50%);z-index:6;width:min(100%,850px);min-height:68px;padding:12px;margin:0;text-align:center;background:var(--surface)}
 #dock[data-native-dock=ready]+#dock-status{display:none}
 
-/* A headword may be RTL in an LTR list (and vice versa). Keep the list's
-   alignment for its source label and clue, as the stock word button does.
-   The retained native button renders its clue in a span rather than a p. */
-[data-native-word-list] button.word { direction: inherit; }
-[data-native-word-list] button.word > span { line-height: 1.5; unicode-bidi: isolate; }
+/* Retained buttons use dir=auto for the bare headword; keep that bidi
+   paragraph (e.g. the hyphen in -هُم), but align it to the LIST's start.
+   Source labels and clues are separate blocks in the list direction.
+   This mirrors stock's isolated <bdi> title without replacing the button. */
+:is(#matches, [data-native-word-list]):dir(ltr) { --word-align: left; --word-detail-dir: ltr; }
+:is(#matches, [data-native-word-list]):dir(rtl) { --word-align: right; --word-detail-dir: rtl; }
+:is(#matches, [data-native-word-list]) button.word[dir=auto] { text-align: var(--word-align); }
+:is(#matches, [data-native-word-list]) button.word[dir=auto] > :is(small, span) {
+  direction: var(--word-detail-dir);
+}
+:is(#matches, [data-native-word-list]) button.word > span { line-height: 1.5; unicode-bidi: isolate; }
 
 /* Clear the app's floating word actions before the native page, without a
    new formatting context: the first language paragraph's margin should

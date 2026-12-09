@@ -191,3 +191,10 @@ with two loopback index URLs. It compares the list panels at 390px and 1030px,
 including keyboard focus and right-to-left headwords with mixed-direction clues.
 It seeds only learning-list metadata from retained Reader results in disposable
 profiles; it does not import dictionaries or certify article rendering.
+
+For Search, run
+`node native-ui/tests/search-result-appearance.browser-case.mjs STOCK_INDEX_URL NATIVE_INDEX_URL`
+against the two served loopback builds. The worker replies use the retained
+two-entry Arabic excerpt without importing it. The check compares the result
+buttons in LTR and RTL layouts, opens the hyphenated headword with Enter, and
+compares the saved and history buttons, including the decoded article clue.
