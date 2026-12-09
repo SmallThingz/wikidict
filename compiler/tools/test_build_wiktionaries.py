@@ -4421,34 +4421,40 @@ class PublicationResumeTests(PublicationCompilerFixture):
                     self.assertTrue((workspace/'sentinel').exists())
                     self.assertTrue((staging/b.VERIFIED_MARKER).exists())
 
-    def test_core_encoded_alias_only_member_survives_publication_and_existing_output_reuse(self):
+    def alias_publication_fixture(self, root):
         fixture = Path(__file__).resolve().parents[2] / 'desktop/tests/fixtures/alias-cases/aliases.wikblb'
         self.assertEqual(b.sha256_file(fixture),'6a612c395d676f87e66a3f7bfe1f71156f081cef4440607e9add1a875a9af6f6')
+        item, target, _ = self.prepare(root, publish=False)
+        stage = target.with_name(item['date']+'.building')
+        folder = root/item['wiki']/item['date']
+        ns = folder/'namespace-registry.tsv'
+        with ns.open('a') as registry:
+            registry.write('100\tAnnexe\tAnnexe\tcase-sensitive\t0\t0\t0\t\tsupplemental\tentries\n')
+        hashes = b.verified_auxiliary_hashes({'namespace-registry':ns, 'language-registry':folder/'language-registry.tsv'})
+        identity = b.build_input_identity([item], 'zig', hashes, None, None)
+        (stage/b.AUXILIARY_SHA_NAME).write_text(json.dumps(hashes))
+        b.persist_build_identity(stage, identity)
+        (stage/'supplemental.wikblb').unlink()
+        (stage/'aliases.wikblb').write_bytes(fixture.read_bytes())
+        coverage = json.loads((stage/'page-coverage.json').read_bytes())
+        coverage.update(pages_seen=6,expected_input_pages=6)
+        (stage/'page-coverage.json').write_text(json.dumps(coverage))
+        row = FallbackNamespaceHistogramTests.row
+        (stage/'namespace-coverage.json').write_text(json.dumps(dict(version=1,registry_sha256=b.sha256_file(ns),
+            namespaces=[row(0,'','language',expanded=5,aliases=5),row(100,'Annexe','supplemental',expanded=1,aliases=1)])))
+        (stage/b.VERIFIED_INVENTORY_NAME).unlink()
+        b.seal_verified_publication_inventory(stage)
+        def publish():
+            b._publish_verified_staging(stage,target,item['wiki'],item['date'],1,auxiliary_hashes=hashes,
+                                        build_identity=identity,namespace_snapshot=ns)
+        return item, stage, target, fixture, publish
+
+    def test_core_encoded_alias_only_member_survives_publication_and_existing_output_reuse(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             with patch.object(b, 'PROJECT', root):
-                item, target, _ = self.prepare(root, publish=False)
-                stage = target.with_name(item['date']+'.building')
-                folder = root/item['wiki']/item['date']
-                ns = folder/'namespace-registry.tsv'
-                with ns.open('a') as registry:
-                    registry.write('100\tAnnexe\tAnnexe\tcase-sensitive\t0\t0\t0\t\tsupplemental\tentries\n')
-                hashes = b.verified_auxiliary_hashes({'namespace-registry':ns, 'language-registry':folder/'language-registry.tsv'})
-                identity = b.build_input_identity([item], 'zig', hashes, None, None)
-                (stage/b.AUXILIARY_SHA_NAME).write_text(json.dumps(hashes))
-                b.persist_build_identity(stage, identity)
-                (stage/'supplemental.wikblb').unlink()
-                (stage/'aliases.wikblb').write_bytes(fixture.read_bytes())
-                coverage = json.loads((stage/'page-coverage.json').read_bytes())
-                coverage.update(pages_seen=6,expected_input_pages=6)
-                (stage/'page-coverage.json').write_text(json.dumps(coverage))
-                row = FallbackNamespaceHistogramTests.row
-                (stage/'namespace-coverage.json').write_text(json.dumps(dict(version=1,registry_sha256=b.sha256_file(ns),
-                    namespaces=[row(0,'','language',expanded=5,aliases=5),row(100,'Annexe','supplemental',expanded=1,aliases=1)])))
-                (stage/b.VERIFIED_INVENTORY_NAME).unlink()
-                b.seal_verified_publication_inventory(stage)
-                b._publish_verified_staging(stage,target,item['wiki'],item['date'],1,auxiliary_hashes=hashes,
-                                            build_identity=identity,namespace_snapshot=ns)
+                item, _, target, fixture, publish = self.alias_publication_fixture(root)
+                publish()
                 complete = json.loads((target/'complete.json').read_bytes())
                 self.assertEqual((complete['status'],complete['blobs'],complete['namespace_coverage_totals']['alias_pages']),
                                  ('built',1,6))
@@ -4456,6 +4462,79 @@ class PublicationResumeTests(PublicationCompilerFixture):
                 with patch.object(b, 'run_checked') as native:
                     self.assertEqual(b.build_locked([item],root,root/'output','zig',1),'existing_output')
                     native.assert_not_called()
+
+    def test_publication_refuses_a_missing_alias_or_changed_source_namespace(self):
+        for existing in (False, True):
+            for change in ('lost', 'moved'):
+                with self.subTest(existing=existing,change=change),tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    with patch.object(b,'PROJECT',root):
+                        item,stage,target,fixture,publish = self.alias_publication_fixture(root)
+                        raw = fixture.read_bytes()
+                        # The final complete DAL1 record is the only supplemental source.
+                        start = raw.index(b'7\tAnnexe:')
+                        if change == 'lost':
+                            raw = raw[:start]
+                        else:
+                            # Same file size, row count and source kind. Another namespace
+                            # can be routed to that same kind; the producer did not claim it.
+                            at = raw.index(b'DAL1',start)+4
+                            self.assertEqual(raw[at:at+4],(100).to_bytes(4,'little'))
+                            raw = raw[:at]+(101).to_bytes(4,'little')+raw[at+4:]
+                        if existing:
+                            publish()
+                            member = target/'aliases.wikblb.xz'
+                            member.write_bytes(lzma.compress(raw))
+                            doc = target/'complete.json'
+                            meta = json.loads(doc.read_bytes())
+                            meta['publication_files'] = b.publication_inventory(target)
+                            doc.write_text(json.dumps(meta))
+                            workspace = target.with_name(item['date']+'.shards')
+                            workspace.mkdir()
+                            (workspace/'sentinel').touch()
+                            attempt = lambda:b.build_locked([item],root,root/'output','zig',1)
+                        else:
+                            workspace = target.with_name(item['date']+'.shards')
+                            (stage/'aliases.wikblb').write_bytes(raw)
+                            (stage/b.VERIFIED_INVENTORY_NAME).unlink()
+                            b.seal_verified_publication_inventory(stage)
+                            attempt = publish
+                        with self.assertRaisesRegex(ValueError,'[Aa]lias source coverage'):
+                            attempt()
+                        self.assertTrue((workspace/'sentinel').is_file())
+                        if not existing:
+                            self.assertFalse(target.exists())
+
+    def test_compressed_only_resume_checks_owners_even_with_a_cached_compressed_digest(self):
+        for valid in (True, False):
+            with self.subTest(valid=valid), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                with patch.object(b, 'PROJECT', root):
+                    _, stage, target, fixture, publish = self.alias_publication_fixture(root)
+                    path = stage/'aliases.wikblb'
+                    raw = fixture.read_bytes()
+                    if not valid:
+                        raw = raw[:raw.index(b'7\tAnnexe:')]
+                        path.write_bytes(raw)
+                        (stage/b.VERIFIED_INVENTORY_NAME).unlink()
+                        b.seal_verified_publication_inventory(stage)
+                    xz = stage/'aliases.wikblb.xz'
+                    xz.write_bytes(lzma.compress(raw))
+                    path.unlink()
+                    cached = {xz.name:dict(size=xz.stat().st_size,sha256=b.sha256_file(xz))}
+                    def validate():
+                        return b.validate_verified_publication_inventory(stage, cached, alias_sources={(0,1):5,(100,7):1})
+                    if not valid:
+                        for check in (validate, publish):
+                            with self.assertRaisesRegex(ValueError, 'Missing alias source coverage'):
+                                check()
+                        self.assertFalse(target.exists())
+                        self.assertTrue(xz.is_file())
+                    else:
+                        _, checked = validate()
+                        self.assertEqual(checked, cached)
+                        publish()
+                        self.assertEqual((target/xz.name).read_bytes(),lzma.compress(raw))
 
     def test_reported_aliases_require_the_reader_member_before_publication_or_reuse(self):
         # Both the coverage totals and the physical inventory can be valid on
@@ -4820,6 +4899,30 @@ class PublicationResumeTests(PublicationCompilerFixture):
                     self.assertEqual(b.build_locked([item],root,root/'output','zig',1),'resumed_publication')
                     run.assert_not_called()
                 self.assertFalse((target/b.VERIFIED_MARKER).exists())
+
+
+class AliasCoverageStreamTests(unittest.TestCase):
+    def test_physical_counters_and_digest_are_independent_of_block_boundaries(self):
+        path = Path(__file__).resolve().parents[2]/'desktop/tests/fixtures/alias-cases/aliases.wikblb'
+        raw = path.read_bytes()
+        owners = {(0,1):5,(100,7):1}
+        expected = dict(size=len(raw),sha256='6a612c395d676f87e66a3f7bfe1f71156f081cef4440607e9add1a875a9af6f6')
+        for step in (1,2,8,9,31,127,1024):
+            with self.subTest(step=step):
+                blocks = [part for i in range(0,len(raw),step) for part in (b'',raw[i:i+step])]
+                self.assertEqual(b._hash_blob_blocks(blocks,'aliases.wikblb',owners),expected)
+        self.assertEqual(b._check_alias_source_blocks([raw[:9]],{}),9)
+        self.assertIsNone(b._expected_alias_sources({'namespaces':[{'id':0,'kind':'language'}]}))
+        self.assertEqual(b._expected_alias_sources({'namespaces':[{'id':0,'kind':'language','alias_pages':0}]}),{})
+        with self.assertRaisesRegex(ValueError,'Truncated alias'):
+            b._check_alias_source_blocks([raw[:-1]],owners)
+
+    def test_coverage_cannot_skip_incomplete_or_overlong_record_framing(self):
+        header = b'WIKBLB08\x08'
+        for tail in (b'1', b'1\t', b'1\tname', b'1\t\0', b'8\tname\0',
+                     b'1\tname\0\x80\x00', b'1\tname\0'+b'\xff'*9+b'\x02', b'1\tname\0\x0e'):
+            with self.subTest(tail=tail), self.assertRaisesRegex(ValueError,'alias source coverage'):
+                b._check_alias_source_blocks([header,tail],{})
 
 
 class VerifiedPublicationInventoryTests(PublicationCompilerFixture):
