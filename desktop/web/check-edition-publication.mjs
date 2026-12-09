@@ -913,6 +913,15 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
       'Invalid native source definition counts');
     scan.nativeSourceDefinitions = {eligible,matched,unmatched};
   }
+  if (sourceHash !== undefined && report.matched_example != null) {
+    const {owner_heading,exact_title,visible_definition_witness} = report.matched_example;
+    assert.ok(scan.nativeSourceDefinitions?.matched > 0 &&
+      [owner_heading,exact_title,visible_definition_witness].every(v=>typeof v==='string' && v.length),
+      'Invalid native matched definition example');
+    // These fields identify a Web observation; the original XML coordinates
+    // remain in the authenticated scan, not a claim of re-reading those bytes.
+    scan.nativeDefinitionExample={owner_heading,exact_title,visible_definition_witness};
+  }
   if (sourceHash !== undefined && Object.hasOwn(report,'direct_noun_lists')) {
     const scope=reviewedPageCounts[sourceHash]?.direct_noun_lists, nouns=report.direct_noun_lists;
     assert.ok(scope && nouns?.xml_sha1===scope.xml_sha1 && nouns.table_sha256===scope.table_sha256 && nouns.pages===scope.pages && nouns.definitions===scope.definitions &&
@@ -1607,6 +1616,13 @@ export function editionCoverage(stat, scan, members, mainSources) {
     stat.views.every(count => count === stat.indexed);
   const coverage = {...scan, enumerated, fullLayoutAtBothWidths,
     emptyCatalog: stat.selectedStatus === 'empty' && stat.members === 0};
+  if (scan.nativeDefinitionExample) {
+    const views=stat.definitionExampleViews ?? editionViewportWidths.map(()=>0);
+    coverage.definitionExampleViews=views;
+    coverage.nativeDefinitionExampleComparison=views.length===editionViewportWidths.length && views.every(n=>n===1)
+      ? 'matched' : 'not-observed';
+    if (coverage.nativeDefinitionExampleComparison!=='matched') coverage.readerReviewPending=true;
+  }
   if (stat.sourceInventorySha256 !== undefined) {
     coverage.sourcePageIdentities = sourcePageIdentities(scan);
     if (coverage.sourcePageIdentities === 'repeated-page-revisions') coverage.readerReviewPending = true;

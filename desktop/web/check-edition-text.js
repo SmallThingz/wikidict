@@ -383,6 +383,23 @@ function sourceSection(main, section) {
   return {owner,details};
 }
 
+// Native matched_example names a language record and one direct definition,
+// not a section ID or sense ordinal. Do not count table cells, examples,
+// nested containers, or a copy of the same string in another row.
+export function drawsDefinitionExample(main,{visible_definition_witness,owner_heading}) {
+  const expected=normalizeVisibleText(visible_definition_witness);
+  if (!expected) return false;
+  for (const body of main.querySelectorAll('.block.definition > .body')) {
+    let p=body.parentElement.parentElement;
+    while (p && ['LI','OL','UL'].includes(p.tagName)) p=p.parentElement;
+    if (p?.tagName!=='DETAILS') continue;
+    const label=p.parentElement.querySelector(':scope > .entry-language');
+    if (!label || drawnBodyText(label)!==owner_heading) continue;
+    if (normalizeVisibleText(drawnBodyText(body))===expected) return true;
+  }
+  return false;
+}
+
 // Only an actual navigation to the heading (not a link or paragraph further
 // down the same section) can witness an authored whole-section destination.
 export function observeSourceHeadingFragment(main, section, fragment, reveal) {

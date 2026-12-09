@@ -1,6 +1,6 @@
 // Executed inside the real browser. Only compact counts and defect samples cross back.
 export async function inspectBatch(payload) {
-  const {entries,edition,measureFigure=false}=typeof payload==='string' ? JSON.parse(payload) : payload;
+  const {entries,edition,measureFigure=false,definitionExample}=typeof payload==='string' ? JSON.parse(payload) : payload;
   const normalize = Product.normalizeVisibleText;
   const main = document.querySelector('main');
   const batchStarted=performance.now();
@@ -86,7 +86,9 @@ export async function inspectBatch(payload) {
           figure = {caption:caption.innerText, imageBoxWidth:box.getBoundingClientRect().width, words};
         }
       }
-      results.push({figure, problems, cells: cells.length, links: links.length, bodyNodes, keyboardLink: links.some(a => a.getAttribute('href')?.startsWith('#') && normalize(a.textContent))});
+      const observed=definitionExample && entry.kind==='language' && entry.title===definitionExample.exact_title &&
+        entry.language===definitionExample.owner_heading && Product.drawsDefinitionExample(main,definitionExample);
+      results.push({...(observed && {drawnDefinitionExample:true}),figure, problems, cells: cells.length, links: links.length, bodyNodes, keyboardLink: links.some(a => a.getAttribute('href')?.startsWith('#') && normalize(a.textContent))});
     } catch (e) { results.push({error: String(e.message || e)}); }
   }
   if (results.length) results[0].batchExecutionMs=performance.now()-batchStarted;
