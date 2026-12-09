@@ -921,7 +921,7 @@ try {
     }
     if (stat.nativeEmptyLanguageComparison==='different')
       await issue({completeHash},{nativeEmptyLanguageMismatch:{native:stat.nativeEmptyLanguageRecords,web:stat.webEmptyLanguageRecords}});
-    if(stat.nativeMainTitleComparison && !['matched','within-bounds'].includes(stat.nativeMainTitleComparison))
+    if(stat.nativeMainTitles && (stat.nativeMainTitleComparison!=='matched' || stat.nativeMainTitles.expected!==stat.nativeMainTitles.observed))
       await issue({completeHash,sourceInventorySha256:sourceHash},{nativeMainTitles:stat.nativeMainTitles,
         webMainTitleBounds:stat.webMainTitleBounds,comparison:stat.nativeMainTitleComparison});
     if (stat.nativeDirectRecordMismatch)

@@ -1825,7 +1825,8 @@ export function editionCoverage(stat, scan, members, mainSources) {
       verdict=observed<lower||observed>upper?'different':lower===upper?'matched':'within-bounds';
     }
     coverage.nativeMainTitleComparison=verdict;
-    if(!['matched','within-bounds'].includes(verdict))coverage.readerReviewPending=true;
+    // A plausible count is not independent confirmation of the union.
+    if(verdict!=='matched'||scan.nativeMainTitles.expected!==observed)coverage.readerReviewPending=true;
   }
   if (scan.nativeComparison === 'matched') {
     if (!enumerated) coverage.nativeComparison = 'incomplete-web-index';

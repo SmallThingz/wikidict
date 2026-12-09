@@ -4066,6 +4066,7 @@ test('distinct main-title proof uses the selected namespace basis, not search hi
   // Identical English/French sets count once, partial Dutch overlap has no exact union witness.
   assert.deepEqual(evidence(ordinary).webMainTitleBounds,{minimum:4,maximum:6});
   assert.equal(evidence(ordinary).nativeMainTitleComparison,'within-bounds');
+  assert.equal(evidence(ordinary).readerReviewPending,true);
   assert.deepEqual(evidence(inclusive).webMainTitleBounds,{minimum:6,maximum:8});
   assert.equal(evidence(inclusive).nativeMainTitleComparison,'within-bounds');
   assert.deepEqual(union.keys,['a','b','c','d']);
