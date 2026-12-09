@@ -14,7 +14,7 @@ import {emptyLanguageBody} from './entry-body.js';
 import {decode, decodeAlias} from './blob.js';
 import {activateLink,parityObservation} from './check-edition-viewport.mjs';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
-import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifySourceTableCell, verifyMemberLookup, verifySiblingLookup, siblingCatalogFor, verifyMemberFragments, verifySourceSense, reviewedBannerCheck, reviewedNativeLookup, sourcePartitionReview, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage, observeWordPart, wordPartCoverage} from './check-edition-record-owners.mjs';
+import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifySourceTableCell, verifyMemberLookup, verifySiblingLookup, siblingCatalogFor, verifyMemberFragments, verifySourceSense, reviewedBannerCheck, reviewedNativeLookup, datedSourcePartitions, sourcePartitionReview, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage, observeWordPart, wordPartCoverage} from './check-edition-record-owners.mjs';
 import {isAliasMember, isReaderMember, directLanguageFollows, aliasDestinationJoin, aliasOverlayKeys, aliasOverlayCollisions, extendMainTitleUnion, resolveMainTitleOverflow, recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationInventory, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, extendDirectTables, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
@@ -30,7 +30,7 @@ if (process.argv.slice(2).join(' ') === '--help') {
   console.log('When the native scan reports direct_language_redirects, compare the incoming redirects that actually arrive at ordinary records in each named language. Matching stored edges and total counts alone do not prove these per-language arrivals. Alias-to-alias and feature results are excluded.');
   console.log('When the native scan reports direct_tables.link_languages, the edition scan also compares explicit language tags on links in the covered tables, including ruby readings. Older grid fingerprints alone do not check these tags.');
   console.log('A sourceTableCell:{heading,code,section,tableCell:[table,row,cell],text,header,rowspan,colspan} checks the drawn text and shape of one physical cell, including unlinked forms. Indices are one-based; nested tables and neighboring cells cannot supply the text.');
-  console.log('--source-partitions reads [{edition,completeHash,sourceInventorySha256,titles:[{title,owners:[{code,section}],exhaustive:false}]}]. Each code needs one direct record with its own literal level-2 section and no other reviewed owner’s section. Set exhaustive only if all source owners are known. Results are in editions.jsonl and issues.jsonl; not source derivation or layout evidence. An optional owner.heading also requires the exact Reader language name, which can differ from the authored H2. Reviewed Lithuanian and Tswana cases are in desktop/web/testdata/{lt,tn}-20261001-source-partitions.json; supply a matching private selection, not a guessed digest.');
+  console.log('--source-partitions reads [{edition,completeHash,sourceInventorySha256,titles:[{title,owners:[{code,section}],exhaustive:false}]}]. Each code needs one direct record with its own literal section (owner.level defaults to 2) and no other reviewed owner’s section. Set exhaustive only if all source owners are known. Results are in editions.jsonl and issues.jsonl; not source derivation or layout evidence. An optional owner.heading also requires the exact Reader language name, which can differ from the authored heading. Dated Zhuang banner coverage runs independently for the matching source inventory. Reviewed Lithuanian and Tswana cases are in desktop/web/testdata/{lt,tn}-20261001-source-partitions.json; supply a matching private selection, not a guessed digest.');
   console.log('A standalone scroll-review row nativeLookup:{file,sha256,memberSha256} compares a pinned native exact-lookup JSON with the selected ordinary record at width. The group must bind sourceInventorySha256. file is relative to the review file (or absolute). Checks initial Web disclosures, accessibility and viewport pixels, then expanded text, inherited reading languages, paint, ordered links and visible internal keyboard actions; not a new native run or native UI parity.');
   console.log('A standalone memberFragments:true scroll-review row checks distinct visible cross-record fragment links after expansion within that language member. It presses Enter and checks the actual addressed record and visible focus. Absent titles are counted separately, not attested; a miss in this member does not imply a sibling lacks the destination. No matching links or an unreached destination leaves the review incomplete.');
   console.log('A standalone siblingLookup uses the memberLookup fields and destination.member. It checks the actual keyboard route across the dated selection’s canonical Reader members, the destination row and visible focus. Matching alias routes and installation-order-dependent owners are not credited. This is a compiled route, not whole-edition or native UI acceptance.');
@@ -393,6 +393,8 @@ async function sample(page, payload, filename, keyboard) {
 let issueCount = 0, incompleteEditions = 0;
 try {
   const inputPaths = ['check-edition-layout.mjs','check-edition-batch.js','check-edition-viewport.mjs','check-edition-publication.mjs','check-edition-fallback.mjs','check-edition-empty-source.mjs','../../compiler/docs/empty-source-audit-2026-11-26.json','check-edition-record-owners.mjs','../../compiler/tools/reviewed_source_page_counts.json','blob.js','library.js','entry-body.js','validate.js','xz.js','package.json','pnpm-lock.yaml'];
+  if (selections.has('zawiktionary') && editions.includes('zawiktionary'))
+    inputPaths.push('../../compiler/tools/testdata/za-prefix-owner/source-partitions.json');
   const sources = {};
   for (const file of inputPaths) sources[file] = await fileDigest(path.join(web,file));
   const binding = {version:1, ...selectionBinding, ...(partitionCases && {sourcePartitionsSha256:digest(JSON.stringify(partitionCases))}), requireSourcePages, sources,
@@ -686,10 +688,14 @@ try {
     }
 
     const checkBanner = reviewedBannerCheck(edition,date);
-    const partitions = partitionsByEdition.get(edition);
-    if (partitions) {
-      if (previous?.stat) partitions.validate(stat.partitionRows,stat.decoded);
-      else stat.partitionRows=partitions.start();
+    const partitionChecks = [];
+    for (const [plan,rows,report] of [
+      [partitionsByEdition.get(edition),'partitionRows','sourcePartitions'],
+      [await datedSourcePartitions(edition,date,selectedSourceHash(edition)),'datedPartitionRows','datedSourcePartitions'],
+    ]) if (plan) {
+      if (previous?.stat) plan.validate(stat[rows],stat.decoded);
+      else stat[rows]=plan.start();
+      partitionChecks.push({plan,rows,report});
     }
     if (checkBanner) stat.reviewedLanguageBanners ??= {checked:0,conflicts:0};
     stat.members = members.length;
@@ -899,7 +905,7 @@ try {
             // A raw alias presentation and its destination have distinct stored bodies.
             entry.source_edition = edition;
             entry.source_title = alias ? alias.alias.source_title : ['language','supplemental'].includes(index.metadata.kind) ? row.title : null;
-            partitions?.observe(stat.partitionRows,entry,member);
+            for (const {plan,rows} of partitionChecks) plan.observe(stat[rows],entry,member);
             const banners = checkBanner?.(entry);
             if (banners) {
               stat.reviewedLanguageBanners.checked += banners.checked;
@@ -956,14 +962,14 @@ try {
         await issue({completeHash},{memberFragmentSurvey:survey});
       }
     }
-    if (partitions) {
-      const result=partitions.finish(stat.partitionRows,stat.enumerated && stat.indexed===stat.decoded);
-      delete stat.partitionRows;
+    for (const {plan,rows,report} of partitionChecks) {
+      const result=plan.finish(stat[rows],stat.enumerated && stat.indexed===stat.decoded);
+      delete stat[rows];
       const {issues,...counts}=result;
-      stat.sourcePartitions={casesSha256:partitions.casesSha256,...counts};
+      stat[report]={casesSha256:plan.casesSha256,...counts};
       if (result.status!=='matched') {
         stat.readerReviewPending=true;
-        await issue({completeHash,sourceInventorySha256:sourceHash},{sourcePartitions:result});
+        await issue({completeHash,sourceInventorySha256:sourceHash},{[report]:result});
       }
     }
     if (reviewed) {
