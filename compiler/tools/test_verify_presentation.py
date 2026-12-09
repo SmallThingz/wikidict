@@ -685,7 +685,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
             dump=base/'testwiktionary-20261001-pages-meta-current.xml.bz2'
             # Two known, one indeterminate. The namespace has one stored
             # page and one withheld page in either XML permutation.
-            rows=b''.join(f'0\t0\tT{n}\t\t{n}\t7\tdate\tuser\twikitext\t0\t{flag}\t0\n'.encode()
+            rows=b''.join(f'0\t0\tT{n}\t\t{n}\t{n}\tdate\tuser\twikitext\t0\t{flag}\t0\n'.encode()
                           for n,flag in [(1023,1),(1024,0),(1025,0)])
             idx=base/'index'; idx.write_bytes(rows)
             def read(swapped):
@@ -698,7 +698,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 for n in (1025,1024,1023):
                     payload=(('<model>wikitext</model><format>text/x-wiki</format>'+text[n-1023])
                              if n!=1025 else '<model>json</model><text>{}</text>')
-                    pages.append(f'<page><title>T{n}</title><id>{n}</id><ns>0</ns><revision>{payload}</revision></page>')
+                    pages.append(f'<page><title>T{n}</title><id>{n}</id><ns>0</ns><revision><id>{n}</id>{payload}</revision></page>')
                 raw=bz2.compress(('<mediawiki>'+''.join(pages)+'</mediawiki>').encode())
                 dump.write_bytes(raw)
                 (base/'complete.json').write_text(json.dumps(dict(edition='testwiktionary',date='20261001',build_inputs={
@@ -935,6 +935,63 @@ class PublicationPageCoverageTests(unittest.TestCase):
             items = discovery.files_from_status(wiki,date,discovery.JOBS,jobs)
             pin = discovery.source_inventory_sha256(items)
             yield base, wiki, date, pin, status, sql, index
+
+    def test_xml_only_qualifies_all_dated_members_without_a_local_page_table(self):
+        import download_wiktionaries as discovery
+        import verify_source_index as check
+        from raw_export_extents import EXPORT
+        with self.alpha_source() as (base,wiki,date,_,status,sql,index):
+            sql.unlink(); index.unlink()
+            jobs = json.loads(status.read_bytes())['jobs']
+            files = jobs['metacurrentdump']['files'] = {}
+            parts = [base/f'{wiki}-{date}-pages-meta-current{i}.xml-p{i}p{i}.bz2' for i in (1,2)]
+            def write(i,body,revision=None):
+                p = parts[i-1]
+                xml = (f'<mediawiki xmlns="{EXPORT}" version="0.11"><siteinfo><dbname>{wiki}</dbname></siteinfo>'
+                       f'<page><title>{i}</title><ns>0</ns><id>{i}</id><revision><id>{revision or i}</id>'
+                       '<model>wikitext</model><format>text/x-wiki</format>'+body+'</revision></page></mediawiki>')
+                data = bz2.compress(xml.encode())
+                p.write_bytes(data)
+                files[p.name] = dict(size=len(data),sha1=hashlib.sha1(data).hexdigest(),url=f'/{wiki}/{date}/{p.name}')
+            def invoke(*options):
+                status.write_text(json.dumps(dict(jobs=jobs)))
+                pin = discovery.source_inventory_sha256(discovery.files_from_status(wiki,date,discovery.JOBS,jobs))
+                return subprocess.run([sys.executable,check.__file__,'--xml-only','--edition',wiki,'--date',date,
+                    '--source-inventory-sha256',pin,'--dumpstatus',str(status),*options],capture_output=True,text=True)
+            selected = [arg for part in parts for arg in ('--source-xml',str(part))]
+            write(1,'<text bytes="3">é&amp;</text>');write(2,'<text bytes="0"/>')
+            valid = invoke(*selected)
+            self.assertEqual(valid.returncode,0,valid.stderr)
+            output = json.loads(valid.stdout)
+            self.assertEqual(output['scope'],'original-xml-only')
+            self.assertNotIn('source_page_sql',output)
+            self.assertNotIn('producer_page_index',output)
+            measured = output['original_xml_revisions']
+            self.assertEqual((measured['measured_main_bytes'],measured['distinct_current_revisions']),(3,2))
+            self.assertEqual(measured['matched_main_text_sha1'],0)  # A missing claim does not become a match.
+            self.assertTrue(measured['all_main_bodies_stored'])
+            self.assertIn('every selected XML member',invoke(*selected[:2]).stderr)
+            self.assertIn('cannot also compare',invoke(*selected,'--source-page-sql',str(sql)).stderr)
+            write(1,'<text bytes="2">é&amp;</text>');write(2,'<text bytes="7">b</text>')
+            bad = invoke(*selected)
+            self.assertEqual(bad.returncode,2,bad.stderr)
+            failed = json.loads(bad.stdout)
+            self.assertEqual(failed['original_xml_revisions']['stored_main_bytes'],4)
+            self.assertEqual(failed['original_xml_revisions']['measured_main_size_rows'],0)
+            differences = failed['revision_differences']
+            self.assertEqual(differences['mismatched_pages'],2)
+            self.assertEqual(differences['mismatched_fields'],{'bytes':2})
+            self.assertEqual([x['page_id'] for x in differences['examples']],[1,2])
+            # Never emit even an attributable discrepancy from an unbound stream.
+            files[parts[1].name]['sha1']='1'*40
+            wrong = invoke(*selected)
+            self.assertEqual(wrong.stdout,''); self.assertIn('digest differs',wrong.stderr)
+            write(2,'<text bytes="7"/>',revision=1)
+            self.assertIn('Duplicate XML current revision ID',invoke(*selected).stderr)
+            write(1,'<text bytes="3">é&amp;</text>');write(2,'<text bytes="7"/>')
+            stub = invoke(*selected)
+            self.assertEqual(stub.returncode,2,stub.stderr)
+            self.assertEqual(json.loads(stub.stdout)['original_xml_revisions']['main_text_rows'],{'stored':1,'stub':1})
 
     def test_source_only_joins_xml_to_sql_without_a_writer_index(self):
         import download_wiktionaries as discovery
@@ -1830,6 +1887,8 @@ class PublicationPageCoverageTests(unittest.TestCase):
                         self.assertEqual(result['source_xml_page_coverage']['matched_revision_contributor_rows'],int(full))
                         self.assertEqual(result['producer_page_index'],dict(page_index_sha256=page['page_index_sha256'],
                             input_pages=1,distinct_revision_id_rows=1,revision_size_proof_rows=int(full),namespaces_checked=True,namespace_rows={'10':1},rows_without_source={},
+                            compressed_text_ranges=dict(nonempty_rows=1,members_with_text=1,
+                                text_bytes=7 if full else 4,largest_end=7 if full else 4),
                             redirect_rows_without_source={},redirect_rows=({'10':1} if target else {})))
             check()
             check('no sealed producer',index_digest=False)

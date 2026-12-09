@@ -1,7 +1,7 @@
 """Compare simple source definitions to their compiled language and ordered definition blocks."""
 import bz2
 from bisect import bisect_left
-from collections import defaultdict
+from collections import Counter, defaultdict
 import hashlib
 from itertools import groupby
 import json
@@ -684,6 +684,38 @@ class RevisionMetadataMismatch(ValueError):
     member = None
 
 
+class RevisionDifferences:
+    """Bounded examples; count an affected revision once even when several fields disagree."""
+    def __init__(self):
+        self.fields, self.witnesses = Counter(), Counter()
+        self.examples = []
+        self.last_page = None
+        self.pages = 0
+
+    def record(self, issue):
+        page, field = issue['page_id'], issue['field']
+        self.fields[field] += 1
+        if page != self.last_page:
+            self.last_page = page
+            self.pages += 1
+            if self.pages <= 20:
+                self.examples.append(dict(page_id=page, revision_id=issue['revision_id'],
+                                          namespace=issue['namespace'], differences={}))
+        row = self.examples[-1] if self.pages <= 20 else None
+        if row is not None:
+            row['differences'][field] = dict(declared=issue['declared'], observed=issue['observed'])
+        for key in ('matching_body_sha1', 'without_final_lf_sha1'):
+            if key in issue:
+                self.witnesses[key] += 1
+                if row is not None:
+                    row[key] = issue[key]
+
+    def summary(self):
+        return dict(mismatched_pages=self.pages, mismatched_fields=dict(self.fields), examples=self.examples,
+                    size_disagreements_with_both_hashes_matched=self.witnesses['matching_body_sha1'],
+                    hash_disagreements_matching_without_final_lf=self.witnesses['without_final_lf_sha1'])
+
+
 class SourcePageAudit:
     """Consume source page identities in place, independent of a Reader or sense database."""
     def __init__(self, producer_page_ids=None):
@@ -693,13 +725,13 @@ class SourcePageAudit:
         self.redirect_rows = {}
         self.source_availability = {}
         self.main_text_rows = {}
-        self.matched_main_text_size_rows = self.matched_main_text_bytes = 0
+        self.matched_main_text_size_rows = self.matched_main_text_bytes = self.stored_main_text_bytes = 0
         self.matched_main_text_sha1_rows = 0
         self.matched_revision_sha1_rows = 0
         self.xml_other_model_source_rows = 0 if producer_page_ids is not None else None
 
     def read_member(self, xml, edition, bounds=None, id_masks=None, revision_bands=None, *, visit=None, original_slices=None,
-                    indexed_page=None, on_revision_mismatch=None, collect_sql_rows=None):
+                    indexed_page=None, on_revision_mismatch=None, collect_sql_rows=None, measure_original=False):
         # A diagnostic census may finish reading an original input, but it
         # still fails at EOF. Never feed questionable rows to a producer join,
         # a publication source witness, or a Reader checkpoint.
@@ -733,8 +765,9 @@ class SourcePageAudit:
                            and root.get('version') == '0.11')
         if self.namespace_authority is not None and not complete_export:
             raise ValueError('Namespace declaration comparison requires a complete 0.11 export')
-        if collect_sql_rows is not None and (self._producer_page_ids is not None or not complete_export):
-            raise ValueError('Source-only SQL comparison requires the original complete 0.11 export')
+        measure_original = measure_original or collect_sql_rows is not None
+        if measure_original and (self._producer_page_ids is not None or not complete_export):
+            raise ValueError('Original source comparison requires the complete 0.11 export')
         timestamp_tag = prefix + 'timestamp'
         content_tag, page_tag, id_tag = (prefix + name for name in ('content','page','id'))
         # A complete 0.11 export gives these identity fields a specific owner.
@@ -818,14 +851,14 @@ class SourcePageAudit:
                 if revision_bands is not None and revision_id is not None:
                     observe_current_revision(revision_bands, revision_id, source='XML')
             texts = rev.findall(text_tag) if rev is not None and rev.tag == rev_tag and (check_owners or len(page.findall(rev_tag)) == 1) else ()
-            if collect_sql_rows is not None and len(texts) > 1:
+            if measure_original and len(texts) > 1:
                 raise ValueError(f'Ambiguous original main text at page ID {page_id}')
             text = texts[0] if len(texts) == 1 and len(texts[0]) == 0 else None
             # The Writer routes by the decoded model of the direct main slot.
             # Secondary content, a contributor field, or a matching namespace
             # histogram must never stand in for that page's own model.
             content_model = timestamp = contributor = None
-            if complete_export and (self._producer_page_ids is not None or collect_sql_rows is not None):
+            if complete_export and (self._producer_page_ids is not None or measure_original):
                 models = rev.findall('{*}model')
                 if len(models) != 1 or models[0].tag != model_tag or len(models[0]) or not models[0].text:
                     raise ValueError(f'Missing or ambiguous XML content model at page ID {page_id}')
@@ -855,12 +888,12 @@ class SourcePageAudit:
                 # empty stored text and non-wikitext. A revision with auxiliary slots
                 # may have an aggregate digest that does not describe any one slot.
                 slot_hash = text.get('sha1') if complete_export and stored else None
-                slot_size = canonical_slot_size(size) if complete_export and (stored or collect_sql_rows is not None) else None
-                if collect_sql_rows is not None and size is not None and slot_size is None:
+                slot_size = canonical_slot_size(size) if complete_export and (stored or measure_original) else None
+                if measure_original and size is not None and slot_size is None:
                     raise ValueError(f'Invalid original main text byte declaration at page ID {page_id}')
                 if not stored:
                     slot_size = None  # A stub's number describes bytes not present here.
-                if revision_proof or slot_hash or slot_size is not None:
+                if revision_proof or slot_hash or slot_size is not None or (measure_original and stored):
                     revision_hash = None
                     if revision_proof:
                         hashes = rev.findall(prefix + 'sha1')
@@ -881,7 +914,9 @@ class SourcePageAudit:
                                 matches_export_sha1(h, digest) for h in (slot_hash, revision_hash)):
                             witness = dict(slot=slot_hash, revision=revision_hash, observed=f'{digest:040x}')
                         mismatch('bytes', size, length, 'revision size', matching_body_sha1=witness)
-                    if collect_sql_rows is not None and slot_size == length:
+                    if measure_original and stored:
+                        self.stored_main_text_bytes += length
+                    if measure_original and slot_size == length:
                         self.matched_main_text_size_rows += 1
                         self.matched_main_text_bytes += length
                     if revision_proof:
@@ -923,13 +958,14 @@ class SourcePageAudit:
                 if length and not stored:
                     raise ValueError(f'Unavailable original main text carries bytes at page ID {page_id}')
                 original_slices.observe(page_id, revision_id, start, length, decode)
-            if collect_sql_rows is not None:
+            if measure_original:
                 disposition = ('missing' if text is None else 'suppressed' if 'deleted' in text.attrib else
                                'external' if 'location' in text.attrib else 'stored' if stored else 'stub')
                 self.main_text_rows[disposition] = self.main_text_rows.get(disposition, 0) + 1
                 title = fields.get('title')
                 if title is None or not title.text:
-                    raise ValueError('XML page lacks a source title for SQL comparison')
+                    raise ValueError('XML page lacks a source title')
+            if collect_sql_rows is not None:
                 collect_sql_rows.add(page_id, int(ns), title.text.encode(),
                                      b'' if 'redirect' in fields else None, revision=revision_id,
                                      content_model=content_model, timestamp=timestamp, has_source=stored, revision_size=measured_size)

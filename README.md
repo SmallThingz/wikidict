@@ -656,8 +656,16 @@ comparison but the command exits 2. The result is a check
 of the original sources, not evidence that an index, dictionary or rendering
 was produced.
 
-This checks page IDs, numeric namespaces, local titles, latest revisions and
-redirect flags. Model and byte-length counts are limited to explicit SQL models
+If only the dated XML files are on hand, use `--xml-only` instead of
+`--source-only` and omit `--source-page-sql`. Keep the same inventory pin,
+dump status and complete XML selection. This checks distinct page and current
+revision IDs across all parts, stored bodies and their declared byte lengths
+and hashes. It reports discrepancies only after every compressed member has
+matched its original digest. Exit 2 means metadata disagreed or some main
+bodies were unavailable. This mode does **not** compare the SQL page table.
+
+The index-to-SQL comparison checks page IDs, numeric namespaces, local titles,
+latest revisions and redirect flags. Model and byte-length counts are limited to explicit SQL models
 and proved single-slot index rows, respectively. An optional
 `--page-index-sha256` pins the index itself. This is not a compile or render pass.
 To check the Writer's namespace routing, also supply `--namespace-registry`
