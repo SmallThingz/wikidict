@@ -560,6 +560,12 @@ def replay(blobs, requests, seeds, content_language):
     for requested, entity in records.items():
         if entity is None:
             continue
+        if requested != entity.canonical and entity.canonical in records:
+            # Do not require a new request for a redirect destination. But if
+            # observed directly, the final target cannot be absent or redirected.
+            target = records[entity.canonical]
+            if target is None or target.canonical != entity.canonical:
+                raise ValueError(f'Conflicting direct observation for canonical target {entity.canonical}')
         needs_terms = any(present for present, _ in entity.term_evidence.values())
         response = term_records.get(requested)
         if needs_terms:
@@ -568,7 +574,11 @@ def replay(blobs, requests, seeds, content_language):
                     or response.get('lastrevid') != entity.revision
                     or response.get('modified') != entity.modified):
                 raise ValueError('Resolved terms and full entity revision differ')
-        terms[requested] = resolved_terms(entity, response, content_language)
+        projected = resolved_terms(entity, response, content_language)
+        prior = canonical_records[entity.canonical]
+        if prior != requested and terms[prior] != projected:
+            raise ValueError(f'Conflicting resolved terms for canonical entity {entity.canonical}')
+        terms[requested] = projected
     if set(term_records) != expected_term_ids:
         raise ValueError('Resolved-term request set differs from entity terms')
     return records, terms, dependencies
