@@ -5,13 +5,13 @@ import os
 import re
 
 from audit_checkpoint import file_binding
-from raw_export_extents import decode_extent, read_extent_chunks
+from raw_export_extents import decode_extent, observe_current_revision, read_extent_chunks
 
 
 def read_module_inventory(path):
     """Keep page identities and available producer byte proofs for the index join."""
     digest = hashlib.sha256()
-    pending, titles = {}, set()
+    pending, titles, revisions = {}, set(), {}
     with path.open('rb') as manifest:
         for line_number, line in enumerate(manifest, 1):
             digest.update(line)
@@ -30,6 +30,8 @@ def read_module_inventory(path):
             if title in titles:
                 raise ValueError(f'Duplicate module title at page ID {page}: {title!r}')
             titles.add(title)
+            if revision:
+                observe_current_revision(revisions, revision, source='module')
             proof = None
             if 'bytes' in record or 'sha256' in record:
                 size, checksum = record.get('bytes'), record.get('sha256')

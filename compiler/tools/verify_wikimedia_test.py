@@ -669,6 +669,25 @@ class VerifyWikimediaTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Duplicate module title.*491824'):
                 check(base['title'])
 
+    def test_module_inventory_requires_unique_known_current_revisions(self):
+        from module_source_audit import read_module_inventory
+        fixture = Path(__file__).with_name('testdata')/'hsb-figure242/manifest.jsonl'
+        with fixture.open('rb') as source:
+            a, b = json.loads(next(source)), json.loads(next(source))
+        self.assertEqual((a['page_id'], b['page_id']), (5846, 5847))
+        self.assertNotEqual(a['revision_id'], b['revision_id'])
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp)/'manifest.jsonl'
+            def select(first, second):
+                manifest.write_text(''.join(json.dumps(dict(row,revision_id=rev))+'\n'
+                                            for row,rev in ((a,first),(b,second))))
+                return read_module_inventory(manifest)[0]
+            with self.assertRaisesRegex(ValueError,'Duplicate module current revision ID 18058'):
+                select(a['revision_id'],a['revision_id'])
+            self.assertEqual(len(select(a['revision_id'],b['revision_id'])),2)
+            # Zero means unavailable for legacy rows, not a shared revision.
+            self.assertEqual(len(select(0,0)),2)
+
     def test_upper_sorbian_retained_index_and_module_manifest_identify_the_same_dependencies(self):
         from verify_wikimedia import read_module_inventory, match_indexed_module
         fixture = Path(__file__).with_name('testdata')/'hsb-figure242'
