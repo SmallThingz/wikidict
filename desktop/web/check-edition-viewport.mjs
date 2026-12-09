@@ -3,8 +3,11 @@ import {createHash} from 'node:crypto';
 import {inspectBatch} from './check-edition-batch.js';
 
 export async function activateLink(page,link) {
+    const {href,fragment,actionsAtFocus,hashAtFocus}=await link.evaluate(el=>({
+      href:el.getAttribute('href'),fragment:el.dataset.localFragment??null,
+      actionsAtFocus:window.auditActions.length,hashAtFocus:location.hash
+    }));
     await link.focus();
-    const href = await link.getAttribute('href');
     assert(await link.evaluate(el => el === document.activeElement));
     const state = () => ({actions:window.auditActions.slice(), hash:location.hash, focused:document.activeElement?.id || null});
     const before = await page.evaluate(state);
@@ -13,18 +16,21 @@ export async function activateLink(page,link) {
     const actions = after.actions.slice(before.actions.length);
     const expectedParts = href.slice(1).split('#').map(decodeURIComponent);
     const [call] = actions;
-    const exactDispatch = actions.length === 1 && Array.isArray(call) && (
-      (call.length === expectedParts.length && call.every((v,i)=>v === expectedParts[i])) ||
-      (expectedParts.length === 1 && call.length === 2 && call[0] === '' && call[1] === expectedParts[0])
-    );
-    const localTarget = expectedParts.length === 1 ? expectedParts[0] : expectedParts[0] === '' ? expectedParts[1] : null;
-    const exactLocalFocus = actions.length === 0 && localTarget && before.focused !== after.focused && after.focused === localTarget &&
-      await page.evaluate(id => document.getElementById(id) === document.activeElement, localTarget);
-    const exactLocalHash = actions.length === 0 && localTarget && before.hash !== after.hash &&
-      decodeURIComponent(after.hash.slice(1)) === localTarget && await page.evaluate(id=>!!document.getElementById(id),localTarget);
-
-    return {href, before, after, expectedParts, confirmedBy: exactDispatch ? 'matching dispatch' : exactLocalFocus ? 'focus moved to target' : exactLocalHash ? 'hash moved to target' : null,
-      unconfirmed: !(exactDispatch || exactLocalFocus || exactLocalHash)};
+    // A word and a local section can serialize to exactly the same href. Only
+    // a real local binding may be satisfied by local dispatch, focus or hash.
+    const local = fragment!==null && (expectedParts.length===1 && expectedParts[0]===fragment ||
+      expectedParts.length===2 && expectedParts[0]==='' && expectedParts[1]===fragment);
+    const exactDispatch = actions.length===1 && Array.isArray(call) && (fragment===null ?
+      call.length===expectedParts.length && call.every((v,i)=>v===expectedParts[i]) :
+      local && (call.length===1 && call[0]==='#'+fragment || call.length===2 && call[0]==='' && call[1]===fragment));
+    const exactLocalFocus = !actions.length && local && before.focused!==after.focused && after.focused===fragment &&
+      await page.evaluate(id=>!!document.activeElement?.closest('main') && document.getElementById(id)===document.activeElement,fragment);
+    const exactLocalHash = !actions.length && local && before.hash!==after.hash &&
+      decodeURIComponent(after.hash.slice(1))===fragment && await page.evaluate(id=>!!document.getElementById(id)?.closest('main'),fragment);
+    const focusWasPassive = before.actions.length===actionsAtFocus && before.hash===hashAtFocus;
+    const confirmedBy = !focusWasPassive ? null : exactDispatch ? 'matching dispatch' :
+      exactLocalFocus ? 'focus moved to target' : exactLocalHash ? 'hash moved to target' : null;
+    return {href,before,after,expectedParts,...(fragment!==null&&{localFragment:fragment}),confirmedBy,unconfirmed:!confirmedBy};
 }
 
 export async function parityObservation(page, edition, entry) {
@@ -40,7 +46,7 @@ export async function parityObservation(page, edition, entry) {
   // Compare the painted viewport before keyboard focus can scroll it. Keep
   // just the digest, not duplicate screenshots for the fresh and reused page.
   const viewportPngSha256=createHash('sha256').update(await page.screenshot({animations:'disabled',caret:'hide'})).digest('hex');
-  const link=page.locator('main a[href^="#"]').filter({hasText:/\S/}).first();
+  const link=page.locator('main a[href^="#"]:visible').filter({hasText:/\S/}).first();
   const activation=await link.count()?await activateLink(page,link):null;
   assert(!activation?.unconfirmed,`Keyboard activation unconfirmed: ${edition}/${entry.title}: ${activation?.href}`);
   return {metrics,geometry,viewportPngSha256,activation};

@@ -1536,7 +1536,8 @@ export function editionCoverage(stat, scan, members, mainSources) {
   // A missing fragment is a review candidate, not proof of a corrupt generation.
   // Visible Writer diagnostics need disposition even without a script-error
   // span; a literal quotation remains a review candidate, not a proven loss.
-  if (stat.categories?.reviewedLanguageBannerConflicts > 0 || stat.compilerFallbackErrors || scan.nativeScanStatus === 'failed' || stat.categories?.missingHeading > 0 ||
+  // Failed paint/keyboard samples do not erase successful mounts or qualify delivery.
+  if (stat.categories?.sample > 0 || stat.categories?.reviewedLanguageBannerConflicts > 0 || stat.compilerFallbackErrors || scan.nativeScanStatus === 'failed' || stat.categories?.missingHeading > 0 ||
       stat.categories?.unreachableTextNodes > 0 || stat.categories?.missingTextCandidates > 0 || stat.categories?.unresolvedLocalFragments > 0 ||
       stat.categories?.decodedScriptErrorFields > 0 || stat.categories?.visibleCompilerDiagnosticCandidates > 0 ||
       stat.categories?.visiblePropertyInvocationCandidates > 0 || stat.categories?.visiblePositionalParameterCandidates > 0 ||
