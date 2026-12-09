@@ -52,6 +52,74 @@ class PageRedirectsTests(unittest.TestCase):
         self.assertEqual(output.stat().st_mtime_ns,before)
         self.assertEqual(p.validate_wire(output,identity)['row_count'],2)
 
+    def test_ordered_or_empty_redirects_need_no_sort_database(self):
+        for records in [[], [(1,0,'Mot',None,''),(9,10,'Définition','w','A_B')]]:
+            with self.subTest(records=records), patch.object(p.sqlite3,'connect',side_effect=AssertionError('unneeded sort database')):
+                items = self.fixture(records)
+                output = p.prepare_from_dumps(items,self.downloads,self.workspace)
+                identity = p.source_identity(items,self.downloads)
+                self.assertEqual(p.validate_wire(output,identity)['row_count'],len(records))
+                self.assertEqual(output.read_bytes().splitlines()[-1], f'# end\t{len(records)}'.encode())
+                self.assertEqual(p.prepare_from_dumps(items,self.downloads,self.workspace),output)
+
+    def test_warm_cache_preserves_unsorted_sql_but_cannot_retarget_a_fragment(self):
+        records = [(2,0,'target',None,'First'),(9,10,'Box','w','A_B'),(5,0,'Word',None,'Last')]
+        items = self.fixture(records)
+        output = p.prepare_from_dumps(items,self.downloads,self.workspace)
+        raw = output.read_bytes()
+        identity = p.source_identity(items,self.downloads)
+        marker = output.with_name('page-redirects.provenance.json')
+        before = output.stat().st_mtime_ns,marker.read_bytes(),marker.stat().st_mtime_ns
+        with patch.object(p.sqlite3,'connect',side_effect=AssertionError('warm cache allocated a DB')):
+            self.assertEqual(p.prepare_from_dumps(items,self.downloads,self.workspace),output)
+        self.assertEqual((output.stat().st_mtime_ns,marker.read_bytes(),marker.stat().st_mtime_ns),before)
+        # Valid wire and matching sidecar, wrong outgoing fragment. Same row count and size.
+        output.write_bytes(raw.replace(b'4669727374',b'4669726573'))
+        self.assertNotEqual(output.read_bytes(),raw)
+        proof = json.loads(marker.read_bytes())
+        proof['output'] = p.validate_wire(output,identity)
+        marker.write_text(json.dumps(proof))
+        self.assertEqual(p.prepare_from_dumps(items,self.downloads,self.workspace).read_bytes(),raw)
+
+    def test_cached_unsorted_suffix_is_an_exact_one_to_one_join(self):
+        records = [(key,0,'Title '+str(key),None,'#'+str(key)) for key in (1,5,3,7)]
+        items = self.fixture(records)
+        output = p.prepare_from_dumps(items,self.downloads,self.workspace)
+        identity = p.source_identity(items,self.downloads)
+        raw = output.read_bytes()
+        lines = raw.splitlines(keepends=True)
+        self.assertEqual(p.validate_wire(output,identity,sql=self.sql)['row_count'],4)
+        # Self-consistent canonical files, same source and final row count unless
+        # explicitly truncated/extended. Exercise the indexed suffix, not row 1.
+        variants = [raw.replace(b'2337\n',b'2338\n'),
+                    raw.replace(b'7\t0\t',b'8\t0\t'),
+                    b''.join(lines[:-2])+b'# end\t3\n',
+                    raw.replace(b'# end\t4\n',b'8\t0\t61\t\t\n# end\t5\n')]
+        for variant in variants:
+            with self.subTest(variant=variant):
+                output.write_bytes(variant)
+                p.validate_wire(output,identity)
+                with self.assertRaises(ValueError): p.validate_wire(output,identity,sql=self.sql)
+        output.write_bytes(raw)
+        self.fixture([*records[:-1], records[1]])  # Same source ID twice across the inversion.
+        with self.assertRaisesRegex(ValueError,'duplicate SQL redirect ID'):
+            p.validate_wire(output,identity,sql=self.sql)
+
+    def test_warm_source_replaced_after_authentication_keeps_previous_binding(self):
+        items = self.fixture([(1,0,'Title',None,'')])
+        output = p.prepare_from_dumps(items,self.downloads,self.workspace)
+        old = output.read_bytes(),output.stat().st_mtime_ns
+        check = p.bound_source_identity
+        def changed(*args):
+            prior = check(*args)
+            # Same logical rows, different physical input from the selected capture.
+            raw = gzip.decompress(self.sql.read_bytes())
+            self.sql.write_bytes(gzip.compress(raw,mtime=4))
+            return prior
+        with patch.object(p,'bound_source_identity',side_effect=changed), self.assertRaisesRegex(ValueError,'after authentication'):
+            p.prepare_from_dumps(items,self.downloads,self.workspace)
+        self.assertEqual((output.read_bytes(),output.stat().st_mtime_ns),old)
+
     def test_empty_table_is_complete_but_missing_schema_is_not(self):
         items=self.fixture()
         output=p.prepare_from_dumps(items,self.downloads,self.workspace)
