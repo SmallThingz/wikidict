@@ -119,9 +119,12 @@ export const hitKey = hit => JSON.stringify([hit.dictionary, hit.context || hit.
 
 // Keep hitKey stable for persisted scores and legacy rows. Only coalesce
 // list entries whose displayed identities do not contradict one another.
+const agrees = (stored, selected) => stored==null || stored===selected;
 export function sameListedWord(item, hit, identity=hitKey(hit)) {
-  return item.title===hit.title && (item.source_edition==null || hit.source_edition==null ||
-    item.source_edition===hit.source_edition) && hitKey(item)===identity;
+  // A canonical lookup can refresh an older unlabelled row, not vice versa:
+  // a legacy selection cannot vouch for a different explicitly tagged row.
+  return item.title===hit.title && agrees(item.source_edition,hit.source_edition) &&
+    agrees(item.language,hit.language) && agrees(item.kind,hit.kind) && hitKey(item)===identity;
 }
 
 export function refreshSavedClue(saved, hit, clue) {

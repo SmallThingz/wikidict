@@ -17,8 +17,8 @@ let catalog,views;
 async function library(){if(!catalog)catalog=await dbcall('dictionaries','readonly',s=>s.getAll());return catalog;}
 async function selections(){if(!views)views=collections(await library());return views;}
 async function source(id){let value=loaded.get(id);if(!value){const data=await dbcall('dictionaries','readonly',s=>s.get(id));if(!data)throw Error('Dictionary was removed');value={...data,source:await openSource(data.file,publicationGroup(data.name)?data.name:undefined)};loaded.set(id,value);}return value;}
-async function readHit(hit){
-  return readEntry(await library(),hit,async(d,row)=>(await source(d.id)).source.read(row.offset,row.length));
+async function readHit(hit,restoreSelection=false){
+  return readEntry(await library(),hit,async(d,row)=>(await source(d.id)).source.read(row.offset,row.length),{restoreSelection});
 }
 async function action(type,args){switch(type){
  case 'list':return (await library()).map(({id,name,file,metadata,rows})=>({id,name,bytes:file.size,count:rows.length,...metadata,source_edition:publicationGroup(name)?.split('/')[0]||null}));
@@ -40,7 +40,7 @@ async function action(type,args){switch(type){
   return args.includeCollectionState===true?{hits,hasDictionaries:catalog.length>0}:hits;
  }
  case 'exact':return (args.offerLanguages ? readingLink : exactWithFragment)(await selections(),args,readHit);
- case 'read':return readHit(args);
+ case 'read':return readHit(args,true);
  case 'random':return random(await selections());
  case 'state':return await dbcall('state','readonly',s=>s.get('learning')) || {};
  case 'saveState':await dbcall('state','readwrite',s=>s.put(args,'learning'));return true;

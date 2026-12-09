@@ -111,7 +111,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
   const inlineImages=[];
   let resize, frame, searchBoundary;
   let members = dictionaryInputs.slice(), timerId = 0;
-  const readMember=hit=>readEntry(members,hit,(member,row)=>(member.source??source).read(row.offset,row.length));
+  const readMember=hit=>readEntry(members,hit,(member,row)=>(member.source??source).read(row.offset,row.length),{restoreSelection:true});
   const timers = new Map(); // Deferred save timers, not real persistence or elapsed-time evidence.
   const scheme=Object.assign(new EventTarget(),{matches:systemDark,media:'(prefers-color-scheme:dark)'});
   const mediaQueries=[],mediaListeners=[],themeWrites=[],addMediaListener=scheme.addEventListener.bind(scheme);
@@ -3022,4 +3022,23 @@ bounded('native word-list adapter removes only the contradictory German selectio
  const saved=h.requests.filter(r=>r.type==='saveState').at(-1).args;
  assert.deepEqual(Array.from(saved.saved,v=>v.source_edition),['dewiktionary']);
  assert.deepEqual(Array.from(saved.history,v=>v.title),[spec.title]);
+});
+
+bounded('native History restores a legacy language from the selected Greek member, not from its same-title neighbor',async()=>{
+ const members=await Promise.all(originalGreekCases.map(originalGreekMember)),views=collections(members);
+ const make=m=>exact(views,{context:m.id,title:'Wiktionary'});
+ const valid=make(members[0]),wrong={...valid,language:make(members[1]).language};
+ const {kind,language,...legacy}=valid;
+ const lists=savedListPort(undefined,true),h=harness({wordLists:lists.api,dictionaryInputs:members,
+  storedState:{history:[wrong,legacy],saved:[{...wrong,clue:'Other language'},{...valid,clue:'Old clue'}],settings:{},sources:[],scores:{}}});
+ await h.ready;await h.requestRoute('history');
+ const rows=lists.mounted.at(-1).rows,act=async leaf=>{
+  h.panel.dispatchEvent(Object.assign(new Event('click'),{leaf}));await lists.actions.at(-1);
+ };
+ await act(rows[0]);assert.match(h.status.textContent,/Selected word differs/);
+ assert.deepEqual(members.map(m=>m.ranges.length),[0,0]);
+ await act(rows[1]);assert.deepEqual(members.map(m=>m.ranges.length),[1,0]);
+ const written=h.requests.filter(r=>r.type==='saveState').at(-1).args;
+ assert.deepEqual(Array.from(written.history,h=>[h.language,h.kind]),[[valid.language,valid.kind],[wrong.language,wrong.kind]]);
+ assert.equal(written.saved[0].clue,'Other language');assert.notEqual(written.saved[1].clue,'Old clue');
 });
