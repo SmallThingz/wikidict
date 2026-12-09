@@ -4083,9 +4083,20 @@ class XmlFrames:
         if len(self.pending) > self.limit:
             raise ValueError(f'Unterminated or oversized XML page: {self.source}')
 
+    @staticmethod
+    def _has_partial_root_tag(pending):
+        from xml_frame_boundaries import RootTagBoundary
+        root = RootTagBoundary()
+        root.feed(pending)
+        return root.pending
+
     def finish(self):
         opening = b'<page>'
-        if self.part_boundary and (opening in self.pending or any(self.pending.endswith(opening[:n]) for n in range(1, len(opening)))):
+        if self.part_boundary and (opening in self.pending
+                                   or any(self.pending.endswith(opening[:n]) for n in range(1, len(opening)))
+                                   # A count-only raw BZ2 reader carries the original
+                                   # XML across parts. Only emitted Zstd frames lose a split root.
+                                   or (self.batch is not None and self._has_partial_root_tag(self.pending))):
             raise SplitXmlPage(self.source)
         if opening in self.pending:
             raise ValueError('Truncated XML page at end of dump')
@@ -4356,7 +4367,7 @@ def _stage_seekable_dump_parallel(items, downloads, scratch, metadata=None, work
     except SplitXmlPage:
         unlink_artifact(dump, missing_ok=True)
         unlink_artifact(index, missing_ok=True)
-        print('XML page crosses archive part boundary; using serial stage',flush=True)
+        print('XML page or root tag crosses archive part boundary; using serial stage',flush=True)
         return _stage_seekable_dump_serial(items,downloads,scratch,metadata,workers,part_order=part_order)
 
 
@@ -7846,7 +7857,7 @@ def _checked_repack(items,cache,checked):
 def _repack_stream_identity(record):
     # A receipt for the owned producer's specific verified input and output
     # pair; relabelling only input_sha256 must not carry this result forward.
-    return ['compressed-stream-sha1-v1',record['input_sha256'],record['dump_sha256'],record['index_sha256']]
+    return ['compressed-stream-sha1-v2',record['input_sha256'],record['dump_sha256'],record['index_sha256'],record['source_pages']]
 
 
 def _verify_repack_source(items,downloads,dump,record,*,owned):
@@ -7859,14 +7870,18 @@ def _verify_repack_source(items,downloads,dump,record,*,owned):
         return
     if downloads is None:
         raise ValueError('Original downloads are required to verify a borrowed repack')
-    with zstd.open(dump,'rb') as staged:
-        for source,item in _stage_input_parts(items,downloads,stage_part_order(record)):
-            with _stage_archive_reader(source,None,0,item) as original:
-                while chunk:=original.read(1024*1024):
-                    if staged.read(len(chunk))!=chunk:
-                        raise ValueError(f'Verified repack differs from original XML: {source}')
-        if staged.read(1):
-            raise ValueError('Verified repack differs from original XML: trailing data')
+    from page_index_audit import FramePageMarkers, check_source_repack
+    original_hash=hashlib.sha256()
+    original_pages=FramePageMarkers()
+    original_size=0
+    for source,item in _stage_input_parts(items,downloads,stage_part_order(record)):
+        with _stage_archive_reader(source,None,0,item) as original:
+            while chunk:=original.read(1024*1024):
+                original_hash.update(chunk)
+                original_pages.feed(chunk)
+                original_size+=len(chunk)
+    census=dict(decoded_xml_sha256=original_hash.hexdigest(),pages=original_pages.finish('original XML'))
+    check_source_repack(dump,dump.parent/'pages-index.txt.bz2',record,census,original_size,len(items))
 
 
 def cached_shard_dump(items, downloads, workspace, workers=4, *, part_order=None, _validated=None):
@@ -7906,6 +7921,8 @@ def cached_shard_dump(items, downloads, workspace, workers=4, *, part_order=None
         raise ValueError('Existing workspace requires its authenticated staged dump; restore it before replay (existing files preserved)')
     if os.path.lexists(cache/'extraction-cache'):
         raise ValueError('Replacing the staged dump would discard its extraction cache; existing files preserved')
+    if not sensitive and any(os.path.lexists(p) for p in (dump,index,marker)) and _repack_has_consumers(workspace):
+        raise ValueError('Cannot replace a damaged staged dump while existing consumers may depend on its frame offsets')
     def populate(destination):
         metadata={}
         stage_seekable_dump(items,downloads,destination,metadata,workers,
