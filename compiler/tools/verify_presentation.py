@@ -1910,6 +1910,7 @@ def run_audit(args, report_files):
         dispositions = None
         fallback_titles = None
         source_review = None
+        reviewed_xml = None
         producer_index = producer_ids = validated_coverage = None
         index_path = getattr(args, 'producer_page_index', None)
         sql_path = getattr(args, 'source_page_sql', None)
@@ -1935,6 +1936,7 @@ def run_audit(args, report_files):
                 del manifest_bytes
                 if args.source_inventory_sha256:
                     source_review = edition_publication.verify_source_inventory(publication, args.source_inventory_sha256, root=args.root)
+                    reviewed_xml = edition_publication.reviewed_xml_member(publication)
                 edition_publication.validate_publication_inventory(
                     args.root, publication, require_count=bound_publication)
                 coverage = edition_publication.verify_whole_page_coverage(args.root, publication)
@@ -1989,6 +1991,9 @@ def run_audit(args, report_files):
                         for key in ('namespace_rows', 'redirect_rows', 'rows_without_source'):
                             require(key not in source_review or producer_index[key] == source_review[key],
                                     f'Producer {key} differs from reviewed source index')
+                    if reviewed_xml is not None:
+                        for key in ('namespace_rows', 'redirect_rows'):
+                            require(producer_index[key] == reviewed_xml[key], f'Producer {key} differs from reviewed XML')
                     if pending is not None:
                         producer_index['fallback_pages'] = dict(pages=publication['fallback_pages'],
                             report_sha256=publication['publication_files'][publication['fallback_report']]['sha256'])
@@ -2149,6 +2154,9 @@ def run_audit(args, report_files):
                                     f'Producer source availability differs from selected XML in namespace {ns}')
                     if source_review is not None and 'redirect_rows' in source_review:
                         require(review.redirect_rows == source_review['redirect_rows'], 'Selected XML redirect census differs from reviewed source index')
+                    if reviewed_xml is not None:
+                        require(review.namespace_rows == reviewed_xml['namespace_rows'] and review.redirect_rows == reviewed_xml['redirect_rows'],
+                                'Selected XML namespace or redirect census differs from reviewed XML')
                     require(publication['input_pages'] == xml_pages,
                             f"Publication input pages differ from selected XML dumps: expected {xml_pages}, got {publication['input_pages']}")
                 if checkpoint is not None:

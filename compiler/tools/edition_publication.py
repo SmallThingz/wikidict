@@ -580,7 +580,8 @@ def verify_namespace_inputs(report, totals, manifest):
     # A valid total does not prove the Writer routed all namespaces intact.
     if census := reviewed_xml_member(manifest):
         verify_xml_page_total(manifest, census)
-        verify_namespace_input_rows(report['namespaces'], census['namespace_rows'], 'reviewed XML')
+        verify_namespace_input_rows(report['namespaces'], census['namespace_rows'], 'reviewed XML',
+                                    redirect_rows=census['redirect_rows'])
 
 
 def verify_namespace_input_rows(rows, counts, source, *, redirect_rows=None, availability=None, absent_redirects=None):

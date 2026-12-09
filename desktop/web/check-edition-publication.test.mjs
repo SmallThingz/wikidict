@@ -4401,10 +4401,14 @@ test('source census rejects redistributed namespace rows even when the published
     const wiki=name.split('-')[0], xml=[wiki,date,name,size,sha1];
     const page={version:1,start_page:0,index_byte_offset:0,requested_limit:null,pages_seen:pages,expected_input_pages:pages,
       page_index_identity:{device_major:0,device_minor:0,inode:1,size:100,mtime_ns:0}};
-    async function verify(counts,inputs){
+    async function verify(counts,inputs,aliases){
       const namespaces=Object.entries(counts).map(([ns,n])=>({id:Number(ns),name:ns==='0'?'':'namespace '+ns,
         kind:ns==='0'?'language':null,input_rows:n,compile_only_rows:ns==='0'?0:n,source_unavailable_rows:ns==='0'?n:0,
         dispatched_rows:0,expanded_pages:0,fallback_pages:0,duplicate_rows:0}));
+      if(aliases!==undefined) for(const row of namespaces){
+        row.alias_pages=row.id===0?aliases:0;
+        if(row.id===0){row.expanded_pages=row.dispatched_rows=row.input_rows;row.source_unavailable_rows=0;}
+      }
       const totals=Object.fromEntries(Object.keys(namespaces[0]).slice(3).map(k=>[k,namespaces.reduce((s,r)=>s+r[k],0)]));
       const files={};
       for(const [filename,data] of [['page-coverage.json',page],['namespace-coverage.json',{version:1,namespaces}]]){
@@ -4422,6 +4426,33 @@ test('source census rejects redistributed namespace rows even when the published
     assert.equal((await verify(namespace_rows,[xml])).pageCounts.inputPages,pages);
     await assert.rejects(verify(changed,[xml]),new RegExp('Namespace (0|'+donor+') differs from reviewed XML'));
     // A different compressed member or extra XML cannot inherit the census.
+    if(wiki==='bewwiktionary'){
+      // 183 of the 8069 main pages in the selected XML are redirects.
+      // A re-sealed coverage report cannot exchange a direct row for an alias.
+      const actual=await verify(namespace_rows,[xml],183);
+      assert.equal(actual.expectedNamespaceRecords.alias,183);
+      assert.deepEqual(actual.reviewedXmlRedirectBounds['0/language'],[183,183]);
+      // Publishing the correct alias total does not authenticate a Reader
+      // census which silently moves a compile-only namespace redirect.
+      const selected=sha(await readFile(path.join(root,'complete.json'))), source=sha(JSON.stringify([xml]));
+      const redirects=cases[name].redirect_rows;
+      async function reader(redirect_rows){
+        const body=JSON.stringify({records:0,status:'passed',scan_complete:true,publication_manifest_sha256:selected,
+          source_inventory_sha256:source,source_xml_page_coverage:{input_pages:pages,namespaces_checked:true,namespace_rows,redirect_rows}});
+        await writeFile(path.join(root,'reader.json'),body);
+        return nativeScan({sha:selected,count:'0',summary:'reader.json',summarySha:sha(body)}, selected,root,source,
+          actual.namespaceCoverageTotals,actual.pageCounts);
+      }
+      assert.equal((await reader(redirects)).nativeComparison,'matched');
+      const donor=Object.keys(redirects).find(ns=>ns!=='0' && redirects[ns]>1);
+      const other=Object.keys(namespace_rows).find(ns=>ns!=='0' && ns!==donor && (redirects[ns]??0)<namespace_rows[ns]);
+      assert.ok(donor && other);
+      await assert.rejects(reader({...redirects,[donor]:redirects[donor]-1,[other]:(redirects[other]??0)+1}),
+        /redirect census differs from reviewed XML/);
+      for(const bad of [182,184])
+        await assert.rejects(verify(namespace_rows,[xml],bad),/redirect count differs from reviewed XML/);
+      await verify(namespace_rows,[[...xml.slice(0,4),'0'.repeat(40)]],184);
+    }
     if(wiki==='zawiktionary'){
       assert.equal(namespace_rows[0],185);
       for(const inputs of [[[...xml.slice(0,4),'0'.repeat(40)]],[[wiki,date,'extra.xml.bz2',1,'0'.repeat(40)],xml]])
