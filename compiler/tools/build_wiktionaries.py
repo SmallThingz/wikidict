@@ -10675,7 +10675,7 @@ def require_current_staging_version(path, version, metadata=None):
         if any(metadata.get(key)!=value for key,value in expected.items()):
             raise ValueError(f'Inconsistent publication dump transport at {path}')
 
-def publication_inventory(root, *, allow_raw=False, allow_fallback_pair=False, hash_member=None, expected_build_inputs=None):
+def publication_inventory(root, *, allow_raw=False, allow_fallback_pair=False, hash_member=None, existing_manifest=None):
     """Pin verified data bytes so resume cannot bless missing or changed output."""
     required={'languages.tsv','page-coverage.json','namespace-coverage.json'}
     fallback_names={FALLBACK_REPORT_NAME,FALLBACK_GZIP_NAME}
@@ -10694,6 +10694,7 @@ def publication_inventory(root, *, allow_raw=False, allow_fallback_pair=False, h
                 pending.append(path)
             else:files.append(path)
     inventory={}
+    identity=None
     for path in sorted(files):
         name=path.relative_to(root).as_posix()
         if path.is_symlink():raise ValueError('Unsafe publication artifact: '+name)
@@ -10702,18 +10703,23 @@ def publication_inventory(root, *, allow_raw=False, allow_fallback_pair=False, h
                                   not (allow_raw and name.endswith('.wikblb'))):
             raise ValueError('Unexpected publication artifact: '+name)
         before=index_identity(path.stat())
-        digest=hash_member(name, path) if hash_member is not None else sha256_file(path)
+        if name == BUILD_IDENTITY_NAME and existing_manifest is not None:
+            # This hidden record sorts before any dictionary payload. Authenticate
+            # and compare the exact bytes here, rather than hash them twice or
+            # read a whole edition before noticing it has different build options.
+            pin = existing_manifest['publication_files'].get(name)
+            identity = read_matching_build_inputs(path, pin, existing_manifest['build_inputs'], BUILD_ENVELOPE_MAX_BYTES)
+            digest = pin['sha256']
+        else:
+            digest=hash_member(name, path) if hash_member is not None else sha256_file(path)
         if index_identity(path.stat())!=before:raise ValueError('Publication artifact changed while reading: '+name)
         inventory[name]={'size':before['size'],'sha256':digest}
     if BUILD_IDENTITY_NAME in inventory or NATIVE_ROLE_DETAILS_NAME in inventory:
         path = root/BUILD_IDENTITY_NAME
-        if expected_build_inputs is None:
+        if identity is None:
             identity = read_small_json(path, BUILD_ENVELOPE_MAX_BYTES)
             if not isinstance(identity, dict):
                 raise ValueError(f'Invalid build envelope: {path}')
-        else:
-            identity = read_matching_build_inputs(path, inventory.get(BUILD_IDENTITY_NAME),
-                                                  expected_build_inputs, BUILD_ENVELOPE_MAX_BYTES)
         restore_publication_build_identity(root, identity)
         if NATIVE_ROLE_DETAILS_NAME in inventory:
             reference = identity.get(NATIVE_ROLE_DETAILS_KEY)
@@ -11345,15 +11351,16 @@ def _build_locked(items, downloads, output, zig, compression_workers=None, expan
         except (OSError,json.JSONDecodeError):
             metadata={}
         if not isinstance(metadata,dict): metadata={}
-        stored_form = metadata.get('build_inputs')
+        stored_manifest = metadata
         metadata=restore_publication_metadata(target,metadata)
         require_current_staging_version(target,metadata.get('dump_staging_version'),metadata)
         if metadata.get('edition')!=edition or metadata.get('date')!=date:
             raise ValueError('Existing output identifies a different edition or date')
         recorded_files = metadata.get('publication_files')
-        if isinstance(recorded_files, dict):
-            verify_publication_build_time(target, metadata, recorded_files)
-            verify_publication_routing_inputs(target, metadata, recorded_files)
+        if not isinstance(recorded_files, dict):
+            raise ValueError('Existing output publication inventory is missing or changed')
+        verify_publication_build_time(target, metadata, recorded_files)
+        verify_publication_routing_inputs(target, metadata, recorded_files)
         if now_unix is not None and metadata.get('now_unix')!=now_unix:
             raise ValueError('Existing output uses a different or unrecorded build time; choose a new output directory')
         if metadata.get('interwiki_map_sha256')!=interwiki_sha:
@@ -11384,10 +11391,9 @@ def _build_locked(items, downloads, output, zig, compression_workers=None, expan
         for field,name in (('page_coverage_report','page-coverage.json'),
                            ('namespace_coverage_report','namespace-coverage.json')):
             if metadata.get(field)!=name:raise ValueError('Existing output identifies a different coverage report')
-        inventory=publication_inventory(target,hash_member=_hash_existing_publication_member, expected_build_inputs=stored_form)
-        recorded=recorded_files
-        if (not isinstance(recorded,dict) or any(not isinstance(value,dict) or
-                type(value.get('size')) is not int for value in recorded.values()) or recorded!=inventory):
+        inventory=publication_inventory(target,hash_member=_hash_existing_publication_member, existing_manifest=stored_manifest)
+        if (any(not isinstance(value,dict) or type(value.get('size')) is not int for value in recorded_files.values())
+                or recorded_files!=inventory):
             raise ValueError('Existing output publication inventory is missing or changed')
         check_language_members(target, inventory)
         blobs=sum(name.endswith('.wikblb.xz') for name in inventory)
