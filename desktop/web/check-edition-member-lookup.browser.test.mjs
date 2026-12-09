@@ -625,3 +625,44 @@ test('edition CLI resumes a real Japanese table member and reports wrong native 
   const issues=(await readFile(path.join(out,'issues.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
   assert.ok(issues.some(i=>i.completeHash===seal && i.problems.nativeTableLinkLanguages==='different'));
 });
+
+test('edition review checks every drawn same-member fragment of selected records without counting absent titles as failures',async t=>{
+  const {openPublicationIndex}=await import('./check-edition-publication.mjs');
+  const dir=await mkdtemp(path.join(repo,'.tmp','mf-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const root=path.join(dir,'selection');await mkdir(root);
+  const pin={size:305804,sha256:'90a581c7a87a985818d62c0a10300aa8f7153ab5c14a755a4e5d513ef72f3fde'};
+  await link(path.join(repo,'android/app/src/androidTest/assets',member),path.join(root,member));
+  const {index}=await openPublicationIndex(root,member,pin);
+  const manifest=JSON.stringify({edition,date:'20000101',status:'built',blobs:1,publication_files:{[member]:pin}}),seal=hash(manifest);
+  await writeFile(path.join(root,'complete.json'),manifest);
+  const list=path.join(dir,'editions.tsv'),review=path.join(dir,'review.json'),out=path.join(dir,'report');
+  await writeFile(list,'edition\tstatus\toutput_directory\tcomplete_sha256\n'+[edition,'built',root,seal].join('\t')+'\n');
+  const cases=['month','April','GNU FDL'].map(title=>{
+    const ordinal=index.rows.findIndex(r=>r.title===title),{offset,length}=index.rows[ordinal];
+    return {ordinal,title,offset,length,width:600,memberFragments:true};
+  });
+  await writeFile(review,JSON.stringify([{edition,completeHash:seal,members:{[member]:cases}}]));
+  const run=(...flags)=>promisify(execFile)(process.execPath,[path.join(web,'check-edition-layout.mjs'),list,out,edition,'--scroll-review',review,'--checkpoint-rows','1',...flags],
+    {env:{...process.env,TMPDIR:dir,XDG_CONFIG_HOME:path.join(dir,'c'),XDG_DATA_HOME:path.join(dir,'d'),XDG_CACHE_HOME:path.join(dir,'k')}})
+    .then(()=>({code:0}),e=>e);
+  const pause=await run('--pause-after-rows','1');assert.equal(pause.code,75,pause.stderr);
+  const lines=(await readFile(path.join(out,'scroll-review.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(lines.map(({title,memberSha256,completeHash})=>[title,memberSha256,completeHash]),cases.map(c=>[c.title,pin.sha256,seal]));
+  const [month,april,none]=lines.map(x=>x.seen);
+  assert.deepEqual([month.activated,month.destinations,month.reached,month.unreached],[7,7,7,0]);
+  assert.ok(month.outsideMember>0);
+  assert.equal(april.unreached,6);assert.equal(april.reached,6);
+  assert.ok(april.examples.some(e=>e.title==='June' && e.fragment==='English: Q120' && e.reason==='missing'));
+  assert.equal(none.destinations,0);
+  const receipt=await readFile(path.join(out,'scroll-review.jsonl'));
+  assert.equal(JSON.parse(await readFile(path.join(out,'checkpoint.json'))).state.scrollDigest,hash(receipt));
+  const done=await run('--resume');assert.equal(done.code,2,done.stderr);
+  assert.deepEqual(await readFile(path.join(out,'scroll-review.jsonl')),receipt);
+  const stat=JSON.parse(await readFile(path.join(out,'editions.jsonl')));
+  assert.equal(stat.indexed,30);assert.equal(stat.completedMembers,1);assert.equal(stat.readerReviewPending,true);
+  const survey={rows:3,rowsWithoutTargets:1,destinations:19,reached:13,unreached:6};
+  assert.deepEqual(stat.memberFragmentSurvey,survey);
+  assert.deepEqual(JSON.parse(await readFile(path.join(out,'run.json'))).memberFragmentSurveys[edition],survey);
+  const issues=(await readFile(path.join(out,'issues.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+  assert.ok(issues.some(i=>i.completeHash===seal && i.problems.memberFragmentSurvey?.unreached===6));
+});

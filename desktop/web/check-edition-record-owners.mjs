@@ -6,6 +6,7 @@ import {readFile} from 'node:fs/promises';
 import {findRecord,readEntry} from './library.js';
 import {isSourceSpecialPageTitle,readingLinkParts,validate} from './validate.js';
 import {normalizeVisibleText} from './check-edition-text.js';
+import {activateLink} from './check-edition-viewport.mjs';
 import pageCounts from '../../compiler/tools/reviewed_source_page_counts.json' with {type:'json'};
 
 const sourceInventory = 'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0';
@@ -454,6 +455,75 @@ async function activateSourceLookup(page,entry,witness) {
   return {lookup:{owner:seen.owner,name:seen.name,target,...(fragment===undefined?{}:{fragment})},address:parsed};
 }
 
+// Runs in the browser. Each address starts from the actual Reader's initial
+// disclosure state, not the state left open by a preceding successful lookup.
+function observeMemberArrivals({value,fragments}) {
+  const main=document.querySelector('main');
+  return fragments.map(fragment=>{
+    Product.mountAuditEntry(main,value,value.source_edition);
+    if (!Product.hasRenderedHeading(main,value,true)) throw Error('Member lookup destination heading differs');
+    const reached=Product.revealFragment(main,fragment), focus=document.activeElement;
+    const lead=focus?.matches('details') ? focus.querySelector(':scope > summary') :
+      focus?.matches('li') ? focus.querySelector(':scope > .definition') ?? focus : focus;
+    const box=lead?.getBoundingClientRect();
+    const reason=reached ? null : Product.unresolvedLocalFragments(main,[fragment]).examples[0]?.reason ?? 'not-resolved';
+    return {reached,reason,focusedId:main.contains(focus)?focus.id:null,visible:!!(main.contains(focus) && main!==focus && box && box.width && box.height &&
+      box.bottom>0 && box.top<innerHeight && box.right>0 && box.left<innerWidth &&
+      !lead.closest('[inert],[aria-hidden="true" i]') && lead.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))};
+  });
+}
+
+// Review a source record without a hand-picked list of its known-good links.
+// Only direct titles in this member are in scope; an absent title is not an error.
+export async function verifyMemberFragments(page,entry,member) {
+  const urls=await page.locator('main a').evaluateAll(links=>{
+    const unique=new Map();
+    for (const [index,a] of links.entries()) {
+      const href=a.getAttribute('href');
+      if (!href?.startsWith('#') || (href.indexOf('#',1)<0 && !/%23/i.test(href)) ||
+          a.dataset.localFragment!==undefined || unique.has(href) ||
+          !a.getClientRects().length || !a.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) continue;
+      unique.set(href,index);
+    }
+    return [...unique];
+  });
+  const targets=new Map(), seen={outsideMember:0,activated:0,destinations:0,reached:0,unreached:0,examples:[]};
+  for (const [href,index] of urls) {
+    const parts=href.slice(1).split('#').map(decodeURIComponent);
+    if (parts.length>2) throw Error('Invalid Reader lookup href');
+    const {lookupTitle,fragment}=readingLinkParts(...parts);
+    if (!fragment || !lookupTitle || lookupTitle===entry.title || isSourceSpecialPageTitle(lookupTitle)) continue;
+    const row=findRecord(member.rows,lookupTitle);
+    if (!row) {++seen.outsideMember;continue;}
+    const link=page.locator('main a').nth(index);
+    assert.ok(await link.evaluate(a=>a.tabIndex>=0 && !a.closest('[inert],[aria-hidden="true" i]')),
+      'Member fragment link is not keyboard reachable');
+    const action=await activateLink(page,link);
+    assert.equal(action.href,href,'Source link changed during review');
+    assert.equal(action.confirmedBy,'matching dispatch','Member fragment keyboard dispatch differs');
+    assert.deepEqual(action.after.actions.at(-1),parts);
+    await page.evaluate(()=>{window.auditActions.length=0;});
+    ++seen.activated;
+    if (!targets.has(row)) targets.set(row,new Set());
+    targets.get(row).add(fragment);
+  }
+  for (const [row,fragments] of targets) {
+    const hit={dictionary:member.id,context:member.id,raw_key:row.raw_key??row.title,title:row.title,kind:'language',language:entry.language};
+    const value=await readEntry([member],hit,(m,r)=>m.source.read(r.offset,r.length));
+    assert.ok(value.title===row.title && value.language===entry.language && value.language_code===entry.language_code,
+      'Member fragment destination identity differs');
+    value.source_edition=entry.source_edition;
+    const addresses=[...fragments], results=await page.evaluate(observeMemberArrivals,{value,fragments:addresses});
+    for(const [i,result] of results.entries()){
+      ++seen.destinations;
+      if (result.reached && result.visible) {++seen.reached;continue;}
+      ++seen.unreached;
+      if (seen.examples.length<8) seen.examples.push({title:row.title,fragment:addresses[i],reason:result.reason ?? 'focus-not-visible'});
+    }
+  }
+  return seen;
+}
+
 // A compiled route witness does not certify a source generation or a lookup in
 // another member. Never substitute a sibling, alias, or a plain headword for
 // the reviewed target. readEntry consumes the same sealed index and byte source.
@@ -474,18 +544,7 @@ export async function verifyMemberLookup(page,entry,member,witness) {
   assert.ok(value.title===lookupTitle && value.language_code===entry.language_code && value.language===entry.language,
     'Member lookup destination identity differs');
   value.source_edition=entry.source_edition;
-  const seen=await page.evaluate(({value,fragment})=>{
-    const main=document.querySelector('main');
-    Product.mountAuditEntry(main,value,value.source_edition);
-    if (!Product.hasRenderedHeading(main,value,true)) throw Error('Member lookup destination heading differs');
-    const reached=Product.revealFragment(main,fragment), focus=document.activeElement;
-    const lead=focus?.matches('details') ? focus.querySelector(':scope > summary') :
-      focus?.matches('li') ? focus.querySelector(':scope > .definition') ?? focus : focus;
-    const box=lead?.getBoundingClientRect();
-    return {reached,focusedId:main.contains(focus)?focus.id:null,visible:!!(box && box.width && box.height &&
-      box.bottom>0 && box.top<innerHeight && box.right>0 && box.left<innerWidth &&
-      !lead.closest('[inert],[aria-hidden="true" i]') && lead.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))};
-  },{value,fragment});
+  const [seen]=await page.evaluate(observeMemberArrivals,{value,fragments:[fragment]});
   const address=lookupTitle+'#'+fragment;
   assert.ok(seen.reached,'Member lookup did not reach '+address);
   assert.equal(seen.focusedId,dest.focusedId,'Member lookup focused owner differs: '+address);
