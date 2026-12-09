@@ -5301,3 +5301,51 @@ test('narrow citations keep literal URL components and following English words l
     }
   }
 });
+
+test('Japanese day-counter table renders the expanded source readings and links in their own spanned cells',async t=>{
+  const raw=await readFile(new URL('../../compiler/src/encoder/testdata/sr-ji-affix210/page.expanded.wikitext',import.meta.url));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'c042ac0556b81424befbc42f554eee90b2b549dfc59db9bf4116563b0a83bea0');
+  // In this retained expansion each physical line is one cell. Only the
+  // selected table uses this oracle; this is not a general wikitext parser.
+  const table=raw.toString().split('=====See also=====\n')[1].split('|}')[0];
+  const rows=table.split('\n|-\n').slice(1).map(row=>row.trimEnd().split('\n').map(line=>{
+    assert.match(line,/^[!|]/);
+    const links=[...line.matchAll(/\[\[([^|\]]+)\|[^\]]*\]\]/gu)];
+    const readings=Array.from(line.matchAll(/<ruby>([^<>]+)<rp>\(<\/rp><rt>([^<>]+)<\/rt><rp>\)<\/rp><\/ruby>/gu),m=>{
+      const target=links.find(l=>m.index>l.index && m.index+m[0].length<=l.index+l[0].length)?.[1]??null;
+      return [m[1],m[2],target,target];
+    });
+    assert.equal(readings.length,(line.match(/<ruby>/gu)??[]).length);
+    return [line[0]==='!'?'TH':'TD',+(line.match(/^[!|]\s*colspan=(\d+)/u)?.[1]??1),
+      +(line.match(/^[!|]\s*rowspan=(\d+)/u)?.[1]??1),readings];
+  }));
+  assert.deepEqual([rows.length,rows.flat().length,rows.flat().reduce((n,c)=>n+c[3].length,0)],[8,66,94]);
+  const entry=await openSerbianJapaneseDay(), page=await readerPage(t);
+  await page.evaluate(async entry=>{
+    const {renderEntry}=await import('/renderer.js');
+    window.followed=[];
+    document.querySelector('main').replaceChildren(renderEntry(entry,(...target)=>window.followed.push(target),
+      {collapseOtherSections:false,allowAudio:false,allowImages:false}));
+  },entry);
+  const grid=page.locator('details#See_also > .table-scroll > table');
+  for (const width of [360,900]) {
+    await page.setViewportSize({width,height:780});
+    assert.equal(await grid.isVisible(),true);
+    const actual=await grid.evaluate(table=>Array.from(table.rows,row=>Array.from(row.cells,cell=>[
+      cell.tagName,cell.colSpan,cell.rowSpan,Array.from(cell.querySelectorAll('ruby'),ruby=>{
+        const base=ruby.querySelector('.compiled-ruby-base'),reading=ruby.querySelector('rt');
+        function destination(el) {
+          const link=el.querySelector('a[href]')??el.closest('a[href]');
+          return link&&decodeURIComponent(link.getAttribute('href').slice(1));
+        }
+        return [base.textContent,reading.textContent,destination(base),destination(reading)];
+      })
+    ])));
+    assert.deepEqual(actual,rows);
+    const reading=grid.locator('tr').nth(2).locator('td').nth(1).getByRole('link',{name:'ふつ',exact:true});
+    await reading.focus();
+    assert.equal(await reading.evaluate(a=>a===document.activeElement&&a.getBoundingClientRect().width>0),true);
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await page.evaluate(()=>window.followed.splice(0)),[['二日#Јапански']]);
+  }
+});

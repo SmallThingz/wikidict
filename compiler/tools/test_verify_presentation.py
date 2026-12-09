@@ -3744,6 +3744,37 @@ class ResumeAuditTests(unittest.TestCase):
             self.assertEqual(changed['sense_owners']['count'],3)
             self.assertNotEqual(changed['sense_owners'],observed['sense_owners'])
 
+    def test_serbian_direct_tables_keep_reader_cell_owners_across_resume(self):
+        raw = (Path(__file__).resolve().parents[2]/'compiler/src/encoder/testdata/sr-ji-affix210/reader.json').read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),'edc6a9c827c0e53c3bb27a749dd9571609a1e5ffeba34687704776cf426e09be')
+        entry, = json.loads(raw)['entries']
+        owner, title = entry['language'], entry['title']
+        self.assertEqual((owner,title),('Јапански','日'))
+        with Fixture() as f:
+            # The real saved export, plus an alias and one paginated control.
+            f.language(owner,[entry,f.entry(title+'x','later',language=owner)],{'A':dict(entry,redirect=dict(
+                source_title='A',target_title=title,fragment='',followed=True))})
+            f.page_size = 1
+            offsets = []
+            def query(op,*args):
+                if op == 'search':
+                    offsets.append(int(args[args.index('--offset')+1]))
+                    if offsets == [0,1,2]:
+                        raise RuntimeError('interrupted after table record')
+                return f.query(op,*args)
+            for first in (True,False):
+                with ExitStack() as stack:
+                    cp = audit.AuditCheckpoint(stack,f.root/'tables.db',{'test':'direct-tables'})
+                    if first:
+                        with self.assertRaisesRegex(RuntimeError,'interrupted after table record'):
+                            audit.scan(f.root,query,checkpoint=cp,checkpoint_guard=lambda:None)
+                    else:
+                        result = audit.scan(f.root,query,checkpoint=cp,checkpoint_guard=lambda:None)
+            self.assertEqual(offsets,[0,1,2,2])
+            self.assertEqual(result['direct_tables'],dict(count=7,
+                sha256='c6a66f0764cb3fe0503473f48d729e32b25e095b1845bdeb404bf86864a96a0d'))
+            self.assertEqual(result['views'][0]['tables_sha256'],'12eda0163307b935239575de05d18ac6e2d8e1618b865f8dd703fbbf42e08f3f')
+
     def test_italian_sense_owner_native_reference_and_nested_control(self):
         raw = (Path(__file__).resolve().parents[2]/'desktop/tests/fixtures/it-cediglia-disclosure/entry.json').read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(),'24858c50a946139afa44c87d4d4f34bf4c53b7dc519b9aca6d130e9f01c3ed70')
