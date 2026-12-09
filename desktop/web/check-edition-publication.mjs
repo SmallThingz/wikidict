@@ -334,6 +334,7 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
         const observed = Object.fromEntries(report.namespaces.map(row => [row.id, row.input_rows]));
         if (includePageCounts) {
           evidence.pageCounts.namespaceRows = observed;
+          if (report.registry_sha256 != null) evidence.pageCounts.namespaceRegistrySha256 = report.registry_sha256;
           evidence.pageCounts.dispositions = report.namespaces; // in-process input to the source-bound native summary check
         }
         if (sourceReview) compareNamespaceRows(observed, sourceReview.namespace_rows, 'reviewed source index');
@@ -695,6 +696,15 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
       if (Object.hasOwn(sql,'matched_local_titles')) {
         assert.equal(sql.matched_local_titles,sql.matched_pages,'Native page SQL title population differs');
         scan.nativeProducerPageSql.localTitles=sql.matched_local_titles;
+      }
+      if (Object.hasOwn(sql,'namespace_prefixes')) {
+        const p = sql.namespace_prefixes;
+        const nonMain = census.input_pages - (rows[0] ?? 0);
+        assert.ok(census.namespaces_checked && validDigest(pageCounts.namespaceRegistrySha256) &&
+          p?.registry_sha256 === pageCounts.namespaceRegistrySha256 && sql.matched_local_titles === sql.matched_pages &&
+          Number.isSafeInteger(p.exact) && p.exact >= 0 && p.exact <= nonMain &&
+          p.other === nonMain - p.exact, 'Native namespace prefix comparison differs from publication');
+        scan.nativeProducerPageSql.namespacePrefixes = {registrySha256:p.registry_sha256,exact:p.exact,other:p.other};
       }
     }
     const overlap = census.redirect_rows_without_source;
@@ -1254,6 +1264,9 @@ export function editionCoverage(stat, scan, members, mainSources) {
   if (stat.sourceInventorySha256 !== undefined) {
     coverage.sourcePageIdentities = sourcePageIdentities(scan);
     if (coverage.sourcePageIdentities === 'repeated-page-revisions') coverage.readerReviewPending = true;
+    // The original prefix may be a valid normalized alias, but local SQL
+    // titles alone cannot attest to its routing. Leave that evidence open.
+    if (scan.nativeProducerPageSql?.namespacePrefixes?.other > 0) coverage.readerReviewPending = true;
   }
   // Rendering every row is coverage, not disposition of a known Reader finding.
   // Don't turn a missing or differently bound Reader summary into a clean scan.

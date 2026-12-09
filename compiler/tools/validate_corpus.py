@@ -579,7 +579,7 @@ def validate(args):
                 if authority is None:
                     raise ValueError('Dated page SQL needs the selected namespace registry to identify the Writer edition')
                 source_files = selected_source_files(authority.wiki, authority.date, pin, dumpstatus)
-                sql_ids = PageIdMembership(retain_xml=False, track_sql_titles=True)
+                sql_ids = PageIdMembership(retain_xml=False, track_sql_titles=True, namespace_registry=authority)
             if authority is not None:
                 # Prepared dumps may use an undated local name. Neither a dated
                 # operand nor its resolved original may contradict the registry.

@@ -911,18 +911,18 @@ class PublicationPageCoverageTests(unittest.TestCase):
             check(title,xml_title=title+'x')
 
     @contextmanager
-    def alpha_source(self):
+    def alpha_source(self, *, ns=0, title='A:B C', dbkey='A:B_C'):
         import download_wiktionaries as discovery
         wiki,date = 'testwiktionary','20261001'
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             index = base/'page-index.tsv'
-            index.write_bytes(b'0\t0\tA:B C\t\t3\t7\tdate\tuser\twikitext\t0\t1\t0\n')
+            index.write_bytes(f'0\t0\t{title}\t\t3\t7\tdate\tuser\twikitext\t{ns}\t1\t0\n'.encode())
             sql = base/f'{wiki}-{date}-page.sql.gz'
             sql.write_bytes(gzip.compress(b"CREATE TABLE `page` (\n"
                 b"  `page_title` varbinary(255),\n  `page_namespace` int,\n  `page_latest` int,\n"
                 b"  `page_content_model` varbinary(32),\n  `page_id` int,\n  `page_is_redirect` int,\n  `page_len` int\n);\n"
-                b"INSERT INTO `page` VALUES ('A:B_C',0,7,NULL,3,0,0);\n"))
+                + f"INSERT INTO `page` VALUES ('{dbkey}',{ns},7,NULL,3,0,0);\n".encode()))
             jobs = {}
             for role in discovery.JOBS:
                 suffix = 'pages-meta-current.xml.bz2' if role=='metacurrentdump' else discovery.SQL_TABLES[role]+'.sql.gz'
@@ -961,6 +961,87 @@ class PublicationPageCoverageTests(unittest.TestCase):
             '0\t\t\tcase-sensitive\t0\t1\t0\t\tmain\tdictionary_entries\n'
             '10\tTemplate\tTemplate\tfirst-letter\t0\t0\t0\t\tcompile_only\tstandard_build_input\n'
             '14\tCategory\tCategory\tfirst-letter\t0\t0\t0\t\tcompile_only\tstandard_build_input\n')
+
+    def test_source_namespace_spelling_is_bound_before_writer_or_reader_work(self):
+        import argparse
+        import verify_source_index as source_check
+        import validate_corpus as corpus
+        class WriterBoundary(Exception): pass
+        for ns, title, dbkey, expected in [
+            (10,'Vorlage:A:B C','A:B_C',(1,0)), (10,'Template:A','A',(1,0)),
+            (10,'V:A','A',(1,0)), (10,'vorlage:A','A',(0,1)),
+            (0,'Template:A B','Template:A_B',(0,0)),
+            (10,'Category:A','A','prefix belongs to 14, not 10'),
+            (44,'Vorlage:A','A','Unregistered producer namespace')]:
+            with self.subTest(title=title, ns=ns), self.alpha_source(ns=ns,title=title,dbkey=dbkey) as (base,wiki,date,pin,status,sql,index):
+                self.alpha_namespace(base,wiki,date)
+                path = base/'namespace-registry.tsv'
+                path.write_bytes(path.read_bytes().replace(b'10\tTemplate\t',b'10\tVorlage\t').replace(
+                    b'standard_build_input\n',b'standard_build_input\tV\n',1))
+                digest = audit.file_sha256(path)
+                dump = base/'pages.xml'
+                dump.touch()
+                args = argparse.Namespace(builder='writer',verifier='verifier',dump=dump,expander_root=base,
+                    output=base/'edition',report=base/'report',workers=1,source_page_sql=sql,dumpstatus=status,source_inventory_sha256=pin)
+                def compare(hash=digest):
+                    return source_check.verify(wiki,date,pin,status,sql,index,namespace_registry=path,registry_sha256=hash)
+                with mock.patch.object(corpus.subprocess,'run',side_effect=WriterBoundary) as writer:
+                    if isinstance(expected,str):
+                        with self.assertRaisesRegex(ValueError,expected): compare()
+                        with self.assertRaisesRegex(ValueError,expected): corpus.validate(args)
+                        writer.assert_not_called()
+                    else:
+                        proof = dict(registry_sha256=digest,exact=expected[0],other=expected[1])
+                        self.assertEqual(compare()['producer_page_index']['source_page_sql']['namespace_prefixes'],proof)
+                        with self.assertRaises(WriterBoundary): corpus.validate(args)
+                        writer.assert_called_once()
+                        self.assertEqual(json.loads((args.report/'status.json').read_bytes())['selected_page_sql']['namespace_prefixes'],proof)
+                        with self.assertRaisesRegex(ValueError,'selected digest'): compare('1'*64)
+
+    def test_reader_audit_requires_the_registry_from_sealed_namespace_coverage(self):
+        for variant in ('matching','swapped','changed-registry','absent-pin'):
+            title = 'Category:Example' if variant == 'swapped' else 'Vorlage:Example'
+            with self.subTest(variant), self.alpha_source(ns=10,title=title,dbkey='Example') as (base,wiki,date,pin,status,sql,index):
+                root = base/'edition'
+                root.mkdir()
+                self.alpha_namespace(base,wiki,date)
+                reg = base/'namespace-registry.tsv'
+                reg.write_bytes(reg.read_bytes().replace(b'10\tTemplate\t',b'10\tVorlage\t'))
+                digest = audit.file_sha256(reg)
+                counts = dict(input_rows=1,compile_only_rows=1,source_unavailable_rows=0,dispatched_rows=0,
+                              expanded_pages=0,fallback_pages=0,duplicate_rows=0)
+                coverage = dict(version=1,namespaces=[dict(counts,id=10,name='Vorlage',kind=None)])
+                if variant!='absent-pin': coverage['registry_sha256']=digest
+                (root/'namespace-coverage.json').write_text(json.dumps(coverage))
+                (root/'page-coverage.json').write_text(json.dumps(dict(version=1,start_page=0,requested_limit=None,
+                    index_byte_offset=0,pages_seen=1,expected_input_pages=1,page_index_sha256=audit.file_sha256(index),
+                    page_index_identity=dict(size=index.stat().st_size,device_major=0,device_minor=1,inode=1,mtime_ns=1))))
+                (root/'languages.tsv').write_bytes(b'heading\n')
+                import verify_source_index as source_check
+                manifest = dict(edition=wiki,date=date,status='empty',input_pages=1,blobs=0,
+                    build_inputs=dict(files=source_check.selected_source_files(wiki,date,pin,status)),
+                    namespace_coverage_totals=counts,namespace_coverage_report='namespace-coverage.json',
+                    publication_files={p.name:dict(size=p.stat().st_size,sha256=audit.file_sha256(p)) for p in root.iterdir()})
+                (root/'complete.json').write_text(json.dumps(manifest))
+                if variant=='changed-registry':
+                    reg.write_bytes(reg.read_bytes().replace(b'Vorlage',b'VorlagX'))
+                args = ['audit','--binary',audit.__file__,'--root',str(root),'--report',str(base/'report.json'),'--summary-json',
+                        '--publication-sha256',audit.file_sha256(root/'complete.json'),'--producer-page-index',str(index),
+                        '--source-inventory-sha256',pin,'--source-page-sql',str(sql),'--namespace-registry',str(reg)]
+                with Fixture() as fixture, mock.patch('sys.argv',args), mock.patch('sys.stdout',new_callable=io.StringIO) as out, mock.patch.object(
+                        audit,'cli_query',side_effect=lambda _exe,_root,*parts:fixture.query(*parts)) as reader:
+                    rc = audit.main()
+                    result = json.loads(out.getvalue())
+                    if variant=='matching':
+                        self.assertEqual(rc,0,result)
+                        reader.assert_called()
+                        self.assertEqual(result['producer_page_index']['source_page_sql']['namespace_prefixes'],
+                                         dict(registry_sha256=digest,exact=1,other=0))
+                    else:
+                        self.assertEqual(rc,2,result)
+                        self.assertIn({'swapped':'belongs to 14','absent-pin':'No selected namespace registry',
+                                       'changed-registry':'differs from selected digest'}[variant],result['error'])
+                        reader.assert_not_called()
 
     def test_staged_writer_checks_xml_inventory_recipe_not_just_frames_and_page_sql(self):
         import argparse
