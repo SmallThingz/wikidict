@@ -727,6 +727,52 @@ class SavedDiscoveryTests(unittest.TestCase):
                              [('igwiktionary-20261001-pages-meta-current.xml.bz2','6594377ad4508fb2156743483b017af5c1b1cf4b')])
             self.assertEqual(d.select_manifest_files({'files':rows}), rows)
 
+    def test_one_offline_resume_checks_every_selected_edition_against_its_own_status(self):
+        data = Path(__file__).parent/'testdata'
+        witnesses = [('gvwiktionary', data/'gv-current-figure/dumpstatus.json.gz',
+                      '27317010adfaee2635170159ef60c5f158ae47ae8bdba56f3630d9133c80d0a6'),
+                     ('igwiktionary', data/'ig-selected-figure-png/dumpstatus.json.gz',
+                      '88a013b337637e69be817052a2bda0e95d356e60f07997ffe837fef95cd80fca')]
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            ig=self.plan(root)
+            gv=self.plan(root,wiki='gvwiktionary')
+            pins=ig['source_inventory_sha256']|gv['source_inventory_sha256']
+            manifest=dict(ig,files=ig['files']+gv['files'],source_inventory_sha256=pins,
+                          requested_editions=list(pins),language_registries=ig['language_registries']+gv['language_registries'])
+            path=root/'manifest.json'
+            path.write_text(json.dumps(manifest))
+            def run(wikis, proofs):
+                argv=['download','--output',tmp,'--resume','--plan','--wikis',*wikis]
+                for _,file,digest in proofs:
+                    argv.extend(['--check-dumpstatus',str(file),digest])
+                with patch.object(sys,'argv',argv), patch.object(d,'fetch',side_effect=AssertionError('unexpected network')), \
+                     patch.object(d,'download_all',side_effect=AssertionError('unexpected transfer')):
+                    d.main()
+            wikis=[w for w,_,_ in witnesses]
+            before=path.read_bytes()
+            with patch('builtins.print') as output:
+                run(wikis,witnesses)
+                self.assertEqual([call.args[0] for call in output.call_args_list],
+                                 ['20 files in saved manifest',*[f'{w} source_inventory_sha256={pins[w]}' for w in wikis]])
+            self.assertEqual(path.read_bytes(),before)
+            for label,selected,proofs,error in [('short',wikis,witnesses[:1],SystemExit),
+                    ('duplicate',[wikis[0]]*2,witnesses,SystemExit),('crossed',wikis,witnesses[::-1],ValueError),
+                    ('corrupt-second',wikis,[witnesses[0],(*witnesses[1][:2],'0'*64)],ValueError)]:
+                with self.subTest(label=label), patch('sys.stderr',new_callable=io.StringIO), \
+                     patch('builtins.print') as output, self.assertRaises(error):
+                    run(selected,proofs)
+                output.assert_not_called()
+            # Wrong SQL with a recomputed file-list digest still looks internally consistent.
+            for row in manifest['files']:
+                if row['wiki']==wikis[1] and row['name'].endswith('-redirect.sql.gz'):
+                    row['sha1']='0'*40
+            pins[wikis[1]]=d.source_inventory_sha256([r for r in manifest['files'] if r['wiki']==wikis[1]])
+            path.write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError,'original dump status for igwiktionary'),patch('builtins.print') as output:
+                run(wikis,witnesses)
+            output.assert_not_called()
+
     def test_legacy_plan_is_checked_offline_against_an_independent_dated_status(self):
         status = Path(__file__).parent / 'testdata/ig-selected-figure-png/dumpstatus.json.gz'
         raw_sha = '88a013b337637e69be817052a2bda0e95d356e60f07997ffe837fef95cd80fca'
