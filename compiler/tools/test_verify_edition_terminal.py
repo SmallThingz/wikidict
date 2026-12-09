@@ -129,6 +129,26 @@ class EditionTerminalTests(unittest.TestCase):
                             stage(label, *args)
                         self.assertFalse((base/label).exists())
 
+    def test_source_bound_reader_does_not_accept_foreign_dated_sql_as_a_local_alias(self):
+        from download_wiktionaries import JOBS, files_from_status
+        fixture = Path(__file__).parent/'testdata/ig-selected-figure-png'
+        jobs = json.loads(gzip.decompress((fixture/'dumpstatus.json.gz').read_bytes()))['jobs']
+        items = files_from_status('igwiktionary','20261001',JOBS,jobs)
+        rows = [[r[k] for k in ('wiki','date','name','size','sha1')] for r in items]
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            def verify(label, filename):
+                selected = [[w,d,filename if n.endswith('-image.sql.gz') else n,size,h] for w,d,n,size,h in rows]
+                source = base/(label+'-input')
+                digest = write_intake_control(source,selected)
+                pin = hashlib.sha256(json.dumps(sorted(selected),separators=(',',':')).encode()).hexdigest()
+                copy_publication(source,base/label,digest,source_inventory_sha256=pin)
+            for label,name in [('real','igwiktionary-20261001-image.sql.gz'),('legacy','archive-image.sql.gz')]:
+                verify(label,name)
+            with self.assertRaisesRegex(CheckFailure, 'filename differs'):
+                verify('foreign','commonswiki-20261001-image.sql.gz')
+            self.assertFalse((base/'foreign').exists())
+
     def test_source_bound_reader_rejects_resealed_build_envelope_with_other_sql_inputs(self):
         from download_wiktionaries import JOBS
         archive = Path(__file__).parent/'testdata/gv-current-figure/dumpstatus.json.gz'

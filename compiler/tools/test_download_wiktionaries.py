@@ -517,6 +517,25 @@ class FigureOfficialSourceSelectionTests(unittest.TestCase):
 
 
 class SavedDiscoveryTests(unittest.TestCase):
+    def test_saved_inventory_binds_wikimedia_sql_filenames_to_the_selected_edition(self):
+        root = Path(__file__).parent/'testdata/ig-selected-figure-png'
+        jobs = json.loads(gzip.decompress((root/'dumpstatus.json.gz').read_bytes()))['jobs']
+        wiki, date = 'igwiktionary', '20261001'
+        files = d.files_from_status(wiki,date,d.JOBS,jobs)
+        def select(items):
+            return d.select_manifest_files(dict(files=items,requested_editions=[wiki],
+                source_inventory_sha256={wiki:d.source_inventory_sha256(items)}), [wiki])
+        self.assertEqual(select(files),files)
+        for role, project in [('image','commonswiki'),('linktarget','enwikibooks'),('imagelinks','zh-min-nanwiktionary')]:
+            name = f'{wiki}-{date}-{role}.sql.gz'
+            item = next(r for r in files if r['name']==name)
+            raw = (root/name).read_bytes()
+            self.assertEqual((len(raw),hashlib.sha1(raw).hexdigest()),(item['size'],item['sha1']))
+            foreign = name.replace(wiki+'-',project+'-',1)
+            crossed = dict(item,name=foreign,url=item['url'].removesuffix(name)+foreign)
+            with self.subTest(role=role), self.assertRaisesRegex(ValueError,'filename differs'):
+                select([crossed if r is item else r for r in files])
+
     def plan(self, root, xml_only=False, wiki='igwiktionary'):
         source = {'igwiktionary':'ig-selected-figure-png', 'gvwiktionary':'gv-current-figure'}[wiki]
         status = gzip.decompress((Path(__file__).parent /
