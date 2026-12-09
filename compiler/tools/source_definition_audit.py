@@ -676,6 +676,8 @@ class CompressedDigestReader:
 
 class RevisionMetadataMismatch(ValueError):
     """A decoded current revision disagrees with a size or digest in its own export."""
+    issue = None
+    member = None
 
 
 class SourcePageAudit:
@@ -703,8 +705,11 @@ class SourcePageAudit:
         def mismatch(field, expected, observed, label):
             nonlocal mismatches
             if on_revision_mismatch is None:
-                raise RevisionMetadataMismatch(f'Stored {label} differs in selected XML: {title!r} '
+                error = RevisionMetadataMismatch(f'Stored {label} differs in selected XML: {title!r} '
                     f'({edition} page {page_id}, revision {revision_id}; declared {expected}, observed {observed})')
+                error.issue = dict(page_id=page_id, revision_id=revision_id, namespace=int(ns), field=field,
+                                   declared=expected, observed=observed)
+                raise error
             mismatches += 1
             on_revision_mismatch(page_id, revision_id, ns, field, expected, observed)
 
@@ -1125,7 +1130,11 @@ class SourceDefinitions(SourcePageAudit):
                         raise ValueError(f'Dump size differs: {path.name}')
                     reader = CompressedDigestReader(raw, sha256=empty_xml)
                     with bz2.BZ2File(reader) as xml:
-                        self._read_pages(xml, headings, manifest['edition'], ranges.get(path.name), id_masks, revision_bands)
+                        try:
+                            self._read_pages(xml, headings, manifest['edition'], ranges.get(path.name), id_masks, revision_bands)
+                        except RevisionMetadataMismatch as error:
+                            error.member = [manifest['edition'],manifest['date'],path.name,size,expected]
+                            raise
                     if reader.digest.hexdigest() != expected:
                         raise ValueError(f'Dump SHA-1 differs: {path.name}')
                     if empty_xml:

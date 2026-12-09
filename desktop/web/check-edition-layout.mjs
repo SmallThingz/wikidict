@@ -985,7 +985,8 @@ try {
     if (stat.compilerFallbackErrors)
       await issue({completeHash},{compilerFallbackErrors:stat.compilerFallbackErrors});
     if (stat.nativeScanEvidenceMissing)
-      await issue({completeHash},{nativeScanEvidenceMissing:stat.nativeComparison});
+      await issue({completeHash,...(stat.attemptedXmlRevision && {sourceInventorySha256:sourceHash})},
+        {nativeScanEvidenceMissing:stat.nativeComparison,...(stat.attemptedXmlRevision && {attemptedXmlRevision:stat.attemptedXmlRevision})});
     if (stat.bodylessLanguageRecords) {
       const {count,displayTitleOnly,first}=stat.bodylessLanguageRecords;
       const [,pin]=members.find(([name])=>name===first.member);
