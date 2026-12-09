@@ -59,7 +59,7 @@ export function createArticleRoute(load = loadBindings) {
     root.append(articleCredit(doc, entry));
 
     let article, wasm, recovery, observer, frame, fontDirty = false, publication = 0;
-    let width, height, first, end, count, step;
+    let width, height, first, end, count, step, directDocument = false;
     let missedSection = Boolean(fragment && restore === undefined);
     const ownsRoot = () => current === route && root.parentNode === entryView;
     const attached = () => ownsRoot() && host.parentNode === root && host.isConnected;
@@ -238,7 +238,10 @@ export function createArticleRoute(load = loadBindings) {
       if (!live()) return;
       // The bridge owns hit testing. The app owns exact lookup, same-entry
       // fragment feedback and safeURL(source_edition) before any external open.
-      if (link.kind === 'internal') onInternal(link.target, link.fragment);
+      if (link.kind === 'internal') {
+        if (directDocument) onInternal(link.target, link.fragment, article.activatingAnchor);
+        else onInternal(link.target, link.fragment);
+      }
       else if (link.kind === 'external') onExternal(link.target);
     }
     function mountDirect() {
@@ -277,6 +280,7 @@ export function createArticleRoute(load = loadBindings) {
         if (!heading || heading.textContent !== entry.title) throw Error('Native document lost its headword.');
         heading.lang = title.lang;
         heading.dir = title.dir;
+        directDocument = true;
         published = true;
         report('native', '');
         return true;
@@ -318,6 +322,7 @@ export function createArticleRoute(load = loadBindings) {
     }
     const route = current = {
       snapshot: () => live() ? first : undefined,
+      hasDirectDocument: () => directDocument && !!live(),
       dispose() {
         delete entryView.dataset.nativeArticle;
         try { release(); } finally { root.remove(); }
@@ -338,7 +343,8 @@ export function createArticleRoute(load = loadBindings) {
     } catch (error) { failed(error); }
   }
 
-  return {mount, dispose, snapshot: () => current?.snapshot()};
+  return {mount, dispose, snapshot: () => current?.snapshot(),
+    hasDirectDocument: () => current?.hasDirectDocument() === true};
 }
 
 export const __WIKIDICT_NATIVE_ARTICLE__ = /* @__PURE__ */ createArticleRoute();

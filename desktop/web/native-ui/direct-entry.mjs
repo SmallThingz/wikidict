@@ -3,7 +3,7 @@ import {validate} from '../validate.js';
 // Only the real retained document resolves events. It also independently owns
 // anchor default cancellation. There is no JavaScript disclosure/key handler.
 function bind(host, handle, isCurrent, onLink) {
-  let reading = false;
+  let reading = false, activatingAnchor = null;
   const live = () => !!handle && isCurrent(controller) === true && !!handle;
   function click(event) {
     if (reading || !live()) return;
@@ -16,11 +16,21 @@ function bind(host, handle, isCurrent, onLink) {
       if (owned !== handle) owned.free();
     }
     if (link === null || !live()) return;
-    try { onLink(link); } // exactly one payload, never an alias history mark
-    finally { if (handle && !live()) controller.dispose(); }
+    // Only the native resolver authorizes the action. Keep its DOM origin
+    // available during delivery even when pointer/AT activation kept focus
+    // elsewhere. Never derive a navigation target from this anchor.
+    const previous = activatingAnchor;
+    try {
+      activatingAnchor = event.composedPath?.().find(el=>el?.localName==='a' && host.contains(el)) ?? null;
+      onLink(link); // exactly one payload, never an alias history mark
+    } finally {
+      activatingAnchor = previous;
+      if (handle && !live()) controller.dispose();
+    }
   }
   const controller = {
     status:'mounted',
+    get activatingAnchor() { return handle && activatingAnchor; },
     dispose() {
       if (!handle) return;
       const owned = handle;
