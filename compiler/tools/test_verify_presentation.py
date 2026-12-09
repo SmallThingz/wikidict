@@ -64,6 +64,31 @@ class PublicationSourceInventoryTests(unittest.TestCase):
                 check(changed, [[*row[:4], '0'*40]])
                 check(changed, [row, [wiki,date,'extra.xml.bz2',1,'0'*40]])
 
+    def test_pinned_xml_redirects_cannot_be_counted_as_completed_direct_pages(self):
+        p = audit.edition_publication
+        cases = json.loads(p.REVIEWED_SOURCE_PAGE_COUNTS.read_bytes())['single_xml_members']
+        for name, census in cases.items():
+            wiki, date, _ = name.split('-', 2)
+            xml = [wiki, date, name, census['size'], census['sha1']]
+            def check(aliases, files, *, omitted=0):
+                rows = [dict(id=int(ns), input_rows=n, alias_pages=aliases if ns == '0' else 0,
+                             expanded_pages=n-omitted if ns == '0' else 0, fallback_pages=0)
+                        for ns,n in census['namespace_rows'].items()]
+                p.verify_namespace_inputs(dict(namespaces=rows), {}, dict(edition=wiki,date=date,build_inputs=dict(files=files)))
+            main = census['namespace_rows'].get('0', 0)
+            if not main:
+                continue
+            actual = census['redirect_rows'].get('0', 0)
+            with self.subTest(edition=wiki):
+                check(actual, [xml])
+                bad = actual - 1 if actual else 1
+                with self.assertRaisesRegex(ValueError, 'redirect count differs from reviewed XML'):
+                    check(bad, [xml])
+                check(bad, [[*xml[:4], '0'*40]])
+                if actual:
+                    # If one source page did not complete, it may have been a redirect.
+                    check(actual-1, [xml], omitted=1)
+
     def test_fallback_page_identity_from_authenticated_manx_source_index(self):
         import download_wiktionaries as discovery
         archive = Path(__file__).parent / 'testdata/gv-current-figure/dumpstatus.json.gz'

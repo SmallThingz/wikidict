@@ -650,6 +650,7 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
     await verifyCompactRoles(root,manifest.build_inputs,files);
     evidence.verifiedMetadata.push(roleDetails);
   }
+  const xmlCensus = reviewedXmlMember(manifest);
   if (includePageCounts && claimsPageCount) {
     evidence.pageCounts = {inputPages:manifest.input_pages};
     if (sourceHash !== undefined) {
@@ -658,6 +659,7 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
       if (selected) evidence.pageCounts.pageSqlSha1 = selected[4];
       const redirects=manifest.build_inputs.files.find(row=>row[2]===edition+'-'+manifest.date+'-redirect.sql.gz');
       if (redirects) evidence.pageCounts.redirectSqlSha1=redirects[4];
+      if (xmlCensus) evidence.pageCounts.reviewedXmlCensus = xmlCensus;
       const prefix = edition+'-'+manifest.date+'-';
       const xml = manifest.build_inputs.files.filter(([, , filename]) => filename.startsWith(prefix) &&
         /^pages-meta-current[0-9]*\.xml(?:-p[0-9]+p[0-9]+)?\.bz2$/.test(filename.slice(prefix.length)));
@@ -685,7 +687,6 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
       const report = publicationJson(bytes, name);
       evidence.namespaceCoverageTotals = checkNamespaceDispositions(report, manifest);
       namespaces = report.namespaces;
-      const xmlCensus = reviewedXmlMember(manifest);
       if (includePageCounts || sourceReview || xmlCensus) {
         const observed = Object.fromEntries(report.namespaces.map(row => [row.id, row.input_rows]));
         if (includePageCounts) {
@@ -704,6 +705,8 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
           assert.equal(row.source_unavailable_rows, unavailable, `Namespace ${row.id} source availability differs from reviewed source index`);
         }
       }
+      if (xmlCensus)
+        evidence.reviewedXmlRedirectBounds = sourceRedirectBounds(namespaces,xmlCensus.redirect_rows,'reviewed XML');
       if (Object.hasOwn(evidence.namespaceCoverageTotals, 'alias_pages')) {
         // Each completed fixed-kind page produces one record. Language pages
         // can produce records for multiple headings. Redirects live in aliases.
@@ -1194,6 +1197,8 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     const review = reviewedPageCounts[sourceHash];
     if (review) for (const key of ['namespace_rows','redirect_rows','rows_without_source'])
       if (review[key]) assert.deepEqual(census[key], review[key], `Producer ${key} differs from reviewed source index`);
+    if (pageCounts.reviewedXmlCensus) for (const key of ['namespace_rows','redirect_rows'])
+      assert.deepEqual(census[key],pageCounts.reviewedXmlCensus[key],`Producer ${key} differs from reviewed XML`);
     scan.nativeProducerPageComparison = census.namespaces_checked ? 'matched-by-namespace' : 'matched-total';
     scan.nativeProducerIndexSha256 = census.page_index_sha256;
   }
@@ -1236,12 +1241,16 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     if (index) assert.deepEqual(rows, index.namespace_rows, 'Producer namespace census differs from selected XML');
     assert.equal(census.namespaces_checked, !!pageCounts.namespaceRows, 'Native XML namespace coverage scope differs');
     if (pageCounts.namespaceRows) compareNamespaceRows(pageCounts.namespaceRows, rows, 'selected XML dumps');
+    if (pageCounts.reviewedXmlCensus) assert.deepEqual(rows,pageCounts.reviewedXmlCensus.namespace_rows,
+      'Selected XML namespace census differs from reviewed XML');
     if (Object.hasOwn(census,'redirect_rows')) {
       const redirects = census.redirect_rows;
       assert.ok(validRowSubset(redirects,rows), 'Invalid native XML redirect counts');
       if (index) assert.deepEqual(redirects,index.redirect_rows, 'Producer redirect census differs from selected XML');
       const expected = reviewedPageCounts[sourceHash]?.redirect_rows;
       if (expected) assert.deepEqual(redirects,expected,'Selected XML redirect census differs from reviewed source index');
+      if (pageCounts.reviewedXmlCensus) assert.deepEqual(redirects,pageCounts.reviewedXmlCensus.redirect_rows,
+        'Selected XML redirect census differs from reviewed XML');
       if (pageCounts.dispositions)
         scan.nativeXmlRedirectBounds = sourceRedirectBounds(pageCounts.dispositions,redirects,'selected XML dumps');
     }
