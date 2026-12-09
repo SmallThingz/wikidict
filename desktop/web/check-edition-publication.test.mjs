@@ -4460,3 +4460,33 @@ test('source census rejects redistributed namespace rows even when the published
     }
   }
 });
+
+test('dated Betawi source banner aliases preserve literal language ownership', async () => {
+  const {datedSourcePartitions}=await import('./check-edition-record-owners.mjs');
+  const {decode}=await import('./blob.js');
+  const inventory='e96fd1781c6126ab043c91754024db525b315da986abe9de2c1c06258ab279eb';
+  const review=await datedSourcePartitions('bewwiktionary','20261001',inventory);
+  assert.equal(await datedSourcePartitions('bewwiktionary','20261001','0'.repeat(64)),null);
+  const root=new URL('../tests/fixtures/bew-pisany/',import.meta.url);
+  const contract=JSON.parse(await readFile(new URL('../bew-pisany-contract01.json',root)));
+  const raw=await readFile(new URL(contract.member_relative,root));assert.equal(sha(raw),contract.member.sha256);
+  const {index,source}=await openPublicationIndex(fileURLToPath(root),contract.member_relative,{size:raw.length,sha256:sha(raw)});
+  const [record]=index.rows;assert.equal(record.title,contract.title);
+  const entries=[decode(await source.read(record.offset,record.length),{...index.metadata,title:record.title})];
+  for(const name of ['acicim','acocol']){
+    const saved=JSON.parse(await readFile(new URL('../../compiler/src/encoder/testdata/bew-term/'+name+'.reader.json',import.meta.url)));
+    assert.equal(saved.operation,'lookup');assert.equal(saved.total_matches,1);
+    assert.equal(saved.entries[0].title,"'"+name);entries.push(saved.entries[0]);
+  }
+  const check=entries=>{
+    const state=review.start();for(const entry of entries)review.observe(state,entry,entry.language);
+    review.validate(state,entries.length);
+    return review.finish(state,false);
+  };
+  const result=check(entries);
+  assert.deepEqual([result.titles,result.expected,result.matched,result.status],[345,345,3,'incomplete-scan']);
+  assert.ok(entries.every(entry=>result.issues.every(issue=>issue.title!==entry.title)));
+  const shifted=check([{...entries[0],language_code:'bew'}]);
+  assert.equal(shifted.matched,0);
+  assert.equal(shifted.issues.find(issue=>issue.title==='pisany').unexpected,1);
+});

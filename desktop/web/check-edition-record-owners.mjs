@@ -721,17 +721,24 @@ export async function verifySourceBodyFragment(page,entry,witness) {
   return seen;
 }
 
-// Reviewed standalone invocations and literal H2s in the complete dated ZA
-// export. Do not infer an owner for missing templates, comments or prose.
-// The normal edition selection independently binds the generation manifest.
+// Reviewed source-derived cases; the publication and its input inventory
+// are selected independently. A matching edition name alone is not enough.
+const partitionInputs = new Map([
+  ['zawiktionary', ['2b3bf6d319e35153067500c4c9cd48ee49aa71fb036f142cadb74ff86d392a24',
+    'za-prefix-owner/source-partitions.json','f8fd2000ae87555d7dd273ef9e2e579e2c80970beb76934e88d4622095a107c0']],
+  ['bewwiktionary', ['e96fd1781c6126ab043c91754024db525b315da986abe9de2c1c06258ab279eb',
+    'bew-language-banners/source-partitions.json','208214e72fd26a116fda7966bd54367c99ed28a3f09b3499b48af56fa3b0da6b']],
+]);
+export function datedPartitionInput(edition){
+  return partitionInputs.get(edition)?.[1];
+}
 export async function datedSourcePartitions(edition,date,inventory) {
-  if (edition!=='zawiktionary' || date!=='20261001' ||
-      inventory!=='2b3bf6d319e35153067500c4c9cd48ee49aa71fb036f142cadb74ff86d392a24') return null;
-  const doc=JSON.parse(await reviewedInput('za-prefix-owner/source-partitions.json',
-    'f8fd2000ae87555d7dd273ef9e2e579e2c80970beb76934e88d4622095a107c0'));
+  const input=partitionInputs.get(edition);
+  if(!input || date!=='20261001' || inventory!==input[0])return null;
+  const doc=JSON.parse(await reviewedInput(input[1],input[2]));
   assert.ok(doc.edition===edition && doc.date===date && doc.source_inventory_sha256===inventory);
   return sourcePartitionReview(doc.pages.map(([, , title,...roles])=>({title,owners:roles.map(role=>{
-    assert.ok(Object.hasOwn(doc.providers,role),'Unreviewed Zhuang source banner');
+    assert.ok(Object.hasOwn(doc.providers,role),'Unreviewed source banner');
     const {code,section,level}=doc.providers[role];
     return {code,section,level};
   })})));
