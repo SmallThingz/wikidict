@@ -85,10 +85,19 @@ BETAWI_PROOF = Path(__file__).with_name('testdata') / 'bew-language-banners/sour
 BETAWI_HASH = 'a45510e6d246830e71815d418290a596c11e19384110989f1167b3c0f5a66969'
 
 
-def flat_source_runs(spans, *, link_parts=False):
+def flat_source_runs(spans, *, link_parts=False, literal_grid=False):
     text, links, styles = '', [], []
     for span in spans:
-        if (span['kind'] not in ('text', 'link') or any(span.get(field) for field in (
+        kind = span['kind']
+        if literal_grid:
+            if kind == 'line_break' and span['text'] == '\n':
+                kind = 'text'
+            elif '\n' in span['text']:
+                return None
+            if ((kind == 'text' and span.get('target')) or (kind == 'link' and span.get('language')) or
+                    span.get('audio_control') or span.get('inline_style')):
+                return None
+        if (kind not in ('text', 'link') or any(span.get(field) for field in (
                 'image', 'ruby', 'inline_action_group', 'inline_box_group', 'inline_padding_group',
                 'clipped_absolute', 'trail')) or (not link_parts and span.get('target_fragment') is not None) or span.get('font_scale') == 0):
             return None
@@ -111,7 +120,67 @@ def flat_source_runs(spans, *, link_parts=False):
                 styles[-1][1] = end
             else:
                 styles.append([start, end, style])
+    if literal_grid:
+        styles = [[a, b, 'bold' in style, 'italic' in style] for a, b, style in styles]
     return [text, links, styles]
+
+
+def literal_table_problem(entry, owner, proof):
+    caption, digest, expand, collapse = proof
+    seen = 0
+    inside = False
+    for section in entry['sections']:
+        if section is owner:
+            inside = True
+        elif inside and section['level'] <= owner['level']:
+            break
+        if not inside:
+            continue
+        for block in section['blocks']:
+            table = block.get('table')
+            if block['kind'] != 'table' or not table or ''.join(s['text'] for s in table['caption']) != caption:
+                continue
+            seen += 1
+            policy = table.get('caption_disclosure') or {}
+            if (type(policy.get('initially_collapsed')) is not bool or
+                    (policy.get('expand_label'), policy.get('collapse_label')) != (expand, collapse)):
+                return 'different-table-disclosure'
+            rows = []
+            for row in table['rows']:
+                cells = []
+                for cell in row['cells']:
+                    if cell.get('nested_table') or cell.get('blocks'):
+                        return 'different-table-grid'
+                    cells.append([cell['header'], cell['colspan'], cell['rowspan'],
+                                  flat_source_runs(cell['spans'], literal_grid=True)])
+                rows.append(cells)
+            grid = [flat_source_runs(table['caption'], literal_grid=True), policy['initially_collapsed'], rows]
+            data = json.dumps(grid, ensure_ascii=False, separators=(',', ':')).encode()
+            if hashlib.sha256(data).hexdigest() != digest:
+                return 'different-table-grid'
+    return None if seen == 1 else 'missing-table' if not seen else 'duplicate-table'
+
+
+BETAWI_TABLES = BETAWI_PROOF.with_name('literal-tables.json')
+
+
+def load_betawi_tables(publication, census):
+    if (publication.get('edition'), publication.get('date')) != ('bewwiktionary', '20261001') or not census:
+        return None
+    if (census.get('size'), census.get('sha1')) != (985638, '620644544efed6404de42ceae1b9ddec594edc99'):
+        return None
+    raw = BETAWI_TABLES.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != '825bc0924e89cf7fde37bf4cb141527e62ecd14e68a137e72b084d1de5a5795e':
+        raise ValueError('Changed Betawi literal table proof')
+    doc = json.loads(raw)
+    titles = {}
+    for row in doc['tables']:
+        proof = (row['caption'], row['grid_sha256'], doc['expand_label'], doc['collapse_label'])
+        titles[row['title']] = (row['page'], row['revision'], {row['code']: Owner(2, row['section'], proof, 0)})
+    review = SourcePartitions(titles, 'bew_tables', BETAWI_TABLES, literal_table_problem)
+    review.report_key = 'dated_bew_literal_tables'
+    review.category = 'dated-bew-literal-table'
+    return review
 
 
 def betawi_definition_problem(entry, owner, proof):

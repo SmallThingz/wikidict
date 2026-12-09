@@ -333,11 +333,17 @@ export function nativeOwnerReviewIssue(records, native) {
     ...(unchecked && {singleOwnersNotChecked:true})};
 }
 
-function flatSourceRuns(spans, linkParts=false) {
+function flatSourceRuns(spans, linkParts=false, literalGrid=false) {
   let text='', at=0;
   const links=[], styles=[];
   for (const span of spans) {
-    if (!['text','link'].includes(span.kind) || span.image || span.ruby || span.inline_action_group ||
+    let kind=span.kind;
+    if (literalGrid) {
+      if (kind==='line_break' && span.text==='\n') kind='text';
+      else if (span.text.includes('\n')) return null;
+      if ((kind==='text' && span.target) || (kind==='link' && span.language) || span.audio_control || span.inline_style) return null;
+    }
+    if (!['text','link'].includes(kind) || span.image || span.ruby || span.inline_action_group ||
         span.inline_box_group || span.inline_padding_group || span.clipped_absolute || (!linkParts && span.target_fragment != null) ||
         span.trail || span.font_scale === 0) return null;
     const run=span.text, end=at+[...run].length;
@@ -355,7 +361,7 @@ function flatSourceRuns(spans, linkParts=false) {
     }
     text+=run; at=end;
   }
-  return [text,links,styles];
+  return [text,links,literalGrid ? styles.map(([a,b,s])=>[a,b,s.includes('bold'),s.includes('italic')]) : styles];
 }
 
 // Dated source markers and their expanded labels. Only these independently
@@ -790,6 +796,15 @@ export function datedPartitionInput(edition){
   if(edition==='ikwiktionary')return 'ik-lexical-owners/source-partitions.json';
   return edition==='chrwiktionary' ? cherokeeSenses : partitionInputs.get(edition)?.[1];
 }
+export const betawiTableInput='bew-language-banners/literal-tables.json';
+export async function datedBetawiLiteralTables(edition,date,xmlCensus) {
+  if (edition!=='bewwiktionary' || date!=='20261001' || xmlCensus?.size!==985638 ||
+      xmlCensus.sha1!=='620644544efed6404de42ceae1b9ddec594edc99') return null;
+  const doc=JSON.parse(await reviewedInput(betawiTableInput,'825bc0924e89cf7fde37bf4cb141527e62ecd14e68a137e72b084d1de5a5795e'));
+  return sourcePartitionReview(doc.tables.map(({title,code,section,caption,grid_sha256})=>({title,owners:[{code,section,
+    literalGrid:{caption,sha256:grid_sha256,expand:doc.expand_label,collapse:doc.collapse_label}}]})));
+}
+
 export async function datedSourcePartitions(edition,date,inventory,xmlCensus) {
   if(date!=='20261001')return null;
   if(edition==='ikwiktionary'){
@@ -1027,6 +1042,35 @@ function betawiDefinitionProblem(section, proof, entry) {
   return 'different-lexical-owner';
 }
 
+function literalTableProblem(entry,owner,proof) {
+  let seen=0, inside=false;
+  for (const section of entry.sections) {
+    if (section===owner) inside=true;
+    else if (inside && section.level<=owner.level) break;
+    if (!inside) continue;
+    for (const block of section.blocks) {
+      const table=block.table;
+      if (block.kind!=='table' || !table || table.caption.map(s=>s.text).join('')!==proof.caption) continue;
+      ++seen;
+      const policy=table.caption_disclosure;
+      if (typeof policy?.initially_collapsed!=='boolean' || policy.expand_label!==proof.expand ||
+          policy.collapse_label!==proof.collapse) return 'different-table-disclosure';
+      const rows=[];
+      for (const row of table.rows) {
+        const cells=[];
+        for (const c of row.cells) {
+          if (c.nested_table || c.blocks?.length) return 'different-table-grid';
+          cells.push([c.header,c.colspan,c.rowspan,flatSourceRuns(c.spans,false,true)]);
+        }
+        rows.push(cells);
+      }
+      const grid=[flatSourceRuns(table.caption,false,true),policy.initially_collapsed,rows];
+      if (createHash('sha256').update(JSON.stringify(grid)).digest('hex')!==proof.sha256) return 'different-table-grid';
+    }
+  }
+  return seen===1 ? null : seen ? 'duplicate-table' : 'missing-table';
+}
+
 function sectionDefinitionProblem(section, proof, entry) {
   if (!proof) return null;
   if (proof.kind==='lexical-sense') return betawiDefinitionProblem(section,proof,entry);
@@ -1050,13 +1094,16 @@ export function sourcePartitionReview(cases) {
     assert.ok(nonblank(title) && !byTitle.has(title) && typeof exhaustive==='boolean' &&
       Array.isArray(owners) && owners.length,'Invalid source partition case');
     const codes=new Map(), labels=new Map(), headings=new Set();
-    for (const [i,{code,section,heading,level=2,definitions}] of owners.entries()) {
+    for (const [i,{code,section,heading,level=2,definitions,literalGrid}] of owners.entries()) {
       assert.ok(nonblank(code) && nonblank(section) && !codes.has(code) && !labels.has(section) &&
         Number.isInteger(level) && level>=1 && level<=6,'Invalid or ambiguous source partition');
       if (heading!==undefined) {
         assert.ok(nonblank(heading) && !headings.has(heading),'Invalid or repeated source partition heading');
         headings.add(heading);
       }
+      if (literalGrid!==undefined) assert.ok(literalGrid && nonblank(literalGrid.caption) &&
+        nonblank(literalGrid.expand) && nonblank(literalGrid.collapse) && /^[0-9a-f]{64}$/.test(literalGrid.sha256),
+        'Invalid literal table proof');
       if (definitions?.kind==='lexical-sense') assert.ok((nonblank(definitions.sense) ||
         (Array.isArray(definitions.sense?.runs) && definitions.sense.runs.length===3)) && nonblank(definitions.part) &&
         definitions.count===1, 'Invalid lexical sense proof');
@@ -1100,10 +1147,11 @@ export function sourcePartitionReview(cases) {
         ++row.unexpected;reason='unexpected-owner';
       } else {
         const stats=row.owners[own];++stats.rows;
-        const {heading,definitions}=cases[index].owners[own];
+        const {heading,definitions,literalGrid}=cases[index].owners[own];
         const named=heading===undefined || entry.language===heading;
         const intactOwner=matching===1 && foreign===0 && named;
-        const problem=intactOwner && sectionDefinitionProblem(ownSection,definitions,entry);
+        const problem=intactOwner && (sectionDefinitionProblem(ownSection,definitions,entry) ||
+          (literalGrid && literalTableProblem(entry,ownSection,literalGrid)));
         const intact=intactOwner && !problem;
         if (intact) ++stats.intact;
         if (stats.rows>1) reason='duplicate-owner';
