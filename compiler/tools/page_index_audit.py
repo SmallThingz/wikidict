@@ -394,7 +394,7 @@ def producer_census(path, coverage, *, page_ids=None, fallback_titles=None, revi
     return _scan_producer_index(path, coverage, page_ids, fallback_titles, reviewed_exclusions=reviewed_exclusions)
 
 
-def selected_index_census(path, *, page_ids=None, dump_size=None, raw_dump=None, whole_raw_export=False, expected_database=None, templates=None, modules=None, module_redirects=None, zstd_table=None, stage_offsets=False):
+def selected_index_census(path, *, page_ids=None, dump_size=None, raw_dump=None, whole_raw_export=False, expected_database=None, templates=None, modules=None, module_redirects=None, zstd_table=None, stage_offsets=False, original_slices=None):
     """Inspect the input before encoding, optionally binding an entire raw export."""
     if expected_database is not None and not whole_raw_export:
         raise ValueError('A raw XML database check requires a whole raw export')
@@ -405,7 +405,7 @@ def selected_index_census(path, *, page_ids=None, dump_size=None, raw_dump=None,
         raise ValueError('Zstd frame check requires the selected physical source')
     ranges = CompressedTextRanges() if zstd_table is not None else None
     result = _scan_producer_index(path, None, page_ids, None, dump_size, raw_dump, owners, templates, modules,
-                                  module_redirects=module_redirects, zstd_ranges=ranges)
+                                  module_redirects=module_redirects, zstd_ranges=ranges, original_slices=original_slices)
     if ranges is not None:
         if 'highest_stream_id' not in result:
             raise ValueError('Zstd frame check requires a v3 selected index')
@@ -626,7 +626,7 @@ def check_indexed_payload(stream, length, fields, label, *, full_read=False):
     return declared_escape
 
 
-def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=None, raw_dump=None, extent_owners=None, templates=None, modules=None, *, reviewed_exclusions=(), module_redirects=None, zstd_ranges=None):
+def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=None, raw_dump=None, extent_owners=None, templates=None, modules=None, *, reviewed_exclusions=(), module_redirects=None, zstd_ranges=None, original_slices=None):
     expected = coverage['pages_seen'] if coverage is not None else None
     digest = hashlib.sha256()
     rows, redirects, absent, absent_redirects = {}, {}, {}, {}
@@ -672,7 +672,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                     # claiming the same positive current revision.
                     if coverage is None:
                         revision_bands = {}
-                    if extent_owners is not None:
+                    if extent_owners is not None or original_slices is not None:
                         raise ValueError('Stream-relative page index cannot attest to complete raw XML coordinates')
                 continue
             if ordinal == expected:
@@ -683,6 +683,8 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                 if stream_id > highest_stream_id:
                     highest_stream_id = stream_id
             offset, length, page_id, revision, ns = page_fields(fields, ordinal, None if streamed else dump_size)
+            if original_slices is not None:
+                original_slices.observe(page_id, revision, offset, length, fields[11] == b'1')
             if streamed:
                 compressed_ranges.observe(stream_id, offset, length, ordinal)
             if review_by_id:
