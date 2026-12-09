@@ -5486,3 +5486,61 @@ test('Hungarian study card stops at the native limit while Read retains the whol
   await meaning.waitFor({state:'visible',timeout:5000});
   assert.ok((await meaning.innerText()).includes(full),'Reading lost the tail present in the Writer record');
 });
+
+test('Saved refuses a stale dated alias without reading it, then opens the surviving Cherokee word by keyboard',async t=>{
+  const root=fileURLToPath(new URL('./testdata/chr-redirect/',import.meta.url));
+  const members=[];
+  for(const [id,stem,size,sha256] of [
+    ['english','a63b467cfe34b2b81bf4eda43f46823b638c6a991826756b803c86bb22eea3cf',4100,'02bf63c6f22891dd26b69fc71cfec79c8d5bd9dad7c805123d421dd72ddc0171'],
+    ['aliases','aliases',1088,'bcb8c77ae938fe9c95c4a43f22d259662bdac9ee6263bf89e7b7e3fd35a133e3'],
+  ]){
+    const file=stem+'.wikblb.xz',{source,index}=await openPublicationIndex(root,file,{size,sha256});
+    members.push({id,name:'chrwiktionary-20261001-'+file,source,...index});
+  }
+  const hit=exact(collections(members),{context:'english',title:'Abandon'});
+  assert.equal(hit.raw_key,'1\tAbandon');
+  // Stale persisted metadata only: no bytes are claimed for the later date.
+  members.push({id:'other-date',name:members[0].name.replace('20261001','20261002'),metadata:members[0].metadata});
+  const reads=[], page=await readerPage(t,{app:true,setup:async p=>{
+    await p.exposeFunction('readSelected',input=>readEntry(members,input,async(m,r)=>{
+      reads.push([m.id,r.raw_key??r.title]);
+      return m.source.read(r.offset,r.length);
+    }));
+    await p.addInitScript(hit=>{
+      const saved=[{...hit,context:'other-date'},hit];
+      window.saves=[];
+      window.Worker=class {
+        async postMessage({id,type,args}){
+          let value,error;
+          try {
+            if(type==='list')value=[{id:hit.context,count:69,language:hit.language}];
+            else if(type==='state')value={saved,history:[]};
+            else if(type==='saveState'){window.saves.push(args);value=true;}
+            else if(type==='search')value=args.includeCollectionState?{hits:[],hasDictionaries:true}:[];
+            else if(type==='read')value=await window.readSelected(args);
+            else throw Error('Unexpected request '+type);
+          }catch(e){error=e.message;}
+          queueMicrotask(()=>this.onmessage({data:{id,value,error}}));
+        }
+      };
+    },hit);
+  }});
+  await page.setViewportSize({width:360,height:700});
+  await page.getByRole('button',{name:'Saved',exact:true}).click();
+  const open=page.getByRole('button',{name:'Open Abandon',exact:true});
+  assert.equal(await open.count(),2);
+  await open.first().press('Enter');
+  await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Alias selection belongs to a different dictionary'));
+  assert.deepEqual(reads,[]);
+  assert.equal(await open.first().evaluate(b=>b===document.activeElement),true);
+  assert.equal(await page.evaluate(()=>window.saves.length),0);
+  await page.keyboard.press('Tab');await page.keyboard.press('Enter');
+  await page.waitForFunction(()=>document.querySelectorAll('button[aria-label="Open Abandon"]').length===1);
+  assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),'Remove Abandon');
+  await page.keyboard.press('Shift+Tab');await page.keyboard.press('Enter');
+  const article=page.getByRole('article',{name:'Dictionary entry'});
+  await article.getByRole('heading',{name:'abandon',exact:true}).waitFor({state:'visible',timeout:5000});
+  assert.deepEqual(reads,[['aliases','1\tAbandon'],['english','abandon']]);
+  assert.equal(await article.evaluate(a=>a===document.activeElement),true);
+  assert.deepEqual(await page.evaluate(()=>window.saves.at(-1).saved.map(item=>item.context)),['english']);
+});

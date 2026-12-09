@@ -120,3 +120,24 @@ test('Cherokee letter cards keep the authored example after the repeated headwor
   // Do not fabricate a gloss for a record with only whitespace.
   assert.equal(entryClue(await read(all,exact(views,{title:'book',context:'unclassified'}))),'book');
 });
+
+test('saved alias selections reject a foreign generation or indexed kind before body I/O',async()=>{
+  const all=await dictionaries(), aliases=all.find(d=>d.id==='aliases'), english=all.find(d=>d.id==='english');
+  const hit=exact(collections(all),{title:'Abandon',context:english.id});
+  // Only the selection metadata is varied; these are not other edition files.
+  for(const context of [
+    {...english,id:'stale',name:english.name.replace('20261001','20261002')},
+    {...english,id:'stale',name:'loose.wikblb'},
+    {...english,id:'stale',name:'chrwiktionary-20261001-citations.wikblb',metadata:{kind:'citations'}},
+  ]){
+    let reads=0;
+    await assert.rejects(readEntry([aliases,context],{...hit,context:context.id},async()=>{
+      reads++;throw Error('unavailable body');
+    }),/Alias selection belongs to a different dictionary/);
+    assert.equal(reads,0);
+  }
+  // An older index may omit the kind. Keep the check on the decoded alias
+  // rather than trusting a missing hint or rejecting a valid saved result.
+  const legacy={...aliases,rows:aliases.rows.map(({source_kind,...rest})=>rest)};
+  assert.equal((await read([english,legacy],hit)).title,'abandon');
+});
