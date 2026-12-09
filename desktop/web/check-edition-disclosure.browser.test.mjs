@@ -6617,3 +6617,68 @@ test('a partially missing pronunciation row cannot pass whole-edition Reader rev
   assert.equal(finish(categories).fullLayoutAtBothWidths,true);
   assert.equal(finish(categories).readerReviewPending,true);
 });
+
+test('edition review identifies unresolved local fragments in the retained Serbian entry for 日',async t=>{
+  const raw=await readFile(new URL('../../compiler/src/encoder/testdata/sr-ji-mul210/chinese-reader.json',import.meta.url));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'6931dcefa5d048090138106d16855d9348b8b34f2e2022b94fc453267a938090');
+  const [entry]=JSON.parse(raw).entries,page=await auditReaderPage(t);
+  const expected=['Okinawan','Old Japanese','catlinks'];
+  for(const width of [640,1000]){
+    await page.setViewportSize({width,height:800});
+    const [row]=await page.evaluate(inspectBatch,{edition:'srwiktionary',entries:[{...entry,source_edition:'srwiktionary'}]});
+    assert.ifError(row.error);
+    assert.equal(row.problems.unresolvedLocalFragments,3);
+    assert.deepEqual(row.problems.localFragmentExamples,expected.map(fragment=>({fragment,reason:'missing'})));
+    const unchanged=await page.evaluate(()=>({actions:auditActions.length,focus:document.activeElement.tagName,scroll:scrollY}));
+    assert.deepEqual(unchanged,{actions:0,focus:'BODY',scroll:0});
+    // Verify actual keyboard dispatch, not just the visible href (which an
+    // ordinary word lookup can share). Missing in this mounted entry only.
+    for(const fragment of expected){
+      const link=page.locator('main a').and(page.locator('a[href="#'+encodeURIComponent(fragment)+'"]'));
+      await link.press('Enter');
+      assert.deepEqual(await page.evaluate(()=>auditActions.at(-1)),['#'+fragment]);
+      assert.equal(await page.evaluate(f=>Product.revealFragment(document.querySelector('main'),f),fragment),false);
+    }
+    await page.evaluate(()=>{document.activeElement.blur();scrollTo(0,0)});
+  }
+  const verdict=editionCoverage({selectedStatus:'built',members:1,completedMembers:1,indexFailures:0,
+    indexed:1,decoded:1,views:[1,1],categories:{unresolvedLocalFragments:1}},{nativeComparison:'no-reader-row'},[['member',{}]]);
+  assert.equal(verdict.fullLayoutAtBothWidths,true);assert.equal(verdict.readerReviewPending,true);
+});
+
+test('a normalized section resolves unless its exact address is ambiguous',async t=>{
+  const raw=await readFile(new URL('../../compiler/src/encoder/li-medisch-reader.json',import.meta.url));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'7730d3d6c3394508bb7500d5ffb9ad972393ea63bf7295e2856cc251fbeec7b5');
+  const [entry]=JSON.parse(raw).entries,page=await auditReaderPage(t);
+  const [row]=await page.evaluate(inspectBatch,{edition:'liwiktionary',entries:[entry]});
+  assert.ifError(row.error);assert.equal(row.problems.unresolvedLocalFragments,undefined);
+  const fragment='Bieveugelik naamwaord';
+  assert.equal(await page.locator('main a[data-local-fragment="'+fragment+'"]').count(),2);
+  const result=await page.evaluate(fragment=>{
+    const main=document.querySelector('main'),check=()=>Product.unresolvedLocalFragments(main,new Set([fragment]));
+    const ids=[document.createElement('span'),document.createElement('span')];
+    for(const el of ids) {el.id=fragment;main.append(el);}
+    const ambiguous=check(),jump=Product.revealFragment(main,fragment);
+    for(const el of ids) el.remove();
+    const restored=check(),focus=document.activeElement.tagName;
+    const resolved=Product.revealFragment(main,fragment);
+    return {ambiguous,jump,restored,focus,resolved,id:document.activeElement.id};
+  },fragment);
+  assert.deepEqual(result,{ambiguous:{count:1,examples:[{fragment,reason:'ambiguous'}]},jump:false,
+    restored:{count:0,examples:[]},focus:'BODY',resolved:true,id:'Bieveugelik_naamwaord'});
+});
+
+test('edition review distinguishes dictionary words from local addresses with identical hrefs',async t=>{
+  const page=await auditReaderPage(t), plain={kind:'link',target:'Twin',text:'word'};
+  const makeEntry=spans=>({title:'Control',kind:'language',sections:[{title:'Control',blocks:[{kind:'paragraph',spans}]}]});
+  const [mixed]=await page.evaluate(inspectBatch,{edition:'testwiktionary',entries:[makeEntry([
+    plain,{kind:'link',target:'#Twin',text:'legacy section'},{kind:'link',target:'',target_fragment:'Twin',text:'typed section'}
+  ])]});
+  assert.ifError(mixed.error);
+  const links=await page.locator('main a[href="#Twin"]').evaluateAll(items=>items.map(a=>[a.textContent,a.dataset.localFragment??null]));
+  assert.deepEqual(links,[['word',null],['legacy section','Twin'],['typed section','Twin']]);
+  assert.equal(mixed.problems.unresolvedLocalFragments,1);
+  assert.deepEqual(mixed.problems.localFragmentExamples,[{fragment:'Twin',reason:'missing'}]);
+  const [onlyWord]=await page.evaluate(inspectBatch,{edition:'testwiktionary',entries:[makeEntry([plain])]});
+  assert.ifError(onlyWord.error);assert.equal(onlyWord.problems.unresolvedLocalFragments,undefined);
+});
