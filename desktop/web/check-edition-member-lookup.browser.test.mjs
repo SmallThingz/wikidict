@@ -734,3 +734,82 @@ test('sibling lookup credits only a keyboard-selected Greek member from the seal
   assert.equal(stat.fullLayoutAtBothWidths,true);assert.equal(stat.nativeScanEvidenceMissing,true);assert.equal(stat.nativeComparison,'no-reader-row');
   assert.equal(await readFile(path.join(tmp,'correct','scroll-review.jsonl'),'utf8'),journal);
 });
+
+test('edition intake distinguishes equal-count Cherokee redirects followed in different language views',async t=>{
+  const {openPublicationIndex}=await import('./check-edition-publication.mjs');
+  const {collections,readEntry}=await import('./library.js');
+  const tmp=await mkdtemp(path.join(repo,'.tmp','follow-'));t.after(()=>rm(tmp,{recursive:true,force:true}));
+  const root=path.join(tmp,'selection'),edition='chrwiktionary',sourceRoot=path.join(web,'testdata','chr-redirect');
+  await mkdir(path.join(root,'languages'),{recursive:true});
+  const files={},models=[];
+  for(const [stem,size,sha256] of [
+    ['a63b467cfe34b2b81bf4eda43f46823b638c6a991826756b803c86bb22eea3cf',4100,'02bf63c6f22891dd26b69fc71cfec79c8d5bd9dad7c805123d421dd72ddc0171'],
+    ['1372a3810da5224a8d1007de41ff5f9bc16030f824f09ed65e954e00a1ade1a6',8928,'ce11146ae96dc59d247d4dbd36b9162eba77d40eb6bba52e936072f75ee3911a'],
+    ['aliases',1088,'bcb8c77ae938fe9c95c4a43f22d259662bdac9ee6263bf89e7b7e3fd35a133e3']]){
+    const name=stem+'.wikblb.xz',member=(stem==='aliases'?'':'languages/')+name;
+    const pin={size,sha256};files[member]=pin;await link(path.join(sourceRoot,name),path.join(root,member));
+    const {source,index}=await openPublicationIndex(root,member,pin);
+    models.push({...index,source,id:member,name:edition+'-20261001-'+name});
+  }
+  const heads=[],distinct=new Set();let aliasViews=0;
+  for(const view of collections(models)){
+    let edges=Buffer.alloc(32),follows=Buffer.alloc(32),count=0;
+    const hits=[...view.hits].sort((a,b)=>Buffer.compare(Buffer.from(a.raw_key),Buffer.from(b.raw_key)));
+    for(const hit of hits){
+      const e=await readEntry(models,hit,(m,r)=>m.source.read(r.offset,r.length));
+      distinct.add(JSON.stringify([e.kind,e.language,e.title]));
+      if(!e.redirect)continue;
+      ++aliasViews;
+      const a=e.redirect,frame=[a.source_title,a.target_title,a.fragment].join('\0');
+      edges=createHash('sha256').update(edges).update(frame).digest();
+      if(e.kind==='language'&&a.followed){
+        assert.equal(e.language,view.context.metadata.language);
+        follows=createHash('sha256').update(follows).update(frame).digest();++count;
+      }
+    }
+    heads.push({heading:view.context.metadata.language,follows,edges,count});
+  }
+  heads.sort((a,b)=>Buffer.compare(Buffer.from(a.heading),Buffer.from(b.heading)));
+  assert.equal(aliasViews,102);assert.equal(heads[0].heading,'Unclassified');assert.equal(heads[0].count,2);
+  assert.ok(heads[1].count>heads[0].count);assert.deepEqual(heads[0].edges,heads[1].edges);
+  const fingerprint=(key,swap=false)=>{
+    const h=createHash('sha256');
+    heads.forEach((v,i)=>h.update('language\0'+v.heading+'\0').update(heads[swap?1-i:i][key]));
+    return h.digest('hex');
+  };
+  const proof={count:heads[0].count+heads[1].count,sha256:fingerprint('follows')};
+  // Private test selection and compact receipts, not a new Writer generation
+  // or native execution. Actual expected arrivals above came from readEntry.
+  const manifest=JSON.stringify({edition,date:'20261001',status:'built',blobs:3,publication_files:files}),seal=hash(manifest);
+  const inventory=path.join(tmp,'inventory.tsv'),reader=path.join(tmp,'local-edition-reader-checks.tsv');
+  await writeFile(path.join(root,'complete.json'),manifest);
+  await writeFile(inventory,'edition\tstatus\toutput_directory\tcomplete_sha256\n'+[edition,'built',root,seal].join('\t')+'\n');
+  const run=async(out,extra=[])=>promisify(execFile)(process.execPath,[path.join(web,'check-edition-layout.mjs'),inventory,out,edition,...extra],{
+    env:{...process.env,TMPDIR:tmp,XDG_CONFIG_HOME:path.join(tmp,'c'),XDG_CACHE_HOME:path.join(tmp,'k'),XDG_DATA_HOME:path.join(tmp,'d')}})
+    .then(()=>({code:0}),e=>({code:e.code,stderr:e.stderr}));
+  for(const swapped of [false,true]){
+    const comparison={...proof,sha256:fingerprint('follows',swapped)},out=path.join(tmp,'out-'+swapped);
+    const receipt=JSON.stringify({status:'passed',scan_complete:true,publication_manifest_sha256:seal,records:distinct.size,
+      alias_views:aliasViews,redirect_edges_sha256:fingerprint('edges'),direct_language_redirects:comparison});
+    await writeFile(path.join(tmp,'native.json'),receipt);
+    await writeFile(reader,'edition\tselected_complete_sha256\trecords\tscan_summary\tscan_summary_sha256\n'+
+      [edition,seal,distinct.size,'native.json',hash(receipt)].join('\t')+'\n');
+    if(!swapped){
+      const paused=await run(out,['--pause-after-members','2']);assert.equal(paused.code,75,paused.stderr);
+      const {state}=JSON.parse(await readFile(path.join(out,'checkpoint.json'),'utf8'));
+      assert.deepEqual(state.stat.languageFollows,[[heads[1].heading,heads[1].count,heads[1].follows.toString('hex')]]);
+    }
+    const result=await run(out,swapped?[]:['--resume']);
+    assert.ok([0,2].includes(result.code),result.stderr);
+    const stat=JSON.parse(await readFile(path.join(out,'editions.jsonl'),'utf8'));
+    assert.equal(stat.completeHash,seal);assert.equal(stat.fullLayoutAtBothWidths,true);
+    assert.equal(stat.nativeAliasSelectionComparison,'matched');assert.equal(stat.nativeRedirectEdgeComparison,'matched');
+    assert.deepEqual(stat.webDirectLanguageRedirects,proof);assert.deepEqual(stat.nativeDirectLanguageRedirects,comparison);
+    assert.equal(stat.nativeDirectLanguageRedirectComparison,swapped?'different':'matched');
+    if(swapped){
+      assert.equal(result.code,2);assert.equal(stat.readerReviewPending,true);
+      const issues=(await readFile(path.join(out,'issues.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+      assert.ok(issues.some(x=>x.completeHash===seal && x.problems.directLanguageRedirects?.comparison==='different'));
+    }
+  }
+});
