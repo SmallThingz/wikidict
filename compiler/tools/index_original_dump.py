@@ -135,6 +135,25 @@ def index_part(path, expected_size, expected_sha1, *, consume_xml=None):
 
 
 def _index_part(path, expected_size, expected_sha1, consume_xml, workers):
+    with path.open('rb') as source:
+        before = _stamp(os.fstat(source.fileno()))
+        part = _scan_part(source, path.name, expected_size, expected_sha1, consume_xml, workers)
+        if before != _stamp(os.fstat(source.fileno())) or before != _stamp(path.stat()):
+            raise ValueError(f'Original archive changed during indexing: {path.name}')
+        return part
+
+
+def index_stream(source, name, expected_size, expected_sha1, *, consume_xml=None):
+    """Inspect one original compressed member in place, including inside a bundle.
+
+    Coordinates are relative to the first byte of this member. The caller
+    supplies an independently bound length and digest and owns the stream.
+    This does not create a directory of input files for a Writer.
+    """
+    return _scan_part(source, name, expected_size, expected_sha1, consume_xml, 1)
+
+
+def _scan_part(source, name, expected_size, expected_sha1, consume_xml, workers):
     blocks = []
     pending = deque()
     xml_bytes = 0
@@ -154,12 +173,11 @@ def _index_part(path, expected_size, expected_sha1, consume_xml, workers):
             raise AmbiguousBlockBoundary('Candidate block did not decode') from exc
         consume(position, length, level, raw)
 
-    with path.open('rb') as source, (ThreadPoolExecutor(workers) if workers > 1 else nullcontext()) as pool:
-        before = os.fstat(source.fileno())
+    with (ThreadPoolExecutor(workers) if workers > 1 else nullcontext()) as pool:
         window = _ArchiveWindow(source)
         while window.fill(1):
             if not window.fill(4) or window.data[:3] != b'BZh' or not ord('1') <= window.data[3] <= ord('9'):
-                raise ValueError(f'Invalid bzip2 stream header: {path.name}')
+                raise ValueError(f'Invalid bzip2 stream header: {name}')
             level = window.data[3] - ord('0')
             window.consume(4)
             bit = combined_crc = 0
@@ -172,13 +190,13 @@ def _index_part(path, expected_size, expected_sha1, consume_xml, workers):
                     while pending:
                         drain_one()
                     if crc != combined_crc:
-                        raise ValueError(f'Original bzip2 stream CRC differs: {path.name}')
+                        raise ValueError(f'Original bzip2 stream CRC differs: {name}')
                     window.consume((bit + 80 + 7) // 8)
                     break
                 if marker != BLOCK:
                     while pending:
                         drain_one()
-                    raise ValueError(f'Expected a bzip2 block: {path.name}')
+                    raise ValueError(f'Expected a bzip2 block: {name}')
                 end, result = window.next_block(bit, level, pool)
                 position = window.base * 8 + bit
                 if pool is None:
@@ -191,10 +209,8 @@ def _index_part(path, expected_size, expected_sha1, consume_xml, workers):
                 window.consume(end // 8)
                 bit = end % 8
         if window.base == 0 or window.base != expected_size or window.sha1.hexdigest() != expected_sha1:
-            raise ValueError(f'Original dump size or SHA-1 differs: {path.name}')
-        if _stamp(before) != _stamp(os.fstat(source.fileno())) or _stamp(before) != _stamp(path.stat()):
-            raise ValueError(f'Original archive changed during indexing: {path.name}')
-    return dict(name=path.name, size=expected_size, sha1=expected_sha1, xml_bytes=xml_bytes, blocks=blocks)
+            raise ValueError(f'Original dump size or SHA-1 differs: {name}')
+    return dict(name=name, size=expected_size, sha1=expected_sha1, xml_bytes=xml_bytes, blocks=blocks)
 
 
 def ordered_parts(items):
