@@ -1,4 +1,12 @@
 {
+  "single_xml_members": {
+    "ikwiktionary-20261001-pages-meta-current.xml.bz2": {
+      "size": 155688, "sha1": "a65e804514b93b99207d8a7b170c16d53a6f5237", "pages": 606
+    },
+    "bewwiktionary-20261001-pages-meta-current.xml.bz2": {
+      "size": 985638, "sha1": "620644544efed6404de42ceae1b9ddec594edc99", "pages": 10410
+    }
+  },
   "e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0": {
     "edition": "gvwiktionary",
     "date": "20261001",

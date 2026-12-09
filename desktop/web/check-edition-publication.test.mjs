@@ -257,6 +257,44 @@ test('Web binds the saved compiler source rows independently of the complete man
   assert.deepEqual(await verify(inputs.toReversed()),[name]);
 });
 
+test('reviewed whole XML counts reject a self-consistent short or long Web publication', async t => {
+  const root=await mkdtemp(path.join(tmpdir(),'xml-count-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const date='20261001',file='page-coverage.json';
+  for (const [code,n,size,hash,sqlSize,sqlHash] of [
+    ['ik',606,155688,'a65e804514b93b99207d8a7b170c16d53a6f5237',18012,'bc952468778b7688f5e82e3d59250433cea6a5ff'],
+    ['bew',10410,985638,'620644544efed6404de42ceae1b9ddec594edc99',265933,'3cb539d225618edb6165a04e456490eb12adabff']]) {
+    const wiki=code+'wiktionary',prefix=wiki+'-'+date+'-';
+    const xml=[wiki,date,prefix+'pages-meta-current.xml.bz2',size,hash];
+    const sql=[wiki,date,prefix+'page.sql.gz',sqlSize,sqlHash];
+    async function verify(files, count) {
+      const manifest={edition:wiki,date,status:'empty',blobs:0,publication_files:{},build_inputs:{files}};
+      if (count!==undefined) {
+        const bytes=JSON.stringify({version:1,start_page:0,index_byte_offset:0,requested_limit:null,
+          pages_seen:count,expected_input_pages:count,page_index_rows:count,
+          page_index_identity:{device_major:0,device_minor:0,inode:1,size:100,mtime_ns:0}});
+        manifest.input_pages=count;
+        manifest.publication_files[file]={size:Buffer.byteLength(bytes),sha256:sha(bytes)};
+        await writeFile(path.join(root,file),bytes);
+      } else await rm(path.join(root,file),{force:true});
+      const bytes=JSON.stringify(manifest);
+      await writeFile(path.join(root,'complete.json'),bytes);
+      const pin=sha(JSON.stringify([...files].sort((a,b)=>a[2]<b[2]?-1:1)));
+      return verifyPublicationEvidence(root,wiki,'empty',sha(bytes),pin,true);
+    }
+    for (const rows of [[xml],[sql,xml]]) {
+      assert.equal((await verify(rows)).pageCounts,undefined);
+      const evidence=await verify(rows,n);
+      assert.equal(evidence.pageCounts.inputPages,n);
+      assert.equal(evidence.sourcePageCoverage,undefined); // There is no reviewed index.
+      for (const bad of [n-1,n+1]) await assert.rejects(verify(rows,bad),/input pages differ from reviewed XML/);
+    }
+    for (const rows of [[[...xml.slice(0,3),size+1,hash]],[[...xml.slice(0,4),'0'.repeat(40)]],
+      [xml,[wiki,date,'legacy.xml.bz2',size,hash]]])
+      assert.equal((await verify(rows,n+1)).sourcePageCoverage,undefined);
+  }
+});
+
 test('Web source intake rejects overlapping and reversed declared XML page ranges', async t => {
   const file = new URL('../../compiler/tools/testdata/category-tree-siteinfo-element/capture.complete.json', import.meta.url);
   const {source_xml:s} = JSON.parse(await readFile(file));

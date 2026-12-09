@@ -269,6 +269,15 @@ function verifySourceInventory(manifest, expected) {
     assert.ok(low <= high && low > previous, `Invalid or overlapping selected XML page ranges: ${low}..${high}`);
     previous = high;
   }
+  // Census-only archives bind the total, not a producer index or any records.
+  const current = prefix+'pages-meta-current.xml.bz2';
+  const census = reviewedPageCounts.single_xml_members[current];
+  if (census && Object.hasOwn(manifest,'input_pages')) {
+    const members = rows.filter(row=>!row[2].endsWith('.sql.gz'));
+    if (members.length === 1 && members[0][2] === current &&
+        members[0][3] === census.size && members[0][4] === census.sha1)
+      assert.equal(manifest.input_pages,census.pages,'Publication input pages differ from reviewed XML');
+  }
   const review = reviewedPageCounts[expected];
   if (review) {
     assert.ok(review.edition === manifest.edition && review.date === manifest.date,

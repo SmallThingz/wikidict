@@ -280,9 +280,19 @@ def reviewed_page_index(manifest, inventory_digest=None):
     """Look up independent counts after the caller has authenticated the selected inputs."""
     if inventory_digest is None:
         inventory_digest = _inventory_digest(manifest['build_inputs']['files'])
-    # Only a generation with a separately retained complete dated index has
-    # this independent count. Older blob-only manifests make no page claim.
-    review = json.loads(REVIEWED_SOURCE_PAGE_COUNTS.read_bytes()).get(inventory_digest)
+    reviews = json.loads(REVIEWED_SOURCE_PAGE_COUNTS.read_bytes())
+    # An XML census applies to that single complete member, independently
+    # of the optional SQL tables. Do not give it page-index or Reader credit.
+    rows = manifest.get('build_inputs', {}).get('files', [])
+    if 'input_pages' in manifest:
+        name = f"{manifest['edition']}-{manifest['date']}-pages-meta-current.xml.bz2"
+        census = reviews['single_xml_members'].get(name)
+        if census:
+            members = [row for row in rows if not row[2].endswith('.sql.gz')]
+            if members == [[manifest['edition'], manifest['date'], name, census['size'], census['sha1']]]:
+                if type(manifest['input_pages']) is not int or manifest['input_pages'] != census['pages']:
+                    raise ValueError(f"Publication input pages differ from reviewed XML: expected {census['pages']}, got {manifest['input_pages']}")
+    review = reviews.get(inventory_digest)
     if review is not None:
         if (manifest['edition'], manifest['date']) != (review['edition'], review['date']):
             raise ValueError('Reviewed page index belongs to a different source generation')
