@@ -3740,3 +3740,53 @@ test('a different valid DAL1 route cannot pass the original Manx SQL namespace c
   assert.equal(compare({...stat,namespaceRoutes:{}}).sourceRedirectRoutingComparison,'incomplete-web-decode');
   assert.equal(compare(stat,{...scan,nativeSourceRedirectSql:{checkedAliasViews:4}}).sourceRedirectRoutingComparison,'unreported');
 });
+
+test('dated Lithuanian source banners expose wrong or merged member languages without relabelling entries',async()=>{
+  const {reviewedBannerCheck}=await import('./check-edition-record-owners.mjs');
+  const check=reviewedBannerCheck('ltwiktionary','20261001');
+  assert.equal(reviewedBannerCheck('lvwiktionary','20261001'),null);
+  assert.equal(reviewedBannerCheck('ltwiktionary','20261101'),null);
+  const source=new URL('../../compiler/tools/testdata/',import.meta.url);
+  const records=new URL('../../compiler/src/encoder/testdata/',import.meta.url);
+  for(const [file,pin,rawPage,providerRoot,code,owners] of [
+    ['lt-direct-senses/actual-reader.json','e8cc16e7549269fff47dc34c317900cd6bc369987bdbdf9bffda6fb219b787cc',
+      new URL('lt-direct-senses/actual.wikitext',records),'lt-source-banner01','env',[['env','en']]],
+    ['lt-direct-senses/ambasada-reader.json','8d569f21e7635bec15b1ba14167bf15a2a72b6db52b46708de998e69b8b43489',
+      new URL('lt-direct-senses/ambasada.wikitext',records),'lt-source-banner01','bsv',[['ltv','lt'],['bsv','bs'],['hrv','hr']]],
+    ['lt-reader148/ziyou.json','08e0fba80af4b281b9f97b3c65dd0b668cb5481823de2648c198028937588db7',
+      new URL('lt-ziyou128/page.raw.wikitext',source),'lt-owner148','',[['jav','ja'],['yuev','yue'],['cmnv','cmn']]]
+  ]) {
+    const bytes=await readFile(new URL(file,records)),raw=await readFile(rawPage,'utf8');
+    assert.equal(sha(bytes),pin);
+    const [entry]=JSON.parse(bytes).entries;
+    assert.equal(entry.language_code,code);
+    const expected=[];
+    for(const [template,expectedCode] of owners){
+      // The template name is not its language code (e.g. env versus en).
+      assert.ok(raw.split('\n').some(line=>line.replaceAll(' ','')==='=={{'+template+'}}=='));
+      const provider=await readFile(new URL(providerRoot+'/'+template+'.wikitext',source),'utf8');
+      const label=provider.match(/\[\[:Kategorija:([^|]+)\|\1\]\]/)?.[1];
+      assert.ok(label && provider.startsWith('{{flag|'+expectedCode+'|45}}') && provider.includes('{{lang:'+expectedCode+'}}'));
+      const section=entry.sections.findIndex(s=>s.level===2 && s.title===label);
+      assert.notEqual(section,-1);expected.push({section,label,expectedCode});
+    }
+    assert.deepEqual(check(entry),{checked:owners.length,conflicts:owners.length,examples:expected});
+    // Correcting only the member header cannot repair a merged article.
+    const changed={...entry,language_code:owners[0][1]};
+    assert.deepEqual(check(changed),{checked:owners.length,conflicts:owners.length-1,examples:expected.slice(1)});
+    // A correctly partitioned control uses the same unchanged captured banner.
+    const section=entry.sections[expected[0].section];
+    assert.deepEqual(check({...changed,sections:[section]}),{checked:1,conflicts:0,examples:[]});
+    const heading=section.blocks[0],spans=heading.spans;
+    for(const s of [{...section,level:3},{...section,blocks:section.blocks.slice(1)},
+      {...section,blocks:[{...heading,spans:[...spans.slice(0,2),{...spans[2],target_fragment:'Other'}]}]},
+      {...section,blocks:[{...heading,spans:[...spans.slice(0,2),{...spans[2],target:'Unrelated'}]}]}])
+      assert.equal(check({...entry,sections:[s]}),null);
+    assert.equal(check({...entry,kind:'alias'}),null);
+    assert.equal(entry.language_code,code);
+  }
+  const stat={selectedStatus:'built',members:1,completedMembers:1,indexFailures:0,indexed:1,decoded:1,views:[1,1],
+    categories:{reviewedLanguageBannerConflicts:1}};
+  const receipt=editionCoverage(stat,{nativeComparison:'no-reader-row'},[['member',{}]]);
+  assert.equal(receipt.fullLayoutAtBothWidths,true);assert.equal(receipt.readerReviewPending,true);
+});

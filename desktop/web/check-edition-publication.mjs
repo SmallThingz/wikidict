@@ -210,7 +210,7 @@ async function checkRoutingSidecars(root, manifest, files) {
   return checked;
 }
 
-function publicationInventory(bytes, edition, status, sha, sourceHash) {
+export function publicationInventory(bytes, edition, status, sha, sourceHash) {
   assert.equal(digest(bytes), sha, `Published manifest changed for ${edition}`);
   const manifest = publicationJson(bytes, 'complete.json', sourceHash === undefined ? reviveBuildTime : reviveAuthority);
   validateBuildTime(manifest.now_unix ?? null);
@@ -1536,7 +1536,7 @@ export function editionCoverage(stat, scan, members, mainSources) {
   // A missing fragment is a review candidate, not proof of a corrupt generation.
   // Visible Writer diagnostics need disposition even without a script-error
   // span; a literal quotation remains a review candidate, not a proven loss.
-  if (stat.compilerFallbackErrors || scan.nativeScanStatus === 'failed' || stat.categories?.missingHeading > 0 ||
+  if (stat.categories?.reviewedLanguageBannerConflicts > 0 || stat.compilerFallbackErrors || scan.nativeScanStatus === 'failed' || stat.categories?.missingHeading > 0 ||
       stat.categories?.unreachableTextNodes > 0 || stat.categories?.missingTextCandidates > 0 || stat.categories?.unresolvedLocalFragments > 0 ||
       stat.categories?.decodedScriptErrorFields > 0 || stat.categories?.visibleCompilerDiagnosticCandidates > 0 ||
       stat.categories?.visiblePropertyInvocationCandidates > 0 || stat.categories?.visiblePositionalParameterCandidates > 0 ||
