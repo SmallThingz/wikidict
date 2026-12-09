@@ -2,59 +2,11 @@
 // Only two direct members participate; no dictionary import or persisted state.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
-import {fileURLToPath,pathToFileURL} from 'node:url';
-import vm from 'node:vm';
-import {cherokeePins} from '../../cherokee-fixtures.mjs';
-import {openPublicationIndex} from '../../check-edition-publication.mjs';
+import {pathToFileURL} from 'node:url';
 import * as api from '../../library.js';
 
-async function directMembers() {
-  const root=fileURLToPath(new URL('../../testdata/chr-redirect/',import.meta.url)), members=[];
-  for (const [id,stem,size,sha256] of cherokeePins) {
-    if (id==='aliases') continue;
-    const file=stem+'.wikblb.xz',{index,source}=await openPublicationIndex(root,file,{size,sha256});
-    members.push({...index,id,name:'chrwiktionary-20261001-'+file,file:{id,size,source}});
-  }
-  return members;
-}
-
-async function serveActions(page,members,reads) {
-  const worker=await readFile(new URL('../../import-worker.js',import.meta.url),'utf8');
-  const start=worker.indexOf('const loaded=new Map();');
-  assert.ok(start>=0 && worker.lastIndexOf('const loaded=new Map();')===start);
-  let state={settings:{historyLimit:0}};
-  const action=vm.runInNewContext(worker.slice(start)+'\naction',{self:{},...api,
-    async dbcall(store,mode,use) {
-      if (store==='state') return use({get:()=>state,put:value=>{state=value;}});
-      assert.equal(store,'dictionaries');assert.equal(mode,'readonly');
-      return use({getAll:()=>members,get:id=>members.find(m=>m.id===id)});
-    },
-    openSource:async({id,source})=>({read(offset,length){
-      reads.push([id,offset,length]);return source.read(offset,length);
-    }}),
-  });
-  await page.exposeFunction('pagedAction',({type,args})=>action(type,args));
-  await page.addInitScript(()=>{window.Worker=class {
-    async postMessage(message) {
-      let value,error;
-      try {
-        value=await window.pagedAction(message);
-        if (message.type==='search' && message.args.cursor?.offset===80)
-          await new Promise(resolve=>{window.releaseSearchPage=resolve;});
-      } catch(e) { error=e.message; }
-      this.onmessage({data:{id:message.id,value,error}});
-    }
-  };});
-}
-
-function indexURL(url) {
-  const root=new URL(url);
-  assert.ok(['http:','https:'].includes(root.protocol) && ['localhost','127.0.0.1','[::1]'].includes(root.hostname) &&
-    root.pathname.endsWith('/index.html') && !root.search && !root.hash && !root.username && !root.password);
-  return root;
-}
+import {directMembers,serveActions,indexURL} from './direct-reader.browser-fixture.mjs';
 
 export async function comparePagedResults(browser,stock,native) {
   const members=await directMembers(),ordered=api.searchPage(api.collections(members),'',0,500).hits;
@@ -67,7 +19,7 @@ export async function comparePagedResults(browser,stock,native) {
       await ctx.route('**/*',r=>new URL(r.request().url()).origin===root.origin?r.continue():r.abort());
       const page=await ctx.newPage(),reads=[],errors=[];
       page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
-      await serveActions(page,members,reads);
+      await serveActions(page,members,reads,{holdSecondPage:true});
       await page.goto(root.href);
       await page.locator(mode==='native'?'#dock[data-native-dock=ready]':'#dock:not([data-native-dock])').waitFor();
       const rows=page.locator('#matches .word'),more=page.getByRole('button',{name:'Load more search results'});
