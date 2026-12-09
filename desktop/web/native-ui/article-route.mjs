@@ -1,4 +1,4 @@
-import {usesArticleFlowRoot} from '../entry-body.js';
+import {emptySelectionNotice,usesArticleFlowRoot} from '../entry-body.js';
 import {articleCredit} from '../article-credit.js';
 import {appendRedirectNotices} from '../redirect-notices.js';
 import {mountDecodedEntry} from './entry.mjs';
@@ -238,6 +238,13 @@ export function createArticleRoute(load = loadBindings) {
       const mounted = mountDecodedEntry(wasm, host, entry, {width: w, height: h, firstRow: row, onLink});
       if (!attached()) { if (mounted.status === 'mounted') mounted.dispose(); return; }
       if (mounted.status === 'unsupported') {
+        const message = emptySelectionNotice(entry);
+        if (message) {
+          const notice = node('p');
+          notice.className = 'entry-empty-notice';
+          notice.textContent = message;
+          head.append(notice);
+        }
         stop('unsupported', 'Native article unsupported: ' + mounted.reason);
         return;
       }

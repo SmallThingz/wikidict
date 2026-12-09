@@ -1,4 +1,4 @@
-import {visitBlocks} from './heading-addresses.js';
+import {emptyLanguageOwner,sectionHeadingCompanion,sectionIsRendered,visitBlocks} from './heading-addresses.js';
 
 // Same distinction as the terminal Reader: an authored display title names
 // an entry, but does not supply its body. A followed redirect can return a
@@ -7,6 +7,20 @@ export function emptyLanguageBody(entry) {
   return entry.kind==='language' && entry.alias==null && entry.sections?.length===0 &&
     !entry.preamble_spans?.length && !entry.references?.length && !entry.media?.length &&
     !entry.organization?.lexemes?.length && !entry.organization?.other_sections?.length;
+}
+
+// Stock supplies the visibility it already established while rendering. After
+// a native refusal, only explain empty content when even an addressable block
+// could not have made a section visible. Never infer this from the refusal.
+export function emptySelectionNotice(entry, hasVisibleSection) {
+  if (emptyLanguageBody(entry)) return 'No entry content in this dictionary.';
+  if (entry.kind!=='language' || entry.alias!=null || !entry.sections?.length ||
+      entry.preamble_spans?.length || entry.references?.length || entry.media?.length) return null;
+  if (hasVisibleSection===undefined) {
+    const owner=emptyLanguageOwner(entry);
+    hasVisibleSection=entry.sections.some(s=>s!==owner && sectionIsRendered(s,sectionHeadingCompanion(s),true));
+  }
+  return hasVisibleSection ? null : 'No visible entry content in this dictionary selection.';
 }
 
 // Both reading routes position the app-owned heading relative to this flow root.
