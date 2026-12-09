@@ -1014,6 +1014,49 @@ class SelectedSunStandaloneSvgTests(unittest.TestCase):
 
 
 class TigrinyaPlanetTableTests(unittest.TestCase):
+    def test_tigrinya_capture_preserves_source_scope_and_integer_lengths(self):
+        fixtures = Path(__file__).parent / 'testdata'
+        planet = fixtures / 'ti-planet-table'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'source.json'
+            source.write_bytes(gzip.decompress((planet / 'sun-observations.json.gz').read_bytes()))
+            path = root / 'packed' / observed.SNAPSHOT
+            record = observed.pack(source, fixtures / 'ti-heading-owners/namespace-registry.tsv',
+                                   planet / 'figure-siteinfo.raw.json', path.parent)
+            original, inventory = observed.validated_capture(path, 'tiwiktionary', '20261001')
+            self.assertEqual(original, record)
+            self.assertEqual(inventory, {p.name: observed.digest(p.read_bytes()) for p in path.parent.iterdir()})
+            # Exact predecessor manifests for the retained Sun capture. Reuse
+            # only under the same full replay; the standalone pack CLI used to
+            # emit both of these exact bytes for this input.
+            record = dict(record, generator_sha256=observed.PREVIOUS_PACKER)
+            manifest = observed.encoded(record)
+            marker = observed.encoded(dict(schema=record['schema'], manifest_sha256=observed.digest(manifest)))
+            self.assertEqual(observed.digest(manifest), '5f3be56d3c771c7a289232e7a83b7876142d38cdd31b11bd9d1cd3848f7d7ecc')
+            self.assertEqual(observed.digest(marker), '72ac4423bb8e7f7c0645a3e4704909bddb643b90fb5c87c8d33a560422f23585')
+            path.with_name(observed.MANIFEST).write_bytes(manifest)
+            path.with_name(observed.COMPLETE).write_bytes(marker)
+            replayed, old_inventory = observed.validated_capture(path, 'tiwiktionary', '20261001')
+            self.assertEqual(replayed, record)
+            self.assertEqual(old_inventory, dict(inventory, **{observed.MANIFEST: observed.digest(manifest),
+                                                               observed.COMPLETE: observed.digest(marker)}))
+            for change, error in (
+                (lambda r: r.update(source_contract='Historical transclusion equivalence'), 'source contract'),
+                (lambda r: r.pop('source_contract'), 'source contract'),
+                (lambda r: r['artifacts'][observed.NAMESPACE].update(
+                    bytes=float(r['artifacts'][observed.NAMESPACE]['bytes'])), 'descriptor'),
+            ):
+                with self.subTest(error=error):
+                    changed = copy.deepcopy(record)
+                    change(changed)
+                    manifest = observed.encoded(changed)
+                    path.with_name(observed.MANIFEST).write_bytes(manifest)
+                    path.with_name(observed.COMPLETE).write_bytes(observed.encoded(
+                        dict(schema=record['schema'], manifest_sha256=observed.digest(manifest))))
+                    with self.assertRaisesRegex(ValueError, error):
+                        observed.validate_snapshot(path)
+
     def test_sun_table_root_requires_the_closed_tigrinya_banner(self):
         fixtures = Path(__file__).parent / 'testdata'
         planet = fixtures / 'ti-planet-table'

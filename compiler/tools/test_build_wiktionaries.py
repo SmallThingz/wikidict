@@ -18343,7 +18343,7 @@ class AuxiliaryObservationOrderTests(unittest.TestCase):
                     changed=dict(record);changed[key]=value
                     manifest.write_bytes(observed.encoded(changed))
                     with patch.object(b,'validated_figure_tuple',return_value=figures) as replay, \
-                         patch.object(observed,'capture_artifacts',wraps=observed.capture_artifacts) as payloads:
+                         patch.object(observed,'validate_document',wraps=observed.validate_document) as payloads:
                         with self.assertRaisesRegex(ValueError,'^Observation capture identity mismatch$'):
                             b._validated_auxiliary_state(paths,'itwiktionary','20261001')
                     replay.assert_not_called();payloads.assert_not_called()
@@ -18368,15 +18368,15 @@ class AuxiliaryObservationOrderTests(unittest.TestCase):
             with patch.object(b,'validated_auxiliary_capture',side_effect=capture) as captures, \
                  patch.object(b,'validated_figure_tuple',side_effect=tuple_replay) as replay, \
                  patch.object(b,'_validate_captured_snapshot_context') as joins, \
-                 patch.object(observed,'validate_snapshot',wraps=observed.validate_snapshot) as validation, \
-                 patch.object(observed,'capture_artifacts',wraps=observed.capture_artifacts) as payloads:
+                 patch.object(observed,'validated_capture',wraps=observed.validated_capture) as validation, \
+                 patch.object(observed,'validate_document',wraps=observed.validate_document) as payloads:
                 hashes,proofs=b._validated_auxiliary_state(paths,'itwiktionary','20261001',
                                                           captured_selection=selection)
             self.assertEqual(events,['figure-page-observations','figure-tuple','namespace-registry'])
             self.assertEqual([c.args[0] for c in joins.call_args_list],
                              ['figure-page-observations','figure-siteinfo','namespace-registry'])
             self.assertEqual(captures.call_count,2);self.assertEqual(replay.call_count,1)
-            self.assertEqual(validation.call_count,1);self.assertEqual(payloads.call_count,2)
+            self.assertEqual(validation.call_count,1);self.assertEqual(payloads.call_count,1)
             self.assertEqual(hashes,{name:b.sha256_file(path) for name,path in paths.items()})
             self.assertEqual(proofs['figure-page-observations'][0],record)
             self.assertEqual(proofs['figure-siteinfo'][:2],figures['figure-siteinfo'])
