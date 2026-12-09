@@ -2725,6 +2725,47 @@ class PagedCatalogTests(unittest.TestCase):
 
 
 class PresentationDiagnosticTests(unittest.TestCase):
+    def test_retained_lua_dependency_requests_keep_record_owner_exact_key_and_span(self):
+        base = Path(__file__).resolve().parents[1] / 'src' / 'encoder'
+        # Original normal Reader exports, not generated records or edition passes.
+        cases = [
+            ('gd-cat-support-reader.json', 'fc3427a5a5651f26e2e50e0679fc9d3a20a5d2bce31b38fe6a36816db4772a81', [
+                ('entry.sections[0].blocks[1].spans[0].text', dict(operation='page-link', title='cat')),
+                ('entry.references[1].spans[1].text', dict(operation='entity', entity='Q190593'))]),
+            ('testdata/zh-estoire-etymology/reader.json', 'ccc129ac9f8412da13267fb1378640397d0bc66c60496cca85c46685acf867af', [
+                ('entry.sections[1].blocks[0].spans[0].text', dict(operation='sitelink', entity='Q397', site='zhwiki')),
+                ('entry.sections[5].blocks[0].spans[1].text', dict(operation='sitelink', entity='Q35497', site='zhwiki'))]),
+        ]
+        for name, digest, expected in cases:
+            with self.subTest(name=name), Fixture() as fixture:
+                raw = (base / name).read_bytes()
+                self.assertEqual(hashlib.sha256(raw).hexdigest(), digest)
+                entry, = json.loads(raw)['entries']
+                fixture.language(entry['language'], [entry])
+                report = audit.scan(fixture.root, fixture.query)
+                rows = [r for r in report['issues'] if 'missing_input' in r]
+                self.assertEqual([(r['path'], r['missing_input']) for r in rows], expected)
+                self.assertTrue(all(r['nonwaivable'] and r['title'] == entry['title'] and
+                                    r['language'] == entry['language'] for r in rows))
+                self.assertEqual(report['status'], 'failed')
+                self.assertTrue(report['scan_complete'])
+
+    def test_input_witness_does_not_promote_nearby_prose_or_truncate_the_key(self):
+        with Fixture() as f:
+            e = f.entry('example','',language='English')
+            # An ordinary quoted diagnostic touches a real marked run; the
+            # whole field is marked but only the second span identifies an input.
+            prefix = 'Lua error in Module:Example: '
+            e['preamble_spans'] = [
+                dict(kind='text', text='a' * 510 + prefix + 'Wikibase page-link snapshot missing title=Not an input'),
+                dict(kind='text', classes='error scribunto-error', text=prefix + 'Wikibase page-link snapshot missing title=cù'),
+                dict(kind='text', classes='not-scribunto-error', text=prefix + 'Wikibase entity snapshot missing entity=Q9')]
+            f.language('English', [e])
+            rows = audit.scan(f.root, f.query)['issues']
+            self.assertEqual([(r['path'],r['missing_input']) for r in rows if 'missing_input' in r],
+                             [('entry.preamble_spans[1].text',dict(operation='page-link',title='cù'))])
+            self.assertTrue(any(r.get('text') == 'a' * 500 for r in rows))
+
     def test_qt_layout_refusal_counts_distinct_destinations_and_survives_resume(self):
         with Fixture() as fixture, ExitStack() as resources:
             entries = [fixture.entry(title, 'definition', language='Fazyij') for title in ('Chongzuo', 'football')]

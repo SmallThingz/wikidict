@@ -5844,3 +5844,25 @@ test('Scottish Gaelic cat opens the cited note in its owning language record', a
     }else assert.deepEqual([seen.opened,seen.focused,seen.visible],[false,false,false]);
   }
 });
+
+test('Chinese estoire reports the missing site pair in each visible etymology',async t=>{
+  const root=new URL('../../compiler/src/encoder/testdata/zh-estoire-etymology/',import.meta.url);
+  const [raw,expanded]=await Promise.all(['reader.json','expanded.wikitext'].map(f=>readFile(new URL(f,root))));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'ccc129ac9f8412da13267fb1378640397d0bc66c60496cca85c46685acf867af');
+  assert.equal(createHash('sha256').update(expanded).digest('hex'),'48bbadcde64d36556b4ccdb08fba228b77ba474e93368f610fdd69934875893c');
+  const source=[...expanded.toString('utf8').matchAll(/<span class="scribunto-error">([^<]*Wikibase sitelink snapshot missing entity=(Q[0-9]+) site=(zhwiki))<\/span>/gu)];
+  assert.deepEqual(source.map(m=>m[2]),['Q397','Q35497']);
+  const page=await readerPage(t);
+  const result=await page.evaluate(async reply=>{
+    const {validate}=await import('/validate.js'), {renderEntry}=await import('/renderer.js');
+    const {expandArticleForInspection,entryTextProblems}=await import('/check-edition-text.js');
+    const [entry]=validate(reply).entries,main=document.querySelector('main');
+    main.append(renderEntry(entry,()=>{}, {collapseEtymology:true}));
+    const alt=expandArticleForInspection(main);
+    const text=main.innerText, report=entryTextProblems(entry,text,main.querySelectorAll('p,td').length,alt);
+    return {title:main.querySelector('h1').innerText, text,requests:report.missingBuildInputs};
+  },JSON.parse(raw));
+  assert.equal(result.title,'estoire');
+  for(const m of source)assert.ok(result.text.includes(m[1]),'missing failure from the retained expansion: '+m[1]);
+  assert.deepEqual(result.requests,source.map(m=>({operation:'sitelink',entity:m[2],site:m[3],occurrences:1})));
+});

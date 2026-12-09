@@ -31,6 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import edition_publication
+import missing_snapshot
 import page_index_audit
 import reviewed_nonlexical as nonlexical
 from audit_checkpoint import AuditCheckpoint, CheckpointRows, file_binding
@@ -194,6 +195,10 @@ def attribute_fields(value, path='entry', *, note_labels=None):
     """Walk decoded annotations and link destinations independently of visible prose."""
     if isinstance(value, dict):
         if 'kind' in value and 'text' in value:
+            if script_error_span(value):
+                missing = missing_snapshot.missing_snapshot(value['text'])
+                if missing:
+                    yield 'missing_snapshot', path + '.text', missing[1]
             if isinstance(value.get('explanation'), str) and value['explanation']:
                 yield 'explanation', path + '.explanation', value['explanation']
             clipped = value.get('clipped_absolute')
@@ -1011,6 +1016,12 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                             text_truncated=len(text) > 500, spelling_matches=diagnostic_categories(text),
                             interpretation='decoded-plain-attribute', lexical_body=False,
                             runtime_markup=False, review_issue=False))
+                    elif field == 'missing_snapshot':
+                        result['issues'].append(dict(kind=actual_kind, language=owner, title=actual_title,
+                            view_kind=view['kind'], view_language=view['language'], query_title=title,
+                            source_title=redirect['source_title'] if redirect else title,
+                            redirect=redirect, path=path, missing_input=text,
+                            categories=['missing-build-input'], nonwaivable=True))
                     elif field == 'citation_mismatch':
                         result['issues'].append(dict(kind=actual_kind, language=owner, title=actual_title,
                             view_kind=view['kind'], view_language=view['language'], query_title=title,
@@ -1959,7 +1970,8 @@ def run_audit(args, report_files):
                 import source_definition_audit
                 import raw_export_extents
                 tooling = [Path(__file__), Path(audit_checkpoint.__file__), Path(source_definition_audit.__file__),
-                           Path(nonlexical.__file__), Path(edition_publication.__file__), Path(raw_export_extents.__file__)]
+                           Path(nonlexical.__file__), Path(edition_publication.__file__), Path(raw_export_extents.__file__),
+                           Path(missing_snapshot.__file__)]
                 if args.source_inventory_sha256:
                     tooling.append(edition_publication.REVIEWED_SOURCE_PAGE_COUNTS)
                 if index_path is not None or args.definition_dump:
