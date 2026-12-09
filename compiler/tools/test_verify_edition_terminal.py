@@ -837,14 +837,17 @@ class EditionTerminalTests(unittest.TestCase):
                 source = parent / 'publication'
                 source.mkdir()
                 original = b'{"namespace":0,"title":"word","reasons":["missing_template"]}\n'
+                logical = dict(size=len(original), sha256=hashlib.sha256(original).hexdigest())
                 if name.endswith('.gz'):
                     original = gzip.compress(original, mtime=0)
                 members = {'languages.tsv': b'heading\nEnglish\n', name: original}
                 for key, data in members.items():
                     (source / key).write_bytes(data)
-                manifest = {'status': 'built', 'edition': 'enwiktionary', 'date': '20261001', 'fallback_report': name,
+                manifest = {'status': 'built', 'edition': 'enwiktionary', 'date': '20261001', 'fallback_report': name, 'fallback_pages': 1,
                             'publication_files': {k: {'size': len(v), 'sha256': hashlib.sha256(v).hexdigest()}
                                                   for k, v in members.items()}}
+                if name.endswith('.gz'):
+                    manifest['fallback_report_decoded'] = logical
                 (source / 'complete.json').write_text(json.dumps(manifest))
                 seeds = PublicationSeeds()
                 self.addCleanup(seeds.close)
@@ -858,9 +861,14 @@ class EditionTerminalTests(unittest.TestCase):
                     self.assertEqual((stage / 'complete.json').read_bytes(), (source / 'complete.json').read_bytes())
                 copy_publication(source, parent / 'complete-copy')
                 self.assertEqual((parent / 'complete-copy' / name).read_bytes(), original)
-                (source / name).write_bytes(b'X' + original[1:])
+                if name.endswith('.gz'):
+                    changed,error = b'X' + original[1:], 'Invalid compressed fallback report'
+                else:
+                    changed,error = original.replace(b'"word"', b'"Word"'), 'Decoded fallback report differs'
+                self.assertNotEqual(changed,original)
+                (source / name).write_bytes(changed)
                 for index, retained in enumerate((None, seeds)):
-                    with self.assertRaisesRegex(CheckFailure, 'member differs'):
+                    with self.assertRaisesRegex(CheckFailure,error):
                         copy_publication(source, parent / f'changed-{index}', seeds=retained, reader_stage=True)
 
     def test_authenticated_seed_rechecks_source_and_keeps_each_case_writable(self):

@@ -2033,6 +2033,33 @@ class ContentReviewTests(unittest.TestCase):
                 controller.accept(cfg,row['edition'],attempt,{'status':'success'},None)
         self.assertEqual(list(attempt.iterdir()),[])
 
+    def test_wrong_reader_kind_cannot_cover_completed_main_pages(self):
+        from verify_edition_terminal import CheckFailure, copy_publication
+        row, root, complete, cfg, items = self.acceptance_inputs()
+        files = complete['publication_files']
+        member = review_language_member().as_posix()
+        (root/member).rename(root/'supplemental.wikblb.xz')
+        files['supplemental.wikblb.xz'] = files.pop(member)
+        catalog = root/'languages.tsv'
+        catalog.write_bytes(b'heading\n')
+        files[catalog.name] = dict(size=catalog.stat().st_size,sha256=controller.digest(catalog))
+        complete['namespace_coverage_report'] = 'namespace-coverage.json'
+        write_json(root/'complete.json',complete)
+        old = dict(row['accepted'])
+        snapshot = Path(old['complete_snapshot']['path'])
+        snapshot.write_bytes((root/'complete.json').read_bytes())
+        old.update(complete=controller.descriptor(root/'complete.json'),complete_snapshot=controller.descriptor(snapshot))
+        self.assertFalse(controller.publication_present(old))
+        with self.assertRaisesRegex(CheckFailure,'member of kind language'):
+            copy_publication(root,self.top/'not-staged',reader_stage=True)
+        attempt = self.top/'wrong-kind'
+        attempt.mkdir()
+        with mock.patch('build_wiktionaries.select_manifest_files',return_value=items):
+            with self.assertRaisesRegex(ValueError,'member of kind language'):
+                controller.accept(cfg,row['edition'],attempt,{'status':'success'},None)
+        self.assertFalse((self.top/'not-staged').exists())
+        self.assertEqual(list(attempt.iterdir()),[])
+
     def test_accept_requires_the_actual_pages_named_by_a_nonlexical_review(self):
         row, root, complete, cfg, items = self.acceptance_inputs()
         execution = root / 'reviewed-nonlexical.json'

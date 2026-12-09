@@ -19,7 +19,7 @@ from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from typing import BinaryIO
 
-from edition_publication import (language_headings, read_language_catalog, validate_publication_inventory, verify_namespace_dispositions,
+from edition_publication import (language_headings, read_language_catalog, validate_publication_inventory, read_namespace_dispositions, require_completed_page_members,
                                  verify_source_inventory, verify_whole_page_coverage)
 from verify_reader_ux import CheckFailure, DOWN, ENTER, ReaderPty, normalized, require
 
@@ -176,7 +176,9 @@ def copy_publication(source, destination, expected_digest=None, *, expected_stat
         try:
             review = verify_source_inventory(manifest, source_inventory_sha256, root=source) if source_inventory_sha256 is not None else None
             verify_whole_page_coverage(source, manifest)
-            verify_namespace_dispositions(source, manifest, verify_execution_review=True, source_review=review)
+            totals, report = read_namespace_dispositions(source, manifest, verify_execution_review=True, source_review=review)
+            if report is not None:
+                require_completed_page_members(totals, members, report['namespaces'])
         except (OSError, ValueError) as error:
             raise CheckFailure(str(error)) from error
     if seeds is not None and seeds.root != source:
