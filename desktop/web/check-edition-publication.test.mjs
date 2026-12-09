@@ -110,6 +110,22 @@ test('Web intake binds sealed routing inputs even when all selected file hashes 
   for(const name of [imap,amap]) await assert.rejects(verify(sr,sr,sr,name),/metadata differs/);
 });
 
+test('source-bound Web intake cannot ignore a present unlisted Writer identity file',async t=>{
+  const {edition,date,inputs,pin}=await manxSelection(new URL('../../compiler/tools/testdata/',import.meta.url));
+  const root=await mkdtemp(path.join(tmpdir(),'unlisted-writer-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const raw=JSON.stringify({edition,date,status:'empty',blobs:0,build_inputs:{files:inputs},publication_files:{}});
+  await writeFile(path.join(root,'complete.json'),raw);
+  const check=()=>verifyPublicationMetadata(root,edition,'empty',sha(raw),pin);
+  await mkdir(path.join(root,'.dict-cache'));
+  await writeFile(path.join(root,'.dict-cache','.build-inputs.json'),'not an edition record');
+  assert.deepEqual(await check(),[]);
+  for(const name of ['.build-inputs.json','.build-now-unix.json','.auxiliary-snapshots.sha256.json',
+                     '.interwiki-map.sha256','.native-tool-roles.json.gz']){
+    const file=path.join(root,name);await writeFile(file,'not declared');
+    await assert.rejects(check(),/Unlisted Writer identity file/);await rm(file);
+  }
+});
+
 test('source-bound Reader intake compares the whole saved execution recipe, including precise native stamps',async t=>{
   const {edition,date,inputs,pin}=await manxSelection(new URL('../../compiler/tools/testdata/',import.meta.url));
   const root=await mkdtemp(path.join(tmpdir(),'source-recipe-'));t.after(()=>rm(root,{recursive:true,force:true}));

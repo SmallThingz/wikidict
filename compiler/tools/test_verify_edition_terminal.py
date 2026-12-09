@@ -149,6 +149,28 @@ class EditionTerminalTests(unittest.TestCase):
                 verify('foreign','commonswiki-20261001-image.sql.gz')
             self.assertFalse((base/'foreign').exists())
 
+    def test_reader_intake_cannot_ignore_a_present_unlisted_writer_identity_file(self):
+        from download_wiktionaries import JOBS
+        data=Path(__file__).parent/'testdata'
+        jobs=json.loads(gzip.decompress((data/'ig-selected-figure-png/dumpstatus.json.gz').read_bytes()))['jobs']
+        rows=[['igwiktionary','20261001',name,info['size'],info['sha1']]
+              for job in JOBS for name,info in jobs[job]['files'].items()]
+        pin='1603effcd13949f409166e15220dc3c472797a9d24eb2fadb97407def7c11020'
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp); root=base/'generation'
+            seal=write_intake_control(root,rows)
+            (root/'.dict-cache').mkdir()
+            (root/'.dict-cache'/'.build-inputs.json').write_text('cached scratch, not an edition record')
+            copy_publication(root,base/'legacy',seal,source_inventory_sha256=pin)
+            for name in ('.build-inputs.json','.build-now-unix.json','.auxiliary-snapshots.sha256.json',
+                         '.interwiki-map.sha256','.native-tool-roles.json.gz'):
+                with self.subTest(name=name):
+                    sidecar=root/name;sidecar.write_bytes(b'not declared')
+                    with self.assertRaisesRegex(CheckFailure,'Unlisted Writer identity file'):
+                        copy_publication(root,base/'omitted',seal,source_inventory_sha256=pin)
+                    self.assertFalse((base/'omitted').exists())
+                    sidecar.unlink()
+
     def test_source_bound_reader_rejects_a_different_execution_recipe(self):
         from download_wiktionaries import JOBS
         data=Path(__file__).parent/'testdata'
