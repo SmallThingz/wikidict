@@ -1,4 +1,4 @@
-import {linkTargetParts,sourceSpecialPageURL,isSourceSpecialPageTitle,safeURL} from './validate.js';
+import {readingLinkParts,sourceSpecialPageURL,isSourceSpecialPageTitle,safeURL} from './validate.js';
 import {renderEntry,revealFragment,revealReadingAncestors,validateInlineDestinationLayout} from './renderer.js';
 import {entryClue as clue,hitKey as key,sameListedWord,refreshSavedClue} from './preview.js';
 import {mediaView,trimMedia,clearMedia,loadInlineImage,inlineImageActionURL} from './media.js';
@@ -178,7 +178,7 @@ async function open(hit,fragment,{fromLink=false,restore=null,originPosition=nul
  }
 }
 async function openLink(target,targetFragment){
- const {title:name,fragment:anchor}=linkTargetParts(target,targetFragment);
+ const {title:name,fragment:anchor,lookupTitle}=readingLinkParts(target,targetFragment);
  if(isSourceSpecialPageTitle(name)){
   const url=sourceSpecialPageURL(target,current?.source_edition,targetFragment);
   if(url)window.open(url,'_blank','noopener,noreferrer');else status('Source edition is unavailable for this link.');
@@ -189,7 +189,7 @@ async function openLink(target,targetFragment){
   // or chooser gives the user time to move focus elsewhere.
   const originPosition=readingPosition();
   const version=++renderVersion,isCurrent=()=>page==='reading'&&version===renderVersion;
-  const result=await readForView('exact',{title:targetFragment==null?name.replaceAll('_',' '):name,
+  const result=await readForView('exact',{title:lookupTitle,
    fragment:anchor,context:current?.navigation_context||currentHit?.context||currentHit?.dictionary,offerLanguages:true},isCurrent);
   if(!isCurrent())return;
   if(!result){status('Word is not installed in this dictionary.');return;}

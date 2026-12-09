@@ -1,7 +1,13 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {validateContainerStyle,validate,safeURL,linkTargetParts,sourceSpecialPageURL,isSourceSpecialPageTitle} from './validate.js';
+import {validateContainerStyle,validate,safeURL,readingLinkParts,linkTargetParts,sourceSpecialPageURL,isSourceSpecialPageTitle} from './validate.js';
 const document = ()=>({schema:'dict.results.v1',entries:[{title:'cat',sections:[]}]});
+test('Reader lookup spelling follows the activated wire form without changing the fragment',()=>{
+ assert.deepEqual(readingLinkParts('under_score#sense A_B'),{title:'under_score',lookupTitle:'under score',fragment:'sense A_B'});
+ assert.deepEqual(readingLinkParts('under_score#literal','sense A_B'),{title:'under_score#literal',lookupTitle:'under_score#literal',fragment:'sense A_B'});
+ assert.deepEqual(readingLinkParts('under_score',''),{title:'under_score',lookupTitle:'under_score',fragment:''});
+});
+
 test('only compiled documents are accepted',()=>{assert.equal(validate(document()).entries[0].title,'cat');assert.throws(()=>validate({schema:'wikitext',entries:[]}));const bad=document();bad.entries[0].source='raw';assert.throws(()=>validate(bad));});
 test('nested legacy fields and executable URL schemes are rejected',()=>{const bad=document();bad.entries[0].media=[{content:'raw'}];assert.throws(()=>validate(bad));assert.equal(safeURL('javascript:alert(1)'),null);assert.equal(safeURL('data:text/html,hi'),null);assert.equal(safeURL('https://example.org/'),'https://example.org/');});
 test('table spans and inline kinds are checked',()=>{const bad=document();bad.entries[0].display_title=[{kind:'template',text:'hidden'}];assert.throws(()=>validate(bad));bad.entries[0].display_title=[];bad.entries[0].table={colspan:0};assert.throws(()=>validate(bad));});
