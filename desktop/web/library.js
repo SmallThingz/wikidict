@@ -1,4 +1,4 @@
-import {aliasTargetIndexKey,decode,decodeAlias} from './blob.js';
+import {aliasIndexSourceKind,aliasTargetIndexKey,decode,decodeAlias} from './blob.js';
 import {legacyFragmentRank} from './heading-addresses.js';
 import {sha256} from '@noble/hashes/sha2.js';
 
@@ -24,6 +24,9 @@ export function validatePublicationName(name,metadata) {
   if(publicationName.exec(name)[3]!==publicationMemberStem(metadata))throw Error('Dictionary filename does not match its compiled header');
 }
 const rawKey=row=>row.raw_key??row.title;
+// Older persisted alias indexes omit the decoded kind hint. The DAL1 key
+// identifies the source kind even when no ordinary language is installed.
+const aliasKind=row=>row.source_kind??aliasIndexSourceKind(rawKey(row));
 // Lowercasing can produce final sigma at the end of the user's prefix but
 // medial sigma at the same position in the full title. Fold both for search
 // only; raw record keys, rendered spelling and case-exact ranking stay literal.
@@ -58,7 +61,7 @@ export function findRecord(rows, key) {
 const group=d=>publicationGroup(d.name);
 function makeHit(owner,row,context,sourceEdition=group(context)?.split('/')[0]||null) {
   return {dictionary:owner.id,context:context.id,raw_key:rawKey(row),title:row.title,
-    language:context.metadata.language,kind:row.source_kind||owner.metadata.kind,source_edition:sourceEdition};
+    language:context.metadata.language,kind:owner.metadata.kind==='alias'?aliasKind(row):owner.metadata.kind,source_edition:sourceEdition};
 }
 export function collections(dictionaries) {
   for(const d of dictionaries)validatePublicationName(d.name,d.metadata);
@@ -83,7 +86,7 @@ export function collections(dictionaries) {
     const overlays=aliasesByEdition.get(edition);
     if(!overlays)return {context,entries};
     const keys=new Set(context.rows.map(row=>row.title));
-    for(const owner of overlays)for(const row of owner.rows)if(row.source_kind===context.metadata.kind){
+    for(const owner of overlays)for(const row of owner.rows)if(aliasKind(row)===context.metadata.kind){
       if(keys.has(row.title))throw Error('Compiled alias collides with a definition');
       keys.add(row.title);entries.push({owner,row});
     }
@@ -91,7 +94,7 @@ export function collections(dictionaries) {
   });
   for(const owner of aliases){
     const kinds=kindsByEdition.get(group(owner));
-    const entries=owner.rows.filter(row=>!kinds?.has(row.source_kind)).map(row=>({owner,row}));
+    const entries=owner.rows.filter(row=>!kinds?.has(aliasKind(row))).map(row=>({owner,row}));
     if(entries.length)views.push({context:owner,entries});
   }
   for(const view of views){
@@ -240,22 +243,29 @@ export async function readEntry(dictionaries,hit,load,{restoreSelection=false}={
   if(!row)throw Error('Word not found');
   const overlay=owner!==context, edition=group(owner);
   if(overlay&&(!edition||group(context)!==edition||
-      (row.source_kind!=null&&row.source_kind!==context.metadata.kind)))
+      aliasKind(row)!==context.metadata.kind))
     throw Error('Alias selection belongs to a different dictionary');
   // The packed key selects the bytes. Retained labels must describe the
   // selection, not another same-title word or the destination of an alias.
   // Compare only fields actually present on older saved/history rows.
   const selection=makeHit(owner,row,context,edition?.split('/')[0]||null);
+  // Such indexes originally offered a neutral, alias-member hit labelled
+  // "alias". Upgrade only that exact old key; it was never an overlay role.
+  const legacyAliasKind=!overlay && owner.metadata.kind==='alias' && row.source_kind==null &&
+    hit.kind==='alias' && hit.raw_key===row.raw_key && hit.title===row.title;
   if ((hit.raw_key!=null && hit.title!=null && hit.title!==selection.title) ||
       (hit.source_edition!=null && hit.source_edition!==selection.source_edition) ||
       (hit.language!=null && hit.language!==selection.language) ||
-      (hit.kind!=null && hit.kind!==selection.kind))
+      (hit.kind!=null && hit.kind!==selection.kind && !legacyAliasKind))
     throw Error('Selected word differs from its dictionary index');
-  const restoreLabels=restoreSelection && (hit.raw_key==null || hit.title==null || hit.kind==null ||
+  const restoreLabels=restoreSelection && (legacyAliasKind || hit.raw_key==null || hit.title==null || hit.kind==null ||
     (hit.language==null && selection.language!=null) || (hit.source_edition==null && selection.source_edition!=null));
   const read=async(d,r)=>{
     const bytes=await load(d,r);
     const value=d.metadata.kind==='alias'?decodeAlias(bytes,rawKey(r)): {entry:decode(bytes,{...d.metadata,title:r.title})};
+    if(value.alias && (value.alias.source_key!==r.title || (r.source_title!=null && r.source_title!==value.alias.source_title) ||
+        (r.source_kind!=null && r.source_kind!==value.alias.source_kind)))
+      throw Error('Selected alias differs from its dictionary index');
     // A legacy selection refreshes only after decoding succeeds. If an alias
     // is followed the selection still belongs to the original row/context.
     if(restoreLabels)value.entry.selection_hit=selection;

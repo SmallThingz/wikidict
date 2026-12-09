@@ -3042,3 +3042,27 @@ bounded('native History restores a legacy language from the selected Greek membe
  assert.deepEqual(Array.from(written.history,h=>[h.language,h.kind]),[[valid.language,valid.kind],[wrong.language,wrong.kind]]);
  assert.equal(written.saved[0].clue,'Other language');assert.notEqual(written.saved[1].clue,'Old clue');
 });
+
+bounded('native Saved opens a legacy neutral Cherokee alias without relabelling another stored role',async()=>{
+ const raw=await readFile(new URL('../../testdata/chr-redirect/aliases.wikblb.xz',import.meta.url));
+ assert.equal(createHash('sha256').update(raw).digest('hex'),'bcb8c77ae938fe9c95c4a43f22d259662bdac9ee6263bf89e7b7e3fd35a133e3');
+ const source=await openSource(new Blob([raw])),index=await buildIndex(source),loads=[];
+ const m={id:'old-alias-file',name:'chrwiktionary-20261001-aliases.wikblb.xz',...index,
+  rows:index.rows.map(({source_kind,...row})=>row),source:{read(pos,len){loads.push([pos,len]);return source.read(pos,len);}}};
+ const selected=exact(collections([m]),{context:m.id,title:'Abandon'}),legacy={...selected,kind:'alias'},wrong={...legacy,kind:'rhymes'};
+ const lists=savedListPort(undefined,true),h=harness({wordLists:lists.api,dictionaryInputs:[m],
+  storedState:{saved:[{...legacy,clue:'old'},{...wrong,clue:'keep'}],history:[legacy,wrong],scores:{},sources:[],settings:{}}});
+ await h.ready;await h.requestRoute('saved');
+ const rows=lists.mounted.at(-1).rows;
+ const act=async leaf=>{h.panel.dispatchEvent(Object.assign(new Event('click'),{leaf}));await lists.actions.at(-1);};
+ await act(rows[1]);assert.match(h.status.textContent,/Selected word differs/);assert.deepEqual(loads,[]);
+ await act(rows[0]);
+ const row=index.rows.find(r=>r.raw_key==='1\tAbandon');
+ assert.deepEqual(loads,[[row.offset,row.length]]);
+ const reply=h.replies.at(-1);
+ assert.equal(reply.redirect.followed,false);assert.equal(reply.redirect.target_title,'abandon');
+ const saved=h.requests.filter(r=>r.type==='saveState').at(-1).args;
+ for(const name of ['saved','history']) assert.deepEqual(Array.from(saved[name],v=>[v.title,v.kind,v.context]),
+  [['Abandon','language',m.id],['Abandon','rhymes',m.id]]);
+ assert.equal(saved.saved[1].clue,'keep');
+});

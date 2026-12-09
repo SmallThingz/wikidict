@@ -120,12 +120,28 @@ function navigate(next){return performAction(()=>{
  }
 });}
 async function open(hit,fragment,{fromLink=false,restore=null,originPosition=null}={}){if(!hit)return;const previous=fromLink&&page==='reading'&&currentHit?(originPosition??readingPosition()):null;const version=++renderVersion;status('Opening…');const reply=await readForView('read',hit,()=>version===renderVersion);if(version!==renderVersion)return;
- let value=reply;if(reply.selection_hit){const {selection_hit,...entry}=reply;hit={...hit,...selection_hit};value=entry;}
+ let value=reply,migrated=false;
+ if(reply.selection_hit){
+  const {selection_hit,...entry}=reply;
+  if(hit.kind==='alias' && selection_hit.kind!=='alias'){
+   // The Reader decoded the old neutral alias key. Update only this exact
+   // stored selection, preserving other roles, contexts, scores and visits.
+   for(const list of ['saved','history']){
+    let changed=false;
+    const updated=state[list].map(row=>{
+     if(row.kind!=='alias'||!sameListedWord(row,hit))return row;
+     changed=true;return {...row,...selection_hit};
+    });
+    if(changed){state[list]=updated;migrated=true;}
+   }
+  }
+  hit={...hit,...selection_hit};value=entry;
+ }
  const preview=clue(value),saved=refreshSavedClue(state.saved,hit,preview),savedChanged=saved!==state.saved;state.saved=saved;
  const remember=!restore&&state.settings.historyLimit>0;
  if(remember){const item={...hit,clue:preview,at:Date.now()};state.history=[item,...state.history.filter(x=>!sameListedWord(x,hit))].slice(0,state.settings.historyLimit);}
  let historyError;
- if(savedChanged)await flushSave();
+ if(savedChanged||migrated)await flushSave();
  else if(remember){
   try{await flushSave();}
   catch(error){historyError=error.message;}
