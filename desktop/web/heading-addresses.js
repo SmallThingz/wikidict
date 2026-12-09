@@ -9,6 +9,20 @@ export function visibleBlock(block,sourceAnchors){
   return block.kind!=='blank'&&(((sourceAnchors||block.kind==='heading')&&(block.anchor||block.anchor_fallback))||block.description_body||block.container||block.figure||block.flow!=null||block.style||block.table||block.kind==='rule'||block.spans?.some(s=>s.inputbox_create||s.image||s.ruby!=null||s.audio_control!=null||s.inline_action_group||s.inline_box_group||s.clipped_absolute||s.text?.trim()||s.trail?.trim())||block.spans?.some(isPoem));
 }
 
+// With exactly one empty level-two language section, the visible language
+// label owns its address instead of an empty disclosure. Lookup and paint
+// must agree on the owner even for bodies that predate stored addresses.
+export function emptyLanguageOwner(entry) {
+  if (entry.kind !== 'language' || !entry.language) return null;
+  let owner=null;
+  for (const section of entry.sections) {
+    if (section.level!==2 || section.title!==entry.language) continue;
+    if (owner || section.blocks.length) return null;
+    owner=section;
+  }
+  return owner;
+}
+
 export function sectionIsRendered(section,companion,sourceAnchors) {
   return companion || section.anchor || section.anchor_fallback || section.blocks.some(block=>visibleBlock(block,sourceAnchors));
 }
@@ -71,10 +85,10 @@ export function legacyFragmentRank(entry, matches) {
   // Lookup works on decoded wire records. The renderer additionally accepts
   // legacy unversioned presentation objects; they are not a compiled witness.
   if (!legacyVersion(entry.presentation_version)) return 0;
-  const ids=legacyDestinations(entry);
+  const ids=legacyDestinations(entry), owner=emptyLanguageOwner(entry);
   let rank=0;
   for(const section of entry.sections){
-    if(matches(ids.get(section)) && sectionIsRendered(section,sectionHeadingCompanion(section),false)) return 2;
+    if(matches(ids.get(section)) && (section===owner || sectionIsRendered(section,sectionHeadingCompanion(section),false))) return 2;
     if(!rank && section.blocks.some(block=>matches(ids.get(block)))) rank=1;
   }
   return rank;

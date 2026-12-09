@@ -54,7 +54,7 @@ import {validateColumnBreakInside,validateSourceAnchor,validateSourceAnchorDesti
 import {validateInlineDestinationList,validateInlineDestinationEntry} from './validate.js';
 import {validateResponsiveCaptionTable,validateCellBoxHeight,validateTablePrincipalViewport} from './validate.js';
 import {containerDisclosureItems,installContainerDisclosure} from './container-disclosure.js';
-import {isPoem,poemTokens,legacyDestinations,sectionHeadingCompanion,visibleBlock,sectionIsRendered} from './heading-addresses.js';
+import {isPoem,poemTokens,legacyDestinations,emptyLanguageOwner,sectionHeadingCompanion,visibleBlock,sectionIsRendered} from './heading-addresses.js';
 export {sectionHeadingCompanion} from './heading-addresses.js';
 import {previewBlocks,inlineText} from './preview.js';
 import {figureImageSize,audioControlView,videoControlView} from './media.js';
@@ -1831,9 +1831,7 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
     reference.focus({preventScroll:true});
   };
   const language=node('p',entry.language || entry.kind,'entry-language');
-  const ownerSections=entry.kind==='language'&&entry.language?
-    entry.sections.filter(section=>section.level===2&&section.title===entry.language):[];
-  const emptyOwner=ownerSections.length===1&&ownerSections[0].blocks.length===0?ownerSections[0]:null;
+  const emptyOwner=emptyLanguageOwner(entry);
   // Keep the compiled language destination on its visible label, without an empty disclosure.
   if(emptyOwner)destination(language,emptyOwner,legacy.get(emptyOwner)||'');
   root.append(language);

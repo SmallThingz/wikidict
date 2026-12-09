@@ -5638,3 +5638,53 @@ test('Greek study card reveals authored content instead of repeating its languag
   if(!await noun.evaluate(s=>s.parentElement.open))await noun.press('Enter');
   assert.ok(await noun.evaluate(s=>s.parentElement.open && s.parentElement.innerText.includes('διεύρυνση του γυναικείου ρόλου')));
 });
+
+test('legacy language lookup stops at the visible owner in the retained English development dictionary',async t=>{
+  const root=fileURLToPath(new URL('../../android/app/src/debug/assets/',import.meta.url));
+  const {source,index}=await openPublicationIndex(root,'English.wikblb',{size:3365898,
+    sha256:'1388760245fdfc7aaadebe1770415f44cf26e391811abae8d62b4044528b4ee3'});
+  const member={...index,id:'original',name:'English.wikblb'};
+  const views=collections([member]);
+  const {legacyFragmentRank}=await import('./heading-addresses.js');
+  const read=hit=>readEntry([member],hit,(_,row)=>source.read(row.offset,row.length));
+  const owners=[];
+  let elephant;
+  for(const row of index.rows){
+    const entry=await read(exact(views,{context:member.id,title:row.title}));
+    const sections=entry.sections.filter(s=>s.level===2&&s.title===entry.language);
+    if(sections.length!==1||sections[0].blocks.length!==0)continue;
+    assert.equal(entry.presentation_version,'DPR2');
+    assert.equal(legacyFragmentRank(entry,id=>id==='English'),2,entry.title);
+    owners.push(entry.title);
+    if(entry.title==='elephant')elephant=entry;
+  }
+  assert.deepEqual(owners,['elephant','floccinaucinihilipilification','gratis','march','nonsense','pies','word']);
+  // Controlled competing index only, not a second built edition. If the
+  // selected record owns the destination no sibling body may be requested.
+  const group='testwiktionary-20261001-';
+  const local={...member,name:group+createHash('sha256').update('English').digest('hex')+'.wikblb'};
+  const peer={id:'peer',name:group+createHash('sha256').update('peer').digest('hex')+'.wikblb',
+    metadata:{kind:'language',language:'peer'},rows:[{title:'elephant'}]};
+  const hit=await readingLink(collections([local,peer]),{title:'elephant',context:local.id,fragment:'English'},
+    found=>{assert.equal(found.dictionary,local.id);return read(found);});
+  assert.equal(hit.dictionary,local.id);
+  const page=await readerPage(t);
+  await page.emulateMedia({reducedMotion:'reduce'});
+  const cdp=await page.context().newCDPSession(page);
+  for(const width of [360,900]){
+    await page.setViewportSize({width,height:600});
+    const observed=await page.evaluate(async entry=>{
+      const {renderEntry,revealFragment}=await import('/renderer.js'),root=document.querySelector('main');
+      root.replaceChildren(renderEntry(entry,()=>{}));await document.fonts.ready;
+      const label=root.querySelector('.entry-language');
+      window.scrollTo(0,document.body.scrollHeight);
+      const found=revealFragment(root,'English'),r=label.getBoundingClientRect();
+      return {found,focused:document.activeElement===label,spelling:label.id,
+        visible:r.width>0&&r.height>0&&r.bottom>0&&r.top<innerHeight,
+        title:root.querySelector('h1').textContent,owners:root.querySelectorAll('[id="English"]').length};
+    },elephant);
+    assert.deepEqual(observed,{found:true,focused:true,spelling:'English',visible:true,title:'elephant',owners:1});
+    const {nodes}=await cdp.send('Accessibility.getFullAXTree');
+    assert.ok(nodes.some(n=>n.role?.value==='paragraph'&&!n.ignored&&n.properties?.some(p=>p.name==='focused'&&p.value.value)));
+  }
+});
