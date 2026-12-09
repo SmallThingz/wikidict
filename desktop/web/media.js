@@ -13,7 +13,8 @@ export function mediaView(media,settings,sourceEdition,canonicalIdentity=false){
  const root=document.createElement('details'),summary=document.createElement('summary');
  const label=document.createElement('span');
  label.className='heading-label';
- label.textContent=media.caption||media.file;
+ const name=media.caption?.trim()?media.caption:media.file;
+ label.textContent=name;
  summary.append(label);
  root.append(summary);
  const allowed=media.kind==='image'?settings.allowImages:settings.allowAudio;
@@ -32,7 +33,7 @@ export function mediaView(media,settings,sourceEdition,canonicalIdentity=false){
    const result=shared?await shared.promise:await mediaResource(media,settings,sourceEdition,canonicalIdentity,request.signal,needed);
    if(!needed()||!result){release();observer.disconnect();return;}
    const {info,title,sourceHost}=result;object=shared?result.object:URL.createObjectURL(result.blob);el=document.createElement(media.kind==='image'?'img':'audio');el.src=object;
-   if(media.kind==='image'){el.alt=media.caption||media.file;el.loading='lazy';}else el.controls=true;
+   if(media.kind==='image'){el.alt=name;el.loading='lazy';}else el.controls=true;
    if(shared)el.addEventListener('error',()=>shared.release(),{once:true});
    root.addEventListener('toggle',()=>{if(!root.open&&el?.pause)el.pause();});
    root.append(el);const credit=document.createElement('a');credit.textContent='Source & licence';credit.href=safeURL(info.descriptionurl)||'https://'+sourceHost+'/wiki/File:'+encodeURIComponent(title);credit.target='_blank';credit.rel='noopener';root.append(credit);note.remove();
