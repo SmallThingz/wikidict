@@ -535,3 +535,36 @@ test('three rendered language records of the same original headword cannot quali
     else assert.equal(done.code,issues.length?2:0,done.stderr);
   }
 });
+
+test('an overlapping main-title union beyond the checkpoint budget is counted exactly on resume',async t=>{
+  const {dictionaryBlob,presentation}=await import('./alias-fixtures.mjs');
+  const dir=await mkdtemp(path.join(repo,'.tmp','title-spill-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const root=path.join(dir,'gen'),out=path.join(dir,'out'),list=path.join(dir,'editions.tsv');
+  await mkdir(path.join(root,'languages'),{recursive:true});
+  // Large keys, tiny payloads; two headings are identical and the two
+  // other sets intersect them. Five is plausible from sizes alone, but wrong.
+  const titles=['a','b','c','d'].map(s=>s+'界'.repeat(5600)),files={},groups=[[0,1],[1,2],[1,3],[1,3]];
+  for(const [i,indexes] of groups.entries()){
+    const language='Group '+i,name='languages/'+hash(language)+'.wikblb';
+    const bytes=dictionaryBlob(1,indexes.map(k=>[titles[k],presentation('A definition.')]),{language,code:'en'});
+    await writeFile(path.join(root,name),bytes);files[name]={size:bytes.length,sha256:hash(bytes)};
+  }
+  const headings='heading\n'+groups.map((_,i)=>'Group '+i).join('\n')+'\n';
+  await writeFile(path.join(root,'languages.tsv'),headings);files['languages.tsv']={size:headings.length,sha256:hash(headings)};
+  const raw=JSON.stringify({edition,date:'20261001',status:'built',blobs:4,publication_files:files}),seal=hash(raw);
+  await writeFile(path.join(root,'complete.json'),raw);
+  await writeFile(list,'edition\tstatus\toutput_directory\tcomplete_sha256\n'+[edition,'built',root,seal].join('\t')+'\n');
+  const report=JSON.stringify({status:'passed',scan_complete:true,records:8,publication_manifest_sha256:seal,
+    main_title_counts:{expected_distinct:5,observed_distinct:5},main_title_count_mismatch:false});
+  await writeFile(path.join(dir,'summary'),report);
+  await writeFile(path.join(dir,'local-edition-reader-checks.tsv'),'edition\tselected_complete_sha256\trecords\tscan_summary\tscan_summary_sha256\n'+[edition,seal,8,'summary',hash(report)].join('\t')+'\n');
+  const run=(...flags)=>promisify(execFile)(process.execPath,[path.join(web,'check-edition-layout.mjs'),list,out,edition,...flags],
+    {env:{...process.env,TMPDIR:dir,XDG_CONFIG_HOME:path.join(dir,'c'),XDG_CACHE_HOME:path.join(dir,'k'),XDG_DATA_HOME:path.join(dir,'d')}})
+    .then(()=>({code:0}),e=>e);
+  const paused=await run('--pause-after-members','3');assert.equal(paused.code,75,paused.stderr);
+  const done=await run('--resume');assert.equal(done.code,2,done.stderr);
+  const stat=JSON.parse(await readFile(path.join(out,'editions.jsonl')));
+  assert.deepEqual(stat.views,[8,8]);assert.deepEqual(stat.mainTitleOverflow,{ordinary:4,distinctKeySets:3});
+  assert.deepEqual(stat.webMainTitleBounds,{minimum:4,maximum:4});assert.equal(stat.nativeMainTitleComparison,'different');
+  assert.equal(Object.hasOwn(stat,'mainTitleUnion'),false);assert.equal(stat.readerReviewPending,true);
+});

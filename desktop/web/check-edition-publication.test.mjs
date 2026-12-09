@@ -12,7 +12,7 @@ import {promisify} from 'node:util';
 import {dictionaryBlob, presentation} from './alias-fixtures.mjs';
 import {RawSource, buildIndex, decode, decodeAlias} from './blob.js';
 import {collections, exact, publicationGroup, readEntry, search} from './library.js';
-import {extendMainTitleUnion,recordLanguageMember, openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendDefinitionRuns, extendSenseOwners, extendDirectTables, recordRedirectEdge, extendXmlMainTargets, editionCoverage, validViewportCounts} from './check-edition-publication.mjs';
+import {extendMainTitleUnion,resolveMainTitleOverflow,recordLanguageMember, openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendDefinitionRuns, extendSenseOwners, extendDirectTables, recordRedirectEdge, extendXmlMainTargets, editionCoverage, validViewportCounts} from './check-edition-publication.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const edition = 'testwiktionary';
@@ -4107,4 +4107,29 @@ test('retained Cherokee has 209 ordinary main titles, not 213 language rows or 2
     assert.equal(result.nativeMainTitleComparison,wanted);const n=includesAliases?260:209;
     assert.deepEqual(result.webMainTitleBounds,{minimum:n,maximum:n});
   }
+});
+
+test('overflow comparison reopens each distinct pinned key set once and preserves literal Unicode identity',async()=>{
+  const words=[['e\u0301','é','𐀀','\uE000'],['\uFEFFé','é','👩'],['\uFEFFé','é','👩'],['É','𐀀']];
+  const members=[],indexes=new Map(),catalog=[],keys={ordinary:[],redirects:{}},opened=[];
+  for(const [i,list] of words.entries()){
+    const language='owner '+i,name='languages/'+sha(language)+'.wikblb'+(i%2?'.xz':''),pin={sha256:sha(JSON.stringify(list))};
+    const index={metadata:{kind:'language',language},rows:list.toSorted((a,b)=>Buffer.compare(Buffer.from(a),Buffer.from(b))).map(title=>({title}))};
+    recordLanguageMember(catalog,index);recordIndexSearchKeys(keys,index);
+    members.push([name,pin]);indexes.set(name,{pin,index});
+  }
+  const open=async(name,pin)=>{const entry=indexes.get(name);assert.equal(pin,entry.pin);opened.push(name);return entry;};
+  const stat={mainTitleUnion:null,members:4,completedMembers:4,indexFailures:0,indexed:12,decoded:12,languageCatalog:catalog,searchKeyIndexes:keys};
+  let attempts=0;
+  await assert.rejects(resolveMainTitleOverflow(stat,members,async(...args)=>{
+    if(++attempts===2)throw Error('Unavailable verified member');return open(...args);
+  }),/Unavailable verified member/);
+  opened.length=0;
+  const exact=await resolveMainTitleOverflow(stat,members,open);
+  assert.deepEqual(exact,{ordinary:7,distinctKeySets:3});
+  assert.equal(opened.length,3);assert.equal(new Set(opened).size,3);assert.equal(opened.at(-1),members[0][0]);
+  opened.length=0;
+  for(const extra of [{mainTitleUnion:{keys:[],bytes:2}},{indexFailures:1},{completedMembers:3},{decoded:11},{aliasOverlay:{collisions:1}}])
+    assert.equal(await resolveMainTitleOverflow({...stat,...extra},members,open),undefined);
+  assert.deepEqual(opened,[]);
 });
