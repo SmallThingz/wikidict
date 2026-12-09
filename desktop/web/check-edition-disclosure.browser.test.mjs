@@ -7941,3 +7941,58 @@ test('Cherokee retained definitions display and activate the links authored in t
     }
   }
 });
+
+test('Cherokee symbol tables open the original template’s image destinations with the keyboard',async t=>{
+  const raw=await readFile(new URL('../../compiler/tools/testdata/chr-terminal-doc/symbol-table.json',import.meta.url));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'c2b21f5a37f7c6ec3ef72479564511d3200dae0b8e3fb9533685fa89ecff8345');
+  const {header,cells,callers}=JSON.parse(raw);
+  const {directMembers,serveActions}=await import('./native-ui/tests/direct-reader.browser-fixture.mjs');
+  const member=(await directMembers()).find(m=>m.id==='unclassified'),reads=[],lookups=[];
+  const view=collections([member]);
+  const page=await readerPage(t,{app:true,setup:p=>serveActions(p,[member],reads,{
+    onAction(type,args){if(type==='exact')lookups.push(args.title);}
+  })});
+  page.setDefaultTimeout(7000);
+  const article=page.getByRole('article',{name:'Dictionary entry'});
+  const links=cells.filter(Array.isArray), cycle=links.map(([,title])=>title);
+  async function search(title) {
+    await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Search',exact:true}).press('Enter');
+    await page.getByRole('searchbox',{name:'Find a word'}).fill(title);
+    await page.getByRole('button',{name:'Open '+title,exact:true}).press('Enter');
+  }
+  async function check(title,width) {
+    await article.getByRole('heading',{name:title,exact:true,level:1}).waitFor();
+    await page.setViewportSize({width,height:760});
+    const row=member.rows.find(r=>r.title===title);
+    const e=await readEntry([member],exact(view,{context:member.id,title}),(m,r)=>m.file.source.read(r.offset,r.length));
+    const tables=e.sections.flatMap(s=>s.blocks).filter(b=>b.kind==='table');
+    assert.equal(tables.length,1,title);
+    const [[h],[content]]=tables[0].table.rows.map(r=>r.cells);
+    assert.equal(h.spans.map(s=>s.text+s.trail).join(''),header,title);
+    assert.deepEqual(content.spans.map(s=>s.image?[s.image.file,s.target]:s.text),cells,title);
+    assert.deepEqual(reads.at(-1),[member.id,row.offset,row.length]);
+    const table=article.locator('table').filter({has:page.locator('th',{hasText:header.replace(/ +/g,' ')})});
+    assert.equal(await table.count(),1,title);
+    // Open just the real section(s) that enclose the authored table.
+    for(const owner of await table.locator('xpath=ancestor::details').all())
+      if(!await owner.evaluate(d=>d.open))await owner.locator(':scope > summary').press('Enter');
+    const body=table.locator('td');
+    const actions=body.getByRole('link');
+    assert.deepEqual(await actions.evaluateAll(as=>as.map(a=>[
+      a.querySelector('img')?.dataset.mediaState,decodeURIComponent(a.getAttribute('href').slice(1)),
+      a.getAttribute('aria-label'),a.getBoundingClientRect().width>0])),links.map(([,dest])=>['disabled',dest,dest,true]));
+    assert.equal(await body.textContent(),cells.filter(x=>typeof x==='string').join(''));
+    return body;
+  }
+  await search(cycle[0]);
+  for(const [i,title] of cycle.entries()){
+    const body=await check(title,i%2?900:390),next=cycle[(i+1)%cycle.length];
+    await body.getByRole('link',{name:next,exact:true}).press('Enter');
+  }
+  await article.getByRole('heading',{name:cycle[0],exact:true,level:1}).waitFor();
+  assert.deepEqual(lookups,cycle.slice(1).concat(cycle[0]));
+  for(const [, ,title] of callers)if(!cycle.includes(title)){
+    await search(title);await check(title,390);
+  }
+  assert.equal(reads.length,callers.length+1);
+});

@@ -1,0 +1,185 @@
+{
+  "edition": "chrwiktionary",
+  "date": "20261001",
+  "xml_sha256": "8a449b5dad679cd63cabee7406cafa0aeb9aacf8f27500331f5a925a537a55a8",
+  "template": {
+    "title": "Template:ᏤᎶᎯ",
+    "page": 198143,
+    "revision": 778849,
+    "sha256": "b434dabfdc1b3a2b72ffbdca5da0dcc809fc5be742e108a86e9c4dfe1e665656"
+  },
+  "header": "ᏤᎶᎯ:  ᎪᏟᏍᏙᏗ",
+  "cells": [
+    [
+      "Sun symbol (fixed width).svg",
+      "☉"
+    ],
+    " · ",
+    [
+      "Mercury symbol (fixed width).svg",
+      "☿"
+    ],
+    " · ",
+    [
+      "Venus symbol (fixed width).svg",
+      "♀"
+    ],
+    " · ",
+    [
+      "Earth symbol (fixed width).svg",
+      "🜨"
+    ],
+    "–",
+    [
+      "Globus cruciger (fixed width).svg",
+      "♁"
+    ],
+    " · ",
+    [
+      "Moon crescent symbol (fixed width).svg",
+      "☽"
+    ],
+    "–",
+    [
+      "Moon decrescent symbol (fixed width).svg",
+      "☾"
+    ],
+    " · ",
+    [
+      "Mars symbol (fixed width).svg",
+      "♂"
+    ],
+    " · ",
+    [
+      "Jupiter symbol (fixed width).svg",
+      "♃"
+    ],
+    " · ",
+    [
+      "Saturn symbol (fixed width).svg",
+      "♄"
+    ],
+    " · ",
+    [
+      "Uranus symbol (fixed width).svg",
+      "⛢"
+    ],
+    "–",
+    [
+      "Uranus monogram (fixed width).svg",
+      "♅"
+    ],
+    " · ",
+    [
+      "Neptune symbol (fixed width).svg",
+      "♆"
+    ],
+    " · ",
+    [
+      "Pluto symbol (large orb, fixed width).svg",
+      "⯓"
+    ],
+    "–",
+    [
+      "Pluto monogram (fixed width).svg",
+      "♇"
+    ],
+    " · ",
+    [
+      "Comet symbol (fixed width).svg",
+      "☄"
+    ]
+  ],
+  "callers": [
+    [
+      198145,
+      778724,
+      "☉"
+    ],
+    [
+      198146,
+      778725,
+      "☿"
+    ],
+    [
+      198147,
+      778712,
+      "♀"
+    ],
+    [
+      198148,
+      778717,
+      "♂"
+    ],
+    [
+      198149,
+      778722,
+      "🜨"
+    ],
+    [
+      198150,
+      778716,
+      "☾"
+    ],
+    [
+      198151,
+      778715,
+      "☽"
+    ],
+    [
+      198152,
+      778714,
+      "♁"
+    ],
+    [
+      198153,
+      778726,
+      "♃"
+    ],
+    [
+      198154,
+      778727,
+      "♄"
+    ],
+    [
+      198155,
+      778728,
+      "♆"
+    ],
+    [
+      198156,
+      778720,
+      "⛢"
+    ],
+    [
+      198157,
+      778698,
+      "♅"
+    ],
+    [
+      198158,
+      778850,
+      "⯓"
+    ],
+    [
+      198159,
+      778703,
+      "♇"
+    ],
+    [
+      198160,
+      778702,
+      "⯕"
+    ],
+    [
+      198161,
+      778729,
+      "⯉"
+    ],
+    [
+      198164,
+      778686,
+      "☄"
+    ]
+  ]
+}
