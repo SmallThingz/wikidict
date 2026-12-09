@@ -723,12 +723,14 @@ test('namespace registry and used site metadata agree with the selected routing 
   }
   const selected = {registry_sha256:ti};
   assert.equal((await check(selected, {outer:pins, nested:pins})).source_unavailable_rows, 1);
-  for (const inputs of [{outer:pins}, {nested:pins}, {outer:{'namespace-registry':rw}, nested:pins}])
+  for (const inputs of [{outer:pins}, {nested:pins}])
     await assert.rejects(check({registry_sha256:rw}, inputs), /registry mismatch/);
+  await assert.rejects(check({registry_sha256:rw}, {outer:{'namespace-registry':rw},nested:pins}), /auxiliary routing inputs differ/);
   await assert.rejects(check({}, {nested:pins}), /registry mismatch/);
   const selectedSite = {...selected, site_info_sha256:site};
   assert.equal((await check(selectedSite, {nested:pins, used:1})).site_metadata_rows, 1);
-  await assert.rejects(check(selectedSite, {outer:{'site-info':rw}, nested:pins, used:1}), /authority differs/);
+  const otherSite = {...pins, 'site-info':rw};
+  await assert.rejects(check(selectedSite, {outer:otherSite, nested:otherSite, used:1}), /authority differs/);
   await assert.rejects(check(selected, {nested:pins, used:1}), /Missing site metadata/);
   await assert.rejects(check(selectedSite, {nested:pins}), /Unused site metadata/);
 });
@@ -1561,7 +1563,8 @@ test('resume refuses a replaced payload before reusing partial or completed edit
   await writeFile(list, inventory);
   await writeFile(path.join(dir, 'local-edition-reader-checks.tsv'), reader);
   const binding = {selected:[row], inventory:sha(inventory), reader:sha(reader)};
-  const stat = {edition, completeHash:selectedSha, completedMembers:1, indexFailures:0, samples:[]};
+  const stat = {edition, completeHash:selectedSha, completedMembers:1, indexFailures:0, samples:[],
+    indexed:2,decoded:2,views:[2,2],layout:[{width:1000},{width:640}]};
   const checkpoint = path.join(out, 'checkpoint.json');
   const script = fileURLToPath(new URL('./check-edition-layout.mjs', import.meta.url));
   const progress = [0, 1].map(ordinal => JSON.stringify({edition, member, ordinal, completeHash:selectedSha}) + '\n').join('');
@@ -1786,7 +1789,8 @@ test('layout resume refuses linked publication files before opening its journal'
   await symlink('selected-bytes', member);
   await assert.rejects(resume, error => error.code === 1 && /Expected regular publication file: aliases\.wikblb/.test(error.stderr));
   await assert.rejects(verifiedPublicationBlob(root, name, expected), /Expected regular publication file/);
-  await assert.rejects(verifyCreditedMembers(root, [[name, expected]], new Set([name]), 1, null), {code:'ELOOP'});
+  await assert.rejects(verifyCreditedMembers(root, [[name, expected]], new Set([name]), 1, null),
+    error => error.message === 'Expected regular publication file: '+member);
   await rm(member);
   await writeFile(member, 'one');
   await assert.rejects(resume, error => error.code === 1 && /ENOENT.*checkpoint\.json/.test(error.stderr));
@@ -1801,7 +1805,9 @@ test('resume binds external figure and scroll evidence before consuming saved pr
   for (const directory of [root, witnessRoot, out]) await mkdir(directory);
   const whole = JSON.stringify({...manifest, status:'empty', blobs:0, publication_files:{}});
   const other = 'witnesswiktionary', name = 'aliases.wikblb';
-  const source = JSON.stringify({...manifest, edition:other, publication_files:{[name]:{size:3, sha256:sha('one')}}});
+  const payload = dictionaryBlob(8, []);
+  const replaced = Buffer.from(payload); replaced[replaced.length-1] ^= 1;
+  const source = JSON.stringify({...manifest, edition:other, publication_files:{[name]:{size:payload.length, sha256:sha(payload)}}});
   await writeFile(path.join(root, 'complete.json'), whole);
   await writeFile(path.join(witnessRoot, 'complete.json'), source);
   const row = [edition, 'empty', root, sha(whole)], witnessRow = [other, 'built', witnessRoot, sha(source)];
@@ -1828,13 +1834,13 @@ test('resume binds external figure and scroll evidence before consuming saved pr
     const sealed = JSON.stringify({state, sha256:sha(JSON.stringify(state))});
     await writeFile(checkpoint, sealed);
     const resume = () => promisify(execFile)(process.execPath, [script, list, out, edition, '--resume', flag, config]);
-    await writeFile(file, 'two');
+    await writeFile(file, replaced);
     await assert.rejects(resume, error => error.code === 1 && /Publication member digest differs: aliases\.wikblb/.test(error.stderr));
     const pending = {binding};
     await writeFile(checkpoint, JSON.stringify({state:pending, sha256:sha(JSON.stringify(pending))}));
     await assert.rejects(resume, error => error.code === 1 && /ENOENT.*issues\.jsonl/.test(error.stderr));
     await writeFile(checkpoint, sealed);
-    await writeFile(file, 'one');
+    await writeFile(file, payload);
     await writeFile(marker, '');
     await assert.rejects(resume, error => error.code === 1 && /Unfinished publication/.test(error.stderr));
     await rm(marker);
@@ -4349,4 +4355,39 @@ test('compact alias count fingerprints include fixed, neutral and empty views, n
     assert.equal(r.webAliasViewCountsSha256,undefined);
   }
   const old=await check(undefined);assert.equal(old.nativeAliasSelectionComparison,'matched');assert.equal(old.nativeAliasViewCountComparison,undefined);
+});
+
+test('dated Zhuang source owners keep the authored levels, including every part of Canton', async () => {
+  const {datedSourcePartitions,sourcePartitionReview}=await import('./check-edition-record-owners.mjs');
+  const {decode}=await import('./blob.js');
+  const wiki='zawiktionary', date='20261001', inventory='2b3bf6d319e35153067500c4c9cd48ee49aa71fb036f142cadb74ff86d392a24';
+  const plan=await datedSourcePartitions(wiki,date,inventory);
+  for(const args of [[wiki,date,undefined],[wiki,'20260901',inventory],['ikwiktionary',date,inventory],[wiki,date,'0'.repeat(64)]])
+    assert.equal(await datedSourcePartitions(...args),null);
+  const sample=JSON.parse(await readFile(new URL('./testdata/za-heading-destinations.json',import.meta.url)));
+  const state=plan.start(), decoded=[];
+  for(const {title,code,language,sha256,payload_b64} of sample.records){
+    const bytes=Buffer.from(payload_b64,'base64');assert.equal(createHash('sha256').update(bytes).digest('hex'),sha256);
+    decoded.push(decode(bytes,{kind:'language',language,language_code:code,title}));
+  }
+  const bytes=await readFile(new URL('../../android/app/src/test/resources/za-cungzcoj.dpra',import.meta.url));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),'22b6d17adefbdb2f10d9720fc37605eff4fe7d016834daa15046c3c51e5e6cde');
+  decoded.push(decode(bytes,{kind:'language',language:'Vahcuengh',language_code:'za',title:'Cungzcoj'}));
+  for(const e of decoded)plan.observe(state,e,e.language);
+  plan.validate(state,decoded.length);
+  const result=plan.finish(state,false);
+  assert.deepEqual([result.titles,result.expected,result.matched,result.status],[169,179,5,'incomplete-scan']);
+  assert.ok(result.issues.every(x=>!['Canton','Cungzcoj','Audaihleihya'].includes(x.title)));
+  // Neither downgrading a source heading nor putting the same sections under
+  // another language is a successful check for that physical Reader record.
+  const damaged=plan.start();
+  for(const e of decoded){
+    plan.observe(damaged,e.title==='Canton'&&e.language_code==='en'?
+      {...e,sections:e.sections.map(s=>({...s,level:2}))}:e,e.language);
+  }
+  const wrong=plan.finish(damaged,false);assert.equal(wrong.matched,4);
+  assert.equal(wrong.issues.find(x=>x.title==='Canton').examples[0].reason,'missing-section');
+  const shifted=plan.start();for(const e of decoded)plan.observe(shifted,{...e,language_code:'unrelated'},'moved');
+  assert.equal(plan.finish(shifted,true).issues.find(x=>x.title==='Canton').unexpected,3);
+  for(const level of [0,7,'1',null])assert.throws(()=>sourcePartitionReview([{title:'A',owners:[{code:'en',section:'A',level}]}]),/partition/);
 });
