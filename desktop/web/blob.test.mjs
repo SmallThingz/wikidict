@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawnSync} from 'node:child_process';
+import {crc32} from 'node:zlib';
+import {createHash} from 'node:crypto';
 import {buildIndex,decode,decodeAlias,RawSource} from './blob.js';
 import {aliasPayload,dictionaryBlob} from './alias-fixtures.mjs';
 import path from 'node:path';
@@ -68,6 +70,42 @@ test('concatenated streams and damaged framing',async()=>{
  assert.throws(()=>decode(new Uint8Array([68,80,82,50]),{}));
  const corrupt=first.slice();corrupt[40]^=32;
  await assert.rejects(async()=>{const x=await openSource(new Blob([corrupt]));await x.read(0,x.size);});
+});
+
+test('seekable Reader checks the original XZ index padding and flags even for a pageless stream',async()=>{
+  const name='testdata/babua/r19-responsive.wikblb.xz';
+  const original=await readFile(new URL(name,import.meta.url));
+  assert.equal(createHash('sha256').update(original).digest('hex'),'b04077322097ea8bcdee4e3ca45f037f376617ff56b64170358f79e6aa775fe5');
+  function le(n){const out=Buffer.alloc(4);out.writeUInt32LE(n);return out;}
+  function tail(index,flags){
+    const fields=Buffer.concat([le(index.length/4),flags]);
+    return Buffer.concat([index,le(crc32(index)),le(crc32(fields)),fields,Buffer.from('YZ')]);
+  }
+  function empty(flags){
+    const header=Buffer.concat([original.subarray(0,6),flags,le(crc32(flags))]);
+    return Buffer.concat([header,tail(Buffer.alloc(4),flags)]);
+  }
+  const flags=original.subarray(6,8),emptyStream=empty(flags);
+  // Four zeros outside a stream are legal Stream Padding, not Index Padding.
+  const valid=Buffer.concat([emptyStream,Buffer.alloc(4),original,emptyStream,Buffer.alloc(8)]);
+  const canonical=await openSource(new Blob([valid]),name),index=await buildIndex(canonical);
+  await canonical.verifyAllBlocks();
+  assert.deepEqual(index.rows.map(r=>r.title),['babua']);
+  assert.equal(spawnSync('xz',['-t'],{input:valid}).status,0);
+  const originalIndex=original.length-12-(original.readUInt32LE(original.length-8)+1)*4;
+  const extra=Buffer.concat([original.subarray(0,originalIndex),
+    tail(Buffer.concat([original.subarray(originalIndex,-16),Buffer.alloc(4)]),flags)]);
+  // All CRCs and Backward Sizes agree. The source blocks themselves and the
+  // Writer record are unmodified. Rebuilding a per-block stream must not
+  // silently legitimize these invalid surrounding bytes.
+  for(const [label,bytes] of [
+    ['extra index padding',extra],
+    ['reserved stream flag byte',Buffer.concat([empty(Buffer.from([1,flags[1]])),original])],
+    ['reserved stream flag bits',Buffer.concat([original,empty(Buffer.from([0,0x10|flags[1]]))])]
+  ]){
+    assert.equal(spawnSync('xz',['-t'],{input:bytes}).status,1,label);
+    await assert.rejects(()=>openSource(new Blob([bytes]),name),/Invalid or unsupported XZ/,label);
+  }
 });
 
 test('supplemental namespaces preserve full Unicode titles in raw and XZ',async()=>{

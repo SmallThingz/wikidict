@@ -24,14 +24,15 @@ export class XzSource {
       // XZ permits zero padding in multiples of four between concatenated streams.
       while(end>=4){const pad=await source.raw.read(end-4,4);if(pad.some(x=>x!==0))break;end-=4;}
       check(end>=24);const footer=await source.raw.read(end-12,12);
-      check(footer[10]===89&&footer[11]===90&&crc(footer.subarray(4,10))===u32(footer,0));
+      check(footer[10]===89&&footer[11]===90&&footer[8]===0&&footer[9]<16&&crc(footer.subarray(4,10))===u32(footer,0));
       const indexSize=(u32(footer,4)+1)*4;check(indexSize>=8&&indexSize<=64*1024*1024&&indexSize<=end-24);
       const index=await source.raw.read(end-12-indexSize,indexSize);
       check(index[0]===0&&crc(index.subarray(0,-4))===u32(index,indexSize-4));
       const state={p:1},count=readVli(index,state),blocks=[];check(count<=1000000);
       let compressedSize=0;
       for(let i=0;i<count;i++){const packed=readVli(index,state),size=readVli(index,state);check(packed>=5&&size>0&&size<=128*1024*1024);blocks.push({packed,size});compressedSize+=round4(packed);}
-      check(state.p<=indexSize-4 && index.subarray(state.p,-4).every(x=>x===0));
+      // Only the zero to three bytes needed for alignment are Index Padding.
+      check(round4(state.p)===indexSize-4 && index.subarray(state.p,-4).every(x=>x===0));
       const start=end-12-indexSize-compressedSize-12;check(start>=0);
       const header=await source.raw.read(start,12);
       check(storageIsXz(header)&&header[6]===footer[8]&&header[7]===footer[9]&&crc(header.subarray(6,8))===u32(header,8));
