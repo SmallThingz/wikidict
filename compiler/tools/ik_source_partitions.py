@@ -3,7 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from source_partition_review import SourcePartitions
+from source_partition_review import SourcePartitions, flat_source_runs
 
 PROOF = Path(__file__).with_name('testdata') / 'ik-lexical-owners/source-partitions.json'
 PROOF_SHA256 = '7aba2c1caf4c481af960fe0e4366c56635145dd7878b0c8d198d2d8bcf80eb6b'
@@ -35,24 +35,10 @@ def gloss_digest(section):
               ''.join(span['text'] for span in block['spans']).lstrip().startswith('[1]')]
     if len(blocks) != 1 or blocks[0].get('list_path') != ':' or blocks[0].get('depth') != 1:
         return None
-    text, links, styles = '', [], []
-    for span in blocks[0]['spans']:
-        if (span['kind'] not in ('text', 'link') or any(span.get(field) for field in (
-                'image', 'ruby', 'inline_action_group', 'inline_box_group', 'inline_padding_group',
-                'clipped_absolute', 'trail')) or span.get('target_fragment') is not None or span.get('font_scale') == 0):
-            return None
-        start = len(text)
-        text += span['text']
-        end = len(text)
-        if span['kind'] == 'link':
-            links.append([start, end, span['target']])
-        if start != end and (span.get('bold') or span.get('italic')):
-            style = ('bold-italic' if span.get('italic') else 'bold') if span.get('bold') else 'italic'
-            if styles and styles[-1][1:] == [start, style]:
-                styles[-1][1] = end
-            else:
-                styles.append([start, end, style])
-    raw = json.dumps([[text, links, styles]], ensure_ascii=False, separators=(',', ':')).encode()
+    runs = flat_source_runs(blocks[0]['spans'])
+    if runs is None:
+        return None
+    raw = json.dumps([runs], ensure_ascii=False, separators=(',', ':')).encode()
     return hashlib.sha256(raw).hexdigest()
 
 

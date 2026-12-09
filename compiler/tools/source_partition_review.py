@@ -74,7 +74,36 @@ class SourcePartitions:
         return dict(status='incomplete-scan', titles=len(self.titles), expected=self.expected)
 
 BETAWI_PROOF = Path(__file__).with_name('testdata') / 'bew-language-banners/source-partitions.json'
-BETAWI_HASH = '59e2d95df0757da9c0b0c2e4050afec2d46e0c820f225355a5e74dec435f2337'
+BETAWI_HASH = 'a45510e6d246830e71815d418290a596c11e19384110989f1167b3c0f5a66969'
+
+
+def flat_source_runs(spans, *, link_parts=False):
+    text, links, styles = '', [], []
+    for span in spans:
+        if (span['kind'] not in ('text', 'link') or any(span.get(field) for field in (
+                'image', 'ruby', 'inline_action_group', 'inline_box_group', 'inline_padding_group',
+                'clipped_absolute', 'trail')) or (not link_parts and span.get('target_fragment') is not None) or span.get('font_scale') == 0):
+            return None
+        start = len(text)
+        text += span['text']
+        end = len(text)
+        if span['kind'] == 'link':
+            target = span['target']
+            if link_parts:
+                fragment = span.get('target_fragment')
+                if fragment is None:
+                    target, sep, value = target.partition('#')
+                    fragment = value if sep else None
+                links.append([start, end, target, fragment])
+            else:
+                links.append([start, end, target])
+        if start != end and (span.get('bold') or span.get('italic')):
+            style = ('bold-italic' if span.get('italic') else 'bold') if span.get('bold') else 'italic'
+            if styles and styles[-1][1:] == [start, style]:
+                styles[-1][1] = end
+            else:
+                styles.append([start, end, style])
+    return [text, links, styles]
 
 
 def betawi_definition_problem(entry, owner, proof):
@@ -93,17 +122,22 @@ def betawi_definition_problem(entry, owner, proof):
         for bi, block in enumerate(section['blocks']):
             if block['kind'] != 'definition':
                 continue
-            if (location is not None or block['depth'] != 1 or block.get('list_path') != '#'
-                    or len(block['spans']) != 1):
+            if location is not None or block['depth'] != 1 or block.get('list_path') != '#':
                 return 'different-definitions'
-            span = block['spans'][0]
-            if (span['kind'] == 'link' and span['text'] == span['target'] == target and not span.get('trail')
-                    and span.get('target_fragment') is None and span.get('font_scale') != 0 and not any(
-                        span.get(k) is not None for k in ('image', 'ruby', 'inline_action_group', 'inline_box_group',
-                                                          'inline_padding_group', 'clipped_absolute'))):
-                location = (si, bi)
+            spans = block['spans']
+            if isinstance(target, dict):
+                if flat_source_runs(spans, link_parts=True) != target['runs']:
+                    return 'different-definitions'
             else:
-                return 'different-definitions'
+                if len(spans) != 1:
+                    return 'different-definitions'
+                span = spans[0]
+                if not (span['kind'] == 'link' and span['text'] == span['target'] == target and not span.get('trail')
+                        and span.get('target_fragment') is None and span.get('font_scale') != 0 and not any(
+                            span.get(k) is not None for k in ('image', 'ruby', 'inline_action_group', 'inline_box_group',
+                                                              'inline_padding_group', 'clipped_absolute'))):
+                    return 'different-definitions'
+            location = (si, bi)
     if location is None:
         return 'different-definitions'
 
@@ -117,7 +151,7 @@ def betawi_definition_problem(entry, owner, proof):
                 and bi not in lex['introduction'] and bi not in lex['other_blocks'] and len(lex['definitions']) == 1):
             ref = lex['definitions'][0]
             if (ref['block'] == bi and not ref.get('block_path') and ref.get('parent') is None
-                    and ref.get('form') is None and not any(ref[k] for k in ('examples', 'quotations', 'notes'))):
+                    and (isinstance(target, dict) or ref.get('form') is None) and not any(ref[k] for k in ('examples', 'quotations', 'notes'))):
                 return None
     return 'different-lexical-owner'
 

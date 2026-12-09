@@ -37,15 +37,15 @@ class BetawiPartitions(unittest.TestCase):
     def test_retained_links_survive_but_lack_part_of_speech(self):
         publication = manifest([ARCHIVE])
         plan = load_betawi(publication, edition_publication.reviewed_xml_member(publication))
-        self.assertEqual((len(plan.titles), plan.expected, plan.definition_count), (2352,2352,2029))
+        self.assertEqual((len(plan.titles), plan.expected, plan.definition_count), (2352,2352,2030))
         views = {}
         for entry in records():
             plan.observe(views.setdefault(entry['language'],dict(language=entry['language'])),entry)
         issues=[]
         result=plan.finish(views.values(),issues)
-        self.assertEqual(result['matched'],1)  # pisany has a language-heading obligation only.
-        self.assertEqual(result['direct_definitions'],dict(expected=2029,matched=0))
-        for title,page,revision in (("'acicim",24,52705),("'acocol",25,52706)):
+        self.assertEqual(result['matched'],0)
+        self.assertEqual(result['direct_definitions'],dict(expected=2030,matched=0))
+        for title,page,revision in (("'acicim",24,52705),("'acocol",25,52706),("pisany",5351,57725)):
             issue,=[x for x in issues if x['title']==title]
             self.assertEqual((issue['reason'],issue['source_page'],issue['source_revision'],issue['nonwaivable']),
                              ('different-lexical-owner',page,revision,True))
@@ -86,6 +86,31 @@ class BetawiPartitions(unittest.TestCase):
                     reason=view[plan.view_key]["'acicim"][1]
                     self.assertEqual(reason,None if change=='intact' else 'different-definitions'
                                      if change in ('extra-sense','wrong-target','wrong-banner','borrow-before') else 'different-lexical-owner')
+
+    def test_pisany_requires_its_qualified_polish_form_not_a_table_or_header_link(self):
+        publication=manifest([ARCHIVE])
+        plan=load_betawi(publication,edition_publication.reviewed_xml_member(publication))
+        for change in ('joined','split-fragment','drop-accent','wrong-fragment','hash-in-title','plain-label',
+                       'qualifier','no-emphasis','table','other-section'):
+            with self.subTest(change=change):
+                entry=list(records())[2]
+                org=entry['organization']
+                lex=dict(kind='Participle',language='Pol',section=1,introduction=[0,1,2],other_blocks=[4,5],
+                         definitions=[dict(block=3,examples=[],notes=[],quotations=[])])
+                org.update(lexemes=[lex],other_sections=[0])
+                spans=entry['sections'][1]['blocks'][3]['spans'];link=spans[-1]
+                if change=='split-fragment': link.update(target='pisać',target_fragment='Basa Pol')
+                if change=='drop-accent': link['target']='pisac#Basa Pol'
+                if change=='wrong-fragment': link['target']='pisać#Basa Amis'
+                if change=='hash-in-title': link.update(target='pisać#Basa Pol',target_fragment='Basa Pol')
+                if change=='plain-label': link['kind']='text'
+                if change=='qualifier': spans[2]['text']='dumanan penyipat deri'
+                if change=='no-emphasis': spans[0]['italic']=False
+                if change=='table': lex['definitions'][0]['block']=5
+                if change=='other-section': org['other_sections'].append(1)
+                view=dict(language='Pol');plan.observe(view,entry)
+                self.assertEqual(view[plan.view_key]['pisany'][1],None if change in ('joined','split-fragment')
+                                 else 'different-lexical-owner' if change in ('table','other-section') else 'different-definitions')
 
     def test_normal_audit_records_source_obligation_and_reuses_completed_checkpoint(self):
         # Real retained presentation; controlled CLI transport and member files.

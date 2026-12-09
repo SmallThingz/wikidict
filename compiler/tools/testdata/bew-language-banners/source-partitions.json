@@ -3,7 +3,7 @@
   "date": "20261001",
   "source_inventory_sha256": "e96fd1781c6126ab043c91754024db525b315da986abe9de2c1c06258ab279eb",
   "xml_sha256": "4376a717238dfaaf548ce52822ffeffd4fbbedab0695e4fdde9ca5c5c3d01727",
-  "scope": "First physical line, one literal H2, exact bahasa provider redirect; includes direct basa Polish and Amis witnesses. Other pages and other ownership are not inferred. Also includes mainspace pages consisting only of a basa H2, pala headword, dated POS marker and one literal # [[target]], allowing empty lines. The authored sense belongs to this headword's part of speech, not just any block in the language record.",
+  "scope": "First physical line, one literal H2, exact bahasa provider redirect; includes direct basa Polish and Amis witnesses. Other pages and other ownership are not inferred. Also includes mainspace pages consisting only of a basa H2, pala headword, dated POS marker and one literal # [[target]], allowing empty lines. The authored sense belongs to this headword's part of speech, not just any block in the language record. Polish pisany is a separate qualified participle: its ragem form gloss, emphasis and Polish-section destination are checked against the dated providers. Literal-link checks exclude self-links.",
   "source_providers": {
     "Modul:bahasa": {
       "page": 8193,
@@ -20,10 +20,20 @@
       "revision": 50692,
       "sha256": "86613af877f57e7cc4945884b79fdaa30b8af72e2cec329e06373070f0449669"
     },
+    "Modul:links": {
+      "page": 8293,
+      "revision": 41914,
+      "sha256": "bc654013bf1cea12c4e4181274a80ad6d8463df0af9591cf0a37824d9376d5ee"
+    },
     "Modul:pos": {
       "page": 8198,
       "revision": 62400,
       "sha256": "11d1f478048d7762c6f8a1914871a5de3e013db8392d02ee76bbc2bc7e320cb9"
+    },
+    "Modul:scripts": {
+      "page": 8292,
+      "revision": 35747,
+      "sha256": "f738923fe67c5c208022fd27e97a27a6a4c369ea453d36017db6bb95c43c6ca9"
     },
     "Sablonan:-a-": {
       "page": 7300,
@@ -85,6 +95,11 @@
       "revision": 52169,
       "sha256": "d4abbf4e9aea42928dfbe52ea6c6754a0ac7df35a53e651eb74d3966c2b91018"
     },
+    "Sablonan:-ptcp-": {
+      "page": 7325,
+      "revision": 52170,
+      "sha256": "a7d5fdfb15633706df480e7884e96769b6872fbf2f294ad4957e52274a8db600"
+    },
     "Sablonan:-v-": {
       "page": 7329,
       "revision": 52154,
@@ -105,10 +120,30 @@
       "revision": 50738,
       "sha256": "5968bdef289225823d9288b1ced3fcae2ec9ee7e5d3cd021829621a4eacdf6cd"
     },
+    "Sablonan:l": {
+      "page": 7802,
+      "revision": 30940,
+      "sha256": "e3448d6670dc8bd4a4412d05eca84700925a5f622607c865f71ddab81cc49fde"
+    },
+    "Sablonan:link": {
+      "page": 7809,
+      "revision": 50648,
+      "sha256": "4df3e7fab71f85c89f3de8fb7b1aa5907322445f40ad77331e0d67652a80192d"
+    },
     "Sablonan:pala": {
       "page": 7756,
       "revision": 59421,
       "sha256": "2ffe6a434c474cb8743adcad37fedc5a57eeab7ef9b4d7d035aab57b6806df00"
+    },
+    "Sablonan:ragem": {
+      "page": 8447,
+      "revision": 35089,
+      "sha256": "bcbc849a60c1a5d0b351b7c753fed4d0f91f32df928a35934f34161e36a6dfd6"
+    },
+    "Sablonan:ragem deri": {
+      "page": 7892,
+      "revision": 35268,
+      "sha256": "0ea1b140c9cd314409573c0ac1d57d7f44817951703f36907b1a7dadee2d57d0"
     }
   },
   "providers": {
@@ -605,7 +640,7 @@
     "revision",
     "title",
     "code",
-    "literal_sense_target?",
+    "source_sense?",
     "source_pos_marker?"
   ],
   "pos_markers": {
@@ -673,6 +708,11 @@
       "kind": "Verb",
       "canonical": "v",
       "label": "Kata kereja"
+    },
+    "ptcp": {
+      "kind": "Participle",
+      "canonical": "ptcp",
+      "label": "Dumanan"
     }
   },
   "pages": [
@@ -2020,7 +2060,7 @@
     [5348,57722,"pisani","pl"],
     [5349,57723,"pisanie","pl"],
     [5350,57724,"pisano","pl"],
-    [5351,57725,"pisany","pl"],
+    [5351,57725,"pisany","pl",{"runs":["ragem dumanan penyipat mandaan lanangan deri pisać",[[45,50,"pisać","Basa Pol"]],[[0,44,"italic"],[45,50,"bold"]]]},"ptcp"],
     [5352,57726,"pisau","id","pèso","n"],
     [5353,57727,"pisać","pl"],
     [5354,57728,"pisał","pl"],
