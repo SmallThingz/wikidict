@@ -89,6 +89,38 @@ class DownloaderTest(unittest.TestCase):
 
     def item(self):
         return dict(wiki='testwiktionary',date='20260901',name='test.bz2',url='https://dumps.wikimedia.org/testwiktionary/20260901/test.bz2',size=4,sha1=hashlib.sha1(b'data').hexdigest())
+    def test_all_edition_discovery_rejects_an_incomplete_index_before_selecting_a_subset(self):
+        # An interrupted index can end immediately after a syntactically valid link.
+        first=b'<a href="igwiktionary/20261001/">Igbo</a>'
+        second=b'<a href="gvwiktionary/20261001/">Manx</a>'
+        def response(data, length=None):
+            result=io.BytesIO(data)
+            result.headers={} if length is None else {'Content-Length':str(length)}
+            return result
+        for length in (None,len(first+second)):
+            with patch.object(d,'request',return_value=response(first+second,length)):
+                self.assertEqual(d.editions(),['gvwiktionary','igwiktionary'])
+        with patch.object(d,'request',return_value=response(first,len(first+second))), \
+             self.assertRaisesRegex(ValueError,'Incomplete discovery response'):
+            d.editions()
+        with patch.object(d,'MAX_DISCOVERY_BYTES',len(first)), \
+             patch.object(d,'request',return_value=response(first+second)), \
+             self.assertRaisesRegex(ValueError,'Oversized discovery response'):
+            d.editions()
+
+    def test_empty_index_cannot_replace_an_existing_dictionary_plan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            saved=Path(tmp)/'manifest.json'
+            original=b'{"requested_editions":["igwiktionary"]}\n'
+            saved.write_bytes(original)
+            with patch.object(sys,'argv',['download','--output',tmp,'--plan']), \
+                 patch.object(d,'fetch',return_value='<html>No dump index</html>'), \
+                 patch.object(d,'snapshot',side_effect=AssertionError('unexpected discovery')), \
+                 patch.object(d,'download_all',side_effect=AssertionError('unexpected transfer')), \
+                 self.assertRaisesRegex(ValueError,'No Wiktionary editions'):
+                d.main()
+            self.assertEqual(saved.read_bytes(),original)
+
     def test_output_exists_before_snapshot_discovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             output=Path(tmp)/'new'/'dumps'

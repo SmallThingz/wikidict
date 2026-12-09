@@ -29,6 +29,7 @@ from edition_publication import read_language_registry, registry_content_languag
 
 BASE = "https://dumps.wikimedia.org"
 AGENT = "Wikidict/1.0 (https://github.com/SmallThingz/wikidict)"
+MAX_DISCOVERY_BYTES = 16 * 1024 * 1024
 SQL_TABLES = {
     "pagetable": "page",
     "categorytable": "category",
@@ -57,14 +58,23 @@ def fetch(url):
     for attempt in range(4):
         try:
             with request(url) as response:
-                return response.read(16 * 1024 * 1024).decode("utf-8")
+                data = response.read(MAX_DISCOVERY_BYTES + 1)
+                if len(data) > MAX_DISCOVERY_BYTES:
+                    raise ValueError(f"Oversized discovery response: {url}")
+                length = response.headers.get("Content-Length")
+                if length is not None and (not re.fullmatch(r"[0-9]+", length.strip()) or int(length) != len(data)):
+                    raise ValueError(f"Incomplete discovery response: {url}")
+                return data.decode("utf-8")
         except (OSError, urllib.error.URLError):
             if attempt == 3:
                 raise
             time.sleep(2 ** attempt)
 
 def editions():
-    return sorted(set(re.findall(r'href=["\'](?:https://dumps.wikimedia.org/)?/?([a-z0-9_]+wiktionary)/', fetch(BASE + "/backup-index.html"))))
+    found = sorted(set(re.findall(r'href=["\'](?:https://dumps.wikimedia.org/)?/?([a-z0-9_]+wiktionary)/', fetch(BASE + "/backup-index.html"))))
+    if not found:
+        raise ValueError("No Wiktionary editions in the dump index")
+    return found
 
 def dump_member_job(member):
     if re.fullmatch(r"pages-meta-current[0-9]*\.xml(?:-p[0-9]+p[0-9]+)?\.bz2", member):
