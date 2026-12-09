@@ -730,7 +730,7 @@ class SourcePageAudit:
         self.main_text_rows = {}
         self.matched_main_text_size_rows = self.matched_main_text_bytes = self.stored_main_text_bytes = 0
         self.matched_main_text_sha1_rows = 0
-        self.matched_revision_sha1_rows = 0
+        self.matched_revision_sha1_rows = self.matched_non_wikitext_revision_sha1_rows = 0
         self.xml_other_model_source_rows = 0 if producer_page_ids is not None else None
 
     def read_member(self, xml, edition, bounds=None, id_masks=None, revision_bands=None, *, visit=None, original_slices=None,
@@ -892,9 +892,15 @@ class SourcePageAudit:
                 formats = rev.findall(format_tag)
                 standard = (len(models) == len(formats) == 1 and models[0].text == 'wikitext'
                             and formats[0].text == 'text/x-wiki')
-                revision_proof = (complete_export and standard and stored and size is not None
-                                  and text.get('{http://www.w3.org/XML/1998/namespace}space') == 'preserve'
-                                  and rev.find(content_tag) is None)
+                single_stored_slot = complete_export and stored and rev.find(content_tag) is None
+                preserve = text.get('{http://www.w3.org/XML/1998/namespace}space') == 'preserve'
+                revision_proof = single_stored_slot and standard and size is not None and preserve
+                # In the standalone source comparison, a single CSS, Scribunto,
+                # JSON, etc. slot is also the whole revision (RevisionSlots::computeSha1).
+                # This does not extend the Writer's wikitext size proof or count an
+                # auxiliary-slot aggregate as a hash of the delivered main body.
+                source_revision = (measure_original and single_stored_slot and (preserve or (text.text is None and size == '0'))
+                                   and len(formats) == 1 and not len(formats[0]) and bool(formats[0].text))
                 # The direct text attribute describes only the main slot, including
                 # empty stored text and non-wikitext. A revision with auxiliary slots
                 # may have an aggregate digest that does not describe any one slot.
@@ -906,7 +912,7 @@ class SourcePageAudit:
                     slot_size = None  # A stub's number describes bytes not present here.
                 if revision_proof or slot_hash or slot_size is not None or (measure_original and stored):
                     revision_hash = None
-                    if revision_proof:
+                    if revision_proof or source_revision:
                         hashes = rev.findall(prefix + 'sha1')
                         if len(hashes) > 1 or (hashes and len(hashes[0])):
                             raise ValueError('Invalid stored revision SHA-1 element')
@@ -953,6 +959,8 @@ class SourcePageAudit:
                                 self.matched_main_text_sha1_rows += 1
                             else:
                                 self.matched_revision_sha1_rows += 1
+                                if source_revision and content_model != b'wikitext':
+                                    self.matched_non_wikitext_revision_sha1_rows += 1
                     del payload
                 # For a paired current export the Writer's has_source bit is
                 # model-independent, including CSS, JS and Scribunto inputs.
