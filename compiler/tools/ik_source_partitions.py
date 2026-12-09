@@ -61,4 +61,5 @@ class Review(SourcePartitions):
         providers = doc['providers']
         titles = {title: (page, revision, {code: (providers[code], digest) for code, digest in owners})
                   for page, revision, title, *owners in doc['pages']}
-        super().__init__(titles, 'ik', PROOF, lambda entry, owner, digest: gloss_digest(owner) == digest)
+        super().__init__(titles, 'ik', PROOF, lambda entry, owner, digest:
+                         None if gloss_digest(owner) == digest else 'different-definitions')

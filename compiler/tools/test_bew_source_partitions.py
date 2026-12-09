@@ -34,34 +34,58 @@ def manifest(rows):
 
 
 class BetawiPartitions(unittest.TestCase):
-    def test_three_retained_lookup_owners_one_literal_definition(self):
+    def test_retained_links_survive_but_lack_part_of_speech(self):
         publication = manifest([ARCHIVE])
         plan = load_betawi(publication, edition_publication.reviewed_xml_member(publication))
-        self.assertEqual((len(plan.titles), plan.expected, plan.definition_count), (1599,1599,1273))
-        for change in ('intact','target','owner','alias','sibling','borrow-before'):
-            with self.subTest(change=change):
-                views = {}
-                for entry in records():
-                    if entry['title'] == "'acicim":
-                        child = next(s for s in entry['sections'] if any(b['kind']=='definition' for b in s['blocks']))
-                        if change=='target': next(b for b in child['blocks'] if b['kind']=='definition')['spans'][0]['target']='gangsing'
-                        if change=='owner': entry['language_code']='pl'
-                        if change=='alias': entry['redirect']={'followed':True}
-                        if change=='sibling': entry['sections'].insert(entry['sections'].index(child),dict(title='Other',level=2,blocks=[]))
-                        if change=='borrow-before':
-                            entry['sections'].remove(child)
-                            entry['sections'].insert(0,child)
-                    plan.observe(views.setdefault(entry['language'],dict(language=entry['language'])),entry)
-                issues=[]
-                result=plan.finish(views.values(),issues)
-                self.assertEqual(result['matched'], 3 if change=='intact' else 2)
-                self.assertEqual(result['direct_definitions'], dict(expected=1273,matched=int(change=='intact')))
-                selected=[i for i in issues if i['title']=="'acicim"]
-                self.assertEqual(bool(selected),change!='intact')
-                self.assertTrue(all(i['source_page']==24 and i['source_revision']==52705 and i['nonwaivable'] for i in selected))
+        self.assertEqual((len(plan.titles), plan.expected, plan.definition_count), (2352,2352,2029))
+        views = {}
+        for entry in records():
+            plan.observe(views.setdefault(entry['language'],dict(language=entry['language'])),entry)
+        issues=[]
+        result=plan.finish(views.values(),issues)
+        self.assertEqual(result['matched'],1)  # pisany has a language-heading obligation only.
+        self.assertEqual(result['direct_definitions'],dict(expected=2029,matched=0))
+        for title,page,revision in (("'acicim",24,52705),("'acocol",25,52706)):
+            issue,=[x for x in issues if x['title']==title]
+            self.assertEqual((issue['reason'],issue['source_page'],issue['source_revision'],issue['nonwaivable']),
+                             ('different-lexical-owner',page,revision,True))
         for rows in ([ARCHIVE[:-1]+['0'*40]], [ARCHIVE,ARCHIVE], []):
             publication=manifest(rows)
             self.assertIsNone(load_betawi(publication, edition_publication.reviewed_xml_member(publication)))
+
+    def test_organization_and_visible_sense_must_identify_the_same_block(self):
+        publication=manifest([ARCHIVE])
+        plan=load_betawi(publication,edition_publication.reviewed_xml_member(publication))
+        for change in ('intact','wrong-part','wrong-language','wrong-section','intro','other','wrong-index',
+                       'nested','duplicate','extra-sense','wrong-target','wrong-banner','alias','borrow-before'):
+            with self.subTest(change=change):
+                entry=next(records())
+                section=entry['sections'][1]
+                block=section['blocks'][2]
+                ref=dict(block=2,parent=None,examples=[],quotations=[],notes=[])
+                lex=dict(kind='Adjective',language='Amis',section=1,definitions=[ref],introduction=[0,1],other_blocks=[])
+                entry['organization']=dict(lexemes=[lex],other_sections=[0])
+                if change=='wrong-part': lex['kind']='Noun'
+                if change=='wrong-language': lex['language']='Betawi'
+                if change=='wrong-section': lex['section']=0
+                if change=='intro': lex['introduction'].append(2)
+                if change=='other': entry['organization']['other_sections'].append(1)
+                if change=='wrong-index': ref['block']=1
+                if change=='nested': ref['block_path']=[0]
+                if change=='duplicate': lex['definitions'].append(ref.copy())
+                if change=='extra-sense': section['blocks'].append(block.copy())
+                if change=='wrong-target': block['spans'][0]['target']='gangsing'
+                if change=='wrong-banner': entry['sections'].insert(1,dict(title='Other',level=2,blocks=[]))
+                if change=='alias': entry['alias']={'followed':True}
+                if change=='borrow-before': entry['sections'].reverse()
+                view=dict(language='Amis')
+                plan.observe(view,entry)
+                if change=='alias':
+                    self.assertNotIn(plan.view_key,view)
+                else:
+                    reason=view[plan.view_key]["'acicim"][1]
+                    self.assertEqual(reason,None if change=='intact' else 'different-definitions'
+                                     if change in ('extra-sense','wrong-target','wrong-banner','borrow-before') else 'different-lexical-owner')
 
     def test_normal_audit_records_source_obligation_and_reuses_completed_checkpoint(self):
         # Real retained presentation; controlled CLI transport and member files.
@@ -80,8 +104,8 @@ class BetawiPartitions(unittest.TestCase):
                     self.assertEqual(audit.main(),1)
                 result=json.loads(report.read_bytes())
                 self.assertTrue(result['scan_complete'])
-                self.assertEqual(result['dated_bew_source_partitions']['matched'],1)
-                self.assertEqual(result['dated_bew_source_partitions']['direct_definitions']['matched'],1)
+                self.assertEqual(result['dated_bew_source_partitions']['matched'],0)
+                self.assertEqual(result['dated_bew_source_partitions']['direct_definitions']['matched'],0)
                 with mock.patch.object(audit,'cli_query',side_effect=AssertionError('already read')):
                     self.assertEqual(audit.main(),1)
                 self.assertEqual(result['dated_bew_source_partitions'],json.loads(report.read_bytes())['dated_bew_source_partitions'])

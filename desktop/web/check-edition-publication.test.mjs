@@ -4682,21 +4682,31 @@ test('dated Betawi source banner aliases preserve literal language ownership', a
     return review.finish(state,false);
   };
   const result=check(entries);
-  assert.deepEqual([result.titles,result.expected,result.matched,result.status],[1599,1599,3,'incomplete-scan']);
-  assert.ok(entries.every(entry=>result.issues.every(issue=>issue.title!==entry.title)));
-  assert.deepEqual(result.directDefinitions,{expected:1273,matched:1});
-  // Preserve text, counts and language. An incorrect outgoing action (or
-  // an intact sense moved under a different language) cannot earn credit.
-  for(const mode of ['target','sibling','alias']){
-    const altered=structuredClone(entries[1]);
-    const child=altered.sections.find(s=>s.blocks.some(b=>b.kind==='definition'));
-    if(mode==='target')child.blocks.find(b=>b.kind==='definition').spans[0].target='gangsing';
-    else if(mode==='sibling')altered.sections.splice(altered.sections.indexOf(child),0,{title:'Other',level:2,blocks:[]});
-    else altered.redirect={followed:true};
-    const got=check([altered]);
-    assert.equal(got.directDefinitions.matched,0,mode);
-    assert.equal(got.matched,0,mode);
+  assert.deepEqual([result.titles,result.expected,result.matched,result.status],[2352,2352,1,'incomplete-scan']);
+  assert.equal(result.issues.find(i=>i.title==='pisany'),undefined);
+  for(const e of entries.slice(1))
+    assert.equal(result.issues.find(i=>i.title===e.title).examples[0].reason,'different-lexical-owner');
+  assert.deepEqual(result.directDefinitions,{expected:2029,matched:0});
+  // Controlled organization only: the original two Amis exports have none.
+  const joined=structuredClone(entries[1]);
+  joined.organization={lexemes:[{language:'Amis',kind:'Adjective',section:1,introduction:[0,1],other_blocks:[],
+    definitions:[{block:2,parent:null,examples:[],quotations:[],notes:[]}]}],other_sections:[0]};
+  assert.equal(check([joined]).directDefinitions.matched,1);
+  for(const [reason,alter] of [
+    ['different-definitions',e=>e.sections[1].blocks[2].spans[0].target='gangsing'],
+    ['different-definitions',e=>e.sections[1].blocks.push(e.sections[1].blocks[2])],
+    ['different-definitions',e=>e.sections.splice(1,0,{title:'Other',level:2,blocks:[]})],
+    ['different-lexical-owner',e=>e.organization.lexemes[0].kind='Noun'],
+    ['different-lexical-owner',e=>e.organization.lexemes[0].language='Betawi'],
+    ['different-lexical-owner',e=>e.organization.lexemes[0].definitions[0].block=1],
+    ['different-lexical-owner',e=>e.organization.lexemes[0].definitions[0].block_path=[0]],
+    ['different-lexical-owner',e=>e.organization.other_sections.push(1)],
+  ]){
+    const altered=structuredClone(joined);alter(altered);
+    const got=check([altered]);assert.equal(got.matched,0);assert.equal(got.directDefinitions.matched,0);
+    assert.equal(got.issues.find(i=>i.title===altered.title).examples[0].reason,reason);
   }
+  assert.equal(check([{...joined,redirect:{followed:true}}]).directDefinitions.matched,0);
   const xml={size:985638,sha1:'620644544efed6404de42ceae1b9ddec594edc99'};
   assert.equal((await datedSourcePartitions('bewwiktionary','20261001',sha('changed SQL sidecar'),xml)).casesSha256,review.casesSha256);
   assert.equal(await datedSourcePartitions('bewwiktionary','20261001',inventory,{...xml,size:1}),null);

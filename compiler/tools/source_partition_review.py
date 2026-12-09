@@ -5,13 +5,13 @@ from pathlib import Path
 
 
 class SourcePartitions:
-    def __init__(self, titles, code, proof_path, matches_definition):
+    def __init__(self, titles, code, proof_path, definition_problem):
         self.titles = titles  # title -> (page, revision, {code: (section label, optional definition proof)})
         self.view_key = f'{code}_source_partition_rows'
         self.report_key = f'dated_{code}_source_partitions'
         self.category = f'dated-{code}-source-partition'
         self.proof_path = proof_path
-        self.matches_definition = matches_definition
+        self.definition_problem = definition_problem
         self.expected = sum(len(owners) for _, _, owners in titles.values())
         self.definition_count = sum(proof is not None for _, _, owners in titles.values() for _, proof in owners.values())
 
@@ -37,7 +37,7 @@ class SourcePartitions:
             elif len(own) != 1:
                 reason = 'missing-section' if not own else 'duplicate-section'
             else:
-                reason = None if digest is None or self.matches_definition(entry, own[0], digest) else 'different-definitions'
+                reason = self.definition_problem(entry, own[0], digest) if digest is not None else None
         # One export per search key per view. The summary is committed with
         # the existing page cursor; followed aliases never seed evidence.
         view.setdefault(self.view_key, {})[title] = [code, reason]
@@ -74,31 +74,52 @@ class SourcePartitions:
         return dict(status='incomplete-scan', titles=len(self.titles), expected=self.expected)
 
 BETAWI_PROOF = Path(__file__).with_name('testdata') / 'bew-language-banners/source-partitions.json'
-BETAWI_HASH = 'c1c76e0b8077a8dd04953e42c6a243c8e38d03c58578814e33bbe11eea049427'
+BETAWI_HASH = '59e2d95df0757da9c0b0c2e4050afec2d46e0c820f225355a5e74dec435f2337'
 
 
-def has_literal_sense(entry, owner, target):
+def betawi_definition_problem(entry, owner, proof):
+    target, part = proof
+    location = None
     # The headword template may start a child section. Do not borrow a
     # definition from a preceding section or a later language banner.
     inside = False
-    for section in entry['sections']:
+    for si, section in enumerate(entry['sections']):
         if section is owner:
             inside = True
         elif inside and section['level'] <= owner['level']:
             break
         if not inside:
             continue
-        for block in section['blocks']:
-            if (block['kind'] != 'definition' or block['depth'] != 1 or block.get('list_path') != '#'
-                    or len(block['spans']) != 1):
+        for bi, block in enumerate(section['blocks']):
+            if block['kind'] != 'definition':
                 continue
+            if (location is not None or block['depth'] != 1 or block.get('list_path') != '#'
+                    or len(block['spans']) != 1):
+                return 'different-definitions'
             span = block['spans'][0]
             if (span['kind'] == 'link' and span['text'] == span['target'] == target and not span.get('trail')
                     and span.get('target_fragment') is None and span.get('font_scale') != 0 and not any(
                         span.get(k) is not None for k in ('image', 'ruby', 'inline_action_group', 'inline_box_group',
                                                           'inline_padding_group', 'clipped_absolute'))):
-                return True
-    return False
+                location = (si, bi)
+            else:
+                return 'different-definitions'
+    if location is None:
+        return 'different-definitions'
+
+    # The dated pages contain a single headword and numbered definition.
+    # A visible, clickable sense in an unowned block is not a lexical sense.
+    si, bi = location
+    org = entry['organization']
+    if len(org['lexemes']) == 1 and si not in org['other_sections']:
+        lex = org['lexemes'][0]
+        if (lex['kind'] == part and lex['language'] == entry['language'] and lex['section'] == si
+                and bi not in lex['introduction'] and bi not in lex['other_blocks'] and len(lex['definitions']) == 1):
+            ref = lex['definitions'][0]
+            if (ref['block'] == bi and not ref.get('block_path') and ref.get('parent') is None
+                    and ref.get('form') is None and not any(ref[k] for k in ('examples', 'quotations', 'notes'))):
+                return None
+    return 'different-lexical-owner'
 
 
 def load_betawi(publication, census):
@@ -116,7 +137,8 @@ def load_betawi(publication, census):
     titles = {}
     for page, revision, title, code, *link in doc['pages']:
         provider = doc['providers'][code]
-        if (len(link) > 1 or provider['level'] != 2 or provider['code'] != code or title in titles):
+        if (len(link) not in (0, 2) or provider['level'] != 2 or provider['code'] != code or title in titles):
             raise ValueError('Invalid Betawi source partition')
-        titles[title] = (page, revision, {code: (provider['section'], link[0] if link else None)})
-    return SourcePartitions(titles, 'bew', BETAWI_PROOF, has_literal_sense)
+        sense = (link[0], doc['pos_markers'][link[1]]['kind']) if link else None
+        titles[title] = (page, revision, {code: (provider['section'], sense)})
+    return SourcePartitions(titles, 'bew', BETAWI_PROOF, betawi_definition_problem)
