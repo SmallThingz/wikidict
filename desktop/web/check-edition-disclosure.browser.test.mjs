@@ -5988,3 +5988,64 @@ test('Serbian 日 follows every authored Wikipedia route through the selected in
   await page.keyboard.press('Enter');
   assert.deepEqual(await page.evaluate(()=>window.visits),[expected[0]]);
 });
+
+test('Malay 替える keeps all conjugated forms in their authored script columns and lines',async t=>{
+  const base=new URL('../../compiler/',import.meta.url);
+  const original=await readFile(new URL('tools/testdata/ms-kaeru136/expanded.wikitext',base));
+  const record=await readFile(new URL('src/encoder/testdata/ms-kaeru-reader146/reader.ja.json',base));
+  assert.deepEqual([original,record].map(b=>createHash('sha256').update(b).digest('hex')),[
+    '8cca8a51e12c40f1451fb8db0ae6b692196c5c2912ad9c0ed9e8996c091129de',
+    'ede3f721c256c40bf81af35815bf6658601b7403d2711fb028da190905932fdb']);
+  const {entries:[entry]}=JSON.parse(record);
+  assert.equal(entry.title,'替える');
+  const section=original.toString().split('===Konjugasi===')[1].split('===Kata berkaitan===')[0];
+  const expected=section.split(/^\|-\s*$/mu).flatMap(row=>{
+    const cells=[...row.matchAll(/<span class="(?:Jpan|Latn)" lang="(ja-(?:Jpan|Latn))">([^\n]*?)<\/span>/gu)];
+    if(!cells.length)return [];
+    const label=/'''([^']+)'''/u.exec(row)[1];
+    return [[label,cells.map(([,lang,text])=>[lang,text.replaceAll('<br/>','\n')
+      .replace(/&sup([123]);/gu,(_,n)=>'¹²³'[Number(n)-1])])]];
+  });
+  assert.equal(expected.length,16);
+  assert.ok(expected.every(([,cells])=>cells.length===3));
+  const page=await readerPage(t);
+  for(const width of [360,900]){
+    await page.setViewportSize({width,height:720});
+    await page.evaluate(async entry=>{
+      const {renderEntry}=await import('/renderer.js');
+      document.querySelector('main').replaceChildren(renderEntry(entry,()=>{}));
+    },entry);
+    const table=page.locator('table').filter({has:page.getByText('Bentuk dasar',{exact:true})});
+    const fold=page.locator('details').filter({has:page.locator(':scope > summary',{hasText:'Konjugasi'})});
+    if(!await fold.evaluate(el=>el.open))await fold.locator(':scope > summary').press('Enter');
+    await table.waitFor();
+    const actual=await table.evaluate(el=>Array.from(el.rows).filter(r=>r.cells.length===4).map(row=>[
+      row.cells[0].innerText.split(' (')[0],Array.from(row.cells).slice(1).map(cell=>{
+        const langs=new Set();
+        const walker=document.createTreeWalker(cell,NodeFilter.SHOW_TEXT);
+        while(walker.nextNode())if(walker.currentNode.data.trim())
+          langs.add(walker.currentNode.parentElement.closest('[lang]')?.lang);
+        return [Array.from(langs).join(','),cell.innerText];
+      })]));
+    assert.deepEqual(actual,expected);
+    const notes=table.locator('tr').last().locator('td');
+    assert.equal(await notes.innerText(),'¹ Perintah bertulis\n² Perintah lisan\n³ Potensi bahasa basahan');
+    const roman=table.getByRole('row').filter({hasText:'Imperatif'}).getByRole('cell').last();
+    // A visible line break must separate the written and spoken imperatives.
+    const lines=await roman.evaluate(cell=>{
+      const walker=document.createTreeWalker(cell,NodeFilter.SHOW_TEXT),rects=[];
+      while(walker.nextNode()){
+        if(!['kaeyo','kaero'].includes(walker.currentNode.data))continue;
+        const range=document.createRange();range.selectNodeContents(walker.currentNode);
+        const box=range.getBoundingClientRect();rects.push([box.width,box.top,box.bottom]);
+      }
+      return rects;
+    });
+    const ink=await roman.screenshot({animations:'disabled'});
+    const blank=await roman.screenshot({animations:'disabled',
+      style:'td,td *{color:transparent!important;text-shadow:none!important}'});
+    assert.ok(!ink.equals(blank),'the Roman forms must paint inside their own cell');
+    assert.equal(lines.length,2);
+    assert.ok(lines.every(([w,top,bottom])=>w>0&&top<bottom)&&lines[1][1]>=lines[0][2]-1);
+  }
+});
