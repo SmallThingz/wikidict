@@ -4277,15 +4277,21 @@ class PublicationResumeTests(PublicationCompilerFixture):
                             path.write_bytes(data)
                             doc['publication_files'][path.name] = dict(size=len(data),sha256=hashlib.sha256(data).hexdigest())
                         manifest.write_text(json.dumps(doc))
-                        with self.assertRaisesRegex(ValueError, error):
+                        with patch.object(b, '_hash_existing_publication_member', wraps=b._hash_existing_publication_member) as hashes, self.assertRaisesRegex(ValueError, error):
                             b.build_locked([item],root,root/'output','zig',1)
+                        self.assertFalse([c.args[0] for c in hashes.call_args_list if c.args[0].endswith('.wikblb.xz')])
                         self.assertTrue((workspace/'sentinel').is_file())
                 for path, value in [(stored,dict(reversed(list(identity.items())))),(routing,aux)]:
                     raw = json.dumps(value).encode()
                     path.write_bytes(raw)
                     original['publication_files'][path.name] = dict(size=len(raw),sha256=hashlib.sha256(raw).hexdigest())
                 manifest.write_text(json.dumps(original))
-                self.assertEqual(b.build_locked([item],root,root/'output','zig',1), 'existing_output')
+                with patch.object(b, '_hash_existing_publication_member', wraps=b._hash_existing_publication_member) as hashes:
+                    self.assertEqual(b.build_locked([item],root,root/'output','zig',1), 'existing_output')
+                self.assertEqual([c.args[0] for c in hashes.call_args_list if c.args[0].endswith('.wikblb.xz')],
+                                 ['supplemental.wikblb.xz'])
+                # The sealed read both parsed and hashed the build record.
+                self.assertNotIn(stored.name,[c.args[0] for c in hashes.call_args_list])
                 native.assert_not_called()
 
     def test_existing_output_replays_auxiliary_inputs_once_after_verifying_downloads(self):
