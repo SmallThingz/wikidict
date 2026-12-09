@@ -4323,7 +4323,7 @@ class PublicationResumeTests(PublicationCompilerFixture):
                 self.assertEqual((target / 'complete.json').read_bytes(), complete)
 
     def test_large_fallback_gzip_fresh_and_resume_preserve_sealed_bytes(self):
-        for interrupted in ('fresh', 'partial', 'pair', 'gzip-only', 'corrupt'):
+        for interrupted in ('fresh', 'partial', 'pair', 'gzip-only', 'gzip-only-with-part', 'corrupt'):
             with self.subTest(interrupted=interrupted), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 with patch.object(b, 'PROJECT', root), patch.object(b, 'FALLBACK_GZIP_MIN_BYTES', 1):
@@ -4339,10 +4339,20 @@ class PublicationResumeTests(PublicationCompilerFixture):
                     logical = dict(size=len(original), sha256=hashlib.sha256(original).hexdigest())
                     if interrupted == 'partial':
                         archived.with_name(archived.name + '.part').write_bytes(b'interrupted gzip write')
-                    if interrupted in ('pair', 'gzip-only', 'corrupt'):
+                    if interrupted in ('pair', 'gzip-only', 'gzip-only-with-part', 'corrupt'):
                         b.compress_publication_fallback(staging, logical)
-                    if interrupted in ('gzip-only', 'corrupt'):
+                    if interrupted in ('gzip-only', 'gzip-only-with-part', 'corrupt'):
                         plain.unlink()
+                    if interrupted == 'gzip-only-with-part':
+                        partial = archived.with_name(archived.name + '.part')
+                        partial.write_bytes(b'interrupted gzip write')
+                        with self.assertRaisesRegex(ValueError, 'Unresolved fallback compression partial'):
+                            b.build_locked([item], root, root/'output', 'zig', 1)
+                        self.assertEqual(partial.read_bytes(), b'interrupted gzip write')
+                        self.assertEqual(gzip.decompress(archived.read_bytes()), original)
+                        self.assertTrue((workspace / 'sentinel').is_file())
+                        self.assertFalse(target.exists())
+                        continue
                     if interrupted == 'corrupt':
                         good = archived.read_bytes()
                         archived.write_bytes(good[:-5])
@@ -5290,20 +5300,49 @@ class VerifiedPublicationInventoryTests(PublicationCompilerFixture):
                 complete = json.loads((target/'complete.json').read_text())
                 self.assertEqual(complete['publication_files'], b.publication_inventory(target))
 
-    def test_publication_rejects_payload_hidden_among_derived_indexes(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            with patch.object(b, 'PROJECT', root):
-                item, target, _ = self.prepare(root, publish=False)
-                staging = target.with_name(item['date'] + '.building')
-                cache = staging/'languages'/'.dict-cache'
-                cache.mkdir(parents=True)
-                misplaced = cache/'orphan.wikblb.xz'
-                misplaced.write_bytes(lzma.compress(b'WIKBLB08orphan'))
-                with self.assertRaises(ValueError):
-                    b.build_locked([item], root, root/'output', 'zig', 1)
-                self.assertFalse(target.exists())
-                self.assertTrue(misplaced.exists())
+    def test_cache_payloads_cannot_publish_or_retire_recovery_files(self):
+        for published in (False,True):
+            for name in ('orphan.wikblb.xz','orphan.wikblb.xz.part'):
+                with self.subTest(published=published,name=name), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    with patch.object(b,'PROJECT',root):
+                        item,target,workspace = self.prepare(root,publish=published)
+                        stage = target if published else target.with_name(item['date']+'.building')
+                        cache = stage/'languages'/'.dict-cache'/'old'
+                        cache.mkdir(parents=True)
+                        orphan = cache/name
+                        orphan.write_bytes(b'unaccounted-for bytes')
+                        with self.assertRaisesRegex(ValueError,'payload in reader indexes'):
+                            b.build_locked([item],root,root/'output','zig',1)
+                        self.assertEqual(orphan.read_bytes(),b'unaccounted-for bytes')
+                        self.assertTrue((workspace/'sentinel').is_file())
+                        self.assertEqual(target.exists(),published)
+
+    def test_staging_retires_only_backed_compression_partials(self):
+        for state in ('raw','packed','missing','changed','unlisted'):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                with patch.object(b,'PROJECT',root):
+                    item,target,workspace = self.prepare(root,publish=False)
+                    stage = target.with_name(item['date']+'.building')
+                    raw=stage/'supplemental.wikblb'
+                    body=raw.read_bytes()
+                    part=stage/(('thesaurus' if state=='unlisted' else 'supplemental')+'.wikblb.xz.part')
+                    part.write_bytes(lzma.compress(body))
+                    if state=='packed':
+                        (stage/(raw.name+'.xz')).write_bytes(part.read_bytes())
+                        raw.unlink()
+                    elif state=='missing':raw.unlink()
+                    elif state=='changed':raw.write_bytes(body+b'inconsistent')
+                    if state in ('raw','packed'):
+                        self.assertEqual(b.build_locked([item],root,root/'output','zig',1),'resumed_publication')
+                        self.assertFalse((target/part.name).exists())
+                        self.assertEqual(lzma.decompress((target/(raw.name+'.xz')).read_bytes()),body)
+                    else:
+                        with self.assertRaises(ValueError):b.build_locked([item],root,root/'output','zig',1)
+                        self.assertEqual(lzma.decompress(part.read_bytes()),body)
+                        self.assertTrue((workspace/'sentinel').is_file())
+                        self.assertFalse(target.exists())
 
     def test_interrupted_missing_compressed_payload_cannot_be_relabelled_empty(self):
         with tempfile.TemporaryDirectory() as tmp:
