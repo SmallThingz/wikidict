@@ -890,6 +890,13 @@ try {
       await issue({completeHash},{nativeScanEvidenceMissing:stat.nativeComparison});
     if (stat.nativeDirectRecordMismatch)
       await issue({completeHash},{nativeDirectRecordMismatch:stat.nativeDirectRecordMismatch});
+    if (stat.nativeDestinationBoundsMismatch)
+      await issue({completeHash},{nativeDestinationBoundsMismatch:stat.nativeDestinationBoundsMismatch});
+    if (stat.nativeAliasSelectionComparison && stat.nativeAliasSelectionComparison!=='matched')
+      await issue({completeHash},{nativeAliasSelectionComparison:stat.nativeAliasSelectionComparison,
+        nativeAliasViews:stat.nativeAliasViews,webAliasSelections:stat.webAliasSelections,nativeUnselectableKind:stat.nativeUnselectableKind});
+    else if (stat.nativeUnselectableKind)
+      await issue({completeHash},{nativeUnselectableKind:stat.nativeUnselectableKind});
     if (stat.nativeRecordsInEmptyCatalog)
       await issue({completeHash},{nativeRecordsInEmptyCatalog:stat.nativeRecordsInEmptyCatalog});
     if (stat.nativeReviewFields > 0)

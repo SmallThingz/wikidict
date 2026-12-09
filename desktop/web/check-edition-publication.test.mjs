@@ -3857,3 +3857,69 @@ test('native lookup comparison rejects a partial, relabelled or differently vers
   }
   assert.throws(()=>reviewedNativeLookup(bytes,'0'.repeat(64),idx,entry),/digest differs/);
 });
+
+test('an edition with shared aliases compares native selections, not stored rows or distinct destinations',async t=>{
+  const {collections}=await import('./library.js'),dir=await mkdtemp(path.join(tmpdir(),'alias-counts-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const fixture=fileURLToPath(new URL('./testdata/chr-redirect/',import.meta.url)),dictionaries=[],members=[],counts={};
+  const byKind={};let indexed=0;
+  for(const [stem,size,sha256] of [
+    ['1372a3810da5224a8d1007de41ff5f9bc16030f824f09ed65e954e00a1ade1a6',8928,'ce11146ae96dc59d247d4dbd36b9162eba77d40eb6bba52e936072f75ee3911a'],
+    ['a63b467cfe34b2b81bf4eda43f46823b638c6a991826756b803c86bb22eea3cf',4100,'02bf63c6f22891dd26b69fc71cfec79c8d5bd9dad7c805123d421dd72ddc0171'],
+    ['aliases',1088,'bcb8c77ae938fe9c95c4a43f22d259662bdac9ee6263bf89e7b7e3fd35a133e3']]){
+    const file=stem+'.wikblb.xz',{index,source}=await openPublicationIndex(fixture,file,{size,sha256}),kind=index.metadata.kind;
+    dictionaries.push({...index,id:stem,name:'chrwiktionary-20261001-'+file});
+    members.push([kind==='alias'?file:'languages/'+file]);indexed+=index.rows.length;byKind[kind]=(byKind[kind]??0)+index.rows.length;
+    if(kind==='alias')for(const row of index.rows){
+      const {alias}=decodeAlias(await source.read(row.offset,row.length),row.raw_key);
+      countAliasSource(counts,alias.source_namespace,alias.source_kind);
+    }
+  }
+  const views=collections(dictionaries),hits=views.flatMap(v=>v.hits),expected=hits.filter(h=>h.dictionary==='aliases').length;
+  assert.deepEqual([indexed,byKind.alias,hits.length,expected],[264,51,315,102]);
+  const stat={selectedStatus:'built',members:3,completedMembers:3,indexFailures:0,indexed,decoded:indexed,views:[indexed,indexed],byKind,
+    decodedAliasSources:counts,aliasOverlay:{checked:byKind.language,collisions:0}};
+  // Controlled compact receipt to vary only its counters; not a new native run.
+  const generation=sha('controlled selection');
+  async function receive(alias_views,records=263) {
+    const data=JSON.stringify({publication_manifest_sha256:generation,status:'passed',scan_complete:true,records,alias_views});
+    await writeFile(path.join(dir,'receipt'),data);
+    return nativeScan({sha:generation,count:String(records),summary:'receipt',summarySha:sha(data)},generation,dir);
+  }
+  const good=await receive(expected),compare=(scan,delta={})=>editionCoverage({...stat,...delta},scan,members);
+  const stale=compare(await receive(byKind.alias));
+  assert.deepEqual([stale.fullLayoutAtBothWidths,stale.webAliasSelections,stale.nativeAliasSelectionComparison,stale.readerReviewPending],
+    [true,expected,'different',true]);
+  const ok=compare(good);assert.equal(ok.nativeAliasSelectionComparison,'matched');assert.equal(ok.readerReviewPending,undefined);
+  for(const count of [212,316])assert.deepEqual(compare(await receive(expected,count)).nativeDestinationBoundsMismatch,
+    {minimum:213,maximum:315,nativeDistinct:count});
+  assert.equal(compare(await receive(undefined)).nativeAliasSelectionComparison,undefined,'missing receipt is not a zero count');
+  for(const n of [-1,1.5,'102'])await assert.rejects(receive(n),/native alias view count/);
+  for(const [delta,reason] of [[{decoded:indexed-1},'incomplete-web-decode'],[{aliasOverlay:{checked:213,collisions:1}},'reader-key-collision']]){
+    const r=compare(good,delta);assert.equal(r.nativeAliasSelectionComparison,reason);assert.equal(r.webAliasSelections,undefined);
+  }
+});
+
+test('neutral and fixed redirect selections require their native kinds even when the totals agree',()=>{
+  const alias='aliases.wikblb',feature='sign-gloss.wikblb.xz';
+  const stat={selectedStatus:'built',members:2,completedMembers:2,indexFailures:0,indexed:5,decoded:5,
+    views:[5,5],byKind:{alias:5,sign_gloss:0},decodedAliasSources:{'0/language':4,'101/sign_gloss':1},
+    aliasOverlay:{checked:0,collisions:0}};
+  const scan={nativeComparison:'matched',nativeDistinctDestinations:3,nativeAliasViews:5};
+  const check=(s=stat,n=scan,m=[[alias],[feature]])=>editionCoverage(s,n,m);
+  assert.equal(check().nativeAliasSelectionComparison,'matched');
+  const missing=check({...stat,members:1,completedMembers:1},scan,[[alias]]);
+  assert.deepEqual([missing.webAliasSelections,missing.nativeAliasSelectionComparison,missing.nativeUnselectableKind,
+    missing.readerReviewPending],[5,'unselectable-redirect-kind','sign_gloss',true]);
+  const {nativeAliasViews,...olderScan}=scan;
+  const legacy=check({...stat,members:1,completedMembers:1},olderScan,[[alias]]);
+  assert.equal(legacy.nativeAliasSelectionComparison,undefined);
+  assert.equal(legacy.nativeUnselectableKind,'sign_gloss');assert.equal(legacy.readerReviewPending,true);
+  assert.equal(check({...stat,decodedAliasSources:{'0/language':4}}).nativeAliasSelectionComparison,'incomplete-web-decode');
+  assert.equal(check({...stat,completedMembers:1}).nativeAliasSelectionComparison,'incomplete-web-index');
+  const direct={...stat,members:1,completedMembers:1,byKind:{sign_gloss:5},decodedAliasSources:{},aliasOverlay:undefined};
+  assert.equal(check(direct,{...scan,nativeAliasViews:0,nativeDistinctDestinations:5},[[feature]]).nativeAliasSelectionComparison,'matched');
+  assert.equal(check(direct,{...scan,nativeAliasViews:1,nativeDistinctDestinations:5},[[feature]]).nativeAliasSelectionComparison,'different');
+  const none=check(stat,{nativeComparison:'no-reader-row'});
+  assert.equal(none.webAliasSelections,5);assert.equal(none.nativeAliasSelectionComparison,undefined);
+});

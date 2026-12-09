@@ -283,3 +283,47 @@ test('edition intake detects a Reader alias collision that standalone record ren
     }
   }
 });
+
+test('generation-bound intake distinguishes a missing native feature view from wrong redirect or destination totals',async t=>{
+  const {buildIndex,RawSource}=await import('./blob.js'),{collections}=await import('./library.js');
+  const tmp=await mkdtemp(path.join(repo,'.tmp','alias-views-'));t.after(()=>rm(tmp,{recursive:true,force:true}));
+  const aliases='aliases.wikblb',feature='supplemental.wikblb',base=path.join(repo,'desktop/tests/fixtures');
+  const files=new Map();
+  for(const [name,file,pin] of [[aliases,path.join(base,'alias-cases',aliases),'6a612c395d676f87e66a3f7bfe1f71156f081cef4440607e9add1a875a9af6f6'],
+      [feature,path.join(base,feature),'65b85eeaa867d0f2f6a55be2350ea1d0cbc8d8cbe58a11ef192a8bbf06dc2b9c']]){
+    const bytes=await readFile(file);assert.equal(hash(bytes),pin);
+    files.set(name,{file,metadata:{size:bytes.length,sha256:pin},model:{...await buildIndex(new RawSource(new Blob([bytes])),{publication:true}),
+      id:name,name:edition+'-20000101-'+name}});
+  }
+  for(const orphan of [false,true]){
+    const selection=path.join(tmp,orphan?'without-feature':'with-feature'),root=path.join(selection,'members');await mkdir(root,{recursive:true});
+    const selected=orphan?[aliases]:[aliases,feature],models=[],members={};
+    for(const name of selected){
+      const {file,metadata,model}=files.get(name);models.push(model);members[name]=metadata;await link(file,path.join(root,name));
+    }
+    const hits=collections(models).flatMap(v=>v.hits),aliasViews=hits.filter(hit=>hit.dictionary===aliases).length;
+    assert.equal(aliasViews,6);assert.equal(hits.length,orphan?6:8);
+    const manifest=JSON.stringify({edition,date:'20000101',status:'built',blobs:selected.length,publication_files:members}),seal=hash(manifest);
+    const list=path.join(selection,'editions.tsv'),out=path.join(selection,'report');
+    // Deliberately inconsistent compact native receipt. Neither selection is a real native scan.
+    const records=orphan?5:9,alias_views=orphan?6:5;
+    const receipt=JSON.stringify({publication_manifest_sha256:seal,status:'passed',scan_complete:true,records,alias_views});
+    await writeFile(path.join(root,'complete.json'),manifest);await writeFile(path.join(selection,'receipt.json'),receipt);
+    await writeFile(list,'edition\tstatus\toutput_directory\tcomplete_sha256\n'+[edition,'built',root,seal].join('\t')+'\n');
+    await writeFile(path.join(selection,'local-edition-reader-checks.tsv'),'edition\tselected_complete_sha256\trecords\tscan_summary\tscan_summary_sha256\n'+
+      [edition,seal,records,'receipt.json',hash(receipt)].join('\t')+'\n');
+    const run=await promisify(execFile)(process.execPath,[path.join(web,'check-edition-layout.mjs'),list,out,edition],{env:{...process.env,
+      TMPDIR:tmp,XDG_CONFIG_HOME:path.join(tmp,'c'),XDG_CACHE_HOME:path.join(tmp,'k'),XDG_DATA_HOME:path.join(tmp,'d')}}).then(()=>({code:0}),e=>e);
+    assert.equal(run.code,2,run.stderr);
+    const row=JSON.parse(await readFile(path.join(out,'editions.jsonl'))),issues=(await readFile(path.join(out,'issues.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+    assert.equal(row.fullLayoutAtBothWidths,true);assert.equal(row.nativeComparison,'matched');assert.equal(row.readerReviewPending,true);
+    const reason=orphan?'unselectable-redirect-kind':'different',issue=issues.find(x=>x.problems.nativeAliasSelectionComparison);
+    assert.equal(issue.completeHash,seal);
+    assert.deepEqual(issue.problems,{nativeAliasSelectionComparison:reason,nativeAliasViews:alias_views,webAliasSelections:aliasViews,
+      ...(orphan?{nativeUnselectableKind:'supplemental'}:{})});
+    if(!orphan){
+      const bounds=issues.find(x=>x.problems.nativeDestinationBoundsMismatch);
+      assert.equal(bounds.completeHash,seal);assert.deepEqual(bounds.problems.nativeDestinationBoundsMismatch,{minimum:2,maximum:8,nativeDistinct:9});
+    }
+  }
+});
