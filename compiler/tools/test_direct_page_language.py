@@ -23,7 +23,7 @@ def fixture(root):
     source = root / 'source'
     source.mkdir()
     ns = root / 'namespace-registry.tsv'
-    ns.write_bytes(b'# wikidict-namespace-registry-v1\n# wiki\ttestwiktionary\n# dump-date\t20261001\n')
+    ns.write_bytes(b'# wikidict-namespace-registry-v1\n# wiki\ttestwiktionary\n# dump-date\t20261001\n# content-language\ttest\n')
     html = '<html lang="test"><body>controlled package, not native semantics</body></html>'
     url = 'https://test.wiktionary.org/wiki/word'
     receipt = dict(core=None, historical_equality_proven=False, unrequested=[], sources=[dict(

@@ -93,6 +93,20 @@ def _utc(value):
         raise ValueError('Page language: invalid observation timestamp') from error
 
 
+def _response_page_identity(page):
+    """Match the native provider's selected revision, not current page_latest."""
+    if (not isinstance(page, dict) or any(k in page for k in ('missing', 'invalid', 'redirect')) or
+            not _integer(page.get('pageid'), 1) or type(page.get('ns')) is not int or
+            not isinstance(page.get('title'), str) or not isinstance(page.get('contentmodel'), str) or
+            not _integer(page.get('lastrevid'), 1)):
+        _fail('invalid response page identity')
+    revisions = page.get('revisions')
+    if (not isinstance(revisions, list) or len(revisions) != 1 or
+            not isinstance(revisions[0], dict) or not _integer(revisions[0].get('revid'), 1)):
+        _fail('invalid revision in response page identity')
+    return page['pageid'], revisions[0]['revid'], page['ns'], page['title'], page['contentmodel']
+
+
 def _ranges(index, raw, html):
     responses, records = index.get('responses'), index.get('records')
     if not isinstance(responses, list) or not 1 <= len(responses) <= MAX_RESPONSES:
@@ -100,8 +114,9 @@ def _ranges(index, raw, html):
     if not isinstance(records, list) or not 1 <= len(records) <= MAX_RECORDS:
         _fail('invalid record inventory')
     offset = 0
-    expected_rows = set()
-    for number, item in enumerate(responses):
+    rows = []
+    remaining = 0
+    for item in responses:
         if (not _keys(item, ('offset', 'bytes', 'sha256', 'observed_utc')) or
                 not _integer(item['offset']) or item['offset'] != offset or
                 not _integer(item['bytes'], 1) or item['bytes'] > MAX_RESPONSE or
@@ -113,14 +128,14 @@ def _ranges(index, raw, html):
         _utc(item['observed_utc'])
         response = _json(raw[offset:end])
         pages = response.get('query', {}).get('pages') if isinstance(response, dict) and isinstance(response.get('query'), dict) else None
-        if not isinstance(pages, list) or not 1 <= len(pages) <= MAX_RECORDS or len(expected_rows) + len(pages) > MAX_RECORDS:
+        if not isinstance(pages, list) or not 1 <= len(pages) <= MAX_RECORDS - remaining:
             _fail('invalid response page inventory')
-        expected_rows.update((number, row) for row in range(len(pages)))
+        rows.append([_response_page_identity(p) for p in pages])
+        remaining += len(pages)
         offset = end
     if offset != len(raw):
         _fail('unclaimed response bytes')
     previous_page = 0
-    used_rows = set()
     prefix_offset = 0
     prefix_count = 0
     for item in records:
@@ -140,10 +155,13 @@ def _ranges(index, raw, html):
         previous_page = page['id']
         if not _integer(item['response_index']) or not _integer(item['response_page_index']):
             _fail('invalid response row index')
-        selected = (item['response_index'], item['response_page_index'])
-        if selected not in expected_rows or selected in used_rows:
+        batch, row = item['response_index'], item['response_page_index']
+        if batch >= len(rows) or row >= len(rows[batch]) or rows[batch][row] is None:
             _fail('unregistered or multiply used response row')
-        used_rows.add(selected)
+        if rows[batch][row] != (page['id'], page['revision'], page['namespace'], page['title'], page['model']):
+            _fail('selected response page identity differs from record')
+        rows[batch][row] = None
+        remaining -= 1
         prefix = item['prefix']
         if prefix is not None:
             if (not isinstance(prefix, dict) or not _integer(prefix.get('offset')) or prefix['offset'] != prefix_offset or
@@ -156,7 +174,7 @@ def _ranges(index, raw, html):
             _utc(prefix.get('observed_utc'))
             prefix_offset = end
             prefix_count += 1
-    if used_rows != expected_rows:
+    if remaining:
         _fail('unclaimed response page rows')
     if (html is None) != (prefix_count == 0) or (html is not None and prefix_offset != len(html)):
         _fail('unclaimed or missing prefix store')

@@ -22,8 +22,10 @@ def encode(value):
 def fixture(root, with_prefix=True):
     root.mkdir(parents=True, exist_ok=True)
     ns = root.parent / 'namespace-registry.tsv'
-    ns.write_bytes(b'# wikidict-namespace-registry-v1\n# wiki\ttestwiktionary\n# dump-date\t20261001\n')
-    response = encode({'query': {'pages': [{'pageid': 10}, {'pageid': 20}]}})
+    ns.write_bytes(b'# wikidict-namespace-registry-v1\n# wiki\ttestwiktionary\n# dump-date\t20261001\n# content-language\ten\n')
+    response = encode({'query': {'pages': [
+        {'pageid': i, 'ns': 0, 'title': f'controlled-{i}', 'contentmodel': 'wikitext',
+         'lastrevid': i + 101, 'revisions': [{'revid': i + 100}]} for i in (10, 20)]}})
     (root / p.RAW).write_bytes(response)
     parts = [b'controlled prefix for page ten', b'controlled prefix for page twenty']
     records = []
@@ -96,6 +98,46 @@ class PageLanguageStagingTests(unittest.TestCase):
                 self.assertEqual(raw, pinned['page-language'].with_name(p.RAW).read_bytes())
                 self.assertEqual(html, pinned['page-language'].with_name(p.HTML).read_bytes())
         self.assertIsInstance(original['records'][0]['page']['expanded_sha256'], str)
+
+    def test_hungarian_response_permutation_requires_its_page_owners(self):
+        data = Path(__file__).with_name('testdata') / 'hu-wmf5-source'
+        index = json.loads((data / p.SNAPSHOT).read_bytes())
+        raw = (data / p.RAW).read_bytes()
+        self.assertEqual(digest(raw), 'a0900d3a6b7950c77a871aaaf9e11ced95abf2e3802e8e8d589358c1cc2ac4f8')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / p.RAW).write_bytes(raw)
+            rewrite(root, index)
+            main = root / p.SNAPSHOT
+            self.assertEqual(50, p.validate_snapshot(main, 'huwiktionary')['record_count'])
+            a, b_ = index['records'][:2]
+            key = 'response_page_index'
+            a[key], b_[key] = b_[key], a[key]
+            rewrite(root, index)
+            with self.assertRaisesRegex(ValueError, 'response page identity'):
+                b.verified_auxiliary_hashes({'page-language': main}, 'huwiktionary', '20261001')
+
+    def test_ordinary_response_binds_selected_revision_not_current_latest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            main, _ = fixture(root, with_prefix=False)
+            index = json.loads(main.read_bytes())
+            original = (root / p.RAW).read_bytes()
+            self.assertEqual(2, p.validate_snapshot(main)['record_count'])
+            for field, value in (('pageid', 20), ('title', 'Controlled-10'), ('ns', False),
+                                 ('contentmodel', 'json'), ('lastrevid', False), ('lastrevid', 0),
+                                 ('revisions', []), ('revisions', [{'revid': 111}]),
+                                 ('revisions', [{'revid': 110}] * 2), ('redirect', False),
+                                 ('missing', ''), ('invalid', True)):
+                with self.subTest(field=field, value=value):
+                    result = json.loads(original)
+                    result['query']['pages'][0][field] = value
+                    raw = encode(result)
+                    (root / p.RAW).write_bytes(raw)
+                    index['responses'][0].update(bytes=len(raw), sha256=digest(raw))
+                    rewrite(root, index)
+                    with self.assertRaisesRegex(ValueError, 'response page identity'):
+                        p.validated_capture(main)
 
     def test_optional_capture_digest_never_weakens_required_identity_or_range_checks(self):
         for field, value in (('expanded_sha256', 1), ('expanded_sha256', False),
