@@ -1742,8 +1742,8 @@ class FigureFileTests(unittest.TestCase):
         target = replace('linktarget', fields, good)
         original = figure.evidence.sql_rows
         observed = []
-        def tracking_rows(path, wanted):
-            for row in original(path, wanted):
+        def tracking_rows(path, wanted, **kwargs):
+            for row in original(path, wanted, **kwargs):
                 if Path(path) == target:
                     observed.append(row[0])
                 yield row
@@ -2097,8 +2097,8 @@ class FigureFileTests(unittest.TestCase):
                 figure.source_inventory(self.namespace.read_bytes(), self.wiki, self.date,
                                         figure.encoded(value), paths)
         original = figure.evidence.sql_rows
-        def changing_rows(path, fields):
-            yield from original(path, fields)
+        def changing_rows(path, fields, **kwargs):
+            yield from original(path, fields, **kwargs)
             if Path(path) == paths[1]:
                 with paths[0].open('ab') as stream:
                     stream.write(b'changed after authentication')

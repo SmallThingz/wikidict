@@ -424,6 +424,92 @@ class CaptureTest(unittest.TestCase):
                     metadata.seed_sql(path, invalid, candidates, self.registry, False)
                 self.assertEqual(candidates, set(), 'Reject unverified SQL before admitting candidates')
 
+    def modern_links(self):
+        status = {'jobs': {}}
+        def table(name, fields, records):
+            sql = (f'CREATE TABLE `{name}` (\n' + ',\n'.join(f'  `{f}` blob' for f in fields) +
+                   f'\n);\nINSERT INTO `{name}` VALUES {records};\n')
+            path = self.root/f'{WIKI}-{DATE}-{name}.sql.gz'
+            raw = gzip.compress(sql.encode(), mtime=0)
+            path.write_bytes(raw)
+            status['jobs'][name+'table'] = {'status':'done','files':{path.name:{
+                'url':f'/{WIKI}/{DATE}/{path.name}','sha1':hashlib.sha1(raw).hexdigest(),'size':len(raw)}}}
+            return path
+        links = table('imagelinks', ['il_target_id'], '(11),(17),(11)')
+        targets = table('linktarget', ['lt_id','lt_namespace','lt_title'],
+                        "(11,6,'Ru-акула.ogg'),(17,6,'Other_image.svg'),(18,6,'Never_queried.png')")
+        status_path = self.root/'status.json'
+        status_path.write_text(json.dumps(status))
+        return links, targets, status_path
+
+    def test_target_id_candidate_capture_and_offline_replay(self):
+        links, targets, status = self.modern_links()
+        self.args.sql, self.args.dumpstatus = [targets, links], status
+        self.args.titles, self.args.russian_variants = [], False
+        manifest = self.capture()
+        self.assertCountEqual([title for batch in self.calls for title in batch],
+                              ['ملف:Ru-акула.ogg', 'ملف:Other image.svg'])
+        self.assertEqual(metadata.verify(self.args.output), manifest)
+        self.assertFalse(manifest['corpus_query_closure_proven'])
+
+    def test_old_collector_replays_legacy_names_but_cannot_attest_a_new_join(self):
+        def previous_capture():
+            manifest = self.args.output/'file-metadata.manifest.json'
+            data = json.loads(manifest.read_bytes())
+            data['generator_sha256'] = metadata.LEGACY_SQL_COLLECTOR
+            manifest.write_bytes(metadata.encoded(data))
+            marker = self.args.output/'file-metadata.complete.json'
+            stamp = json.loads(marker.read_bytes())
+            stamp['manifest_sha256'] = metadata.digest(manifest.read_bytes())
+            marker.write_bytes(metadata.encoded(stamp))
+        seed, status = self.sql_seed('imagelinks')
+        status_path = self.root/'status.json'
+        status_path.write_text(json.dumps(status))
+        self.args.titles, self.args.sql, self.args.dumpstatus = [], [seed], status_path
+        self.capture()
+        previous_capture()
+        self.assertEqual(metadata.verify(self.args.output)['generator_sha256'], metadata.LEGACY_SQL_COLLECTOR)
+        links, targets, status = self.modern_links()
+        self.args.output, self.args.sql, self.args.dumpstatus = self.root/'modern', [links,targets], status
+        self.capture()
+        previous_capture()
+        with self.assertRaisesRegex(ValueError, 'Legacy collector'):
+            metadata.verify(self.args.output)
+
+    def test_pair_must_be_unique_pinned_and_complete_before_queries(self):
+        links, targets, status = self.modern_links()
+        self.args.dumpstatus, self.args.titles = status, []
+        for number, (paths, why) in enumerate([
+                ([links], 'matching dated linktarget'), ([targets], 'one selected imagelinks'),
+                ([targets, targets, links], 'one selected imagelinks'), ([links,links,targets], 'one selected imagelinks'),
+                ([links,targets], 'pinned dumpstatus')]):
+            with self.subTest(paths=paths, why=why):
+                self.args.output = self.root/str(number)
+                self.args.sql = paths
+                if why == 'pinned dumpstatus':
+                    doc = json.loads(status.read_bytes())
+                    doc['jobs']['linktargettable']['files'][targets.name]['sha1'] = 'f'*40
+                    status.write_text(json.dumps(doc))
+                with self.assertRaisesRegex(ValueError, why): self.capture()
+                self.assertEqual(self.calls, [])
+                self.assertFalse((self.args.output/'file-metadata.complete.json').exists())
+
+    def test_complete_dated_igbo_target_set_not_only_the_selected_figure(self):
+        data = Path(__file__).parent/'testdata'
+        folder = data/'ig-selected-figure-png'
+        paths = sorted(folder.glob('igwiktionary-20261001-*.sql.gz'))
+        self.assertEqual(len(paths),3)
+        registry = data/'ig-current-figure-defaults'/'namespace-registry.tsv'
+        status = self.root/'dumpstatus.json'
+        status.write_bytes(gzip.decompress((folder/'dumpstatus.json.gz').read_bytes()))
+        _, names = metadata.seed_candidates(self.root,[dict(kind='sql',path=p.resolve()) for p in paths],
+                                            registry.resolve(),'igwiktionary','20261001',False,status.resolve())
+        # Independently joined 6,490 original image-link rows to the dated target table.
+        self.assertEqual(len(names), 5493)
+        self.assertEqual(hashlib.sha256(('\n'.join(names)+'\n').encode()).hexdigest(),
+                         '8ce8f164dd781d61baef6b31bcae45ddb3fc236aee6c300fc9ab6b00482348a6')
+        self.assertIn('Faịlụ:Letter from Aubrey Hall to Helen, 1935-12-24, p1.png', names)
+
     def test_offline_verification_rejects_tsv_and_raw_evidence_tampering(self):
         self.capture()
         output = self.args.output / 'file-metadata.tsv'
