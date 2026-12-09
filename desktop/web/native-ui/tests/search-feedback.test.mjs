@@ -22,6 +22,11 @@ function workerPort(source, members) {
   let reads = 0, serial = 0;
   const waiting = new Map(), terms = [];
   const self = {postMessage(reply) { waiting.get(reply.id)(reply); waiting.delete(reply.id); }};
+  function search(views, query) {
+    terms.push({query, views:views.length});
+    if (query === 'failure') throw Error('controlled search failure');
+    return query === 'ordered' && views.length ? ordered : [];
+  }
   const context = vm.createContext({self,
     crypto:{randomUUID:()=> 'controlled-'+(++serial)},
     openSource:async file=>file, buildIndex:async src=>src.name==='empty-alias'
@@ -37,11 +42,7 @@ function workerPort(source, members) {
       });
     },
     collections:ds=>ds.filter(d=>d.rows.length), // one empty alias produces no view
-    search(views, query) {
-      terms.push({query, views:views.length});
-      if (query === 'failure') throw Error('controlled search failure');
-      return query === 'ordered' && views.length ? ordered : [];
-    },
+    search, searchPage(views,query){const hits=search(views,query);return {hits,total:hits.length};},
   });
   vm.runInContext(source.slice(source.indexOf('const loaded=new Map();')), context);
   return {terms, get reads(){return reads;}, send(type,args) {
@@ -199,8 +200,8 @@ test('Search publishes empty feedback from the same Worker evaluation', {timeout
 test('each Search callback independently preserves a literal FEFF', {timeout:3000}, async()=>{
   const app=readSource('app.js'), worker=readSource('import-worker.js');
   for (const [mode, site, replacement] of [
-    ['native', 'query:trimSearchQuery(value)', 'query:value.trim()'],
-    ['legacy', 'query:trimSearchQuery(input.value)', 'query:input.value.trim()'],
+    ['native', 'const query=trimSearchQuery(value)', 'const query=value.trim()'],
+    ['legacy', 'const query=trimSearchQuery(input.value)', 'const query=input.value.trim()'],
   ]) {
     assert.equal(app.split(site).length, 2);
     const mutant=app.replace(site,replacement);

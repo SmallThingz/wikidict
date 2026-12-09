@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
 import {createHash} from 'node:crypto';
+import {articleDefaults} from '../../article-defaults.js';
 import {mediaView,trimMedia,loadInlineImage,inlineImageActionURL} from '../../media.js';
 import {__WIKIDICT_SETTINGS_API__ as settingsAPI} from '../settings.mjs';
 import {buildIndex, decode, RawSource} from '../../blob.js';
@@ -204,7 +205,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     clearMedia:()=>{assert.ok(clearCachedMedia,'Unexpected cache mutation');return clearCachedMedia();},
     trimMedia:mb=>{assert.ok(trimCachedMedia,'Unexpected cache trim');return trimCachedMedia(mb);},
     setTimeout(fn) {const id=++timerId;timers.set(id,fn);return id;},clearTimeout(id) {timers.delete(id);},
-    clue, key, refreshSavedClue,sameListedWord,
+    articleDefaults,clue, key, refreshSavedClue,sameListedWord,
     linkTargetParts, sourceSpecialPageURL, isSourceSpecialPageTitle, safeURL, revealFragment, revealReadingAncestors,
     validateInlineDestinationLayout, speechSynthesis: {cancel() {}},
     renderEntry(...args) {
@@ -3065,4 +3066,37 @@ bounded('native Saved opens a legacy neutral Cherokee alias without relabelling 
  for(const name of ['saved','history']) assert.deepEqual(Array.from(saved[name],v=>[v.title,v.kind,v.context]),
   [['Abandon','language',m.id],['Abandon','rhymes',m.id]]);
  assert.equal(saved.saved[1].clue,'keep');
+});
+
+for(const native of [false,true])bounded('Load more preserves the live query and rejects an obsolete page: '+(native?'native adapter':'stock'),async()=>{
+ const member=await originalAudioMember(originalAudioCases[0]),probe=searchBindingProbe(),started=latch(),release=latch();
+ const candidates=Array.from({length:175},(_,i)=>({title:'choice '+i,raw_key:'choice '+i,dictionary:'choices',context:'choices',kind:'language'}));
+ let delay=false,fail=true;
+ const h=harness({native,dictionaryInputs:[member],searchBinder:probe.bind,holdSearch:async(args,reply)=>{
+  if(args.query!=='')return;
+  const offset=args.cursor?.offset??0,end=Math.min(offset+80,candidates.length);
+  reply.hits=candidates.slice(offset,end);reply.total=candidates.length;
+  if(end<candidates.length)reply.next={offset:end,revision:0,query:''};
+  if(offset===80&&fail){fail=false;throw Error('Page unavailable');}
+  if(delay&&offset===160){started.resolve();await release.promise;throw Error('Late search page');}
+ }});
+ const size=()=>native?probe.rows.at(-1).length:h.panel.querySelectorAll('.word').length;
+ await h.requestSearch();
+ const editor=native?probe.queries[0]:control(h.panel,'Find a word'),more=control(h.panel,'Load more search results');
+ assert.equal(size(),80);await more.onclick();assert.equal(h.status.textContent,'Page unavailable');assert.equal(size(),80);
+ await more.onclick();assert.equal(h.status.textContent,'160 of 175 suggestions');assert.equal(size(),160);
+ delay=true;const late=more.onclick();await started.promise;
+ try{
+  await more.onclick(); // A second activation cannot start a duplicate continuation.
+  editor.value=originalAudioCases[0].title;
+  if(native){h.panel.dispatchEvent(Object.assign(new Event('input'),{leaf:editor}));await probe.actions.at(-1);}
+  else await editor.oninput();
+  assert.ok(editor.isConnected);assert.equal(more.isConnected,false);assert.equal(size(),1);
+  release.resolve();await late;
+  assert.equal(size(),1);assert.equal(h.status.textContent,'');
+  assert.deepEqual(h.requests.filter(r=>r.type==='search').map(r=>[r.args.query,r.args.cursor?.offset??0]),[
+   ['',0],['',80],['',80],['',160],[editor.value,0]]);
+  assert.ok(!h.requests.some(r=>r.type==='read'||r.type==='saveState'));
+  if(native){assert.deepEqual(probe.queries,[editor]);assert.equal(probe.focuses,1);}
+ }finally{release.resolve();await late;}
 });

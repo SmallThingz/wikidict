@@ -108,41 +108,41 @@ export function collections(dictionaries) {
   }
   return views;
 }
-export function search(views,query,limit=80) {
-  const q = searchKey(query), result = [], peers = [], prefixes = [];
-  if (limit <= 0) return result;
-  for (const {hits} of views) {
-    let lo = 0, hi = hits.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (hits[mid].normalized < q) lo = mid + 1;
-      else hi = mid;
-    }
-    // A folded peer (including a redirect) may belong to a different page.
-    // Reserve the first slots for literal spellings even in later collections.
-    while (lo < hits.length && hits[lo].normalized === q) {
-      const candidate = hits[lo++];
-      if (candidate.title === query) {
-        const {normalized, ...hit} = candidate;
-        result.push(hit);
-        if (result.length >= limit) return result;
-      } else if (peers.length + result.length < limit) peers.push(candidate);
-    }
-    if (lo < hits.length && hits[lo].normalized.startsWith(q)) prefixes.push({hits, start: lo});
+// Work on sorted index ranges; never materialize all matching prefixes to count
+// or skip them. Exact spellings from every view precede folded peers and prefixes.
+export function searchPage(views,query,offset=0,limit=80) {
+  const q=searchKey(query), ranges=[], hits=[];
+  let total=0;
+  for(const {hits:rows} of views){
+    let lo=0,hi=rows.length;
+    while(lo<hi){const mid=lo+Math.floor((hi-lo)/2);
+      if(rows[mid].normalized<q)lo=mid+1;else hi=mid;}
+    const start=lo; let literal=0;
+    while(lo<rows.length&&rows[lo].normalized===q){if(rows[lo].title===query)literal++;lo++;}
+    const prefix=lo;
+    if(q){hi=rows.length;
+      while(lo<hi){const mid=lo+Math.floor((hi-lo)/2);
+        if(rows[mid].normalized.startsWith(q))lo=mid+1;else hi=mid;}
+    }else lo=rows.length;
+    if(lo>start){ranges.push({rows,start,prefix,end:lo,literal});total+=lo-start;}
   }
-  for (const {normalized, ...hit} of peers) {
-    result.push(hit);
-    if (result.length >= limit) return result;
-  }
-  for (const {hits, start} of prefixes) {
-    for (let i = start; i < hits.length && hits[i].normalized.startsWith(q); ++i) {
-      const {normalized, ...hit} = hits[i];
-      result.push(hit);
-      if (result.length >= limit) return result;
+  for(let tier=0;tier<3&&hits.length<limit;tier++)for(const {rows,start,prefix,end,literal} of ranges){
+    const count=tier===0?literal:tier===1?prefix-start-literal:end-prefix;
+    if(offset>=count){offset-=count;continue;}
+    let i=tier===2?prefix+offset:start;
+    if(tier===2)offset=0;
+    const stop=tier===2?end:prefix;
+    for(;i<stop&&hits.length<limit;i++){
+      const row=rows[i];
+      if(tier!==2&&(row.title===query)!==(tier===0))continue;
+      if(offset){offset--;continue;}
+      const {normalized,...hit}=row;hits.push(hit);
     }
+    if(hits.length>=limit)break;
   }
-  return result;
+  return {hits,total};
 }
+export function search(views,query,limit=80){return searchPage(views,query,0,limit).hits;}
 function exactInView(view, title) {
   let firstAlias = 0;
   if (view.context.metadata.kind !== 'alias') {
