@@ -1216,6 +1216,18 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
         assert.deepEqual(census[key],pageCounts.reviewedXmlCensus[key],`Producer ${key} differs from reviewed XML`);
       checkMainSourceAvailability(pageCounts.reviewedXmlCensus,census.rows_without_source[0]??0);
     }
+    if (sourceHash !== undefined && Object.hasOwn(census,'reviewed_page_identities_sha256')) {
+      const xml=pageCounts.reviewedXmlCensus, hash=census.reviewed_page_identities_sha256;
+      assert.ok(validDigest(hash) && xml?.page_identities_sha256===hash && xml.pages===census.input_pages,
+        'Producer page identities differ from reviewed XML');
+      scan.nativeProducerPageIdentitiesSha256=hash;
+    }
+    if (sourceHash !== undefined && Object.hasOwn(census,'reviewed_xml_main_redirects')) {
+      const edges=pageCounts.reviewedXmlCensus?.main_redirect_targets;
+      assert.ok(edges && census.reviewed_xml_main_redirects===Object.keys(edges).length,
+        'Producer main redirect count differs from reviewed XML');
+      scan.nativeProducerReviewedMainRedirects=census.reviewed_xml_main_redirects;
+    }
     scan.nativeProducerPageComparison = census.namespaces_checked ? 'matched-by-namespace' : 'matched-total';
     scan.nativeProducerIndexSha256 = census.page_index_sha256;
   }
