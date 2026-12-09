@@ -106,3 +106,17 @@ test('the exact Cherokee headword wins a capped search before a different-case r
     assert.deepEqual(search(views,'abandon',0),[]);
   }
 });
+
+test('Cherokee letter cards keep the authored example after the repeated headword',async()=>{
+  const {entryClue}=await import('./preview.js');
+  const all=await dictionaries(),views=collections(all);
+  for(const [letter,example] of [['C','cow'],['D','dog'],['T','Thanks']]){
+    const hit=exact(views,{title:letter,context:'unclassified'});
+    const word=await read(all,hit);
+    assert.deepEqual(word.sections.flatMap(s=>s.blocks.map(b=>[b.kind,b.spans.map(x=>x.text).join('')])),
+      [['paragraph',letter],['list_item',example]]);
+    assert.equal(entryClue(word),letter+' · '+example);
+  }
+  // Do not fabricate a gloss for a record with only whitespace.
+  assert.equal(entryClue(await read(all,exact(views,{title:'book',context:'unclassified'}))),'book');
+});
