@@ -3307,3 +3307,14 @@ test('dated page SQL comparisons identify the selected source, producer and exac
     await assert.rejects(compare({...proof,...change}),/page SQL comparison differs/);
   await assert.rejects(compare(proof,unpinned.pageCounts),/page SQL comparison differs/);
 });
+
+test('complete layout counts cannot clear a visible unresolved positional parameter',()=>{
+  const base={selectedStatus:'built',members:1,completedMembers:1,indexFailures:0,indexed:1,decoded:1,views:[1,1],
+    layout:[{width:1000},{width:640}]};
+  const clean=editionCoverage(base,{},[['rhymes.wikblb']]);
+  assert.equal(clean.fullLayoutAtBothWidths,true);
+  assert.ok(!clean.readerReviewPending);
+  const flagged=editionCoverage({...base,categories:{visiblePositionalParameterCandidates:1}},{},[['rhymes.wikblb']]);
+  assert.equal(flagged.fullLayoutAtBothWidths,true);
+  assert.equal(flagged.readerReviewPending,true);
+});

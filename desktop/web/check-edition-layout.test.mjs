@@ -175,3 +175,13 @@ test('visible citation markup is a bounded review candidate within one displayed
     visibleCitationMarkupExamples:['</REF>','</references>','</references>','</references>'],
   });
 });
+
+test('literal positional parameters are review candidates only within one visible state',()=>{
+  const check=(text,other=[])=>entryTextProblems({sections:[]},text,1,other);
+  const observed=check('{{{1}}} '.repeat(4),['значење: {{{ 12 }}}']);
+  assert.equal(observed.visiblePositionalParameterCandidates,5);
+  assert.deepEqual(observed.visiblePositionalParameterExamples,Array(4).fill('{{{1}}}'));
+  for(const [text,other] of [['{{{1',['}}}']],['{{1}}',[]],['{{{{1}}}}',[]],['{{{word}}}',[]],
+    ['&#123;&#123;&#123;1&#125;&#125;&#125;',[]]])
+    assert.equal(check(text,other).visiblePositionalParameterCandidates,undefined);
+});

@@ -5576,3 +5576,39 @@ test('native article bridge defers release when replacing a focused word widget 
   },entry);
   assert.deepEqual(result,{log:['enter','blur','leave','free'],initial:'Annexe:école',focused:true,remaining:0});
 });
+
+test('retained Serbian аверз keeps its visible positional arguments open for edition review',async t=>{
+  const root=new URL('../../compiler/src/encoder/testdata/sr-naslov-owner/',import.meta.url);
+  const pinned=async(name,digest)=>{
+    const raw=await readFile(new URL(name,root));
+    assert.equal(createHash('sha256').update(raw).digest('hex'),digest);
+    return raw.toString('utf8');
+  };
+  const [source,expanded,reply]=await Promise.all([
+    pinned('page.raw.wikitext','07e97d6f54d6f2747a9002c94db0da690dd679a36757052d084066aff4855580'),
+    pinned('page.expanded.wikitext','48b1383ee38454d081f811b7a4ae675de5e6ba740ca088b5b18a6da56b62665b'),
+    pinned('reader.json','40dca62ccabdea6b229b98bb01818dd1c75742fa61d024906be2d97bef979210')
+  ]);
+  const meaning=await pinned('../../../../tools/testdata/sr-naslov-owner/meaning.xml-source',
+    'e8aef090c4c8aa3ae270a630a1efb1ddd01056a9ea8672e07bf7d9b904fe1715');
+  // No argument was supplied to Значење, and its retained template has no
+  // default. The displayed literal is evidence for review, not proof of a bug.
+  assert.ok(source.includes('{{Значење}}') && meaning.includes('Значења:') && meaning.includes('{{{1}}}'));
+  assert.ok(source.includes('{{Слогови}} а-верз') && !source.includes('{{{1}}}'));
+  assert.equal(expanded.split('{{{1}}}').length-1,3);
+  const page=await readerPage(t);
+  const entry=await page.evaluate(async reply=>{
+    globalThis.Product=Object.assign({},...await Promise.all([import('/renderer.js'),import('/media.js'),
+      import('/check-edition-text.js'),import('/check-edition-link-name.js')]));
+    return (await import('/validate.js')).validate(reply).entries[0];
+  },JSON.parse(reply));
+  assert.equal(entry.title,'аверз');
+  for(const width of [1000,640]){
+    await page.setViewportSize({width,height:780});
+    const [row]=await page.evaluate(inspectBatch,{entries:[entry],edition:'srwiktionary'});
+    assert.ifError(row.error);
+    assert.equal(row.problems.visiblePositionalParameterCandidates,3);
+    assert.deepEqual(row.problems.visiblePositionalParameterExamples,Array(3).fill('{{{1}}}'));
+    assert.match(await page.locator('main').innerText(),/предња страна новцу/);
+  }
+});
