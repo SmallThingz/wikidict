@@ -1118,6 +1118,9 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     if (Object.hasOwn(nouns,'exclusive_sense_roles'))
       assert.ok(nouns.exclusive_sense_roles===true && Object.hasOwn(nouns,'other_language_pages'),
         'Invalid native exclusive noun sense roles');
+    if (Object.hasOwn(nouns,'language_section_roots'))
+      assert.ok(nouns.language_section_roots===true && nouns.exclusive_sense_roles===true,
+        'Invalid native noun language section comparison');
     scan.nativeDirectNounLists=nouns;
   }
   if (Object.hasOwn(report, 'producer_page_index')) {

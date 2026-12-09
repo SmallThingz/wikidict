@@ -102,6 +102,7 @@ export async function reviewedLanguageRecords(edition, sourceHash, {includeSingl
     assert.equal(matchedIds.size,Object.keys(fragments).length,'Reviewed SQL redirect absent from dated main pages');
   if (directNouns && review.direct_noun_lists) {
     const scope = review.direct_noun_lists;
+    const headings = pageCounts.single_xml_members['gvwiktionary-20261001-pages-meta-current.xml.bz2'].direct_noun_headings;
     const byId = new Map([...pages.values()].map(row=>[row[4],row]));
     const raw = await reviewedInput(scope.table,scope.table_sha256);
     let definitions = 0;
@@ -111,7 +112,8 @@ export async function reviewedLanguageRecords(edition, sourceHash, {includeSingl
       assert.ok(!extra.length && row && !directNouns.has(row[2]) && /^[a-z]+$/.test(code) &&
         /^[1-9][0-9]*$/.test(count) && Number.isSafeInteger(+count) && /^[0-9a-f]{64}$/.test(sha) && /^[0-9a-f]{64}$/.test(headSha),
         'Invalid reviewed direct noun list');
-      directNouns.set(row[2], {page:+id,revision:+row[5],code,count:+count,sha,headSha});
+      assert.ok(Object.hasOwn(headings,code) && headings[code], 'No reviewed noun parent for '+code);
+      directNouns.set(row[2], {page:+id,revision:+row[5],code,heading:headings[code],count:+count,sha,headSha});
       definitions += +count;
     }
     assert.equal(directNouns.size,scope.pages);
@@ -402,6 +404,12 @@ export function observeDirectNoun(required, seen, entry) {
       !lex.other_blocks.includes(r.block) && r.parent==null && !r.block_path?.length &&
       !r.examples.length && !r.quotations.length && !r.notes.length);
   if (!owned) { seen[page]='noun-organization'; return; }
+  const roots=entry.sections.filter(s=>s.level===2);
+  let parent=lex.section-1;
+  while(parent>=0 && entry.sections[parent].level>2) --parent;
+  if (roots.length!==1 || roots[0].title!==want.heading || roots[0]!==entry.sections[parent]) {
+    seen[page]='noun-language-section';return;
+  }
   const head=section.blocks[0], paths=lex.introduction_paths ?? [];
   const ownsHead=lex.introduction?.length===1 && lex.introduction[0]===0 && blocks[0]>0 &&
     Array.isArray(paths) && (paths.length===0 || (paths.length===1 && Array.isArray(paths[0]) && !paths[0].length)) &&
@@ -416,7 +424,7 @@ export function directNounCoverage(required, seen) {
   for (const [title,{page,revision,code,count}] of required) {
     expectedDefinitions+=count;
     const status=seen[page] ?? 'no-language-record';
-    if (status==='matched' || status==='noun-organization' || status==='noun-headword') matchedDefinitions+=count;
+    if (status==='matched' || status==='noun-organization' || status==='noun-headword' || status==='noun-language-section') matchedDefinitions+=count;
     if (status!=='matched') missing.push({title,page,revision,code,reason:status});
   }
   return {expectedTitles:required.size,matchedTitles:required.size-missing.length,
