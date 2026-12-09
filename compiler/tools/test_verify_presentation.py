@@ -954,6 +954,63 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 verify()
             self.assertEqual(set(base.iterdir()),{status,index,sql})
 
+    @staticmethod
+    def alpha_namespace(base,wiki,date):
+        (base/'namespace-registry.tsv').write_text(f'# wikidict-namespace-registry-v1\n# wiki\t{wiki}\n'
+            f'# dump-date\t{date}\n# content-language\ten\n'
+            '0\t\t\tcase-sensitive\t0\t1\t0\t\tmain\tdictionary_entries\n'
+            '10\tTemplate\tTemplate\tfirst-letter\t0\t0\t0\t\tcompile_only\tstandard_build_input\n'
+            '14\tCategory\tCategory\tfirst-letter\t0\t0\t0\t\tcompile_only\tstandard_build_input\n')
+
+    def test_staged_writer_checks_xml_inventory_recipe_not_just_frames_and_page_sql(self):
+        import argparse
+        from compression import zstd
+        import build_wiktionaries as build
+        import download_wiktionaries as discovery
+        import validate_corpus as corpus
+        class WriterBoundary(Exception): pass
+        for variant in ('match','legacy-order','wrong-xml','missing-part','wrong-order','unknown-order'):
+            with self.subTest(variant), self.alpha_source() as (base,wiki,date,_,status,sql,index):
+                jobs = json.loads(status.read_bytes())['jobs']
+                parts = {}
+                for n, start, end in ((2,101,200),(10,201,300)):
+                    name = f'{wiki}-{date}-pages-meta-current{n}.xml-p{start}p{end}.bz2'
+                    parts[name] = dict(size=n,sha1=f'{n:040x}',url=f'/{wiki}/{date}/{name}')
+                jobs['metacurrentdump']['files'] = parts
+                status.write_text(json.dumps(dict(jobs=jobs)))
+                items = discovery.files_from_status(wiki,date,discovery.JOBS,jobs)
+                pin = discovery.source_inventory_sha256(items)
+                xml = [i.copy() for i in items if i['name'] in parts]
+                if variant=='wrong-xml': xml[0]['sha1']='c'*40
+                if variant=='missing-part': xml.pop()
+                order = None if variant=='legacy-order' else build.STAGE_PART_ORDER_RANGE
+                fingerprint = build.dump_input_fingerprint(xml,part_order=None if variant=='wrong-order' else order)
+                dump = base/'pages.xml.zst'
+                frame = zstd.compress(b'abc')
+                dump.write_bytes(frame)
+                marker = dict(version=build.DUMP_STAGING_VERSION,dump_codec='zstd',dump_stream_kind='multistream-zstd',
+                    part_order='unknown' if variant=='unknown-order' else order,input_sha256=fingerprint,source_pages=1,
+                    dump_size=len(frame),dump_sha256=hashlib.sha256(frame).hexdigest())
+                if variant=='legacy-order': del marker['part_order']
+                (base/'.complete.json').write_text(json.dumps(marker))
+                (base/'dump-streams.tsv').write_text(f'# dict-dump-streams-v1\n0\t0\t{len(frame)}\n')
+                index.write_bytes(b'# dict-page-index-v3\tmultistream-zstd\n0\t'+index.read_bytes())
+                self.alpha_namespace(base,wiki,date)
+                args = argparse.Namespace(builder='writer',verifier='verifier',dump=dump,expander_root=base,
+                    output=base/'edition',report=base/'report',workers=1,verify_zstd_frames=True,
+                    source_page_sql=sql,dumpstatus=status,source_inventory_sha256=pin)
+                with mock.patch.object(corpus.subprocess,'run',side_effect=WriterBoundary) as invoke:
+                    if variant in ('match','legacy-order'):
+                        with self.assertRaises(WriterBoundary): corpus.validate(args)
+                        proof = json.loads((args.report/'status.json').read_bytes())['selected_staging_dump']
+                        self.assertEqual(proof['matched_xml_inventory_parts'],2)
+                        self.assertEqual(proof['recorded_input_sha256'],fingerprint)
+                        self.assertEqual(invoke.call_count,1)
+                    else:
+                        with self.assertRaisesRegex(ValueError,'XML (inventory|part order)'): corpus.validate(args)
+                        invoke.assert_not_called()
+                    self.assertFalse(args.output.exists())
+
     def test_corpus_writer_admission_uses_its_own_namespace_generation_and_existing_index_pass(self):
         import argparse
         import validate_corpus as corpus
@@ -966,11 +1023,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
                     index.write_bytes(index.read_bytes().replace(b'\t7\tdate',b'\t8\tdate'))
                 if variant != 'no-registry':
                     routed = '20260901' if variant == 'different-generation' else date
-                    (base/'namespace-registry.tsv').write_text(f'# wikidict-namespace-registry-v1\n# wiki\t{wiki}\n'
-                        f'# dump-date\t{routed}\n# content-language\ten\n'
-                        '0\t\t\tcase-sensitive\t0\t1\t0\t\tmain\tdictionary_entries\n'
-                        '10\tTemplate\tTemplate\tfirst-letter\t0\t0\t0\t\tcompile_only\tstandard_build_input\n'
-                        '14\tCategory\tCategory\tfirst-letter\t0\t0\t0\t\tcompile_only\tstandard_build_input\n')
+                    self.alpha_namespace(base,wiki,routed)
                 args = argparse.Namespace(builder='writer',verifier='verifier',dump=dump,expander_root=base,
                     output=base/'edition',report=base/'report',workers=1,source_page_sql=sql,dumpstatus=status,source_inventory_sha256=pin)
                 with mock.patch.object(corpus.subprocess,'run',side_effect=WriterBoundary) as invoke, mock.patch.object(
