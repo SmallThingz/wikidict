@@ -1,6 +1,7 @@
 import {emptySelectionNotice,usesArticleFlowRoot} from '../entry-body.js';
 import {articleCredit} from '../article-credit.js';
 import {appendRedirectNotices} from '../redirect-notices.js';
+import {mountDecodedDirect} from './direct-entry.mjs';
 import {mountDecodedEntry} from './entry.mjs';
 import {loadBindings} from './bindings.mjs';
 
@@ -13,7 +14,7 @@ export function createArticleRoute(load = loadBindings) {
     route?.dispose();
   }
 
-  async function mount({entryView, entry, actions, onInternal, onExternal, onFindWord, fragment, restore}) {
+  async function mount({entryView, entry, hit, actions, onInternal, onExternal, onFindWord, fragment, restore}) {
     dispose();
     const doc = entryView.ownerDocument, win = doc.defaultView;
     const node = tag => doc.createElement(tag);
@@ -240,6 +241,54 @@ export function createArticleRoute(load = loadBindings) {
       if (link.kind === 'internal') onInternal(link.target, link.fragment);
       else if (link.kind === 'external') onExternal(link.target);
     }
+    function mountDirect() {
+      // The three-argument document binding owns only direct definitions;
+      // do not offer a redirect, a restored page cursor, or another ABI.
+      if (!hit || restore !== undefined || fragment || entry.kind !== 'language' ||
+          entry.presentation_version !== 'DPRA' || entry.alias != null || entry.redirect != null ||
+          typeof wasm.mountDirectLexical !== 'function' || wasm.mountDirectLexical.length !== 3) return false;
+      const owns = () => attached() && head.parentNode === root && actions.parentNode === head;
+      if (!owns() || language.parentNode !== head || title.parentNode !== head)
+        throw Error('Native document lost its article header.');
+      const pageDisplay = head.style.display, pageStyle = host.style.cssText;
+      // The retained document supplies its own visible title and eyebrow.
+      // Keep the existing actions floating beside them, not in a cleared row.
+      head.className = 'native-document-heading';
+      head.style.display = 'block';
+      host.style.cssText = 'min-height:1px';
+      language.remove(); title.remove();
+      let mounted, published = false;
+      const isCurrent = owner => !!owner && owner === article && owner === mounted && owns();
+      try {
+        mounted = mountDecodedDirect(wasm, host, entry, {hit, isCurrent, onLink});
+        if (!owns()) { if (mounted.status === 'mounted') mounted.dispose(); return true; }
+        if (mounted.status === 'outside') {
+          if (host.firstChild) throw Error('Unclaimed native document left content in the page.');
+          return false;
+        }
+        if (mounted.status === 'unsupported') {
+          stop('unsupported', 'Native article unsupported: ' + mounted.reason);
+          return true;
+        }
+        article = mounted;
+        // The document binding creates the visible title; its language is
+        // the selected headword's, not the surrounding application's.
+        const heading = host.querySelector('h1');
+        if (!heading || heading.textContent !== entry.title) throw Error('Native document lost its headword.');
+        heading.lang = title.lang;
+        heading.dir = title.dir;
+        published = true;
+        report('native', '');
+        return true;
+      } finally {
+        if (!published && owns()) {
+          head.className = 'native-article-heading';
+          head.style.display = pageDisplay;
+          host.style.cssText = pageStyle;
+          head.append(language, title);
+        }
+      }
+    }
     function mountPage(row) {
       const [w, h] = measure();
       const mounted = mountDecodedEntry(wasm, host, entry, {width: w, height: h, firstRow: row, onLink});
@@ -285,7 +334,7 @@ export function createArticleRoute(load = loadBindings) {
       }
       wasm = await load(win.location.origin);
       if (!attached()) return;
-      mountPage(restore ?? 0);
+      if (!mountDirect()) mountPage(restore ?? 0);
     } catch (error) { failed(error); }
   }
 

@@ -165,7 +165,9 @@ async function open(hit,fragment,{fromLink=false,restore=null,originPosition=nul
     if(changed){state[list]=updated;migrated=true;}
    }
   }
-  hit={...hit,...selection_hit};value=entry;
+  hit=selection_hit.kind==='language' && entry.kind==='language' && !entry.redirect && !entry.alias
+   ? selection_hit : {...hit,...selection_hit};
+  value=entry;
  }
  const preview=clue(value),saved=refreshSavedClue(state.saved,hit,preview),savedChanged=saved!==state.saved;state.saved=saved;
  const remember=!restore&&state.settings.historyLimit>0;
@@ -342,7 +344,7 @@ function renderWord(){
  }
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__){
   return __WIKIDICT_NATIVE_ARTICLE__.mount({
-   entryView,entry,actions,settings:state.settings,fragment:arguments[0]?.fragment,restore:arguments[0]?.restore,
+   entryView,entry,hit,actions,settings:state.settings,fragment:arguments[0]?.fragment,restore:arguments[0]?.restore,
    onFindWord:readingTrail.length?undefined:()=>owns()&&navigate('search'),
    onInternal:(target,fragment)=>owns()&&performAction(()=>openLink(target,fragment)),
    onExternal:target=>owns()&&performAction(()=>{
