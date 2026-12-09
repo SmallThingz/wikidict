@@ -300,6 +300,14 @@ def reviewed_xml_member(manifest, reviews=None):
     return census if census and member[3:] == [census['size'], census['sha1']] else None
 
 
+def verify_main_source_availability(census, unavailable):
+    # Only individually measured standard main-namespace wikitext bodies,
+    # with matching size and both original SHA-1s, establish this floor.
+    limit = census['namespace_rows'].get('0', 0) - census['verified_main_wikitext_pages']
+    if unavailable > limit:
+        raise ValueError(f'Published main source availability differs from reviewed XML: at most {limit} unavailable, got {unavailable}')
+
+
 def verify_xml_page_total(manifest, census):
     if 'input_pages' in manifest and (type(manifest['input_pages']) is not int or manifest['input_pages'] != census['pages']):
         raise ValueError(f"Publication input pages differ from reviewed XML: expected {census['pages']}, got {manifest['input_pages']}")
@@ -582,6 +590,10 @@ def verify_namespace_inputs(report, totals, manifest):
         verify_xml_page_total(manifest, census)
         verify_namespace_input_rows(report['namespaces'], census['namespace_rows'], 'reviewed XML',
                                     redirect_rows=census['redirect_rows'])
+        for row in report['namespaces']:
+            if row['id'] == 0:
+                verify_main_source_availability(census, row['source_unavailable_rows'])
+                break
 
 
 def verify_namespace_input_rows(rows, counts, source, *, redirect_rows=None, availability=None, absent_redirects=None):
