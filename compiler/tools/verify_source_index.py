@@ -149,7 +149,10 @@ def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_
     # Discovery has already validated every member name and role: only
     # metacurrentdump may end in .bz2. Do not infer completeness from a glob.
     selected = {name:(size, sha1) for _, _, name, size, sha1 in source_files if name.endswith('.bz2')}
-    if not selected or len(paths) != len(selected) or {p.name for p in paths} != selected.keys():
+    # The original HTTP capture can retain its transport suffix. Read that
+    # same file in place; the selected name, range, size and digest still bind it.
+    members = {p.name.removesuffix('.response') if xml_only else p.name:p for p in paths}
+    if not selected or len(paths) != len(selected) or members.keys() != selected.keys():
         raise ValueError('Expected every selected XML member exactly once')
     if page_ids is not None and (not page_ids.retain_xml or page_ids.index_sha256 is None or
             page_ids.registry is None or page_ids.registry.sha256 != registry.sha256):
@@ -177,8 +180,8 @@ def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_
     if registry is not None and registry.wiki != edition:
         raise ValueError('XML inventory and namespace registry select different editions')
     ranges = selected_page_ranges(selected)
-    for path in paths:
-        size, digest = selected[path.name]
+    for name, path in members.items():
+        size, digest = selected[name]
         before = file_binding(path)
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
             info = os.fstat(stream.fileno())
@@ -198,7 +201,7 @@ def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_
                     with bz2.BZ2File(reader) as xml, (writer_dump.open('rb') if writer_dump is not None else nullcontext()) as staged:
                         source = MatchedWriterStream(xml, staged) if staged is not None else xml
                         try:
-                            pages.read_member(source, edition, ranges.get(path.name), id_masks=ids, original_slices=measured,
+                            pages.read_member(source, edition, ranges.get(name), id_masks=ids, original_slices=measured,
                                 revision_bands=revision_bands, collect_sql_rows=collect_sql_rows, measure_original=measure_original,
                                 on_revision_mismatch=issues.record if xml_only else None,
                                 indexed_page=redirect_destinations.page if redirect_destinations is not None else None)

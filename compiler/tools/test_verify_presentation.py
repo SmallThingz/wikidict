@@ -970,6 +970,25 @@ class PublicationPageCoverageTests(unittest.TestCase):
             self.assertEqual((measured['measured_main_bytes'],measured['distinct_current_revisions']),(3,2))
             self.assertEqual(measured['matched_main_text_sha1'],0)  # A missing claim does not become a match.
             self.assertTrue(measured['all_main_bodies_stored'])
+            # Keep a captured member in place. Its suffix grants no latitude
+            # about coverage, page range, duplicate names, size or SHA-1.
+            captured = parts[1].with_name(parts[1].name+'.response')
+            parts[1].rename(captured)
+            bound = [*selected[:-1],str(captured)]
+            self.assertEqual(json.loads(invoke(*bound).stdout),output)
+            self.assertIn('every selected XML member',invoke(*bound,'--source-xml',str(parts[1])).stderr)
+            original = captured.read_bytes()
+            captured.write_bytes(b'BZh1'+original[4:])
+            self.assertIn('digest differs',invoke(*bound).stderr)
+            captured.unlink()
+            write(2,'<text bytes="0"/>')
+            outside = bz2.decompress(parts[1].read_bytes()).replace(b'<id>2',b'<id>7',1)
+            changed = bz2.compress(outside)
+            files[parts[1].name].update(size=len(changed),sha1=hashlib.sha1(changed).hexdigest())
+            captured.write_bytes(changed)
+            self.assertIn('out-of-range XML page ID',invoke(*bound).stderr)
+            captured.unlink()
+            write(2,'<text bytes="0"/>')
             self.assertIn('every selected XML member',invoke(*selected[:2]).stderr)
             self.assertIn('cannot also compare',invoke(*selected,'--source-page-sql',str(sql)).stderr)
             write(1,'<text bytes="2">é&amp;</text>');write(2,'<text bytes="7">b</text>')
