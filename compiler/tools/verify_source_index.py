@@ -6,7 +6,9 @@ publication. A passing source comparison is not a compiled-edition result.
 """
 import argparse
 import bz2
+from collections import Counter
 from contextlib import nullcontext
+from itertools import islice
 import hashlib
 import json
 import os
@@ -18,6 +20,7 @@ import xml.etree.ElementTree as ET
 import zlib
 from pathlib import Path
 
+from category_tree_snapshot import rows as sql_rows
 from audit_checkpoint import file_binding
 from download_wiktionaries import JOBS, files_from_status, read_saved_status, source_inventory_sha256
 from edition_publication import selected_page_ranges
@@ -146,7 +149,7 @@ class RedirectDestinations:
         return dict(distinct_local_titles=len(self.local), **counts)
 
 
-def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_slices=None, writer_dump=None, redirect_destinations=None, collect_sql_rows=None, xml_only=False, redirect_graph=None):
+def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_slices=None, writer_dump=None, redirect_destinations=None, collect_sql_rows=None, xml_only=False, redirect_graph=None, disputed_lengths=None):
     # Discovery has already validated every member name and role: only
     # metacurrentdump may end in .bz2. Do not infer completeness from a glob.
     selected = {name:(size, sha1) for _, _, name, size, sha1 in source_files if name.endswith('.bz2')}
@@ -170,6 +173,12 @@ def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_
     if xml_only and (page_ids is not None or collect_sql_rows is not None):
         raise ValueError('XML-only diagnostics cannot attest an index or SQL comparison')
     issues = RevisionDifferences() if xml_only else None
+    def record_difference(issue):
+        issues.record(issue)
+        if disputed_lengths is not None and issue['field'] == 'bytes':
+            disputed_lengths[issue['page_id']] = (issue['namespace'], issue['revision_id'],
+                                                  int(issue['declared']), issue['observed'])
+
     ids = {} if xml_only else None
     measure_original = xml_only or collect_sql_rows is not None
     measured = OriginalTextSlices() if original_slices is not None else None
@@ -204,7 +213,7 @@ def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_
                         try:
                             pages.read_member(source, edition, ranges.get(name), id_masks=ids, original_slices=measured,
                                 revision_bands=revision_bands, collect_sql_rows=collect_sql_rows, measure_original=measure_original, redirect_graph=redirect_graph,
-                                on_revision_mismatch=issues.record if xml_only else None,
+                                on_revision_mismatch=record_difference if xml_only else None,
                                 indexed_page=redirect_destinations.page if redirect_destinations is not None else None)
                         except RevisionMetadataMismatch as error:
                             if not xml_only or error.issue is not None or not issues.pages:
@@ -351,9 +360,37 @@ def _compare_redirect_sql(path, edition, date, files, page_ids, *, owner, writer
     return proof
 
 
+def explain_page_lengths(path, edition, date, files, wanted):
+    """Join every disputed size, retaining no text and at most 20 output examples."""
+    sample = dict.fromkeys(islice(wanted,20))
+    counts = Counter()
+    with selected_sql_input(path, edition, date, files, 'page') as (stream, sha1, _):
+        if wanted:
+            columns = ('page_id', 'page_namespace', 'page_latest', 'page_len')
+            for pid, ns, rev, size in sql_rows(stream, columns, table=b'page'):
+                if pid not in wanted:
+                    continue
+                entry = wanted[pid]
+                if entry is None or (ns, rev) != entry[:2]:
+                    raise ValueError(f'Disputed XML size has no unique matching SQL revision at page {pid}')
+                if type(size) is not int or not 0 <= size <= 0xffffffff:
+                    raise ValueError(f'Invalid SQL page length at page {pid}')
+                _, _, declared, observed = entry
+                agrees = 'delivered' if size == observed else 'declared' if size == declared else 'neither'
+                counts[agrees] += 1
+                wanted[pid] = None  # Detect repeated IDs, including rows outside the sample.
+                if pid in sample:
+                    sample[pid] = dict(page_id=pid, revision_id=rev, namespace=ns, page_len=size,
+                                       xml_declared_bytes=declared, delivered_main_bytes=observed, agrees_with=agrees)
+            if sum(counts.values()) != len(wanted):
+                raise ValueError('Disputed XML page missing from selected page SQL')
+    return dict(scope='disputed-main-byte-lengths-only', page_sql_sha1=sha1,
+                compared_revisions=len(wanted), agrees_with=dict(counts), examples=list(sample.values()))
+
+
 def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_sha256=None,
            *, namespace_registry=None, registry_sha256=None, source_xml=(), verify_xml_pages=False, verify_original_offsets=False,
-           redirect_sql=None, writer_redirects=None, source_only=False, xml_only=False):
+           redirect_sql=None, writer_redirects=None, source_only=False, xml_only=False, explain_lengths=None):
     if index_sha256 is not None and not re.fullmatch(r'[a-f0-9]{64}', index_sha256):
         raise ValueError('Expected a lowercase SHA-256 pin')
     rows = selected_source_files(edition, date, inventory_sha256, dumpstatus)
@@ -363,6 +400,8 @@ def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_s
     if namespace_registry is not None:
         from build_wiktionaries import read_pinned_namespace_routes
         registry = read_pinned_namespace_routes(namespace_registry, registry_sha256, edition, date)
+    if explain_lengths is not None and not xml_only:
+        raise ValueError('Explaining source byte discrepancies requires --xml-only')
     if xml_only and (source_only or page_sql is not None):
         raise ValueError('XML-only verification cannot also compare page SQL')
     if not xml_only and page_sql is None:
@@ -377,11 +416,14 @@ def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_s
                 with selected_sql_input(redirect_sql, edition, date, rows, 'redirect', wire_digest=True,
                                         size_limit=redirects.MAX_SQL_BYTES) as (stream, sha1, digest):
                     graph = SourceRedirectGraph(redirects.source_records(stream))
+            disputed = {} if explain_lengths is not None else None
             result = dict(scope='original-xml-only' if graph is None else 'original-xml-vs-redirect-sql',
                           edition=edition, date=date, source_inventory_sha256=inventory_sha256,
-                          **verify_source_xml(source_xml, rows, registry, xml_only=True, redirect_graph=graph))
+                          **verify_source_xml(source_xml, rows, registry, xml_only=True, redirect_graph=graph, disputed_lengths=disputed))
             if graph is not None:
                 result['source_redirect_graph'] = dict(graph.summary(), redirect_sql_sha1=sha1, redirect_sql_sha256=digest)
+            if explain_lengths is not None:
+                result['disputed_page_lengths'] = explain_page_lengths(explain_lengths, edition, date, rows, disputed)
             return result
         if redirect_sql is not None and registry is None:
             raise ValueError('Redirect SQL comparison requires the dated namespace registry')
@@ -446,6 +488,8 @@ def main(argv=None):
     selection.add_argument('--source-only', action='store_true',
                            help='Before compilation, compare all selected original XML revisions with page SQL. Does not verify an index, compiled edition or Reader.')
     selection.add_argument('--xml-only', action='store_true', help='Audit every current revision against its original XML declarations without a local SQL table or index')
+    parser.add_argument('--explain-page-lengths', type=Path, metavar='PAGE_SQL',
+                        help='In --xml-only mode, compare every XML byte-count discrepancy with page_len for the same dated SQL revisions; does not clear errors')
     parser.add_argument('--page-index-sha256', help='Also require an independently retained exact index digest')
     parser.add_argument('--namespace-registry', type=Path, help='Compare literal non-main title prefixes with the dated Writer registry')
     parser.add_argument('--namespace-registry-sha256', help='Required independent pin with --namespace-registry')
@@ -462,7 +506,8 @@ def main(argv=None):
                         args.source_page_sql, args.producer_page_index, args.page_index_sha256,
                         namespace_registry=args.namespace_registry, registry_sha256=args.namespace_registry_sha256,
                         source_xml=args.source_xml, verify_xml_pages=args.verify_xml_pages, verify_original_offsets=args.verify_original_offsets,
-                        redirect_sql=args.source_redirect_sql, writer_redirects=args.writer_redirects, source_only=args.source_only, xml_only=args.xml_only)
+                        redirect_sql=args.source_redirect_sql, writer_redirects=args.writer_redirects, source_only=args.source_only, xml_only=args.xml_only,
+                        explain_lengths=args.explain_page_lengths)
     except (ValueError, OSError, EOFError, zlib.error, KeyError, TypeError) as error:
         parser.exit(1, f'Source comparison failed: {error}\n')
     print(json.dumps(result, sort_keys=True))
