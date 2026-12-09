@@ -781,7 +781,10 @@ function gridMismatch(value,rows) {
       const a=actual[j],e=expected[j];
       if (a.tagName!==(e.header?'TH':'TD') || a.colSpan!==(e.colspan||1) || a.rowSpan!==(e.rowspan||1))
         return {row:i+1,cell:j+1,reason:'cell-span-or-role'};
-      const label=!value.disclosure && !value.caption_disclosure && literalBlockOrCellText(e);
+      // Only an in-cell disclosure control adds its own label here.
+      // A caption button is outside every TH/TD, even when its rows are folded.
+      const toggleCell=value.disclosure?.header_row===i && value.disclosure.header_cell===j;
+      const label=!toggleCell && literalBlockOrCellText(e);
       if (label && normalizeVisibleText(a.textContent)!==normalizeVisibleText(label))
         return {row:i+1,cell:j+1,reason:'cell-text'};
       const bullet=!value.disclosure && !value.caption_disclosure && bulletColumnMismatch(e,a);
@@ -791,6 +794,8 @@ function gridMismatch(value,rows) {
         const links=a.querySelectorAll('a[href]');
         if (links.length!==1 || links[0].getAttribute('href')!==href)
           return {row:i+1,cell:j+1,reason:'link-destination'};
+        if (normalizeVisibleText(links[0].textContent)!==normalizeVisibleText(e.spans[0].text))
+          return {row:i+1,cell:j+1,reason:'link-label'};
       }
     }
   }
