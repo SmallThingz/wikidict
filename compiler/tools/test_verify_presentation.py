@@ -5545,6 +5545,30 @@ class ResumeAuditTests(unittest.TestCase):
             self.assertEqual(changed['sense_owners']['count'],3)
             self.assertNotEqual(changed['sense_owners'],observed['sense_owners'])
 
+    def test_direct_table_caption_controls_are_bound_to_each_grid(self):
+        from test_bew_source_partitions import records
+        entry = next(e for e in records() if e['title'] == 'pisany')
+        grid = entry['sections'][1]['blocks'][5]['table']
+        policy = grid['caption_disclosure']
+        self.assertEqual(policy, dict(initially_collapsed=True, expand_label='Tèmprakin', collapse_label='Gulung'))
+        with Fixture() as f:
+            def check():
+                f.language(entry['language'], [entry])
+                return audit.scan(f.root, f.query)['direct_tables']
+            intact = check()
+            self.assertEqual(intact['caption_disclosures'], dict(count=1, sha256=
+                '879abd6ef904c9c4822c51754ba2f6948f2d20dcf2958a0d2cac7718bffcd067'))
+            for changed in [None, dict(policy, initially_collapsed=False),
+                            dict(policy, expand_label=policy['collapse_label'], collapse_label=policy['expand_label'])]:
+                grid['caption_disclosure'] = changed
+                actual = check()
+                self.assertEqual((actual['sha256'], actual['count']), (intact['sha256'], 1))
+                self.assertEqual(actual['caption_disclosures']['count'], int(changed is not None))
+                self.assertNotEqual(actual['caption_disclosures']['sha256'], intact['caption_disclosures']['sha256'])
+            grid['caption_disclosure'] = policy
+            entry['sections'][1]['blocks'].insert(0, dict(kind='blank', spans=[]))
+            self.assertNotEqual(check()['caption_disclosures'], intact['caption_disclosures'])
+
     def test_serbian_direct_tables_keep_reader_cell_owners_across_resume(self):
         raw = (Path(__file__).resolve().parents[2]/'compiler/src/encoder/testdata/sr-ji-affix210/reader.json').read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(),'edc6a9c827c0e53c3bb27a749dd9571609a1e5ffeba34687704776cf426e09be')
@@ -5574,6 +5598,7 @@ class ResumeAuditTests(unittest.TestCase):
             self.assertEqual(offsets,[0,1,2,2])
             self.assertEqual(result['direct_tables'],dict(count=7,
                 sha256='c6a66f0764cb3fe0503473f48d729e32b25e095b1845bdeb404bf86864a96a0d',
+                caption_disclosures=dict(count=0,sha256=hashlib.sha256(b'language\0'+owner.encode()+b'\0'+bytes(32)).hexdigest()),
                 link_languages=dict(count=337,sha256='934ee866825709d9eb2224f8085bc11d329d740b542bc9622bf593364c8240f1')))
             self.assertEqual(result['views'][0]['tables_sha256'],'12eda0163307b935239575de05d18ac6e2d8e1618b865f8dd703fbbf42e08f3f')
 
@@ -5585,6 +5610,7 @@ class ResumeAuditTests(unittest.TestCase):
             f.language(entry['language'],[entry])
             before = audit.scan(f.root,f.query)['direct_tables']
             self.assertEqual(before,dict(count=4,sha256='a8f3398d1f76d3e73c94190217d24b70ec0d0b0877d8282455de2903dd90aee8',
+                caption_disclosures=dict(count=0,sha256=hashlib.sha256(b'language\0'+entry['language'].encode()+b'\0'+bytes(32)).hexdigest()),
                 link_languages=dict(count=18,sha256='7a0c5def15beef87b337c0395e54bc41b1aa068af3b711399ec7177dd90e670c')))
             words = [s for sec in entry['sections'] if sec['title']=='Traduceri'
                      for b in sec['blocks'] if b.get('table') for row in b['table']['rows']

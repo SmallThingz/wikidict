@@ -475,11 +475,11 @@ def extend_frame(previous, frame):
     return digest.digest()
 
 
-def extend_direct_tables(previous, languages, entry):
+def extend_direct_tables(previous, languages, captions, entry):
     """Hash section-root table grids without materializing a second grid.
     Each compact JSON array is self-delimiting. Row/cell order is significant.
     """
-    count = language_count = 0
+    count = language_count = caption_count = 0
     def frame(digest, row):
         digest.update(json.dumps(row, ensure_ascii=False, separators=(',', ':')).encode())
 
@@ -514,6 +514,15 @@ def extend_direct_tables(previous, languages, entry):
             table = block.get('table')
             if block.get('kind') != 'table' or table is None:
                 continue
+            policy = table.get('caption_disclosure')
+            if policy is not None:
+                # Sparse companion: preserve the original table-grid digest for older consumers.
+                require(isinstance(policy, dict) and type(policy.get('initially_collapsed')) is bool and all(
+                    isinstance(policy.get(key), str) and policy[key] for key in ('expand_label', 'collapse_label')),
+                    'Invalid direct table caption disclosure')
+                captions = extend_frame(captions, [entry['title'], sec, pos, policy['initially_collapsed'],
+                                                    policy['expand_label'], policy['collapse_label']])
+                caption_count += 1
             digest = hashlib.sha256(previous)
             run_ordinal, language_hash = 0, None
             frame(digest, ['table', entry['title'], sec, section['title'], pos, len(table['rows']),
@@ -529,7 +538,7 @@ def extend_direct_tables(previous, languages, entry):
                 languages = language_hash.digest()
             previous = digest.digest()
             count += 1
-    return previous, count, languages, language_count
+    return previous, count, languages, language_count, captions, caption_count
 
 
 def sense_block(section, root, path):
@@ -731,7 +740,7 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                              aliases='selected CLI export view, including one-hop follows; not raw DAL1 coverage',
                              direct_language_redirects='Per named language, incoming redirects whose selected export actually follows to an ordinary language record. Not unresolved redirects, alias-to-alias hops or feature destinations.',
                              section_destinations='Ordered explicit section IDs (primary, fallback, heading content) at ordinary keys; not block/inline IDs or proof against source markup.',
-                             direct_tables='Section-root tables at ordinary record keys: owner, caption runs, ordered rows/cells, header and spans, direct runs and immediate child block kinds/runs including associated ruby bases/readings. Separate link_languages count and digest bind explicit link language tags to runs within those grids. Not nested tables, style or source/DOM agreement.',
+                             direct_tables='Section-root tables at ordinary record keys: owner, caption runs, ordered rows/cells, header and spans, direct runs and immediate child block kinds/runs including associated ruby bases/readings. Separate caption_disclosures count and digest bind initial state and expand/collapse labels to the owning grid. Separate link_languages count and digest bind explicit link language tags to runs within those grids. Not nested tables, style or source/DOM agreement.',
                              sense_owners='Ordinary records only: compiled sense locations, form, parent, and ordered example/quotation/note paths and direct run fields; not rich layout or independent source agreement.',
                              direct_body_destinations='Literal IDs, locations and direct run fields of addressed definition/paragraph blocks at ordinary section roots. Not nested IDs, source agreement or navigation.',
                              direct_definition_runs='Ordinary direct section definitions: section owner, list path/number and ordered run kind, text, trail, target and explicit fragment. Not nested content, style or a source comparison.',
@@ -810,6 +819,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
             tables, table_count = bytes.fromhex(summary['tables_sha256']), summary['direct_table_count']
             table_languages = bytes.fromhex(summary['table_link_languages_sha256'])
             language_count = summary['tagged_table_links']
+            captions = bytes.fromhex(summary['table_captions_sha256'])
+            caption_count = summary['table_caption_controls']
             definition_count = summary['direct_definitions']
             body_ids = bytes.fromhex(summary['body_destinations_sha256'])
             body_count = summary['direct_body_ids']
@@ -820,6 +831,7 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
             language_follows, follow_count = bytes(32), 0
             tables, table_count = bytes(32), 0
             table_languages, language_count = bytes(32), 0
+            captions, caption_count = bytes(32), 0
             sense_owners, sense_count = bytes(32), 0
             definition_count = 0
             body_ids, body_count = bytes(32), 0
@@ -981,7 +993,9 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                     body_count += nids
                     sense_owners, added = extend_sense_owners(sense_owners, entry)
                     sense_count += added
-                    tables, added, table_languages, tagged = extend_direct_tables(tables, table_languages, entry)
+                    tables, added, table_languages, tagged, captions, controls = extend_direct_tables(
+                        tables, table_languages, captions, entry)
+                    caption_count += controls
                     language_count += tagged
                     table_count += added
                     if (expected_records and title in expected_records or
@@ -1166,6 +1180,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                 summary['direct_table_count'] = table_count
                 summary['table_link_languages_sha256'] = table_languages.hex()
                 summary['tagged_table_links'] = language_count
+                summary['table_captions_sha256'] = captions.hex()
+                summary['table_caption_controls'] = caption_count
                 if index == xml_view:
                     summary['xml_main_targets_sha256'] = xml_chain.hex()
             if checkpoint is not None:
@@ -1208,6 +1224,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
     result['section_destinations_sha256'] = view_fingerprint(result['views'], 'section_destinations_sha256')
     result['direct_tables'] = dict(count=sum(v['direct_table_count'] for v in result['views']),
                                    sha256=view_fingerprint(result['views'], 'tables_sha256'),
+                                   caption_disclosures=dict(count=sum(v['table_caption_controls'] for v in result['views']),
+                                       sha256=view_fingerprint(result['views'], 'table_captions_sha256')),
                                    link_languages=dict(count=sum(v['tagged_table_links'] for v in result['views']),
                                        sha256=view_fingerprint(result['views'], 'table_link_languages_sha256')))
     result['sense_owners'] = dict(count=sum(v['owned_senses'] for v in result['views']),
