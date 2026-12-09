@@ -6682,3 +6682,49 @@ test('edition review distinguishes dictionary words from local addresses with id
   const [onlyWord]=await page.evaluate(inspectBatch,{edition:'testwiktionary',entries:[makeEntry([plain])]});
   assert.ifError(onlyWord.error);assert.equal(onlyWord.problems.unresolvedLocalFragments,undefined);
 });
+
+test('keyboard sample cannot credit a word lookup as a section jump or vice versa',async t=>{
+  const {activateLink}=await import('./check-edition-viewport.mjs');
+  const page=await auditReaderPage(t);
+  const raw=await readFile(new URL('../../compiler/src/encoder/li-medisch-reader.json',import.meta.url));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'7730d3d6c3394508bb7500d5ffb9ad972393ea63bf7295e2856cc251fbeec7b5');
+  const [entry]=JSON.parse(raw).entries;
+  const [row]=await page.evaluate(inspectBatch,{entries:[entry],edition:'liwiktionary'});assert.ifError(row.error);
+  const fragment='Bieveugelik naamwaord';
+  const real=page.locator('a[data-local-fragment="'+fragment+'"]').first();
+  const correct=await activateLink(page,real);
+  assert.equal(correct.confirmedBy,'matching dispatch');assert.deepEqual(correct.after.actions,[['#'+fragment]]);
+  const redirect=(link,args)=>link.evaluate((a,args)=>{
+    a.addEventListener('click',event=>{event.preventDefault();event.stopImmediatePropagation();auditActions.push(args);},{once:true,capture:true});
+  },args);
+  await redirect(real,[fragment]);
+  assert.equal((await activateLink(page,real)).unconfirmed,true);
+
+  const word={kind:'link',target:'Twin',text:'word'},local={kind:'link',target:'',target_fragment:'Twin',text:'section'};
+  const control={kind:'language',title:'Trial',sections:[{title:'Trial',blocks:[{kind:'paragraph',spans:[word,local]}]}]};
+  const [trial]=await page.evaluate(inspectBatch,{entries:[control],edition:'testwiktionary'});assert.ifError(trial.error);
+  const ordinary=page.getByRole('link',{name:'word',exact:true}),typed=page.getByRole('link',{name:'section',exact:true});
+  assert.equal(await ordinary.getAttribute('href'),await typed.getAttribute('href'));
+  assert.equal((await activateLink(page,typed)).confirmedBy,'matching dispatch');
+  await redirect(ordinary,['','Twin']);assert.equal((await activateLink(page,ordinary)).unconfirmed,true);
+  // A matching DOM id is not evidence that a dictionary lookup occurred.
+  await ordinary.evaluate(a=>{
+    const other=document.createElement('button');other.id='Twin';a.after(other);
+    a.addEventListener('click',e=>{e.preventDefault();e.stopImmediatePropagation();other.focus();},{once:true,capture:true});
+  });
+  assert.equal((await activateLink(page,ordinary)).unconfirmed,true);
+  assert.equal((await activateLink(page,ordinary)).confirmedBy,'matching dispatch');
+  await typed.evaluate(a=>a.addEventListener('focus',()=>auditActions.push(['','Twin']),{once:true}));
+  assert.equal((await activateLink(page,typed)).unconfirmed,true,'Focus must not activate the sample before Enter');
+
+  const noteBytes=await readFile(new URL('../../compiler/src/encoder/es-ataujia-reader56.json',import.meta.url));
+  assert.equal(createHash('sha256').update(noteBytes).digest('hex'),'6072f76e44e4d3c29326a4a837f868dd6161731dd5385159b4326728103355f4');
+  const [noteEntry]=JSON.parse(noteBytes).entries;
+  const [noted]=await page.evaluate(inspectBatch,{entries:[noteEntry],edition:'eswiktionary'});assert.ifError(noted.error);
+  const arrival=await activateLink(page,page.locator('a[data-local-fragment="reference-1"]'));
+  assert.equal(arrival.confirmedBy,'focus moved to target');assert.equal(arrival.after.focused,'reference-1');
+  assert.deepEqual(arrival.after.actions,[]);
+  const gate=editionCoverage({selectedStatus:'built',members:1,completedMembers:1,indexed:1,decoded:1,indexFailures:0,
+    views:[1,1],categories:{sample:1}},{nativeComparison:'no-reader-row'},[['member',{}]]);
+  assert.equal(gate.fullLayoutAtBothWidths,true);assert.equal(gate.readerReviewPending,true);
+});

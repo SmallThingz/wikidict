@@ -320,7 +320,7 @@ async function sample(page, payload, filename, keyboard) {
   const result = {filename, sha256: digest(bytes), bytes: bytes.length, pixels};
   if (rendered.error) return {...result, renderError:rendered.error};
   if (keyboard) {
-    result.keyboard=await activateLink(page,page.locator('main a[href^="#"]').filter({hasText:/\S/}).first());
+    result.keyboard=await activateLink(page,page.locator('main a[href^="#"]:visible').filter({hasText:/\S/}).first());
     result.href=result.keyboard.href;
   }
   return result;
