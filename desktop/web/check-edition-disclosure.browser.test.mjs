@@ -1610,8 +1610,19 @@ test('retained Manx language members expose source definitions and the Vietnames
   const sun = etymologies.find(row=>row.title === 'mặt trời');
   const dated = await readFile(new URL('gv-regional-proper-nouns/dated-page-index.tsv',data));
   assert.equal(sha(dated),'fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540');
-  const lexicalTitles = new Set(dated.toString('utf8').trimEnd().split('\n').map(line=>line.split('\t'))
-    .filter(row=>row[9] === '0' && row[10] === '1' && !row[3]).map(row=>row[2]));
+  const lexicalPages = new Map(dated.toString('utf8').trimEnd().split('\n').map(line=>line.split('\t'))
+    .filter(row=>row[9] === '0' && row[10] === '1' && !row[3]).map(row=>[row[2],[+row[4],+row[5]]]));
+  const reviews = JSON.parse(await readFile(new URL('../reviewed_source_page_counts.json',data)));
+  const welshCohort = reviews.e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0.source_marker_cohort;
+  assert.equal(welshCohort.xml_sha1,'f624470195b8747f3bd499deed8eb619bafc277c');
+  // From that XML, not from the blobs: one JSON line per title in UTF-8 order:
+  // [page, revision, title, [[source POS heading, rendered sense, [[label,target],...]],...]].
+  // Select # lines under -noun-, -verb-, -propn- in the matching =cy=/=vi= section.
+  // The literal heading providers are revisions 6670, 6661 and 6666, respectively.
+  const sensePins = {
+    Welsh:[66,'cb58bb913ffd06d914267bc2a09d071e28d6c10c43b1b09448c10571f32261ec'],
+    Vietnamese:[11,'a0fc2638f0e2c6049a0cf5c07d53fd686d581b20d6f550e15cdf35c86c72da53'],
+  };
   const page = await readerPage(t);
   async function mount(entry, settings = {}) {
     await page.evaluate(async ({entry,settings})=>{
@@ -1629,9 +1640,13 @@ test('retained Manx language members expose source definitions and the Vietnames
     const member = {...index,source,id:heading,name:'gvwiktionary-20261001-'+sha(heading)+'.wikblb'};
     const views = collections([member]);
     const sources = new Map(cases.map(row=>[row.title,row]));
-    let checked = 0;
+    const pending = new Set(heading === 'Welsh' ? welshCohort.page_ids : []);
+    const senses = createHash('sha256');
+    let checked = 0, senseCount = 0;
     for (const row of index.rows) {
-      assert.ok(lexicalTitles.has(row.title),row.title);
+      const ids = lexicalPages.get(row.title);
+      assert.ok(ids,row.title);
+      if (heading === 'Welsh') assert.ok(pending.delete(ids[0]),row.title);
       const ref = sources.get(row.title);
       const hit = exact(views,{context:heading,title:row.title});
       const entry = await readEntry([member],hit,async(owner,r)=>{
@@ -1643,7 +1658,15 @@ test('retained Manx language members expose source definitions and the Vietnames
       await mount(entry);
       assert.equal(await page.locator('h1').textContent(),row.title);
       const definitions = page.locator('.definition > .body');
-      assert.ok(await definitions.count(),row.title);
+      await page.locator('main details').evaluateAll(items=>items.forEach(d=>{d.open=true;}));
+      const observed = await definitions.evaluateAll(items=>items.map(el=>{
+        if (!el.getBoundingClientRect().height) throw Error('Definition is not displayed');
+        return [el.closest('details')?.querySelector(':scope > summary')?.innerText,el.innerText,
+          [...el.querySelectorAll('a')].map(a=>[a.innerText,decodeURIComponent(a.hash.slice(1))])];
+      }));
+      assert.ok(observed.length,row.title);
+      senses.update(JSON.stringify([...ids,row.title,observed])+'\n');
+      senseCount += observed.length;
       if (!ref) continue;
       const authored = ref.raw.split('\n').filter(line=>line.startsWith('# ')).map(line=>line.slice(2));
       assert.ok(authored.length,row.title);
@@ -1678,10 +1701,16 @@ test('retained Manx language members expose source definitions and the Vietnames
     // The hash-pinned historical Welsh member covers only part of the compiler's
     // recorded Welsh cases. Preserve that gap when reporting source coverage.
     assert.deepEqual(missing,heading === 'Welsh' ? ['blodyn','ceffyl','dŵr','llwynog','llaeth','teisen'].sort() : []);
-    assert.ok(missing.every(title=>lexicalTitles.has(title)));
+    assert.ok(missing.every(title=>lexicalPages.has(title)));
     assert.equal(checked + missing.length,cases.length);
-    if (missing.length) t.diagnostic('Source-expected Welsh records absent from the retained member: ' + missing.join(', '));
-    t.diagnostic(heading + ': ' + count + ' dated titles rendered; ' + checked + ' retained payloads and authored definitions compared');
+    assert.deepEqual([senseCount,senses.digest('hex')],sensePins[heading],heading+' rendered source meanings');
+    if (heading === 'Welsh') {
+      const absent = [...lexicalPages].filter(([,ids])=>pending.has(ids[0])).map(([title])=>title).sort();
+      assert.equal(absent.length,pending.size);
+      assert.deepEqual(absent,[...missing,'bitw','barf','pili-pala'].sort());
+      t.diagnostic('Of 73 Welsh source titles, nine are absent from this historical member: '+absent.join(', '));
+    }
+    t.diagnostic(heading+': '+count+' titles, '+senseCount+' rendered source meanings; '+checked+' payloads also compared with prior compiler cases');
   }
 });
 
