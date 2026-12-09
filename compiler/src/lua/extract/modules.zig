@@ -652,10 +652,12 @@ fn extract(init: struct { io: std.Io, arena: *std.heap.ArenaAllocator }, args: [
     var source_bytes: u64 = 0;
     while (try input.next()) |item| {
         const capture = item.capture;
-        const page = capture.raw;
         pages += 1;
-        const looks_like_module = std.mem.indexOf(u8, page, "<ns>828</ns>") != null;
-        if (!emit_page_index and !looks_like_module) continue;
+        // Route both modes by the page's namespace field. A literal tag
+        // search can miss padded numeric fields or match unrelated markup.
+        const ns_raw = capture.ns_raw orelse continue;
+        const parsed_ns = std.fmt.parseInt(u32, std.mem.trim(u8, ns_raw, " \t\r\n"), 10) catch continue;
+        if (!emit_page_index and parsed_ns != 828) continue;
 
         var decoded_title: ?[]const u8 = null;
         var decoded_redirect: ?[]const u8 = null;
@@ -663,14 +665,6 @@ fn extract(init: struct { io: std.Io, arena: *std.heap.ArenaAllocator }, args: [
         var indexed_revision_id: ?u64 = null;
 
         if (pw != null) {
-            const ns_raw = capture.ns_raw orelse {
-                _ = arena.reset(.retain_capacity);
-                continue;
-            };
-            const parsed_ns = std.fmt.parseInt(u32, std.mem.trim(u8, ns_raw, " \t\r\n"), 10) catch {
-                _ = arena.reset(.retain_capacity);
-                continue;
-            };
             const title_raw = capture.title_raw orelse {
                 _ = arena.reset(.retain_capacity);
                 continue;
@@ -1081,6 +1075,33 @@ const IndexesOnlyFixture = struct {
         try std.testing.expectEqual(@as(usize, 4), wikimedia_dump.pageRowRefOrdinal(chosen));
     }
 };
+
+test "module-only and indexed routes use the same page namespace for source and redirects" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var temp = std.testing.tmpDir(.{});
+    defer temp.cleanup();
+    const parent = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{temp.sub_path});
+    const dump = try std.fs.path.join(a, &.{ parent, "modules.xml" });
+    // Keep the source bytes and redirect target; only vary the namespace
+    // spelling. A comment on the unrelated page must not make it a module.
+    const module = try std.mem.replaceOwned(u8, a, IndexesOnlyFixture.module, "<ns>828</ns>", "<ns> 828\n</ns>");
+    const redirect = try std.mem.replaceOwned(u8, a, IndexesOnlyFixture.redirect, "<ns>828</ns>", "<ns>\t828 </ns>");
+    const ordinary = try std.mem.replaceOwned(u8, a, IndexesOnlyFixture.page, "<id>1</id>",
+        "<id>1</id><!-- <ns>828</ns> --><redirect title=\"ordinary\"/>");
+    try writeAllFile(std.testing.io, dump, try std.mem.concat(a, u8, &.{ "<mediawiki>", ordinary, module, redirect, "</mediawiki>" }));
+    const indexed = try IndexesOnlyFixture.root(a, parent, "indexed");
+    const only = try IndexesOnlyFixture.root(a, parent, "only");
+    try IndexesOnlyFixture.run(&arena, dump, indexed, "--page-index");
+    try extract(.{ .io = std.testing.io, .arena = &arena }, &.{ "dict-module-extract", dump, only });
+    for ([_][]const u8{ indexed, only }) |dir| {
+        try std.testing.expectEqualStrings("return {}", try IndexesOnlyFixture.read(a, dir, "modules/3.lua"));
+        try std.testing.expectEqualStrings("M\tModule:Alias\tModule:Probe\n", try IndexesOnlyFixture.read(a, dir, "module-redirects.tsv"));
+    }
+    try std.testing.expectEqualStrings(try IndexesOnlyFixture.read(a, indexed, "manifest.jsonl"),
+        try IndexesOnlyFixture.read(a, only, "manifest.jsonl"));
+}
 
 test "indexes-only preserves complete ordinary indexes and retained module template usage assets" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
