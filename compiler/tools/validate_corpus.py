@@ -19,7 +19,7 @@ from audit_checkpoint import file_binding
 from build_disk_limits import XZ_LIST_BATCH, indexed_blob_sizes
 from module_source_audit import ModuleRedirects, read_module_inventory, require_module_files_unchanged, verify_module_files
 from template_source_audit import TemplateInputs, optional_binding
-from build_wiktionaries import (index_identity, open_fallback_report, read_namespace_coverage,
+from build_wiktionaries import (DUMP_STAGING_VERSION, index_identity, open_fallback_report, read_namespace_coverage,
                                 read_namespace_routes, shard_blob_paths, validate_namespace_coverage_routes, validate_page_coverage)
 from edition_publication import (FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, check_language_member_names,
                                 fallback_record_counts, read_language_catalog, read_language_registry, registry_content_language, require_dated_member, verify_reviewed_namespaces)
@@ -396,27 +396,49 @@ def selected_language_input(path, expected_language):
                 sha256=hashlib.sha256(raw).hexdigest())
 
 
-def selected_stream_completion(path, streams, pages):
-    """Compare producer consumption (including the page-less footer) to the entire census."""
+def bounded_receipt(path, limit, label):
     def unique(pairs):
         record = dict(pairs)
         if len(record) != len(pairs):
-            raise ValueError('Duplicate stream completion field')
+            raise ValueError(f'Duplicate {label} field')
         return record
 
     with path.open('rb') as source:
-        raw = source.read(4097)  # Same receipt bound as the extraction cache.
-    if len(raw) > 4096:
-        raise ValueError('Oversized stream completion receipt')
+        raw = source.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError(f'Oversized {label} receipt')
     try:
-        proof = json.loads(raw, object_pairs_hook=unique)
+        return json.loads(raw, object_pairs_hook=unique), hashlib.sha256(raw).hexdigest()
     except (ValueError, RecursionError) as error:
-        raise ValueError('Invalid stream completion receipt') from error
+        raise ValueError(f'Invalid {label} receipt') from error
+
+
+def selected_staging_dump(path, frames, pages):
+    """Compare just the existing repacker's dump and page-count claims."""
+    if path.is_symlink():
+        raise ValueError('Unsafe staging marker')
+    record, digest = bounded_receipt(path, 64 * 1024, 'staging')
+    if (not isinstance(record, dict) or record.get('version') != DUMP_STAGING_VERSION
+            or record.get('dump_codec') != 'zstd' or record.get('dump_stream_kind') != 'multistream-zstd'
+            or frames['start'] != 0 or type(record.get('dump_size')) is not int
+            or record['dump_size'] != frames['compressed_bytes'] or record.get('dump_sha256') != frames['sha256']
+            or type(record.get('source_pages')) is not int or record['source_pages'] != pages
+            or not isinstance(record.get('input_sha256'), str) or not re.fullmatch('[a-f0-9]{64}', record['input_sha256'])):
+        raise ValueError('Selected frames or indexed pages differ from staging marker')
+    # input_sha256 is the marker's claim. This check has not opened or
+    # authenticated the original upstream parts or the offset-index sidecar.
+    return dict(marker_sha256=digest, recorded_input_sha256=record['input_sha256'],
+                source_pages=pages, dump_sha256=frames['sha256'])
+
+
+def selected_stream_completion(path, streams, pages):
+    """Compare producer consumption (including the page-less footer) to the entire census."""
+    proof, digest = bounded_receipt(path, 4096, 'stream completion')
     expected = dict(schema='wikidict.extraction-completion.v1', version=1,
                     expected_stream_count=streams, consumed_stream_count=streams, pages=pages)
     if proof != expected or any(type(proof[key]) is not int for key in expected if key != 'schema'):
         raise ValueError('Selected stream completion differs from the dump table or indexed page count')
-    return dict(streams=streams, pages=pages, sha256=hashlib.sha256(raw).hexdigest())
+    return dict(streams=streams, pages=pages, sha256=digest)
 
 
 def validate(args):
@@ -451,7 +473,13 @@ def validate(args):
             stream_completion = args.expander_root / "extraction-completion.json"
             stream_binding = completion_binding = None
             strict_frames = getattr(args, 'verify_zstd_frames', False)
+            staging_marker = None
+            marker_binding = None
             if strict_frames:
+                selected_dump = args.dump.resolve(strict=True)
+                if selected_dump.name == 'pages.xml.zst':
+                    staging_marker = selected_dump.with_name('.complete.json')
+                    marker_binding = optional_binding(staging_marker)
                 stream_binding = optional_binding(stream_table)
                 if stream_binding is None:
                     raise ValueError('Missing selected Zstd dump stream table')
@@ -469,6 +497,8 @@ def validate(args):
                 module_files, file_counts = verify_module_files(args.expander_root, modules)
 
             def require_original_inputs():
+                if staging_marker is not None and optional_binding(staging_marker) != marker_binding:
+                    raise ValueError('Selected staging marker changed during whole-corpus validation')
                 require_module_files_unchanged(module_files)
                 if optional_binding(redirects_path) != redirects_binding:
                     raise ValueError('Selected module redirects changed during whole-corpus validation')
@@ -529,6 +559,8 @@ def validate(args):
                 status['compressed_text_ranges'] = census['compressed_text_ranges']
                 if strict_frames:
                     table = census['selected_stream_table']
+                    if marker_binding is not None:
+                        status['selected_staging_dump'] = selected_staging_dump(staging_marker, table['zstd_frames'], census['input_pages'])
                 else:
                     stream_binding = optional_binding(stream_table)
                     if stream_binding is None:
@@ -609,7 +641,7 @@ if __name__ == "__main__":
     parser.add_argument("--whole-raw-export", action="store_true",
                         help="Check every raw 0.11 page/revision and main-text range before encoding, including the site database when namespace routes are selected")
     parser.add_argument("--verify-zstd-frames", action="store_true",
-                        help="Before encoding a v3 selection, bind every table member to one Zstd frame and check all page ranges against its declared size (no XML decoding)")
+                        help="Before encoding a v3 selection, bind every table member to one Zstd frame and check all page ranges against its declared size; compare the canonical staging marker's dump and page counts when present (no XML decoding)")
     parser.add_argument("--verify-module-files", action="store_true",
                         help="Check every manifest Lua file and require the compiler redirect map to match indexed module redirects; does not attest to machine code")
     parser.add_argument("--workers", type=int, default=4)

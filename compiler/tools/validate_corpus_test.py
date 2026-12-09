@@ -879,6 +879,54 @@ class CorpusPublicationTest(unittest.TestCase):
                         spawn.assert_not_called()
                 self.assertFalse(args.output.exists())
 
+    def test_physical_zstd_preflight_binds_declared_staged_dump_hash_and_source_count(self):
+        try:
+            from compression import zstd
+        except ImportError:
+            self.skipTest('Selected Zstandard input requires Python compression.zstd')
+        from build_wiktionaries import DUMP_STAGING_VERSION
+        # Small controlled source and Writer stage marker, not an edition result.
+        frame=zstd.compress(b'two')
+        class AtWriter(Exception): pass
+        for mode in ('matched','absent','wrong_dump','wrong_size','dropped_page','bool_pages','wrong_codec',
+                     'wrong_version','bad_identity','duplicate','prefixed','appears','changes'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
+                root=Path(td); dump=root/'pages.xml.zst'; marker=root/'.complete.json'
+                prefix=b'lead' if mode=='prefixed' else b''
+                dump.write_bytes(prefix+frame)
+                (root/'page-index.tsv').write_bytes(b'# dict-page-index-v3\tmultistream-zstd\n0\t0\t3\tEntry\t\t7\t81\tT\tU\twikitext\t0\t1\t0\n')
+                (root/'dump-streams.tsv').write_text(f'# dict-dump-streams-v1\n0\t{len(prefix)}\t{len(frame)}\n')
+                # Only dump/page claims are being compared, not the offset
+                # file, original archive fingerprint or a completed edition.
+                claimed = dict(version=DUMP_STAGING_VERSION,dump_codec='zstd',dump_stream_kind='multistream-zstd',
+                    input_sha256='a'*64,source_pages=1,dump_size=dump.stat().st_size,
+                    dump_sha256=hashlib.sha256(prefix+frame).hexdigest(),index_size=123,index_sha256='b'*64)
+                changes={'wrong_dump':dict(dump_sha256=hashlib.sha256(zstd.compress(b'one')).hexdigest()),
+                         'wrong_size':dict(dump_size=len(frame)+1),'dropped_page':dict(source_pages=2),
+                         'bool_pages':dict(source_pages=True),'wrong_codec':dict(dump_codec='bz2'),
+                         'wrong_version':dict(version='old'),'bad_identity':dict(input_sha256='')}
+                raw=json.dumps({**claimed,**changes.get(mode,{})}).encode()
+                if mode=='duplicate': raw=b'{"source_pages":9,'+raw[1:]
+                if mode not in ('absent','appears'):marker.write_bytes(raw)
+                args=argparse.Namespace(builder='unused',verifier='unused',expander_root=root,dump=dump,
+                    output=root/'edition',report=root/'report',workers=1,verify_zstd_frames=True)
+                def called(argv,**kw):
+                    if mode in ('appears','changes'):
+                        marker.write_bytes(raw+b' ')
+                        kw['stdout'].write('pages=1 main_pages=1\n')
+                    else:raise AtWriter
+                with patch('validate_corpus.subprocess.run',side_effect=called) as spawn:
+                    if mode in ('matched','absent'):
+                        with self.assertRaises(AtWriter):validate(args)
+                        status=json.loads((args.report/'status.json').read_bytes())
+                        if mode=='absent':self.assertNotIn('selected_staging_dump',status)
+                        else:self.assertEqual(status['selected_staging_dump'],dict(marker_sha256=hashlib.sha256(raw).hexdigest(),
+                             recorded_input_sha256='a'*64,source_pages=1,dump_sha256=claimed['dump_sha256']))
+                    else:
+                        with self.assertRaisesRegex(ValueError,'staging'): validate(args)
+                        self.assertEqual(spawn.call_count, int(mode in ('appears','changes')))
+                    self.assertFalse(args.output.exists())
+
     def test_streamed_pages_require_their_selected_physical_stream_table_through_verification(self):
         from page_index_audit import selected_index_census
         from validate_corpus import index_identity
