@@ -18,6 +18,13 @@ from audit_checkpoint import file_binding
 from edition_publication import check_language_members, fallback_record_counts
 
 
+def write_test_stream(root, mode, data):
+    from compression import zstd
+    wire = (bz2.compress if mode=='bz2' else zstd.compress)(data)
+    (root/'dump').write_bytes(wire)
+    (root/'dump-streams.tsv').write_text(f'# dict-dump-streams-v1\n0\t0\t{len(wire)}\n')
+
+
 class CorpusPublicationTest(unittest.TestCase):
     def test_full_index_cannot_hide_a_false_or_repeated_writer_main_page_count(self):
         self.run_scenarios(('main_count_underclaim','main_count_twice','selected_count_twice'))
@@ -1230,7 +1237,7 @@ class CorpusPublicationTest(unittest.TestCase):
                 with self.subTest(variant=variant):
                     selected=[r[:] for r in rows]
                     if variant=='omit': selected.pop()
-                    if variant=='other-revision': selected[0][5]=b'5417'
+                    if variant=='other-revision': selected[0][5]=b'999999'
                     if variant=='other-page': selected[0][4]=b'9999'
                     if variant=='reordered': selected.reverse()
                     index.write_bytes(b''.join(b'\t'.join(r)+b'\n' for r in selected))
@@ -1525,6 +1532,7 @@ class CorpusPublicationTest(unittest.TestCase):
                     # Offset refers to the *decompressed* stream, not the physical dump.
                     header='v2\tmultistream-bz2' if mode=='bz2' else 'v3\tmultistream-zstd'
                     rows=['# dict-page-index-'+header,*('0\t'+r for r in rows)]
+                    write_test_stream(root,mode,b'x'*907)
                 (root/'page-index.tsv').write_text('\n'.join(rows)+'\n')
                 with patch('validate_corpus.subprocess.run', side_effect=ReachedWriter) as start_process:
                     if error:
@@ -1571,6 +1579,7 @@ class CorpusPublicationTest(unittest.TestCase):
                 if scenario == 'lost_source_unavailable':
                     index.write_bytes(index.read_bytes().replace(b'0\t1\tx', b'0\t0\tx',1).replace(b'wikitext\t0\t1\t0', b'wikitext\t0\t0\t0',1))
                 if scenario.startswith('indexed_'):
+                    write_test_stream(root,scenario.removeprefix('indexed_'),b'xy')
                     lines = index.read_bytes().splitlines(keepends=True)
                     header = b'v3\tmultistream-zstd' if scenario == 'indexed_zstd' else b'v2\tmultistream-bz2'
                     index.write_bytes(b'# dict-page-index-' + header + b'\n' + b''.join(b'0\t' + line for line in lines))

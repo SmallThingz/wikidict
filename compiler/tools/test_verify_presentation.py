@@ -1251,6 +1251,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
             span = 'ᐃ&amp;'.encode()
             def digest_at(start):
                 return hashlib.sha256(struct.pack('>QQQQBB',3,4,start,len(span),1,1)).hexdigest()
+            self.assertEqual(json.loads(reviewed.stdout)['decoded_xml_sha256'], hashlib.sha256(body).hexdigest())
             self.assertEqual(json.loads(reviewed.stdout)['original_text_ranges'],dict(xml_bytes=len(body),
                 shape_sum256=digest_at(0),absolute_sum256=digest_at(body.index(span))))
             for bad, reason in [

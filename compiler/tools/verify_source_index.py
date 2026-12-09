@@ -235,7 +235,7 @@ def _verify_xml_members(paths, edition, selected, registry, page_ids=None, *, or
                     reader = CompressedDigestReader(stream, sha256=archive_sha256)
                     with bz2.BZ2File(reader) as xml, (writer_dump.open('rb') if writer_dump is not None else nullcontext()) as staged:
                         source = MatchedWriterStream(xml, staged) if staged is not None else xml
-                        if decoded_writer_sha256 is not None:
+                        if decoded_writer_sha256 is not None or review_sums is not None:
                             source = HashedXML(xml)
                         try:
                             pages.read_member(source, edition, ranges.get(name), id_masks=ids, original_slices=measured, review_sums=review_sums,
@@ -282,6 +282,7 @@ def _verify_xml_members(paths, edition, selected, registry, page_ids=None, *, or
     if measured is not None:
         result['source_xml_text_slices'] = coordinates
     if review_sums is not None:
+        result['decoded_xml_sha256'] = source.digest.hexdigest()
         result['original_text_ranges'] = dict(xml_bytes=xml_bytes, shape_sum256=review_sums[0].hexdigest(),
                                              absolute_sum256=review_sums[1].hexdigest())
     if page_ids is not None:
