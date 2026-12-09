@@ -175,3 +175,51 @@ test('whitespace-only Cherokee records explain the current selection without hid
     }
   }finally{await browser.close();}
 });
+
+test('aasiak preserves the directional marks in the heading but resolves both stored fragment spellings', async()=>{
+  const dir=new URL('../../compiler/src/encoder/testdata/ik-aasiak-lrm/',import.meta.url);
+  async function pinned(file,pin){
+    const data=await readFile(new URL(file,dir));
+    assert.equal(createHash('sha256').update(data).digest('hex'),pin);return data.toString();
+  }
+  const pkg=JSON.parse(await pinned('reader-current100.json','8348e7c8b21b1ed021a3b8d81a64eb06371cec0689b952e2eee40a2ea663a98a'));
+  const source=await pinned('page.raw.wikitext','4eb523b3ef67be0a2c844ce1183a375be9c4f85d14644b4550c74b138e43734c');
+  const template=await pinned('page.template.wikitext','a2b4eccfea54b87f48115c3b6e03e88264a8f296f91dec24639a43c13ae9f13b');
+  assert.ok(source.startsWith('{{-kl-}}\n'));const sense=source.split('\n').find(s=>s.startsWith(':[1]'));
+  const targets=[...sense.matchAll(/\[\[([^\]]+)\]\]/g)].map(m=>m[1]);
+  assert.deepEqual(targets,['aasivak','aarsivak']);
+  const external=template.match(/\[(http:[^\s]+) here\]/)[1];
+  const label='Kalaallisut\u200e (Please translate "Kalaallisut\u200e" here)';
+  assert.equal(pkg.entries[0].sections[0].title,label);
+  const web=fileURLToPath(new URL('./',import.meta.url));
+  const js=await build({stdin:{resolveDir:web,contents:"import {renderEntry,revealFragment} from './renderer.js';import {validate} from './validate.js';window.reader={renderEntry,revealFragment,validate};"},bundle:true,format:'iife',write:false});
+  const css=await readFile(new URL('./style.css',import.meta.url),'utf8');
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM||'/opt/brave-bin/brave',args:['--no-sandbox']});
+  try{
+    for(const width of [390,900]){
+      const p=await browser.newPage({viewport:{width,height:760},offline:true});await p.setContent('<main class="entry" id="entry"></main>');
+      await p.addStyleTag({content:css});await p.addScriptTag({content:js.outputFiles[0].text});
+      await p.evaluate(pkg=>{reader.validate(pkg);window.calls=[];entry.replaceChildren(reader.renderEntry(pkg.entries[0],t=>calls.push(t)));},pkg);
+      // This is the retained Reader result, not a freshly compiled language assignment.
+      assert.equal(await p.locator('.entry-language').textContent(),'Unclassified');assert.equal(await p.locator('h1').innerText(),'aasiak');
+      const section=p.locator('details').filter({has:p.getByRole('link',{name:'here',exact:true})}),summary=section.locator(':scope > summary');
+      const heading=summary.getByRole('heading',{level:2});assert.equal((await heading.innerText()).trim(),label);
+      const edit=summary.getByRole('link',{name:'here',exact:true});assert.equal(await edit.getAttribute('href'),external);
+      assert.equal(await edit.getAttribute('target'),'_blank');
+      for(const id of ['Kalaallisut_(Please_translate_"Kalaallisut"_here)','Kalaallisut_.28Please_translate_.22Kalaallisut.22_here.29']){
+        if(await section.evaluate(el=>el.open))await summary.press('Space');
+        assert.ok(!await section.evaluate(el=>el.open));
+        assert.ok(await p.evaluate(id=>reader.revealFragment(entry,id),id));
+        assert.deepEqual(await section.evaluate(el=>{
+          const focus=document.activeElement;
+          return [el.open,focus.id,focus===el || focus===el.querySelector(':scope > summary')];
+        }),[true,id,true]);
+      }
+      const line=section.locator('.block.indent .body');
+      assert.equal(await line.innerText(),sense.slice(1).replace(/\[\[([^\]]+)\]\]/g,'$1'));
+      for(const title of targets){const link=line.getByRole('link',{name:title,exact:true});await link.focus();await link.press('Enter');}
+      assert.deepEqual(await p.evaluate(()=>calls),targets);
+      await p.close();
+    }
+  }finally{await browser.close();}
+});

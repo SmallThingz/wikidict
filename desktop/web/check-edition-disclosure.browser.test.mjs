@@ -565,6 +565,24 @@ test('Betawi pisany exposes all native inflection cells and repeated link action
     links:Array.from(cell.querySelectorAll('a'),a=>[a.innerText,decodeURIComponent(a.hash.slice(1))])
   }))));
   assert.deepEqual(observed,sourceRows);
+  // Original page 5351/revision 57725: three [[pisany]] self-links
+  // and six triple-quoted row labels, not seven navigation targets.
+  // Test the ink of the actual text run: inspecting a TD's computed
+  // weight misses emphasis applied only to its descendant span.
+  const emphasized = await table.evaluate(table=>Array.from(table.tBodies[0].rows,(row,r)=>
+    Array.from(row.cells,(cell,c)=>{
+      const walker=document.createTreeWalker(cell,NodeFilter.SHOW_TEXT);
+      const words=[];
+      for(let n=walker.nextNode();n;n=walker.nextNode())
+        if(n.data.trim() && Number(getComputedStyle(n.parentElement).fontWeight)>=600)words.push(n.data);
+      return words.length?[r,c,words.join(''),cell.querySelector('a,button,[tabindex]')!==null]:null;
+    }).filter(Boolean)).slice(2).flat());
+  assert.deepEqual(emphasized,[
+    [2,0,'pripenamaan',false],[2,1,'pisany',false],[2,2,'pisany',false],
+    [3,0,'pripenggablegan',false],[4,0,'pripengasian',false],
+    [5,0,'priperoléan',false],[5,2,'pisany',false],
+    [6,0,'pripenyerèntaan',false],[7,0,'pripenempatan',false]
+  ]);
   for (const width of [360,960]) {
     await page.setViewportSize({width,height:780});
     await page.evaluate(()=>document.fonts.ready);
