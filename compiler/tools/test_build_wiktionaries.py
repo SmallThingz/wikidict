@@ -652,7 +652,7 @@ class ShardSourceIdentityTests(PreparedToolsFixture):
                         args=tool_arguments(command)
                         if args[0]=='--compress-output':args=args[1:]
                         dest=Path(args[0]);dest.mkdir()
-                        write_namespace_coverage(dest,sum(json.loads((Path(p)/'page-coverage.json').read_text())['pages_seen'] for p in args[1:]))
+                        write_resume_merge_fixture(dest,args[1:],compressed)
                 with patch.object(b,'PROJECT',root),patch.object(b,'SHARD_PAGES',1), \
                      patch.object(b.shutil,'which',return_value=str(tool)), \
                      patch.object(b.time,'time',return_value=123),patch.object(b,'run_checked',side_effect=run):
@@ -1631,6 +1631,22 @@ def write_namespace_coverage(root, count):
     record=dict(version=1,namespaces=rows)
     if len(candidates)==1:record['registry_sha256']=b.sha256_file(candidates[0])
     (root/'namespace-coverage.json').write_text(json.dumps(record))
+
+
+def write_resume_merge_fixture(root, shards, compressed):
+    # The mocked merge reports completed language pages. Its ordinary member
+    # must therefore exist before recovery copies can be retired. The lexical
+    # contents are not the subject of this orchestration test.
+    count=sum(json.loads((Path(shard)/'page-coverage.json').read_text())['pages_seen'] for shard in shards)
+    write_namespace_coverage(root,count)
+    book=Path(__file__).resolve().parents[2]/'desktop/tests/fixtures/bew-pisany'
+    (root/'languages.tsv').write_bytes((book/'languages.tsv').read_bytes())
+    member,=(book/'languages').glob('*.wikblb')
+    dest=root/'languages'/member.name
+    if compressed:
+        Path(str(dest)+'.xz').write_bytes(lzma.compress(member.read_bytes(),preset=1))
+    else:
+        dest.write_bytes(member.read_bytes())
 
 
 def write_coverage(root, command=None):
@@ -18816,7 +18832,7 @@ class ConfigurableShardPagesTests(PreparedToolsFixture):
                         args=tool_arguments(command)
                         if args[0]=='--compress-output':args=args[1:]
                         dest=Path(args[0]);dest.mkdir()
-                        write_namespace_coverage(dest,sum(json.loads((Path(p)/'page-coverage.json').read_text())['pages_seen'] for p in args[1:]))
+                        write_resume_merge_fixture(dest,args[1:],compressed)
                 with patch.object(b,'PROJECT',root),                     patch.object(b.shutil,'which',return_value=str(tool)), \
                      patch.object(b.time,'time',return_value=123),patch.object(b,'run_checked',side_effect=run):
                     audit_before=b.source_fingerprint()
@@ -18884,7 +18900,7 @@ class ShardPagesCliResumeTests(PreparedToolsFixture):
                         args=tool_arguments(command)
                         if args[0]=='--compress-output':args=args[1:]
                         dest=Path(args[0]);dest.mkdir()
-                        write_namespace_coverage(dest,sum(json.loads((Path(p)/'page-coverage.json').read_text())['pages_seen'] for p in args[1:]))
+                        write_resume_merge_fixture(dest,args[1:],compressed)
                 write_test_manifest(root,{'files':[item]})
                 argv=['build_wiktionaries.py','--resource-mode=watchdog','--cpu-admission=affinity','--downloads',str(root),'--output',str(root/'output'),'--zig',str(tool),'--threads','1','--jobs','1','--shard-pages',str(interval),'--now-unix','123']+([] if compressed else ['--no-compress-shards'])
                 with contextlib.chdir(root), patch.object(sys,'argv',argv),patch.object(b,'safe_worker_budget',return_value=1),patch.object(b,'affinity_worker_budget',return_value=1),patch.object(b,'PROJECT',root),                     patch.object(b.shutil,'which',return_value=str(tool)), \
