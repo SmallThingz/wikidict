@@ -109,7 +109,7 @@ export function entryClue(entry) {
   for(const block of previewContent(blocks)){
     if(block.kind==='definition'){
       const meaning=previewText(block);
-      if(meaning)return meaning;
+      if(meaning)return appendClue('',meaning);
     }else if(!first&&!block.table){
       first=previewText(block);
       headword=!!first&&first===entry.title;

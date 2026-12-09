@@ -5439,6 +5439,7 @@ async function checkLearnCard(t,hit,word,size,meaning){
     await page.keyboard.press('Space');
     assert.equal(await hidden.getAttribute('aria-expanded'),'false');
   }
+  return page;
 }
 
 test('stock Learn reveals the Chinese edition’s table-only Japanese meaning from the original Writer record', async t => {
@@ -5465,4 +5466,23 @@ test('stock Learn reveals cow rather than just the Cherokee dictionary headword 
     return bytes;
   });
   await checkLearnCard(t,hit,word,8928,'C · cow');
+});
+
+test('Hungarian study card stops at the native limit while Read retains the whole definition',async t=>{
+  const root=fileURLToPath(new URL('../../android/app/src/androidTest/assets/hu-klavulansav/',import.meta.url));
+  const name='article-exterior.wikblb.xz',size=6664;
+  const {source,index}=await openPublicationIndex(root,name,{size,sha256:'9430388199d6cc1c9ea8a48fba5123aaf5021fc1a3c4482416357b6aa87ac67c'});
+  const member={...index,id:name,name},[hit]=search(collections([member]),'klavulánsav',1);
+  const word=await readEntry([member],hit,(_,row)=>source.read(row.offset,row.length));
+  const def=word.sections.flatMap(s=>s.blocks).find(b=>b.kind==='definition');
+  const full=def.spans.map(s=>s.text+s.trail).join('').trim();
+  assert.equal(full.length,534);
+  assert.equal(createHash('sha256').update(full).digest('hex'),'840435d6668db3ed6f8fde7d35f92bd903de6d0e816be32429d371975f0a6c16');
+  const page=await checkLearnCard(t,hit,word,size,full.slice(0,420));
+  await page.getByRole('button',{name:hit.title+'. Reveal meaning',exact:true}).press('Enter');
+  await page.locator('.practice').getByRole('button',{name:'Read',exact:true}).click();
+  const article=page.getByRole('article',{name:'Dictionary entry'});
+  const meaning=article.locator('.definition').filter({hasText:full});
+  await meaning.waitFor({state:'visible',timeout:5000});
+  assert.ok((await meaning.innerText()).includes(full),'Reading lost the tail present in the Writer record');
 });
