@@ -159,9 +159,15 @@ class PageIdMembership:
     population in any traversal order, without retaining every title.
     This fingerprint supplements (does not replace) exact ID membership.
     """
-    def __init__(self, *, retain_xml=True, track_sql_titles=False, namespace_registry=None, track_redirect_targets=False):
+    def __init__(self, *, retain_xml=True, track_sql_titles=False, namespace_registry=None, track_redirect_targets=False, track_route_pages=False):
         if namespace_registry is not None and not track_sql_titles:
             raise ValueError('Namespace prefix comparison needs page SQL title identities')
+        if track_route_pages and (namespace_registry is None or not track_redirect_targets):
+            raise ValueError('Redirect routing needs the selected registry and redirect targets')
+        # Only exceptional namespace spellings cost per-page memory. Normal
+        # literal titles can be recovered from the already-checked page SQL.
+        self._prefixes = {ns:name.encode() for ns,(name,_) in namespace_registry.routes.items()} if track_route_pages else None
+        self._prefix_overrides = {}
         self.registry = namespace_registry
         self.registered_prefixes = self.other_prefixes = 0
         self.retain_xml = retain_xml
@@ -215,6 +221,8 @@ class PageIdMembership:
                 if self.registry is not None:
                     if ns not in self.registry.routes:
                         raise ValueError(f'Unregistered producer namespace {ns} at page ID {page_id}')
+                    if self._prefixes is not None and prefix != self._prefixes[ns]:
+                        self._prefix_overrides[page_id] = prefix
                     owner = self.registry.prefix_ids.get(prefix)
                     if owner is None:
                         # Writer handles normalized/case variants. An unlisted
@@ -226,6 +234,8 @@ class PageIdMembership:
                     else:
                         self.registered_prefixes += 1
             self._sql_titles ^= _id_title_hash(page_id, local)
+        if not has_source and (self.retain_xml or self._prefixes is not None):
+            self.unavailable[band] = self.unavailable.get(band, 0) | bit
         if not self.retain_xml:
             # Page SQL alone needs just the flag. Retain the target only for
             # the optional redirect-table comparison, not ordinary titles.
@@ -245,8 +255,6 @@ class PageIdMembership:
         if actor > 0xffffffff and part.contributors.typecode == 'I':
             part.contributors = array('Q', part.contributors)
         part.contributors.insert(rank, actor)
-        if not has_source:
-            self.unavailable[band] = self.unavailable.get(band, 0) | bit
         if target is None:
             self._observe_title(page_id, title)
         else:
@@ -255,10 +263,12 @@ class PageIdMembership:
     def seal(self, index_sha256):
         self.index_sha256 = index_sha256
 
-    def compare_page_sql(self, records):
+    def compare_page_sql(self, records, *, observe_page=None):
         """Compare, but do not consume, a sealed index before any XML pass."""
         if self.index_sha256 is None or self._sql_titles is None:
             raise ValueError('Page SQL requires a sealed producer index with local title identities')
+        if observe_page is not None and self._prefixes is None:
+            raise ValueError('Cannot derive redirect routing without original title prefixes and source availability')
         seen = {}
         matched = models = sizes = 0
         titles = 0
@@ -271,7 +281,11 @@ class PageIdMembership:
             part = self.bands.get(band)
             if part is None or not (part.owners.get(ns, 0) & bit):
                 raise ValueError(f'Page SQL ID {page_id} in namespace {ns} absent from producer index')
-            titles ^= _id_title_hash(page_id, key.replace(b'_', b' '))
+            local = key.replace(b'_', b' ')
+            titles ^= _id_title_hash(page_id, local)
+            if observe_page is not None:
+                title = (self._prefix_overrides.get(page_id, self._prefixes[ns]) + b':' + local) if ns else local
+                observe_page(title, ns, not (self.unavailable.get(band, 0) & bit))
             if rev != part.revisions[(part.ids & (bit - 1)).bit_count()]:
                 raise ValueError(f'Page SQL latest revision differs at page ID {page_id}')
             if bool(redirect) != (page_id in self.redirects):
@@ -810,9 +824,9 @@ def selected_sql_input(path, edition, date, files, table, *, wire_digest=False, 
             raise ValueError(f'{label} changed during comparison')
 
 
-def verify_source_page_sql(path, edition, date, files, producer_ids):
+def verify_source_page_sql(path, edition, date, files, producer_ids, *, observe_page=None):
     import category_tree_snapshot
     with selected_sql_input(path, edition, date, files, 'page') as (stream, sha1, _):
         columns = ('page_id', 'page_namespace', 'page_latest', 'page_is_redirect', 'page_content_model', 'page_len', 'page_title')
-        proof = producer_ids.compare_page_sql(category_tree_snapshot.rows(stream, columns, table=b'page'))
+        proof = producer_ids.compare_page_sql(category_tree_snapshot.rows(stream, columns, table=b'page'), observe_page=observe_page)
     return dict(proof, page_sql_sha1=sha1)

@@ -123,6 +123,12 @@ class RedirectDestinations:
             # XML visitation order need not be the Writer's first ordinal.
             target[2] = 'ambiguous'
 
+    def reader_kind(self, title, routes):
+        ns, _, available = self.local[title]
+        if available == 'ambiguous':
+            raise ValueError(f'Ambiguous source availability for redirect target: {title!r}')
+        return routes[ns][1] if available else None
+
     def summary(self, registry):
         counts = dict(reader_kind_rows=0, compile_only_rows=0, unavailable_source_rows=0,
                       missing_local_rows=0, ambiguous_availability_rows=0, interwiki_rows=self.interwiki)
@@ -206,7 +212,7 @@ def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_
     return result
 
 
-def verify_source_redirect_sql(path, edition, date, files, page_ids, *, writer_wire=None, observe_target=None, destinations=None):
+def verify_source_redirect_sql(path, edition, date, files, page_ids, *, writer_wire=None, observe_target=None, destinations=None, observe_route=None):
     """Compare the exact Snapshot.lookup target, retaining SQL-only fragments as separate evidence."""
     if (page_ids.index_sha256 is None or page_ids.registry is None or
             not (page_ids.track_redirect_targets or page_ids.retain_xml)):
@@ -231,10 +237,13 @@ def verify_source_redirect_sql(path, edition, date, files, page_ids, *, writer_w
             raise ValueError(f'Redirect SQL target differs from producer index at page ID {key}')
         if destinations is not None:
             destinations.mention(indexed[1], ns, interwiki)
-        if observe_target is not None:
+        if observe_target is not None or observe_route is not None:
             bit = 1 << (key & 1023)
             source_ns = next(ns for ns, mask in page_ids.bands[key >> 10].owners.items() if mask & bit)
-            observe_target(source_ns, indexed[0], indexed[1], fragment)
+            if observe_target is not None:
+                observe_target(source_ns, indexed[0], indexed[1], fragment)
+            if observe_route is not None:
+                observe_route(source_ns, indexed[0], indexed[1], fragment, ns if not interwiki and ns >= 0 else None)
         count += 1
         remote += bool(interwiki)
         fragments += bool(fragment)
