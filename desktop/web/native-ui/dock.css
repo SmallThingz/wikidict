@@ -35,3 +35,9 @@
 }
 #dock-status{position:fixed;bottom:0;left:50%;transform:translateX(-50%);z-index:6;width:min(100%,850px);min-height:68px;padding:12px;margin:0;text-align:center;background:var(--surface)}
 #dock[data-native-dock=ready]+#dock-status{display:none}
+
+/* A headword may be RTL in an LTR list (and vice versa). Keep the list's
+   alignment for its source label and clue, as the stock word button does.
+   The retained native button renders its clue in a span rather than a p. */
+[data-native-word-list] button.word { direction: inherit; }
+[data-native-word-list] button.word > span { line-height: 1.5; unicode-bidi: isolate; }
