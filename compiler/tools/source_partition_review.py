@@ -10,10 +10,14 @@ class Owner(NamedTuple):
     section: str
     proof: object
     senses: int
+    heading: str | None = None
 
 
 class SourcePartitions:
-    def __init__(self, titles, code, proof_path, definition_problem):
+    unique_matches = False
+
+    def __init__(self, titles, code, proof_path, definition_problem, *, exhaustive=False):
+        self.exhaustive = exhaustive
         self.titles = titles  # title -> (page, revision, {code: (level, section label, optional definition proof, sense count)})
         self.view_key = f'{code}_source_partition_rows'
         self.report_key = f'dated_{code}_source_partitions'
@@ -34,13 +38,16 @@ class SourcePartitions:
         headings = {(o.level, o.section) for o in owners.values()}
         sections = [s for s in entry.get('sections', []) if (s.get('level'), s.get('title')) in headings]
         if code not in owners:
-            if not sections:
+            if not self.exhaustive and not sections and not any(
+                    o.heading and o.heading == entry.get('language') for o in owners.values()):
                 return  # A record whose unrelated section belongs to another language is legal.
             reason = 'unexpected-owner'
         else:
             owner = owners[code]
             own = [s for s in sections if (s['level'], s['title']) == (owner.level, owner.section)]
-            if len(sections) != len(own):
+            if owner.heading and owner.heading != entry.get('language'):
+                reason = 'different-heading'
+            elif len(sections) != len(own):
                 reason = 'foreign-section'
             elif len(own) != 1:
                 reason = 'missing-section' if not own else 'duplicate-section'
@@ -58,6 +65,7 @@ class SourcePartitions:
         matched = failures = matched_definitions = 0
         for title, (page, revision, owners) in self.titles.items():
             observed = by_title.get(title, {})
+            conflict = self.unique_matches and any(code not in owners for code in observed)
             for code in dict.fromkeys((*owners, *observed)):
                 rows = observed.get(code, [])
                 if code not in owners:
@@ -65,7 +73,7 @@ class SourcePartitions:
                 elif len(rows) != 1:
                     reason = 'missing-owner' if not rows else 'duplicate-owner'
                 else:
-                    reason = rows[0][1]
+                    reason = rows[0][1] or ('conflicting-owner' if conflict else None)
                 if reason is None:
                     matched += 1
                     matched_definitions += owners[code].senses

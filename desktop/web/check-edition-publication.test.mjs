@@ -5006,3 +5006,51 @@ test('dated source distinguishes Betawi grammatical cells even when the Readers 
     assert.equal(issues.find(r=>r.title==='pisany')?.examples[0].reason??null,reason);
   }
 });
+
+test('alternate Manx SQL inventory preserves XML lexical reviews but never lends SQL evidence',async t=>{
+  const {reviewedLanguageRecords,observeDirectNoun}=await import('./check-edition-record-owners.mjs');
+  const {reviewedXmlMember}=await import('./check-edition-publication.mjs');
+  const edition='gvwiktionary',date='20261001',name=edition+'-'+date;
+  const files=[[edition,date,name+'-pages-meta-current.xml.bz2',386891,'f624470195b8747f3bd499deed8eb619bafc277c'],
+    [edition,date,name+'-page.sql.gz',25,'7'.repeat(40)]].sort((a,b)=>a[2]<b[2]?-1:1);
+  const source=sha(JSON.stringify(files)),xml=reviewedXmlMember({edition,date,build_inputs:{files}});
+  const nouns=new Map(),parts=new Map(),main=new Map();
+  assert.equal(await reviewedLanguageRecords(edition,source,{xmlCensus:xml,directNouns:nouns,wordParts:parts,mainSources:main}),null);
+  assert.deepEqual([nouns.size,parts.size,main.size],[206,32,0]);
+  const wrong=new Map(); await reviewedLanguageRecords(edition,source,{xmlCensus:{...xml,size:1},directNouns:wrong});
+  assert.equal(wrong.size,0);
+  const c=JSON.parse(await readFile(new URL('../../compiler/tools/testdata/gv-german-plural/cases.json',import.meta.url)))[0];
+  const meta={kind:'language',language:'German',language_code:'de',title:c.title};
+  const observed={};observeDirectNoun(nouns,observed,decode(Buffer.from(c.expected_hex,'hex'),meta));
+  assert.equal(observed[nouns.get(c.title).page],'matched');
+  const root=await mkdtemp(path.join(tmpdir(),'manx-lex-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const manifest=JSON.stringify({edition,date,status:'empty',blobs:0,build_inputs:{files},publication_files:{}});
+  const selected=path.join(root,'selection');await mkdir(selected);
+  await writeFile(path.join(selected,'complete.json'),manifest);
+  const evidence=await verifyPublicationEvidence(selected,edition,'empty',sha(manifest),source,{includePageCounts:true});
+  assert.equal(evidence.lexicalReviewInventory,xml.lexical_review_inventory);
+  assert.equal(evidence.pageCounts,undefined); // No count or SQL assertion is invented for a legacy seal.
+  const shaSeal=sha('selected manifest'),scope={xml_sha1:xml.sha1,table_sha256:'4ef48d666f917db851ac4edf4bbc0950508e048e6e11498517660e514e35a270',
+    status:'different',titles:32,expected:32,matched:1,direct_definitions:{expected:33,matched:1}};
+  async function fromReport(p,xmlSource=xml,src=source){
+    const raw=JSON.stringify({records:1,scan_complete:true,status:'failed',publication_manifest_sha256:shaSeal,
+      source_inventory_sha256:source,...p});
+    await writeFile(path.join(root,'native.json'),raw);
+    return nativeScan({sha:shaSeal,summary:'native.json',summarySha:sha(raw),count:'1'},shaSeal,root,src,undefined,{reviewedXmlCensus:xmlSource});
+  }
+  const good=await fromReport({dated_gv_word_parts:scope});
+  assert.deepEqual(good.nativeManxParts,scope);
+  const noun={...scope,table_sha256:'718026542fac1c6f6f89e29059c13b59b114119fcb8723483ffe53f3348b29f4',
+    expected:206,titles:206,direct_definitions:{expected:212,matched:1}};
+  await assert.rejects(fromReport({dated_gv_word_parts:scope,dated_gv_direct_nouns:noun}),/Disjoint Manx lexical counts/);
+  const oldRaw={xml_sha1:xml.sha1,table_sha256:noun.table_sha256,pages:206,definitions:212,organized_pages:1};
+  const legacy={eligible:212,matched:1,unmatched:211,direct_noun_lists:oldRaw};
+  assert.deepEqual((await fromReport(legacy)).nativeDirectNounLists,oldRaw);
+  await assert.rejects(fromReport(legacy,{}),/native source noun list/);
+  assert.equal((await fromReport({})).nativeManxParts,undefined);
+  assert.equal((await fromReport({dated_gv_word_parts:scope},xml,'8'.repeat(64))).nativeComparison,'unbound-native-sources');
+  await assert.rejects(fromReport({dated_gv_word_parts:scope},{}),/Manx lexical/);
+  for(const corrupt of [{matched:2},{status:'matched'},{xml_sha1:'1'.repeat(40)},{table_sha256:sha('unrelated')},
+                        {direct_definitions:{expected:33,matched:4}}])
+    await assert.rejects(fromReport({dated_gv_word_parts:{...scope,...corrupt}}),/Manx lexical/);
+});

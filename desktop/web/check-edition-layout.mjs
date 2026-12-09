@@ -14,7 +14,7 @@ import {emptyLanguageBody} from './entry-body.js';
 import {decode, decodeAlias} from './blob.js';
 import {activateLink,parityObservation} from './check-edition-viewport.mjs';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
-import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifySourceTableCell, verifyMemberLookup, verifySiblingLookup, siblingCatalogFor, verifyMemberFragments, verifySourceSense, reviewedBannerCheck, reviewedNativeLookup, bodyImageInput, datedBodyImages, datedDirectTitles, datedPartitionInput, datedSourcePartitions, betawiTableInput, datedBetawiLiteralTables, zaInterlanguageInput, datedInterlanguageBodyActions, sourcePartitionReview, reviewedLanguageRecords, creditMainSources, checkReviewedMainEdge, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage, observeWordPart, wordPartCoverage} from './check-edition-record-owners.mjs';
+import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifySourceTableCell, verifyMemberLookup, verifySiblingLookup, siblingCatalogFor, verifyMemberFragments, verifySourceSense, reviewedBannerCheck, reviewedNativeLookup, bodyImageInput, datedBodyImages, datedDirectTitles, datedPartitionInput, datedSourcePartitions, betawiTableInput, datedBetawiLiteralTables, zaInterlanguageInput, datedInterlanguageBodyActions, sourcePartitionReview, reviewedLanguageRecords, manxLexicalInputs, creditMainSources, checkReviewedMainEdge, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage, observeWordPart, wordPartCoverage} from './check-edition-record-owners.mjs';
 import {isAliasMember, isReaderMember, directLanguageFollows, aliasDestinationJoin, aliasOverlayKeys, aliasOverlayCollisions, extendMainTitleUnion, resolveMainTitleOverflow, recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationInventory, reviewedXmlMember, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, extendDirectTables, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
@@ -32,6 +32,7 @@ if (process.argv.slice(2).join(' ') === '--help') {
   console.log('When the native scan reports direct_tables.link_languages, the edition scan also compares explicit language tags on links in the covered tables, including ruby readings. Older grid fingerprints alone do not check these tags.');
   console.log('A sourceTableCell:{heading,code,section,tableCell:[table,row,cell],text,header,rowspan,colspan} checks the drawn text and shape of one physical cell, including unlinked forms. Indices are one-based; nested tables and neighboring cells cannot supply the text.');
   console.log('--source-partitions reads [{edition,completeHash,sourceInventorySha256,titles:[{title,owners:[{code,section}],exhaustive:false}]}]. Each code needs one direct record with its own literal section (owner.level defaults to 2) and no other reviewed owner’s section. Set exhaustive only if all source owners are known. Results are in editions.jsonl and issues.jsonl; not source derivation or layout evidence. An optional owner.heading also requires the exact Reader language name, which can differ from the authored heading. Dated Betawi, Cherokee, Inupiaq and Zhuang banner coverage runs independently for its matching source; Inupiaq checks the authored owners and first glosses. Where a Zhuang banner has reviewed direct definitions, their order, text, links and emphasis must match within that section. Reviewed Lithuanian and Tswana cases are in desktop/web/testdata/{lt,tn}-20261001-source-partitions.json; supply a matching private selection, not a guessed digest.');
+  console.log('The reviewed Manx XML selects 206 direct noun lists and 32 separate part-of-speech checks even with different SQL sidecars. These lexical checks do not certify SQL redirect fragments. Older native summaries without the word-part check are not evidence of a match.');
   console.log('For the reviewed Betawi XML, datedBetawiLiteralTables checks the six authored grids, independently of definitions: language and caption, initial state and localized labels, cell positions, spans, emphasis and local link destinations.');
   console.log('An exact reviewed XML member with required_direct_titles also checks each declared headword against its directly decoded language code. Alias follows and same-title records under another code do not count.');
   console.log('A standalone scroll-review row nativeLookup:{file,sha256,memberSha256} compares a pinned native exact-lookup JSON with the selected ordinary record at width. The group must bind sourceInventorySha256. file is relative to the review file (or absolute). Checks initial Web disclosures, accessibility and viewport pixels, then expanded text, inherited reading languages, paint, ordered links and visible internal keyboard actions; not a new native run or native UI parity.');
@@ -156,7 +157,7 @@ for (const [edition, status, relative, sha] of selected) {
     {includePageCounts:true, includeExcludedTitles:true, memberStamps:memberStamps.get(edition)});
   if (evidence.excludedTitles) exclusions.set(edition,evidence.excludedTitles);
   scans.set(edition, readerRows===null ? {nativeComparison:'no-reader-table'} : await nativeScan(readerRows.get(edition), sha, path.dirname(inventory), sourceHash,
-    evidence.namespaceCoverageTotals, evidence.pageCounts));
+    evidence.namespaceCoverageTotals, evidence.pageCounts, evidence.lexicalReviewInventory));
 }
 
 // Optional reviews can cover an edition outside the whole-edition selection.
@@ -398,6 +399,7 @@ try {
   const inputPaths = ['check-edition-layout.mjs','check-edition-batch.js','check-edition-viewport.mjs','check-edition-publication.mjs','check-edition-fallback.mjs','check-edition-empty-source.mjs','../../compiler/docs/empty-source-audit-2026-11-26.json','check-edition-record-owners.mjs','../../compiler/tools/reviewed_source_page_counts.json','blob.js','library.js','entry-body.js','validate.js','xz.js','package.json','pnpm-lock.yaml'];
   for(const edition of editions){
     if(edition==='zawiktionary')inputPaths.push('../../compiler/tools/testdata/'+zaInterlanguageInput);
+    if(edition==='gvwiktionary')for(const name of manxLexicalInputs)inputPaths.push('../../compiler/tools/testdata/'+name);
     if(edition==='bewwiktionary')inputPaths.push('../../compiler/tools/testdata/'+betawiTableInput);
     if(edition==='chrwiktionary')inputPaths.push('../../compiler/tools/testdata/'+bodyImageInput);
     const source=datedPartitionInput(edition);
@@ -715,7 +717,7 @@ try {
     if (checkBanner) stat.reviewedLanguageBanners ??= {checked:0,conflicts:0};
     stat.members = members.length;
     const mainSources = new Map(), directNouns = new Map(), wordParts = new Map();
-    const reviewed = await reviewedLanguageRecords(edition, sourceHash, {mainSources,includeSourceCohort:true,directNouns,wordParts});
+    const reviewed = await reviewedLanguageRecords(edition, sourceHash, {mainSources,includeSourceCohort:true,directNouns,wordParts,xmlCensus});
     if (reviewed) stat.reviewedMembers ??= [];
     if (directNouns.size) stat.directNounRows ??= {};
     if (wordParts.size) stat.wordPartRows ??= {};
@@ -1000,16 +1002,21 @@ try {
     if (wordParts.size) {
       stat.wordPartCoverage=wordPartCoverage(wordParts,stat.wordPartRows);
       delete stat.wordPartRows;
+      stat.nativeWordPartOwnership=scan.nativeManxParts?.status ?? 'not-checked';
+      if(stat.nativeWordPartOwnership!=='matched')
+        await issue({completeHash},{nativeWordPartOwnership:scan.nativeManxParts ?? 'not-checked'});
       if (stat.wordPartCoverage.missing.length)
         await issue({completeHash},{wordPartSourceMismatches:stat.wordPartCoverage.missing});
     }
     if (directNouns.size) {
       stat.directNounCoverage=directNounCoverage(directNouns,stat.directNounRows);
       delete stat.directNounRows;
-      stat.nativeNounOrganization=scan.nativeDirectNounLists?.language_section_roots === true ?
-        (scan.nativeDirectNounLists.organized_pages===directNouns.size ? 'matched' : 'incomplete') : 'not-checked';
+      const raw=scan.nativeDirectNounLists;
+      const compared=raw?.language_section_roots===true ? raw.organized_pages===directNouns.size : null;
+      stat.nativeNounOrganization=(compared===false || scan.nativeManxNouns?.status==='different') ? 'incomplete' :
+        (compared===true || scan.nativeManxNouns?.status==='matched') ? 'matched' : 'not-checked';
       if (stat.nativeNounOrganization!=='matched')
-        await issue({completeHash},{nativeNounOrganization:scan.nativeDirectNounLists ?? 'not-checked'});
+        await issue({completeHash},{nativeNounOrganization:raw ?? 'not-checked',...(scan.nativeManxNouns && {datedNativeNouns:scan.nativeManxNouns})});
       if (stat.directNounCoverage.missing.length)
         await issue({completeHash},{directNounSourceMismatches:stat.directNounCoverage.missing});
     }
@@ -1108,7 +1115,7 @@ try {
     if (missingSourcePages || !(stat.fullLayoutAtBothWidths || stat.emptyCatalog) || stat.nativeScanEvidenceMissing || stat.readerReviewPending || stat.categories.missingHeading ||
         stat.namespaceRecordMismatches?.length || stat.namespaceAliasMismatches?.length || stat.reviewedLanguageRecords?.status === 'missing' ||
         stat.reviewedExclusionSources === 'not-verified' || stat.reviewedLanguageRecords?.unexpectedOwnerCount || nativeMissingRecords || pendingDefinitions || stat.directNounCoverage?.missing.length || stat.wordPartCoverage?.missing.length ||
-        (stat.directNounCoverage && stat.nativeNounOrganization!=='matched') || stat.nativeLanguageDestinationMismatches?.length || keyMismatch || edgeMismatch || sectionMismatch) ++incompleteEditions;
+        (stat.wordPartCoverage && stat.nativeWordPartOwnership!=='matched') || (stat.directNounCoverage && stat.nativeNounOrganization!=='matched') || stat.nativeLanguageDestinationMismatches?.length || keyMismatch || edgeMismatch || sectionMismatch) ++incompleteEditions;
     stat.elapsedSeconds = priorSeconds+(performance.now()-started)/1000;
     await summary.writeFile(JSON.stringify(stat)+'\n'); await summary.sync(); await failures.sync();
     await commit(editionIndex+1,0,null,null);

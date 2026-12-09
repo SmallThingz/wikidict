@@ -1095,6 +1095,46 @@ class SourcePageAudit:
             raise RevisionMetadataMismatch(f'{edition}: {mismatches} revision metadata fields disagree with the selected XML')
 
 
+def owned_manx_noun(entry, count, head_sha, heading):
+    org = entry.get('organization') or {}
+    lexemes = org.get('lexemes', [])
+    if len(lexemes) != 1:
+        return False
+    noun = lexemes[0]
+    i = noun.get('section')
+    if (noun.get('kind') != 'Noun' or not entry.get('language') or noun.get('language') != entry['language']
+            or type(i) is not int or not 0 <= i < len(entry['sections']) or i in org.get('other_sections', [])):
+        return False
+    section = entry['sections'][i]
+    if section.get('level') != 3 or section.get('title') != 'Ennymockle':
+        return False
+    # The reviewed zero-argument language banner owns this noun. The
+    # member label and the POS alone cannot prove which heading contains it.
+    roots = [n for n,s in enumerate(entry['sections']) if s.get('level') == 2]
+    if len(roots) != 1 or roots[0] >= i:
+        return False
+    root = roots[0]
+    if (entry['sections'][root].get('title') != heading or
+            any(s.get('level', 0) < 2 for s in entry['sections'][root+1:i])):
+        return False
+    blocks = [n for n,b in enumerate(section['blocks']) if b['kind'] == 'definition']
+    intro = noun.get('introduction')
+    if (not blocks or blocks[0] == 0 or not isinstance(intro, list) or len(intro) != 1
+            or type(intro[0]) is not int or intro[0] != 0 or noun.get('introduction_paths', []) not in ([], [[]])
+            or 0 in noun.get('other_blocks', []) or section['blocks'][0]['kind'] != 'paragraph'):
+        return False
+    spans = section['blocks'][0]['spans']
+    head = compiled_line(spans)
+    if (head is None or edge_padding(spans, leading=True) or edge_padding(spans, leading=False)
+            or _head_digest(*head, compiled_emphasis(spans)) != head_sha):
+        return False
+    refs = noun.get('definitions', [])
+    # The complete reviewed grammar has flat glosses, with no examples,
+    # quotations or notes. A matching gloss cannot also serve a second role.
+    return (len(blocks) == count == len(refs) and set(blocks).isdisjoint(noun.get('other_blocks', [])) and
+            all(type(r.get('block')) is int and r['block'] == n and r.get('parent') is None and
+                not any(r.get(key) for key in ('block_path','examples','quotations','notes')) for r,n in zip(refs,blocks)))
+
 class SourceDefinitions(SourcePageAudit):
     def __init__(self, database, root, dumps, registry=None, checkpoint=None, *, fallback_titles=None, reviewed_exclusions=None, track_main_redirects=False,
                  producer_page_ids=None, manifest=None):
@@ -1469,46 +1509,6 @@ class SourceDefinitions(SourcePageAudit):
             raise ValueError(f'Reader main redirect absent from selected XML or lacks a stored main revision: {title!r}')
         return row[0]  # None means the source itself provides competing targets.
 
-    def _owned_noun(self, entry, count, head_sha):
-        org = entry.get('organization') or {}
-        lexemes = org.get('lexemes', [])
-        if len(lexemes) != 1:
-            return False
-        noun = lexemes[0]
-        i = noun.get('section')
-        if (noun.get('kind') != 'Noun' or not entry.get('language') or noun.get('language') != entry['language']
-                or type(i) is not int or not 0 <= i < len(entry['sections']) or i in org.get('other_sections', [])):
-            return False
-        section = entry['sections'][i]
-        if section.get('level') != 3 or section.get('title') != 'Ennymockle':
-            return False
-        # The reviewed zero-argument language banner owns this noun. The
-        # member label and the POS alone cannot prove which heading contains it.
-        roots = [n for n,s in enumerate(entry['sections']) if s.get('level') == 2]
-        if len(roots) != 1 or roots[0] >= i:
-            return False
-        root = roots[0]
-        if (entry['sections'][root].get('title') != self.noun_headings[entry['language_code']] or
-                any(s.get('level', 0) < 2 for s in entry['sections'][root+1:i])):
-            return False
-        blocks = [n for n,b in enumerate(section['blocks']) if b['kind'] == 'definition']
-        intro = noun.get('introduction')
-        if (not blocks or blocks[0] == 0 or not isinstance(intro, list) or len(intro) != 1
-                or type(intro[0]) is not int or intro[0] != 0 or noun.get('introduction_paths', []) not in ([], [[]])
-                or 0 in noun.get('other_blocks', []) or section['blocks'][0]['kind'] != 'paragraph'):
-            return False
-        spans = section['blocks'][0]['spans']
-        head = compiled_line(spans)
-        if (head is None or edge_padding(spans, leading=True) or edge_padding(spans, leading=False)
-                or _head_digest(*head, compiled_emphasis(spans)) != head_sha):
-            return False
-        refs = noun.get('definitions', [])
-        # The complete reviewed grammar has flat glosses, with no examples,
-        # quotations or notes. A matching gloss cannot also serve a second role.
-        return (len(blocks) == count == len(refs) and set(blocks).isdisjoint(noun.get('other_blocks', [])) and
-                all(type(r.get('block')) is int and r['block'] == n and r.get('parent') is None and
-                    not any(r.get(key) for key in ('block_path','examples','quotations','notes')) for r,n in zip(refs,blocks)))
-
     def observe(self, entry):
         if entry['kind'] != 'language':
             return
@@ -1583,7 +1583,7 @@ class SourceDefinitions(SourcePageAudit):
                 matches.append((rowid,))
                 cursor = next_position + 1
         if matches:
-            organized = whole_list and self._owned_noun(entry, len(expected), head_sha)
+            organized = whole_list and owned_manx_noun(entry, len(expected), head_sha, self.noun_headings.get(entry.get('language_code')))
             self.db.executemany('UPDATE sense SET matched=1,noun_organized=CASE WHEN noun_organized=-1 THEN -1 ELSE 1 END WHERE rowid=?' if organized else
                                 'UPDATE sense SET matched=1 WHERE rowid=?', matches)
             if self.matched_example is None:
