@@ -1,0 +1,289 @@
+{
+  "edition": "chrwiktionary",
+  "date": "20261001",
+  "xml_sha1": "10bf199f5a19af31bd1b980e9ab7b5db9e109631",
+  "xml_sha256": "8a449b5dad679cd63cabee7406cafa0aeb9aacf8f27500331f5a925a537a55a8",
+  "xml_size": 366003,
+  "scope": "Single leading language marker, one literal [1] linked sense, and a dated static category/banner provider with matching literal code. Pages list page ID, revision ID, title, provider code, linked label and romanization. Level null denotes text, not a section. These cases do not assert exclusive ownership.",
+  "providers": {
+    "ar": {
+      "page": 2465,
+      "revision": 5742,
+      "sha256": "2b571549d2326f306908c5c3d2e3ca199b3620d5efc03a5ca4db3384c3c7427c",
+      "label": "ᎠᎸᎠᎳᏈᏯ",
+      "level": 1
+    },
+    "chr": {
+      "page": 2276,
+      "revision": 6223,
+      "sha256": "76a5c7d5cd9efb96cc3d80cbb8b41c840e8cc4bb4d229cbda7a7d5bc77b7e10f",
+      "label": "ᏣᎳᎩ",
+      "level": 1
+    },
+    "da": {
+      "page": 2713,
+      "revision": 6881,
+      "sha256": "7bc5eca6363ebc19c2b1a376771e3f19df4d265115efe8d6db19d01e1d7d4cbc",
+      "label": "ᏓᏂᏍ",
+      "level": 1
+    },
+    "de": {
+      "page": 2280,
+      "revision": 777452,
+      "sha256": "e4e668b871a957fe912f1c7c09c2ed82b72da8086dac6c695e11e20b0146fd30",
+      "label": "ᎠᏛᏥ",
+      "level": 1
+    },
+    "en": {
+      "page": 2275,
+      "revision": 777451,
+      "sha256": "fd907df6ab013a8a78a2890d7df7b17e102609fa1c7822ae802cf3f04f5696cb",
+      "label": "ᎩᎵᏏ",
+      "level": 1
+    },
+    "es": {
+      "page": 2426,
+      "revision": 7988,
+      "sha256": "675a401d67ed047994a12bbbd30f647da2dc5a876fcfa80ad1cbfb0345ef0411",
+      "label": "ᏍᏆᏂ",
+      "level": 1
+    },
+    "et": {
+      "page": 2557,
+      "revision": 6222,
+      "sha256": "9b1a9f38b77d33ae2390d625ab74418fa02c95363cf8241982f1677cb54d96d0",
+      "label": "ᎡᏍᏙᏂ",
+      "level": 1
+    },
+    "fr": {
+      "page": 2425,
+      "revision": 6226,
+      "sha256": "16b353df4da6847eabc8372f6dd197509fde8add712c64eab2787619547f1945",
+      "label": "ᎠᎦᎸᏥ",
+      "level": 1
+    },
+    "ga": {
+      "page": 2558,
+      "revision": 6240,
+      "sha256": "c624dc8db625e66732dad0bb310cd1012c47f176f79b91ad4acb501a9ceced92",
+      "label": "ᎢᎤᎳᏂ",
+      "level": 1
+    },
+    "he": {
+      "page": 2642,
+      "revision": 6409,
+      "sha256": "ee0fbc43b8cc5f76617fe6df367b82e4f34931b43dc5f553101199cf4a2ea0bf",
+      "label": "ᎮᏊ",
+      "level": 1
+    },
+    "hr": {
+      "page": 2608,
+      "revision": 6282,
+      "sha256": "b276f07f2ce3d0baffb34034c503fa9a50d839a08c27bf2096c9a1316e3d54d6",
+      "label": "ᎧᎶᎠᏥ",
+      "level": 1
+    },
+    "hu": {
+      "page": 2648,
+      "revision": 6436,
+      "sha256": "1105622665d128cd81ab2dfb4d4d87e839335ba4fb12ab8ecde8ffb104b36a9a",
+      "label": "ᎲᎦᎵ",
+      "level": 1
+    },
+    "is": {
+      "page": 2562,
+      "revision": 6238,
+      "sha256": "2babcbf599fa7d8899f779a92822e8abbc2275e22c056379f3ef1a0b2f0d1e1a",
+      "label": "ᎢᏍᎳᏅᏗ",
+      "level": 1
+    },
+    "it": {
+      "page": 2427,
+      "revision": 6234,
+      "sha256": "9821c1683a72ed2f9f76e790623d2546eb1b77c0fc7e3ff43c81b39c8b794591",
+      "label": "ᎢᏔᎵᎠᏃ",
+      "level": 1
+    },
+    "ja": {
+      "page": 2598,
+      "revision": 777007,
+      "sha256": "f38bed23a0cf8cdfa1a95dbb5609e64483773db3e207ddd61ac5a63758b34a77",
+      "label": "ᏣᏆᏂ",
+      "level": null
+    },
+    "ko": {
+      "page": 2613,
+      "revision": 6315,
+      "sha256": "551b8837f74bdbd2d10eed1644210a1470fc3c86272441756a05154f3d77f46d",
+      "label": "ᎪᎵᎥ",
+      "level": 1
+    },
+    "la": {
+      "page": 2666,
+      "revision": 6545,
+      "sha256": "26d8629c50d0361e6e981be68b195a518a1c1963d307722fbdb6be1ae601f678",
+      "label": "ᎳᏘᎾ",
+      "level": 1
+    },
+    "li": {
+      "page": 2528,
+      "revision": 777319,
+      "sha256": "55b7ce1a71d384b9465844ec60c593febae6246229d310e8674aa9938bd25ed1",
+      "label": "ᎵᎽᏊᎵᎩ",
+      "level": 1
+    },
+    "lt": {
+      "page": 2677,
+      "revision": 6586,
+      "sha256": "e6de58334a7b81e85459c684ebc0affb572d5709fce88fa64be27413c86c5cf5",
+      "label": "ᎵᏚᏩᏂ",
+      "level": 1
+    },
+    "ms": {
+      "page": 2554,
+      "revision": 6239,
+      "sha256": "40d09c22c76898e636800fd53b42de5baae1e747cc5b80d7d66e3ca31ebc1bd6",
+      "label": "ᎺᎴ",
+      "level": 1
+    },
+    "nci": {
+      "page": 197862,
+      "revision": 777631,
+      "sha256": "ecc3cebeeb2a5ebbf440bbbf750d235bf11e824e38a289a3f3b9a32e471352d7",
+      "label": "ᎾᏩᏟ ᎠᎦᏴᎵ",
+      "level": 1
+    },
+    "oc": {
+      "page": 2596,
+      "revision": 6237,
+      "sha256": "7e4c40c4e4a3bd3ef50f4defd76cad9c7dcbb1a0fcfc319e9df14780410bb900",
+      "label": "ᎣᎩᏔᏂ",
+      "level": 1
+    },
+    "pl": {
+      "page": 2684,
+      "revision": 6640,
+      "sha256": "5da081f47e185077fe63bfec1a66c73cb2a13b078b95d51a501ab354e1d16c21",
+      "label": "ᏉᎸᏍᎦ",
+      "level": 1
+    },
+    "pt": {
+      "page": 2428,
+      "revision": 37345,
+      "sha256": "cb96f9b291ffe343e53dd7cbb4c0f77155b04686db174d1f6e6cf1f21c41e314",
+      "label": "ᏉᏚᎩᏏ",
+      "level": 1
+    },
+    "sv": {
+      "page": 2687,
+      "revision": 6643,
+      "sha256": "1806cc00cac6ebbc3c67097db9b1f094cb6f4a9def6b012db7ded62c607de079",
+      "label": "ᏑᏪᏗ",
+      "level": 1
+    },
+    "tr": {
+      "page": 2282,
+      "revision": 777320,
+      "sha256": "f758b60bf23976b87c75902a83419799824bf0be671e3aba70486421bfbe9c02",
+      "label": "ᏚᎸᎩ",
+      "level": 1
+    }
+  },
+  "pages": [
+    [1952,601607,"apple","en","ᏒᎦᏔ","sv-ga-ta"],
+    [1956,625122,"elma","tr","ᏒᎦᏔ","sv-ga-ta"],
+    [1966,616825,"cow","en","ᏩᎦ","wa-ga"],
+    [1976,696625,"thanks","en","ᎠᎾᎵ⁠ᎮᎵᎬ","analiheligv"],
+    [2107,778070,"Ꮭ","chr","Ꮭ","tla"],
+    [2129,758246,"ᎤᏍᏉᎵ","chr","ᎤᏍᏉᎵ","usquoli"],
+    [2143,778336,"I","en","ᎠᏯ","aya"],
+    [2178,779074,"absolute","en","ᎤᏙᎯᏳᎯᏯ","udohiyuhiya"],
+    [2179,597070,"absorb","en","ᎠᎧᏲᏙᏗ","a-ka-yo-do-di"],
+    [2181,779089,"abstract","en","ᎠᏓᏓᎶᏙᏗ","adadalododi"],
+    [2182,778342,"absurd","en","ᏄᏙᎯᏳᏒᎾ","nudohiyusvna"],
+    [2183,778343,"abundant","en","ᎬᏩᎶᏒᏍᏗ","gvwalosvsdi"],
+    [2184,597164,"abuse","en","ᎤᏲᎢᎬᏁᏗ","uyoigvnedi"],
+    [2279,593069,"Kuh","de","ᏩᎦ","wa-ga"],
+    [2281,642677,"inek","tr","ᏩᎦ","wa-ga"],
+    [2343,779213,"yes","en","Ꭵ-Ꭵ","v-v"],
+    [2346,778347,"ja","de","Ꭵ-Ꭵ","v-v"],
+    [2347,627879,"evet","tr","Ꭵ-Ꭵ","v-v"],
+    [2354,690224,"spider","en","ᎧᎾᏁᏍᎩ","ka-na-ne-s-gi"],
+    [2357,595043,"Spinne","de","ᎧᎾᏁᏍᎩ","ka-na-ne-s-gi"],
+    [2361,650948,"kuş","tr","ᏥᏍᏆ","tsi-s-qua"],
+    [2362,595875,"Vogel","de","ᏥᏍᏆ","tsi-s-qua"],
+    [2365,596011,"Wasser","de","ᎠᎹ","a-ma"],
+    [2367,591546,"February","en","ᎧᎦᎵ","ka-ga-li"],
+    [2368,591545,"Februar","de","ᎧᎦᎵ","ka-ga-li"],
+    [2369,714212,"şubat","tr","ᎧᎦᎵ","ka-ga-li"],
+    [2396,778350,"fire","en","ᎠᏥᎳ","a-tsi-la"],
+    [2409,591603,"Feuer","de","ᎠᏥᎳ","a-tsi-la"],
+    [2410,603223,"ateş","tr","ᎠᏥᎳ","a-tsi-la"],
+    [2411,592741,"Katze","de","ᏪᏌ","we-sa"],
+    [2412,592740,"Kater","de","ᏪᏌ","we-sa"],
+    [2413,647201,"kedi","tr","ᏪᏌ","we-sa"],
+    [2415,691403,"stone","en","ᏅᏳ","nv-yu"],
+    [2416,595133,"Stein","de","ᏅᏳ","nv-yu"],
+    [2417,695540,"taş","tr","ᏅᏳ","nv-yu"],
+    [2433,633675,"gatto","it","ᏪᏌ","we-sa"],
+    [2434,659415,"micio","it","ᏪᏌ","we-sa"],
+    [2435,779072,"fuego","es","ᎠᏥᎳ","a-tsi-la"],
+    [2436,632443,"fuoco","it","ᎠᏥᎳ","a-tsi-la"],
+    [2446,778358,"feu","fr","ᎠᏥᎳ","a-tsi-la"],
+    [2448,778359,"sky","en","ᎦᎷᎾᏗ","ga-lu-na-di"],
+    [2452,627789,"eu","pt","ᎠᏯ","aya"],
+    [2453,778360,"je","fr","ᎠᏯ","aya"],
+    [2457,778361,"ich","de","ᎠᏯ","aya"],
+    [2459,778363,"men","tr","ᎠᏯ","aya"],
+    [2462,713052,"örümcek","tr","ᎧᎾᏁᏍᎩ","ka-na-ne-s-gi"],
+    [2464,746354,"طير","ar","ᏥᏍᏆ","tsi-s-gwa"],
+    [2469,747100,"كتاب","ar","ᎪᏪᎵ","go-we-li"],
+    [2484,778364,"Buch","de","ᎪᏪᎵ","go-we-li"],
+    [2488,648299,"kitap","tr","ᎪᏪᎵ","go-we-li"],
+    [2493,743254,"بقرة","ar","ᏩᎦ","wa-ga"],
+    [2494,746548,"عنكبوت","ar","ᎧᎾᏁᏍᎩ ","ka-na-ne-s-gi"],
+    [2517,758350,"ᏲᏁᎦ","chr","ᎩᎵᏏ",""],
+    [2526,668908,"oui","fr","Ꭵ-Ꭵ","v-v"],
+    [2527,644716,"jao","li","Ꭵ-Ꭵ","v-v"],
+    [2529,748339,"نعم","ar","Ꭵ-Ꭵ","v-v"],
+    [2532,778365,"kat","li","ᏪᏌ","we-sa"],
+    [2548,746983,"قط","ar","ᏪᏌ","we-sa"],
+    [2549,746986,"قطة","ar","ᏪᏌ","we-sa"],
+    [2564,623919,"eau","fr","ᎠᎹ","a-ma"],
+    [2565,778366,"acqua","it","ᎠᎹ","a-ma"],
+    [2569,778815,"air","en","ᎤᏃᎴ","unole"],
+    [2572,778368,"vesi","et","ᎠᎹ","a-ma"],
+    [2574,701111,"uisce","ga","ᎠᎹ","a-ma"],
+    [2575,778369,"vatn","is","ᎠᎹ","a-ma"],
+    [2597,598886,"aiga","oc","ᎠᎹ","a-ma"],
+    [2605,759683,"みず","ja","ᎠᎹ","a-ma"],
+    [2607,778372,"voda","hr","ᎠᎹ","a-ma"],
+    [2612,660241,"mizu","ja","ᎠᎹ","a-ma"],
+    [2614,774962,"물","ko","ᎠᎹ","a-ma"],
+    [2633,593348,"Lèmbörgsj","li","ᎵᎽᏊᎵᎩ",""],
+    [2634,593296,"Limburgish","en","ᎵᎽᏊᎵᎩ",""],
+    [2635,593295,"Limburgisch","de","ᎵᎽᏊᎵᎩ",""],
+    [2641,740627,"מים","he","ᎠᎹ","a-ma"],
+    [2647,707353,"víz","hu","ᎠᎹ","a-ma"],
+    [2665,601850,"aqua","la","ᎠᎹ","a-ma"],
+    [2676,703304,"vanduo","lt","ᎠᎹ","a-ma"],
+    [2683,708466,"woda","pl","ᎠᎹ","a-ma"],
+    [2686,778373,"vatten","sv","ᎠᎹ","a-ma"],
+    [2705,778374,"appel","li","ᏒᎦᏔ","sv-ga-ta"],
+    [2712,703287,"vand","da","ᎠᎹ","a-ma"],
+    [2908,778376,"piedra","es","ᏅᏳ","nv-yu"],
+    [2909,672412,"pierre","fr","ᏅᏳ","nv-yu"],
+    [2916,778378,"stein","li","ᏅᏳ","nv-yu"],
+    [114887,778217,"máquina de escribir","es","ᏗᏐᏅᏍᏙᏗᏱ","disonvsdodiyi"],
+    [126336,636903,"gök","tr","ᏌᎪᏂᎨ","sagonige"],
+    [148103,778390,"država","hr","ᏙᏱᏗᏢ ᎦᏚ⁠Ꮂ","doyiditlv gaduhv"],
+    [197477,742483,"ابد","ms","ᏍqᎣᎯᏧᏈ ᏧᏕᏘᏴᏗ","sqohitsuqui tsudetiyvdi"],
+    [197525,593836,"Ogos","ms","ᎦᎶᏂᎢ",""],
+    [197949,778074,"ᎬᎪᏩᏛᏗ","chr","ᎬᎪᏩᏛᏗ","gvgowadvdi"],
+    [197961,778076,"ᎦᎢ","chr","ᎦᎢ","gai"],
+    [197962,778077,"milkyway","en","ᏧᎳᎬᎭᎸᏓ","tsulgvhalvda"],
+    [197963,778079,"ᎠᏝᎥᎢ","chr","ᎠᏝᎥᎢ","atlavi"],
+    [198212,778835,"émeraude","fr","ᎡᎻᎳ","emila"],
+    [198220,778869,"atl","nci","ᎠᎹ","a-ma"]
+  ]
+}

@@ -729,12 +729,29 @@ const partitionInputs = new Map([
   ['bewwiktionary', ['e96fd1781c6126ab043c91754024db525b315da986abe9de2c1c06258ab279eb',
     'bew-language-banners/source-partitions.json','208214e72fd26a116fda7966bd54367c99ed28a3f09b3499b48af56fa3b0da6b']],
 ]);
+const cherokeeSenses='chr-terminal-doc/source-senses.json';
 export function datedPartitionInput(edition){
-  return partitionInputs.get(edition)?.[1];
+  return edition==='chrwiktionary' ? cherokeeSenses : partitionInputs.get(edition)?.[1];
 }
-export async function datedSourcePartitions(edition,date,inventory) {
+export async function datedSourcePartitions(edition,date,inventory,xmlCensus) {
+  if(date!=='20261001')return null;
+  if(edition==='chrwiktionary'){
+    // SQL selections can vary. The caller verifies the entire discovery hash;
+    // this review specifically depends on its one exact dated primary XML.
+    if(!/^[0-9a-f]{64}$/.test(inventory??'') || xmlCensus?.sha1!=='10bf199f5a19af31bd1b980e9ab7b5db9e109631' ||
+        xmlCensus.size!==366003)return null;
+    const doc=JSON.parse(await reviewedInput(cherokeeSenses,'159c47c8b18e7acc3cab1f0b3179fe233767ebe386beae7d4368425f361229da'));
+    assert.ok(doc.edition===edition && doc.date===date && doc.xml_sha1===xmlCensus.sha1 && doc.xml_size===xmlCensus.size);
+    const cases=[];
+    for(const [, , title,code] of doc.pages){
+      const {level,label}=doc.providers[code];
+      // A banner may be visible inline text but not an authored heading.
+      if(level!==null)cases.push({title,owners:[{code,section:label+' ('+code+')',level}]});
+    }
+    return sourcePartitionReview(cases);
+  }
   const input=partitionInputs.get(edition);
-  if(!input || date!=='20261001' || inventory!==input[0])return null;
+  if(!input || inventory!==input[0])return null;
   const doc=JSON.parse(await reviewedInput(input[1],input[2]));
   assert.ok(doc.edition===edition && doc.date===date && doc.source_inventory_sha256===inventory);
   return sourcePartitionReview(doc.pages.map(([, , title,...roles])=>({title,owners:roles.map(role=>{

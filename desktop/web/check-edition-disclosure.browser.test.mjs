@@ -7811,3 +7811,48 @@ test('removing a saved redirect survives a Reader reload without removing its ot
   assert.equal(await article.getByRole('button',{name:'Bookmark'}).getAttribute('aria-pressed'),'false');
   assert.deepEqual(reads,[['aliases','1\tAbstinence'],[owners[0].id,'abstinence']]);
 });
+
+test('Cherokee retained definitions display and activate the links authored in their dated first senses',async t=>{
+  const raw=await readFile(new URL('../../compiler/tools/testdata/chr-terminal-doc/source-senses.json',import.meta.url));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'159c47c8b18e7acc3cab1f0b3179fe233767ebe386beae7d4368425f361229da');
+  const {providers,pages}=JSON.parse(raw);
+  const page=await readerPage(t),byTitle=new Map(pages.map(p=>[p[2],p]));
+  const records=[];
+  for(const member of await retainedCherokeeMembers(true)){
+    if(member.metadata.kind!=='language')continue;
+    const views=collections([member]);
+    for(const row of member.rows){
+      const witness=byTitle.get(row.title);if(!witness)continue;
+      const entry=await readEntry([member],exact(views,{context:member.id,title:row.title}),(d,r)=>{
+        assert.equal(r,row);return d.source.read(r.offset,r.length);
+      });
+      records.push([entry,witness]);
+    }
+  }
+  assert.equal(records.length,29);assert.equal(new Set(records.map(([e])=>e.title)).size,29);
+  for(const width of [390,900]){
+    await page.setViewportSize({width,height:760});
+    for(const [entry,[id,revision,title,code,label,roman]] of records){
+      const where=title+' (p'+id+'/r'+revision+')';
+      await page.evaluate(async entry=>{
+        const {renderEntry}=await import('/renderer.js');
+        window.actions=[];
+        document.querySelector('main').replaceChildren(renderEntry(entry,(...args)=>window.actions.push(args),{}));
+      },entry);
+      assert.equal(await page.locator('main h1').first().innerText(),title,where);
+      const summaries=page.locator('main details:not([open]) > summary:visible');
+      while(await summaries.count())await summaries.first().press('Enter');
+      const tag=providers[code].label+' ('+code+')';
+      assert.ok((await page.locator('main').innerText()).includes(tag),where);
+      const sense=page.locator('.block:visible').filter({hasText:/^\s*\[1\]/u});
+      assert.equal(await sense.count(),1,where);
+      const clean=s=>s.replace(/\s+/gu,' ').trim(), target=label.trim();
+      assert.equal(clean(await sense.innerText()),'[1] '+target+(roman?' ('+roman+')':''),where);
+      const link=sense.getByRole('link',{name:target,exact:true});
+      assert.equal(await link.textContent(),label,where);
+      assert.equal(await link.getAttribute('href'),'#'+encodeURIComponent(target),where);
+      await link.press('Enter');
+      assert.deepEqual(await page.evaluate(()=>window.actions),[[target]],where);
+    }
+  }
+});
