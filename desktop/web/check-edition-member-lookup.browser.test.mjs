@@ -441,3 +441,50 @@ test('source-bound Reader example must appear as a drawn definition of the named
     }else assert.equal(result.code,0,(await readFile(path.join(out,'issues.jsonl'),'utf8')).slice(0,600));
   }
 });
+
+test('an edition with title-only language results cannot pass as readable, even with a passed native count',async t=>{
+  const {dictionaryBlob,aliasPayload,bodylessPresentation}=await import('./alias-fixtures.mjs');
+  const {openPublicationIndex}=await import('./check-edition-publication.mjs');
+  const {tmp,member,files,sourceHash}=await nativePisanySelection(t);
+  const root=path.join(tmp,'generation'),list=path.join(tmp,'editions.tsv'),edition='bewwiktionary';
+  const {index,source}=await openPublicationIndex(root,member,files[member]);
+  const [row]=index.rows;assert.equal(row.title,'pisany');
+  const healthy=await source.read(row.offset,row.length);
+  // A distinct test generation. Never write through the original fixture's hard link.
+  const clean=await mkdtemp(path.join(tmp,'contrast-'));await mkdir(path.join(clean,'languages'));
+  const catalog='languages.tsv';await link(path.join(root,catalog),path.join(clean,catalog));
+  const inventory={[catalog]:files[catalog]};
+  for(const [name,bytes] of [
+    [member,dictionaryBlob(1,[['Bare',bodylessPresentation()],['Fancy',bodylessPresentation('Fancy title')],['pisany',healthy]],{language:'Pol',code:'pl'})],
+    ['aliases.wikblb',dictionaryBlob(8,[['1\tEarlier',aliasPayload({source:'Earlier',target:'Bare'})]])],
+  ]){await writeFile(path.join(clean,name),bytes);inventory[name]={sha256:hash(bytes),size:bytes.length};}
+  const manifest=JSON.parse(await readFile(path.join(root,'complete.json')));manifest.blobs=2;manifest.publication_files=inventory;
+  const bytes=JSON.stringify(manifest),seal=hash(bytes);
+  await writeFile(path.join(clean,'complete.json'),bytes);
+  await writeFile(list,'edition\tstatus\toutput_directory\tcomplete_sha256\tsource_inventory_sha256\n'+[edition,'built',clean,seal,sourceHash].join('\t')+'\n');
+  for(const count of [0,1]){
+    // The native scan counts records WITHOUT a display title. The terminal
+    // warns about both variants, but neither the alias nor the credit footer
+    // is a second physical language body.
+    const report=JSON.stringify({status:count?'failed':'passed',scan_complete:true,records:3,alias_views:1,
+      review_fields:count,empty_language_records:count,publication_manifest_sha256:seal,source_inventory_sha256:sourceHash,
+      language_catalog_sha256:hash(JSON.stringify([['Pol','pl',3]]))});
+    await writeFile(path.join(tmp,'native-summary.json'),report);
+    await writeFile(path.join(tmp,'local-edition-reader-checks.tsv'),'edition\tselected_complete_sha256\trecords\tscan_summary\tscan_summary_sha256\n'+
+      [edition,seal,3,'native-summary.json',hash(report)].join('\t')+'\n');
+    const out=path.join(tmp,'out-'+count);
+    const run=(...args)=>promisify(execFile)(process.execPath,[path.join(web,'check-edition-layout.mjs'),list,out,edition,...args],
+      {env:{...process.env,TMPDIR:tmp,XDG_CONFIG_HOME:path.join(tmp,'c'),XDG_CACHE_HOME:path.join(tmp,'k'),XDG_DATA_HOME:path.join(tmp,'d')}}).then(()=>({code:0}),e=>e);
+    if(!count){const mid=await run('--checkpoint-rows','1','--pause-after-rows','2');assert.equal(mid.code,75,mid.stderr);}
+    const done=count?await run():await run('--resume','--checkpoint-rows','1');assert.equal(done.code,2,done.stderr);
+    const stat=JSON.parse(await readFile(path.join(out,'editions.jsonl')));
+    assert.equal(stat.fullLayoutAtBothWidths,true);assert.deepEqual(stat.views,[4,4]);
+    assert.deepEqual(stat.bodylessLanguageRecords,{count:2,displayTitleOnly:1,first:{member,ordinal:0,title:'Bare',offset:22,length:32}});
+    assert.equal(stat.nativeEmptyLanguageComparison,count?'matched':'different');assert.equal(stat.readerReviewPending,true);
+    const issues=(await readFile(path.join(out,'issues.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+    const [sample]=issues.filter(i=>i.problems.bodylessLanguageRecords);
+    assert.equal(sample.completeHash,seal);assert.equal(sample.memberSha256,inventory[member].sha256);
+    assert.equal(sample.title,'Bare');
+    assert.equal(issues.filter(i=>i.problems.nativeEmptyLanguageMismatch).length,count?0:1);
+  }
+});

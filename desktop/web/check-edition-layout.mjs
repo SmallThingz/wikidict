@@ -10,6 +10,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {build} from 'esbuild';
+import {emptyLanguageBody} from './entry-body.js';
 import {decode, decodeAlias} from './blob.js';
 import {activateLink,parityObservation} from './check-edition-viewport.mjs';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
@@ -371,7 +372,7 @@ async function sample(page, payload, filename, keyboard) {
 
 let issueCount = 0, incompleteEditions = 0;
 try {
-  const inputPaths = ['check-edition-layout.mjs','check-edition-batch.js','check-edition-viewport.mjs','check-edition-publication.mjs','check-edition-fallback.mjs','check-edition-record-owners.mjs','../../compiler/tools/reviewed_source_page_counts.json','blob.js','library.js','validate.js','xz.js','package.json','pnpm-lock.yaml'];
+  const inputPaths = ['check-edition-layout.mjs','check-edition-batch.js','check-edition-viewport.mjs','check-edition-publication.mjs','check-edition-fallback.mjs','check-edition-record-owners.mjs','../../compiler/tools/reviewed_source_page_counts.json','blob.js','library.js','entry-body.js','validate.js','xz.js','package.json','pnpm-lock.yaml'];
   const sources = {};
   for (const file of inputPaths) sources[file] = await fileDigest(path.join(web,file));
   const binding = {version:1, ...selectionBinding, ...(partitionCases && {sourcePartitionsSha256:digest(JSON.stringify(partitionCases))}), requireSourcePages, sources,
@@ -840,6 +841,11 @@ try {
               if (banners.conflicts) bannerIssue = {count:banners.conflicts,
                 observedCode:entry.language_code,observedLanguage:entry.language,examples:banners.examples};
             }
+            if (emptyLanguageBody(entry)) {
+              const bodies=stat.bodylessLanguageRecords ??= {count:0,displayTitleOnly:0,first:identity};
+              ++bodies.count;
+              if (entry.display_title.length) ++bodies.displayTitleOnly;
+            }
             batch.push({entry,identity}); batchBytes += row.length; ++stat.decoded;
             costs.readAndDecode+=performance.now()-readStarted;
           } catch(e) {await issue(identity,{decodeError: String(e.message || e)});}
@@ -906,6 +912,13 @@ try {
       await issue({completeHash},{compilerFallbackErrors:stat.compilerFallbackErrors});
     if (stat.nativeScanEvidenceMissing)
       await issue({completeHash},{nativeScanEvidenceMissing:stat.nativeComparison});
+    if (stat.bodylessLanguageRecords) {
+      const {count,displayTitleOnly,first}=stat.bodylessLanguageRecords;
+      const [,pin]=members.find(([name])=>name===first.member);
+      await issue({completeHash,...first,memberSha256:pin.sha256},{bodylessLanguageRecords:{count,displayTitleOnly}});
+    }
+    if (stat.nativeEmptyLanguageComparison==='different')
+      await issue({completeHash},{nativeEmptyLanguageMismatch:{native:stat.nativeEmptyLanguageRecords,web:stat.webEmptyLanguageRecords}});
     if (stat.nativeDirectRecordMismatch)
       await issue({completeHash},{nativeDirectRecordMismatch:stat.nativeDirectRecordMismatch});
     if(stat.nativeDestinationCountComparison==='different')

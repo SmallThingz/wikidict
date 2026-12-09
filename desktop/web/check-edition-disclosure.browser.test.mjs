@@ -7109,3 +7109,55 @@ test('Malagasy Japanese pitch marks preserve nested and adjacent rings and the f
   const {checkMalagasyPitch}=await import('./malagasy-pitch.browser-case.mjs');
   await checkMalagasyPitch(await readerPage(t));
 });
+
+test('Reader explains missing compiled language content without mistaking the title, redirect, or notice for a meaning',async t=>{
+  const {aliasPayload,bodylessPresentation,dictionaryBlob}=await import('./alias-fixtures.mjs');
+  const {buildIndex,RawSource}=await import('./blob.js');
+  const word='czytać',from='Czytać',label='Czytać',notice='No entry content in this dictionary.';
+  const heading='polski',stem=createHash('sha256').update(heading).digest('hex');
+  const members=[];
+  for(const [id,name,bytes] of [
+    ['polski',stem,dictionaryBlob(1,[[word,bodylessPresentation(label)]],{language:heading,code:'pl'})],
+    ['aliases','aliases',dictionaryBlob(8,[['1\t'+from,aliasPayload({source:from,target:word})],
+      ['1\tUnresolved',aliasPayload({source:'Unresolved',target:'absent'})]])]
+  ]){
+    const source=new RawSource(new Blob([bytes]));
+    members.push({id,name:'testwiktionary-20000101-'+name+'.wikblb',source,...await buildIndex(source)});
+  }
+  const views=collections(members);
+  const page=await readerPage(t,{app:true,setup:async p=>{
+    await p.exposeFunction('bodyRequest',({type,args})=>{
+      if(type==='list')return members.map(m=>({id:m.id,name:m.name,count:m.rows.length,...m.metadata}));
+      if(type==='state')return {settings:{historyLimit:0}};
+      if(type==='search')return {hits:search(views,args.query),hasDictionaries:true};
+      assert.equal(type,'read');
+      return readEntry(members,args,(m,r)=>m.source.read(r.offset,r.length));
+    });
+    await p.addInitScript(()=>{window.Worker=class{
+      async postMessage({id,type,args}){let value,error;try{value=await window.bodyRequest({type,args});}catch(e){error=e.message;}
+        this.onmessage({data:{id,value,error}});}
+    };});
+  }});
+  const query=page.getByRole('searchbox',{name:'Find a word'}),article=page.getByRole('article',{name:'Dictionary entry'});
+  for(const [title,redirect] of [[word,false],[from,true],['Unresolved',false]]){
+    await query.fill(title);await page.getByRole('button',{name:'Open '+title,exact:true}).press('Enter');
+    const unresolved=title==='Unresolved';
+    await article.getByRole('heading',{name:unresolved?title:label,exact:true}).waitFor();
+    assert.equal(await article.getByText(notice,{exact:true}).count(),unresolved?0:1);
+    if(!unresolved){
+      assert.ok(await article.getByText(notice,{exact:true}).isVisible());
+      assert.equal(await article.getByRole('heading').getAttribute('lang'),'pl');
+      assert.equal(await article.getByRole('link',{name:'Wiktionary contributors'}).getAttribute('href'),
+        'https://test.wiktionary.org/wiki/'+encodeURIComponent(word));
+      const nodes=await article.evaluate(async el=>{
+        const {articleGeometryText}=await import('/check-edition-text.js');
+        return [...articleGeometryText(el)].map(n=>n.data);
+      });
+      assert.ok(!nodes.includes(notice));
+    }
+    if(redirect)assert.equal(await article.locator('.entry-redirect').textContent(),'Redirected from '+from+' to '+word);
+    if(unresolved)assert.equal(await article.locator('.entry-redirect').textContent(),'Redirect to absent');
+    assert.ok(await article.evaluate(el=>el===document.activeElement));
+    await page.getByRole('button',{name:'Search',exact:true}).press('Enter');
+  }
+});
