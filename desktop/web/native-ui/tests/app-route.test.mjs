@@ -431,6 +431,27 @@ bounded('a layout refusal can recover the same article on resize without another
   assert.deepEqual(h.legacy,[]);
 });
 
+bounded('a fragment refusal survives passive reflow, but not a successful page turn',async()=>{
+  const h=harness();await h.openHit();
+  const arrived=h.reported('native');
+  assert.ok(click(h.handles[0].host,'internal',target,'Supplemental'));await arrived;
+  const {host}=h.handles.at(-1),root=h.entry.firstChild,{next,feedback}=pagingControls(h);
+  const message='The requested section could not be opened. Showing the beginning of the entry.';
+  assert.ok(feedback.textContent.startsWith(message));
+  host.clientWidth=root.clientWidth=360;h.notifyResize();h.paint();
+  assert.ok(feedback.textContent.startsWith(message));
+  next.onclick();const row=h.handles.at(-1).firstRow;
+  assert.ok(row>0);assert.ok(!feedback.textContent.includes(message));
+  // The pane disappears and reappears with the same article still selected.
+  host.clientWidth=root.clientWidth=0;h.notifyResize();h.paint();
+  assert.equal(h.entry.dataset.nativeArticle,'error');h.notifyResize();
+  assert.equal(h.attempts.length,2);
+  host.clientWidth=root.clientWidth=360;h.notifyResize();
+  assert.equal(h.entry.dataset.nativeArticle,'native');assert.equal(h.attempts.at(-1).row,row);
+  assert.ok(!feedback.textContent.includes(message));assert.match(feedback.textContent,/Rows 5–8 of 10/);
+  assert.deepEqual(h.requests.filter(r=>r.type==='read').map(r=>r.args.title),[origin,target]);
+});
+
 bounded('a late bindings load cannot mount over a newer search result', async () => {
   let start, finish;
   const started = new Promise(resolve => { start = resolve; });

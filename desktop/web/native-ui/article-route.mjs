@@ -59,6 +59,7 @@ export function createArticleRoute(load = loadBindings) {
 
     let article, wasm, recovery, observer, frame, fontDirty = false, publication = 0;
     let width, height, first, end, count, step;
+    let missedSection = Boolean(fragment && restore === undefined);
     const ownsRoot = () => current === route && root.parentNode === entryView;
     const attached = () => ownsRoot() && host.parentNode === root && host.isConnected;
     const live = () => article && attached();
@@ -129,12 +130,16 @@ export function createArticleRoute(load = loadBindings) {
     }
     function measure() {
       const w = host.clientWidth, h = host.clientHeight;
-      if (!host.isConnected || !(w > 0 && h > 0) || win.getComputedStyle(host).visibility !== 'visible' ||
+      // A temporarily collapsed reading pane is a layout failure, not a
+      // rejected dictionary record. Reuse the layout recovery and saved row.
+      if (host.isConnected && !(w > 0 && h > 0))
+        throw Object.assign(Error('The native article needs a visible, nonempty page area.'), {name:'ArticleLayoutError'});
+      if (!host.isConnected || win.getComputedStyle(host).visibility !== 'visible' ||
           host.checkVisibility?.({checkOpacity: true, checkVisibilityCSS: true}) === false)
         throw Error('The native article needs a visible, nonempty page area.');
       return [w, h];
     }
-    function publish(w, h, requested, formerAction, notice) {
+    function publish(w, h, requested, formerAction, turn = false) {
       const start = article.firstRow, limit = article.endRow, total = article.rowCount;
       if (start !== requested || !Number.isInteger(limit) || !Number.isInteger(total) ||
           limit <= start || limit > total || total > 0xffffffff)
@@ -149,6 +154,7 @@ export function createArticleRoute(load = loadBindings) {
       if (w !== width || h !== height) step = undefined;
       if (limit < total || start === 0) step = limit - start;
       width = w; height = h; first = start; end = limit; count = total;
+      if (turn) missedSection = false;
       const complete = first === 0 && end === count;
       // Disabling the focused button sends focus to the document. At a page
       // boundary keep the keyboard on the way back; for a disappearing pager
@@ -175,6 +181,7 @@ export function createArticleRoute(load = loadBindings) {
       next.disabled = end === count;
       pager.hidden = complete;
       const range = complete ? '' : `Rows ${first + 1}–${end} of ${count}.`;
+      const notice = missedSection ? 'The requested section could not be opened. Showing the beginning of the entry.' : '';
       report('native', notice && range ? notice + ' ' + range : notice || range);
     }
     let replacing = false;
@@ -194,7 +201,7 @@ export function createArticleRoute(load = loadBindings) {
       } finally { replacing = false; }
       // Removing the old subtree can synchronously run blur handlers.
       if (!live() || article !== owner || publication !== revision) return false;
-      publish(w, h, row, formerAction);
+      publish(w, h, row, formerAction, turn);
       return true;
     }
     function move(forward) {
@@ -258,8 +265,7 @@ export function createArticleRoute(load = loadBindings) {
       // A named destination and its article are separate outcomes. The
       // existing bindings can still display an accepted article from the top;
       // never infer a row from a label or announce a successful section jump.
-      publish(w, h, row, null, fragment && restore === undefined ?
-        'The requested section could not be opened. Showing the beginning of the entry.' : '');
+      publish(w, h, row, null);
     }
     const route = current = {
       snapshot: () => live() ? first : undefined,
