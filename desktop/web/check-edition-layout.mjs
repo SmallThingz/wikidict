@@ -13,8 +13,8 @@ import {build} from 'esbuild';
 import {decode, decodeAlias} from './blob.js';
 import {activateLink,parityObservation} from './check-edition-viewport.mjs';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
-import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifyMemberLookup, verifySourceSense, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
-import {recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, extendDirectTables, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
+import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifyMemberLookup, verifySourceSense, reviewedBannerCheck, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
+import {recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationInventory, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, extendDirectTables, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(web, '../..');
@@ -551,8 +551,9 @@ try {
       await failures.writeFile(JSON.stringify({...identity, edition, problems})+'\n');
     }
     const root = path.resolve(repo, relative);
-    const manifest = await readPublicationManifest(root);
-    const members = publicationMembers(manifest,edition,selectedStatus,completeHash);
+    const {members,manifest:{date}} = publicationInventory(await readPublicationManifest(root),edition,selectedStatus,completeHash);
+    const checkBanner = reviewedBannerCheck(edition,date);
+    if (checkBanner) stat.reviewedLanguageBanners ??= {checked:0,conflicts:0};
     stat.members = members.length;
     const sourceHash = selectedSourceHash(edition);
     const mainSources = new Map(), directNouns = new Map();
@@ -701,6 +702,7 @@ try {
           const identity = {member, ordinal, title:row.title, offset:row.offset, length:row.length};
           // A single oversized entry still gets its own batch.
           if (batch.length && (batch.length >= 24 || batchBytes + row.length > 256*1024)) await flush();
+          let bannerIssue;
           try {
             const readStarted=performance.now();
             const payload = await source.read(row.offset,row.length);
@@ -727,9 +729,17 @@ try {
             // A raw alias presentation and its destination have distinct stored bodies.
             entry.source_edition = edition;
             entry.source_title = alias ? alias.alias.source_title : ['language','supplemental'].includes(index.metadata.kind) ? row.title : null;
+            const banners = checkBanner?.(entry);
+            if (banners) {
+              stat.reviewedLanguageBanners.checked += banners.checked;
+              stat.reviewedLanguageBanners.conflicts += banners.conflicts;
+              if (banners.conflicts) bannerIssue = {count:banners.conflicts,
+                observedCode:entry.language_code,observedLanguage:entry.language,examples:banners.examples};
+            }
             batch.push({entry,identity}); batchBytes += row.length; ++stat.decoded;
             costs.readAndDecode+=performance.now()-readStarted;
           } catch(e) {await issue(identity,{decodeError: String(e.message || e)});}
+          if (bannerIssue) await issue({...identity,completeHash,memberSha256:authority.sha256},{reviewedLanguageBannerConflicts:bannerIssue});
           ++processedRowsThisInvocation;
           const nextOrdinal = ordinal + 1;
           if (nextOrdinal - checkpoint >= checkpointRows && nextOrdinal < index.rows.length) {

@@ -18,6 +18,46 @@ async function reviewedInput(name, sha256) {
   return bytes.toString('utf8');
 }
 
+// Dated source-provider review, not a language classifier. These seven direct
+// flag/category banners are independently preserved in lt-source-banner01
+// and lt-owner148. Never infer an owner from the template name, translated
+// heading alone, or a flag appearing elsewhere in the body.
+const ltBanners=new Map([
+  ['Anglų kalba',['en','Flag of the United Kingdom.svg']],
+  ['Lietuvių kalba',['lt','Flag of Lithuania.svg']],
+  ['Bosnių kalba',['bs','Flag of Bosnia and Herzegovina.svg']],
+  ['Kroatų kalba',['hr','Flag of Croatia.svg']],
+  ['Japonų kalba',['ja','Flag of Japan.svg']],
+  ['Kantono kalba',['yue','Lang-zht.png']],
+  ['Kinų mandarinų kalba',['cmn','Flag of Chinese language.png']]
+]);
+
+function lithuanianBanners(entry) {
+  if (entry.kind!=='language') return null;
+  let checked=0, conflicts=0;
+  const examples=[];
+  for (const [section,s] of entry.sections.entries()) {
+    if (s.level!==2) continue;
+    const expected=ltBanners.get(s.title), heading=s.blocks?.[0];
+    if (!expected || heading?.kind!=='heading' || heading.level!==2 || heading.spans?.length!==3) continue;
+    const [code,file]=expected, [flag,space,link]=heading.spans;
+    if (flag.kind!=='link' || flag.image?.file!==file || flag.target!=='File:'+file ||
+        flag.text || flag.trail || flag.target_fragment!=null || space.kind!=='text' ||
+        space.text!=='\u00a0' || space.target || space.trail || space.image ||
+        link.kind!=='link' || link.text!==s.title || link.target!=='Kategorija:'+s.title ||
+        link.target_fragment!=null || link.trail || link.image) continue;
+    ++checked;
+    if (entry.language_code===code) continue;
+    ++conflicts;
+    if (examples.length<4) examples.push({section,label:s.title,expectedCode:code});
+  }
+  return checked ? {checked,conflicts,examples} : null;
+}
+
+export function reviewedBannerCheck(edition,date) {
+  return edition==='ltwiktionary' && date==='20261001' ? lithuanianBanners : null;
+}
+
 // The Writer records (source namespace, literal page title) for fallbacks,
 // including redirects. The incoming sets are no longer needed for counting.
 export async function verifyFallbackSources(review, pending) {
