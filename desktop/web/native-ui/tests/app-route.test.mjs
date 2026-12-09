@@ -10,8 +10,8 @@ import {buildIndex, decode, RawSource} from '../../blob.js';
 import {openSource} from '../../xz.js';
 import {collections, exact, search, readingLink, readEntry} from '../../library.js';
 import {entryClue as clue, hitKey as key, refreshSavedClue,sameListedWord} from '../../preview.js';
-import {linkTargetParts, sourceSpecialPageURL, isSourceSpecialPageTitle, safeURL} from '../../validate.js';
-import {renderEntry, revealFragment, revealReadingAncestors, validateInlineDestinationLayout} from '../../renderer.js';
+import {readingLinkParts, sourceSpecialPageURL, isSourceSpecialPageTitle, safeURL} from '../../validate.js';
+import {renderEntry, revealFragment, revealReadingAncestors, readingDisclosureState, restoreReadingDisclosures, validateInlineDestinationLayout} from '../../renderer.js';
 import {declensionRows, checkCrepansRows} from '../../table-float-body-cases.mjs';
 import {createArticleRoute} from '../article-route.mjs';
 import {bindSearch} from '../results-adapter.mjs';
@@ -125,6 +125,8 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
   const document = {defaultView: window, createElement(tag) {
     const el=new Element(tag,document);
     if(focusPort){
+      // This port models focus ownership, not visible boxes or scrolling into a cell.
+      el.getClientRects=()=>[];
       el.focus=options=>focusPort(el,options);
       // These Back controls need the raw href attribute that a browser reflects.
       Object.defineProperty(el,'href',{get:()=>el.getAttribute('href'),set:value=>el.setAttribute('href',value)});
@@ -208,7 +210,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     trimMedia:mb=>{assert.ok(trimCachedMedia,'Unexpected cache trim');return trimCachedMedia(mb);},
     setTimeout(fn) {const id=++timerId;timers.set(id,fn);return id;},clearTimeout(id) {timers.delete(id);},
     articleDefaults,clue, key, refreshSavedClue,sameListedWord,
-    linkTargetParts, sourceSpecialPageURL, isSourceSpecialPageTitle, safeURL, revealFragment, revealReadingAncestors,
+    readingLinkParts, sourceSpecialPageURL, isSourceSpecialPageTitle, safeURL, revealFragment, revealReadingAncestors, readingDisclosureState, restoreReadingDisclosures,
     validateInlineDestinationLayout, speechSynthesis: {cancel() {}},
     renderEntry(...args) {
       legacy.push(args[0]);
@@ -852,7 +854,9 @@ for (const which of ['history', 'saved']) {
     assert.equal(control(h.panel, 'Remove ' + origin), current);
     control(h.panel, 'Open ' + origin);
     await current.onclick();
-    assert.equal(h.deferredTimers, timers + 1, 'current removal still schedules its ordinary save');
+    assert.equal(h.requests.length, before + 1);
+    assert.equal(h.requests.at(-1).type, 'saveState');
+    assert.deepEqual(Array.from(h.requests.at(-1).args[which]), []);
     assert.equal(h.panel.querySelectorAll('.word-row').length, 0);
     assert.match(h.panel.textContent, which === 'history' ? /Words you open will appear here/ : /Bookmark a word to keep it here/);
   });
@@ -1897,7 +1901,7 @@ for(const remove of [false,true])for(const failure of [false,true]){
 
 bounded('bookmark rollback: a later explicit removal is not undone by the rejected earlier addition',async()=>{
   const entered=latch(),release=latch();let hold=false;
-  const h=harness({native:false,holdSave:async()=>{if(hold){entered.resolve();await release.promise;throw Error('earlier addition failed');}}});
+  const h=harness({native:false,holdSave:async()=>{if(hold){hold=false;entered.resolve();await release.promise;throw Error('earlier addition failed');}}});
   await h.openHit();hold=true;const pending=control(h.entry,'Bookmark').onclick();await entered.promise;
   try{
     await h.requestWordList('saved');await control(h.panel,'Remove '+origin).onclick();
@@ -2553,20 +2557,20 @@ for(const native of [false,true])for(const which of ['saved','history'])for(cons
  hold=true;const pending=activate(oldOpen);await entered.promise;
  try{
   assert.equal(reads().length,beforeReads+1);assert.deepEqual(listIdentity(reads().at(-1).args),listExpected('fr',origin));assert.equal(h.status.textContent,'Opening…');
-  const timers=h.deferredTimers;await activate(oldRemove);const kept=[expected[0],expected[2]];inspect(which,kept);
-  assert.equal(h.deferredTimers,timers+1,'One explicit removal schedules one ordinary save');assert.equal(h.status.textContent,'');
+  oldRemove.focus();await activate(oldRemove);const kept=[expected[0],expected[2]];inspect(which,kept);
+  assert.equal(saves().length,beforeSaves+1,'One explicit removal commits exactly once');assert.deepEqual(Array.from(saves().at(-1).args[which],listIdentity),kept);assert.equal(h.status.textContent,'');
   if(native){const focus=lists.focusTargets.at(-1);assert.equal(focus.which,which);assert.equal(focus.index,1);assert.equal(focus.target,lists.mounted.at(-1).removals[1]);assert.equal(h.document.activeElement,focus.target);}
   const currentHeading=h.panel.querySelector('h1'),requests=h.requests.length,queued=h.deferredTimers;
   await activate(oldOpen);await activate(oldRemove);
   assert.equal(h.requests.length,requests);assert.equal(h.deferredTimers,queued);assert.equal(h.panel.querySelector('h1'),currentHeading);
   release.resolve();await pending;
   assert.equal(h.requests.length,requests,'Retired read settlement cannot dispatch follow-up work');
-  assert.equal(h.status.textContent,'');assert.equal(h.entry.children.length,0);assert.equal(saves().length,beforeSaves,'Retired read cannot add History or flush state');inspect(which,kept);
+  assert.equal(h.status.textContent,'');assert.equal(h.entry.children.length,0);assert.equal(saves().length,beforeSaves+1,'Only the selected removal may flush state');inspect(which,kept);
   const other=which==='saved'?'history':'saved';await show(other);inspect(other,expected);await show(which);inspect(which,kept);
   // The equal-caption English occurrence is still live, and flushing its real
   // read must preserve only the selected list's exact French removal.
   await activate(action(origin,'en'));assert.deepEqual(listIdentity(reads().at(-1).args),expected[2]);assert.equal(h.replies.at(-1).source_edition,'enwiktionary');
-  assert.equal(h.entry.querySelector('h1').textContent,origin);assert.equal(reads().length,beforeReads+2);assert.equal(saves().length,beforeSaves+1);
+  assert.equal(h.entry.querySelector('h1').textContent,origin);assert.equal(reads().length,beforeReads+2);assert.equal(saves().length,beforeSaves+2);
   const stored=saves().at(-1).args;
   assert.deepEqual(Array.from(stored.saved,listIdentity),which==='saved'?kept:expected);
   assert.deepEqual(Array.from(stored.history,listIdentity),which==='history'?[expected[2],expected[0]]:[expected[2],expected[0],expected[1]]);
