@@ -85,6 +85,21 @@ export function expectedTextFragments(...roots) {
 const scriptError = span => typeof span?.text === 'string' && typeof span.classes === 'string' && span.classes.includes('scribunto-error') &&
   ['text','link','external_link'].includes(span.kind) && /(?:^|[ \t\r\n\f])scribunto-error(?:$|[ \t\r\n\f])/u.test(span.classes);
 
+// Read only a complete runtime diagnostic in a marked Reader span. In particular,
+// page-link titles are literal source titles, not Wikidata entity or sitelink IDs.
+function requestedSnapshot(text) {
+  if (!text.startsWith('Lua error in ')) return;
+  const match = /: (?:Wikibase (?:(entity|entity-term|entity-text) snapshot missing entity=([QPL][0-9]+(?:-[FS][0-9]+)?)|sitelink snapshot missing entity=(\S+) site=(\S+)|page-link snapshot missing title=(.+))|Site statistics snapshot missing field=(\S+))$/u.exec(text);
+  if (!match) return;
+  const [,operation,entity,siteEntity,site,title,field] = match;
+  if (entity) return {operation,entity};
+  if (site) return {operation:'sitelink',entity:siteEntity,site};
+  if (title) return {operation:'page-link',title};
+  if (['pages','articles','files','edits','users','activeUsers','admins'].includes(field) ||
+      /^numberof(?:pages|articles|files|edits|users|activeusers|admins)$/i.test(field))
+    return {operation:'site-statistics',field};
+}
+
 function collectTextFragments(roots, minimumLength, onScriptError, onCitation) {
   const expected = new Set();
   function add(text) {
@@ -97,7 +112,7 @@ function collectTextFragments(roots, minimumLength, onScriptError, onCitation) {
     if (!Array.isArray(value)) {
       if (onCitation && value.role === 'reference' && value.kind === 'link') onCitation(value);
       for (const child of Object.values(value)) {
-        if (onScriptError && scriptError(child)) onScriptError(child.text);
+        if (onScriptError && scriptError(child)) onScriptError(child.text, true);
         if (visibleText(child)) add(child.text + (child.trail || ''));
         visit(child);
       }
@@ -107,7 +122,7 @@ function collectTextFragments(roots, minimumLength, onScriptError, onCitation) {
     for (const child of value) {
       // Formatting and link boundaries can split a single error. Report the
       // marked field once, not one failure per span or per disclosure state.
-      if (onScriptError && !marked && scriptError(child)) { onScriptError(child.text); marked = true; }
+      if (onScriptError && scriptError(child)) { onScriptError(child.text, !marked); marked = true; }
       const text = visibleText(child) ? child.text + (child.trail || '') : '';
       // A combining mark may be stored separately from its base. The browser
       // presents them together, even across a formatting or link boundary.
@@ -720,10 +735,22 @@ export function entryTextProblems(entry, renderedText, bodyNodes, alternateText 
   }
   // Heading companions remain in the overall text oracle even though they
   // are excluded from the body oracle, just as summary nodes are in the DOM.
-  const expected = collectTextFragments([entry.sections, entry.references, entry.display_title, entry.preamble_spans], 3, text => {
-    problems.decodedScriptErrorFields = (problems.decodedScriptErrorFields ?? 0) + 1;
-    if (problems.decodedScriptErrorFields <= 4) (problems.decodedScriptErrorExamples ??= []).push(text.slice(0,160));
+  let inputs;
+  const expected = collectTextFragments([entry.sections, entry.references, entry.display_title, entry.preamble_spans], 3, (text, first) => {
+    if (first) {
+      problems.decodedScriptErrorFields = (problems.decodedScriptErrorFields ?? 0) + 1;
+      if (problems.decodedScriptErrorFields <= 4) (problems.decodedScriptErrorExamples ??= []).push(text.slice(0,160));
+    }
+    // One styled diagnostic field may contain several distinct requests.
+    const need = requestedSnapshot(text);
+    if (need) {
+      inputs ??= new Map();
+      const key = JSON.stringify(need), prior = inputs.get(key);
+      if (prior) ++prior.occurrences;
+      else inputs.set(key,{...need,occurrences:1});
+    }
   }, inspectCitation);
+  if (inputs) problems.missingBuildInputs = [...inputs.values()];
   let missing = 0;
   for (const fragment of expected) if (!texts.some(text => text.includes(fragment))) {
     if (++missing <= 4) (problems.missingTextExamples ??= []).push(fragment.slice(0, 120));

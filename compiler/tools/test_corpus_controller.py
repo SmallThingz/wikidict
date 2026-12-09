@@ -2944,6 +2944,22 @@ class SourceLuaDefectTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'Wikibase .* snapshot missing'):
                     f.seal().check()
 
+    def test_gaelic_support_page_and_citation_inputs_cannot_be_written_off_as_source_errors(self):
+        raw = (Path(__file__).resolve().parents[1] / 'src/encoder/gd-cu-support-reader.json').read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),
+                         'b02f4dfc57fe8f075832a6cff80562b743f07fe8cd50af70c79ad6713b84aff9')
+        entry, = json.loads(raw)['entries']
+        spans = controller._review_lua_spans({entry['language']: entry})
+        details = [span['message'].rsplit(': ', 1)[1] for span in spans]
+        self.assertCountEqual(details, ['Wikibase page-link snapshot missing title=cù',
+            'Wikibase entity snapshot missing entity=Q25670', 'Wikibase entity snapshot missing entity=Q190593'])
+        for span, detail in zip(spans, details):
+            with self.subTest(detail=detail):
+                f = self.fixture()
+                f.message = span['message']
+                with self.assertRaisesRegex(ValueError, detail + '; cannot waive'):
+                    f.seal().check()
+
     def test_missing_site_statistics_is_not_an_authored_module_failure(self):
         # Both mw.site.stats and the NUMBEROF* magic words report the missing
         # dated input; an otherwise complete manual cause review cannot waive it.

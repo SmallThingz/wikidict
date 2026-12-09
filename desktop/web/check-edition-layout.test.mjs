@@ -185,3 +185,23 @@ test('literal positional parameters are review candidates only within one visibl
     ['&#123;&#123;&#123;1&#125;&#125;&#125;',[]]])
     assert.equal(check(text,other).visiblePositionalParameterCandidates,undefined);
 });
+
+test('Serbian Reader dependency counts retain both sitelinks in one marked run list',async()=>{
+  const raw=await readFile(new URL('../../compiler/src/encoder/testdata/sr-ji-affix210/reader.json',import.meta.url));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'edc6a9c827c0e53c3bb27a749dd9571609a1e5ffeba34687704776cf426e09be');
+  const [e]=JSON.parse(raw).entries;
+  assert.deepEqual([e.title,e.language],['日','Јапански']);
+  const requests=entryTextProblems(e,'',1).missingBuildInputs;
+  assert.deepEqual(requests,[
+    {operation:'sitelink',entity:'Q2016252',site:'enwiki',occurrences:4},
+    {operation:'sitelink',entity:'Q36495',site:'enwiki',occurrences:1},
+    {operation:'sitelink',entity:'Q5736700',site:'enwiki',occurrences:2},
+  ]);
+  const span=e.sections[13].blocks[2].spans[17], control={kind:'text',text:span.text};
+  const inputs=spans=>entryTextProblems({preamble_spans:spans},'',0);
+  assert.equal(inputs([control,{...span,classes:'not-scribunto-error'}]).missingBuildInputs,undefined);
+  assert.equal(inputs([{...span,text:span.text+' (example)'}]).missingBuildInputs,undefined);
+  const mixed=inputs([span,{...span,text:'Lua error in Module:Citation/CS1: Wikibase entity snapshot missing entity=Q190593'}]);
+  assert.equal(mixed.decodedScriptErrorFields,1);
+  assert.deepEqual(mixed.missingBuildInputs,[{...requests[0],occurrences:1},{operation:'entity',entity:'Q190593',occurrences:1}]);
+});
