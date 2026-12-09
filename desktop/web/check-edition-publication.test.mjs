@@ -57,6 +57,30 @@ test('Web intake rejects mixed or incomplete Wikibase capture pins before readin
   }
 });
 
+test('Web intake compares the exact Writer build clock including adjacent i64 seconds',async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'edition-clock-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const name='.build-now-unix.json', capture=new URL('../../compiler/tools/testdata/ms-february/capture.json',import.meta.url);
+  const {input:{now_unix:epoch}}=JSON.parse(await readFile(capture));
+  assert.equal(epoch,1791731560);
+  async function verify(token,published){
+    const raw=token+'\n';
+    await writeFile(path.join(root,name),raw);
+    const manifest={edition:'mswiktionary',date:'20261001',status:'empty',blobs:0,
+      publication_files:{[name]:{size:Buffer.byteLength(raw),sha256:sha(raw)}}};
+    // Supply the original JSON number lexeme, not a rounded JS Number.
+    const bytes=JSON.stringify(manifest).slice(0,-1)+(published===undefined?'':',"now_unix":'+published)+'}';
+    await writeFile(path.join(root,'complete.json'),bytes);
+    return verifyPublicationMetadata(root,manifest.edition,'empty',sha(bytes));
+  }
+  for(const [a,b] of [[epoch,epoch+86400],[epoch,undefined],['null',epoch],['true','1'],['1','true'],
+    ['1.0','1'],['1','1e0'],['1','"1"'],['0','0'],['9007199254740992','9007199254740993'],
+    ['9223372036854775808','9223372036854775808']])
+    await assert.rejects(verify(a,b),/build time/);
+  for(const value of [epoch,'9223372036854775807']) assert.deepEqual(await verify(value,value),[name]);
+  assert.deepEqual(await verify('null',undefined),[name]);
+});
+
 test('Web intake binds sealed routing inputs even when all selected file hashes match', async t=>{
   const root=await mkdtemp(path.join(tmpdir(),'routing-inputs-'));
   t.after(()=>rm(root,{recursive:true,force:true}));

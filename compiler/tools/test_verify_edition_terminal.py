@@ -60,6 +60,39 @@ class EditionTerminalTests(unittest.TestCase):
                         stage(label, {**selected, key:table})
                     self.assertFalse((base / label).exists())
 
+    def test_reader_staging_binds_the_expansion_clock_without_coercion(self):
+        capture = Path(__file__).parent/'testdata/ms-february/capture.json'
+        epoch = json.loads(capture.read_bytes())['input']['now_unix']
+        self.assertEqual(epoch, 1791731560)
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base/'publication'
+            write_intake_control(root, [['mswiktionary','20261001','source.xml.bz2',10,'a'*40]])
+            manifest = root/'complete.json'
+            doc = json.loads(manifest.read_bytes())
+            clock = root/'.build-now-unix.json'
+            def stage(label, token, published):
+                data = token.encode() + b'\n'
+                clock.write_bytes(data)
+                doc['publication_files'][clock.name] = dict(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+                if published is None:
+                    doc.pop('now_unix', None)  # unset in the Writer's complete.json
+                else:
+                    doc['now_unix'] = published
+                raw = json.dumps(doc).encode()
+                manifest.write_bytes(raw)
+                copy_publication(root, base/label, hashlib.sha256(raw).hexdigest())
+            for index, (token, published) in enumerate([
+                    (str(epoch), epoch + 86400), (str(epoch), None), ('null', epoch),
+                    ('1', True), ('true', 1), ('1.0', 1), ('0', 0),
+                    (str(1<<63), 1<<63), (str(2**53), 2**53+1)]):
+                label = 'wrong-'+str(index)
+                with self.subTest(token=token, published=published), self.assertRaisesRegex(CheckFailure, '[Bb]uild time'):
+                    stage(label, token, published)
+                self.assertFalse((base/label).exists())
+            for token, published in [('null', None), (str(epoch), epoch), (str(2**63-1), 2**63-1)]:
+                stage('ok-'+token, token, published)
+
     def test_sealed_routing_inputs_reject_a_different_edition_before_staging(self):
         fixtures = Path(__file__).resolve().parents[1] / 'src/encoder/testdata'
         def pins(case):

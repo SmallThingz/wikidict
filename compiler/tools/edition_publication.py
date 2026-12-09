@@ -875,6 +875,26 @@ def _check_published_wikibase_capture(manifest):
         require_matching_wikibase_captures(inventories)
 
 
+NOW_UNIX_NAME = '.build-now-unix.json'
+
+
+def validate_now_unix(value):
+    if value is not None and (type(value) is not int or not 0 < value <= (1 << 63) - 1):
+        raise ValueError('Build time must be a positive signed 64-bit Unix timestamp')
+    return value
+
+
+def verify_publication_build_time(root, manifest, files):
+    # The Writer omits now_unix in complete.json for a null clock. Older
+    # inventories need not include the separate expansion-time record.
+    published = validate_now_unix(manifest.get('now_unix'))
+    if NOW_UNIX_NAME in files:
+        data = _sealed_bytes(root/NOW_UNIX_NAME, files[NOW_UNIX_NAME], 64)
+        recorded = validate_now_unix(json.loads(data.decode('utf-8')))
+        if recorded != published:
+            raise ValueError('Publication build time differs from the stored expansion clock')
+
+
 def _check_routing_sidecars(root, manifest, files):
     # These are independent Writer records of the inputs used to route links
     # and namespaces. Older output inventories need not declare either file.
@@ -903,6 +923,7 @@ def validate_publication_inventory(root, manifest, *, require_count=True):
     files = manifest.get('publication_files')
     if not isinstance(files, dict) or '.incomplete' in files:
         raise ValueError('Invalid publication inventory')
+    verify_publication_build_time(root, manifest, files)
     _check_routing_sidecars(root, manifest, files)
     blobs = 0
     physical_root = root.resolve(strict=True)
