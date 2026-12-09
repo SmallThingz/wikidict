@@ -5831,6 +5831,43 @@ test('both installed Arabic portrait titles preserve logical text and first-stro
   assert.equal(await query.evaluate(el=>getComputedStyle(el).direction),'ltr');
 });
 
+test('Arabic entry bodies keep punctuation with the source phrase and the IPA run in reading order',async t=>{
+  const {page,article,openWord}=await installedMemberPage(t,'../../android/app/src/androidTest/assets/','arabic-visual.wikblb',
+    {size:4442,sha256:'e88272c938178f2a74a9c5ab0f96608bb6cb56d3524f27ae98d25c16545a016e'});
+  // Measure text runs (including across styled span boundaries), not DOM order.
+  // These are plain article paragraphs, not an authored table/column direction.
+  async function positions(el,wanted){
+    await document.fonts.ready;
+    const walk=document.createTreeWalker(el,NodeFilter.SHOW_TEXT),nodes=[];
+    while(walk.nextNode())nodes.push(walk.currentNode);
+    return wanted.map(([literal,offset,length])=>{
+      const text=nodes.find(node=>node.data.includes(literal));
+      const start=text.data.indexOf(literal)+offset,range=document.createRange();
+      range.setStart(text,start);range.setEnd(text,start+length);
+      const r=range.getBoundingClientRect();
+      return {x:r.x+r.width/2,y:r.y+r.height/2,width:r.width};
+    });
+  }
+  for(const width of [320,730]){
+    await page.setViewportSize({width,height:820});
+    await openWord('-هُم');
+    const paragraph=article.locator('.paragraph > .body').filter({hasText:'ضَمِيْرٌ مُتَّصِلٌ'});
+    const referent=paragraph.getByRole('link',{name:'هُمْ',exact:true});
+    assert.equal(await referent.getAttribute('href'),'#'+encodeURIComponent('هُمْ'));
+    const [hyphen,letters]=await paragraph.evaluate(positions,[['-هُم',0,1],['-هُم',1,3]]);
+    assert.ok(hyphen.width>0 && letters.width>0 && hyphen.x>letters.x && Math.abs(hyphen.y-letters.y)<1,
+      'Leading hyphen is on the visual right of its Arabic phrase at '+width);
+    await openWord('آ');
+    const pronunciation=article.locator('.paragraph > .body').filter({hasText:'/ʔaː/'});
+    assert.equal(await pronunciation.innerText(),'أصد: /ʔaː/');
+    const [label,colon,glottal,a]=await pronunciation.evaluate(positions,[
+      ['أصد',0,3],[': ',0,1],['/ʔaː/',1,1],['/ʔaː/',2,1]]);
+    assert.ok([label,colon,glottal,a].every(r=>r.width>0 && Math.abs(r.y-label.y)<1));
+    assert.ok(label.x>colon.x && colon.x>a.x && a.x>glottal.x,
+      'RTL label and separator precede an LTR pronunciation at '+width);
+  }
+});
+
 test('all thirteen unfragmented links between installed English development entries round-trip by keyboard',async t=>{
   const {page,article,member:{name},reads,lookups,openWord}=await installedEnglishPage(t);
   const matrix={January:['month','December'],April:['month'],June:['month','July'],July:['month','June'],
