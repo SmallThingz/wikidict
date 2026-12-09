@@ -1987,6 +1987,39 @@ def validate_table_roots(roots, doc, defaults):
             raise ValueError('Table stylesheet resources differ from ordered head')
 
 
+def validate_expanded_missing_phase(metadata, expanded, title, start, end):
+    # Match shared/missing_dependency.zig: an occurrence can be referenced
+    # multiple times, but coordinates within each byte stream cannot overlap.
+    phase = decode(metadata)
+    if (not isinstance(phase, dict) or
+            set(phase) != {'schema', 'output_sha256', 'display_title_sha256', 'occurrences', 'output', 'display_title'} or
+            phase['schema'] != 'wikidict.missing-dependency-phase.v1' or
+            phase['output_sha256'] != digest(expanded) or phase['display_title_sha256'] != digest(title)):
+        raise ValueError('Expanded operation Missing phase differs')
+    occurrences = phase['occurrences']
+    if not isinstance(occurrences, list):
+        raise ValueError('Invalid Missing occurrence inventory')
+    for i, item in enumerate(occurrences, 1):
+        if (not isinstance(item, dict) or set(item) != {'id', 'title'} or
+                type(item['id']) is not int or item['id'] != i or not isinstance(item['title'], str) or not item['title']):
+            raise ValueError('Invalid Missing occurrence identity')
+    for key, size in (('output', len(expanded)), ('display_title', len(title))):
+        section = phase[key]
+        if (not isinstance(section, dict) or set(section) != {'ranges', 'unknown'} or
+                type(section['unknown']) is not bool or not isinstance(section['ranges'], list)):
+            raise ValueError('Invalid expanded operation Missing phase')
+        previous = 0
+        for interval in section['ranges']:
+            if (not isinstance(interval, dict) or set(interval) != {'start', 'end', 'occurrence'} or
+                    any(type(interval[k]) is not int for k in ('start', 'end', 'occurrence')) or
+                    not previous <= interval['start'] < interval['end'] <= size or
+                    not 1 <= interval['occurrence'] <= len(occurrences)):
+                raise ValueError('Invalid Missing range or occurrence')
+            if key == 'output' and interval['start'] < end and interval['end'] > start:
+                raise ValueError('Expanded operation overlaps a missing range')
+            previous = interval['end']
+
+
 def validate_current_expanded_operations(operations, doc, defaults):
     """Package current GET witnesses without granting native source equivalence.
 
@@ -2040,21 +2073,8 @@ def validate_current_expanded_operations(operations, doc, defaults):
         selected = expanded[start:end].decode()
         if not selected.startswith('<span ') or not selected.endswith('</span>'):
             raise ValueError('Expanded operation is not a complete span')
-        phase = decode(operation['missing_dependency_metadata'])
-        if (not isinstance(phase, dict) or phase.get('schema') != 'wikidict.missing-dependency-phase.v1' or
-                phase.get('output_sha256') != digest(expanded) or
-                phase.get('display_title_sha256') != digest(operation['display_title'].encode())):
-            raise ValueError('Expanded operation phase differs')
-        for key, size in (('output', len(expanded)), ('display_title', len(operation['display_title'].encode()))):
-            section = phase.get(key)
-            if (not isinstance(section, dict) or type(section.get('unknown')) is not bool or
-                    not isinstance(section.get('ranges'), list)):
-                raise ValueError('Invalid expanded operation Missing phase')
-            for interval in section['ranges']:
-                if (not isinstance(interval, dict) or type(interval.get('start')) is not int or
-                        type(interval.get('end')) is not int or not 0 <= interval['start'] < interval['end'] <= size or
-                        (key == 'output' and interval['start'] < end and interval['end'] > start)):
-                    raise ValueError('Expanded operation overlaps a missing range')
+        validate_expanded_missing_phase(operation['missing_dependency_metadata'], expanded,
+                                       operation['display_title'].encode(), start, end)
         response, prefix = transport['response'], transport['prefix']
         if (not isinstance(response, str) or not 0 < len(response.encode()) <= MAX_RESPONSE or '\0' in response or
                 not isinstance(prefix, str) or not 0 < len(prefix.encode()) <= 512 * 1024 or not response.startswith(prefix)):
