@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {link,mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {link,mkdir,mkdtemp,readFile,rm,symlink,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
@@ -199,4 +199,40 @@ test('edition intake binds the native pisany lookup and rejects a retargeted dup
   assert.deepEqual(await readFile(check),before);
   await writeFile(receipt,native);const done=await run('match',['--resume']);
   assert.equal(done.code,2,done.stderr); // no authenticated whole-edition native scan in this envelope
+});
+
+test('a private Web scan survives an absent native reader table without granting paired acceptance',async t=>{
+  const tmp=await mkdtemp(path.join(repo,'.tmp','w-'));t.after(()=>rm(tmp,{recursive:true,force:true}));
+  const root=path.join(tmp,'selection'),out=path.join(tmp,'result'),list=path.join(tmp,'editions.tsv');
+  await mkdir(root);
+  const edition='dewiktionary',files={};
+  // Unchanged original Writer members; a two-page test envelope, not the full edition.
+  for(const [name,size,sha256] of [
+    ['p3289.wikblb',25824,'ca4bdbbdbac2c17d96610f0a34b7d75206b38a75306364f34898a8c687b734e0'],
+    ['p519864.wikblb',8982,'217f02b706024d06687f47cad03824ddfc474ea2a7f65688a4aac6a11fc013ec']]){
+    await link(path.join(web,'testdata/de-tiff',name),path.join(root,name));files[name]={size,sha256};
+  }
+  const seal=JSON.stringify({edition,date:'20261001',status:'built',blobs:2,publication_files:files});
+  await writeFile(path.join(root,'complete.json'),seal);
+  await writeFile(list,'edition\tstatus\toutput_directory\tcomplete_sha256\n'+[edition,'built',root,hash(seal)].join('\t')+'\n');
+  const run=(...args)=>promisify(execFile)(process.execPath,[path.join(web,'check-edition-layout.mjs'),list,out,edition,...args],
+    {env:{...process.env,TMPDIR:tmp,XDG_CONFIG_HOME:path.join(tmp,'c'),XDG_CACHE_HOME:path.join(tmp,'k'),XDG_DATA_HOME:path.join(tmp,'d')}})
+    .then(()=>({code:0}),e=>({code:e.code,stderr:e.stderr}));
+  const paused=await run('--pause-after-members','1');assert.equal(paused.code,75,paused.stderr);
+  const ck=path.join(out,'checkpoint.json'),saved=await readFile(ck),state=JSON.parse(saved).state;
+  assert.equal(state.binding.reader,null);assert.equal(state.nextMember,1);
+  const reader=path.join(tmp,'local-edition-reader-checks.tsv');
+  // A configured but broken companion must not silently become Web-only.
+  await symlink('missing-reader-table.tsv',reader);
+  const dangling=await run('--resume');assert.equal(dangling.code,1);assert.match(dangling.stderr,/ENOENT.*local-edition-reader-checks/);
+  assert.deepEqual(await readFile(ck),saved);await rm(reader);
+  await writeFile(reader,'edition\tselected_complete_sha256\trecords\n');
+  const changed=await run('--resume');assert.equal(changed.code,1);assert.match(changed.stderr,/Resume edition input changed: reader/);
+  assert.deepEqual(await readFile(ck),saved);
+  await rm(reader);
+  const finished=await run('--resume');assert.equal(finished.code,2,finished.stderr);
+  const totals=JSON.parse(await readFile(path.join(out,'run.json'))),row=JSON.parse(await readFile(path.join(out,'editions.jsonl')));
+  assert.equal(totals.readerTableSha256,null);assert.equal(totals.incompleteEditions,1);
+  assert.deepEqual([row.indexed,row.decoded,row.views,row.fullLayoutAtBothWidths],[2,2,[2,2],true]);
+  assert.equal(row.nativeComparison,'no-reader-table');assert.equal(row.nativeScanEvidenceMissing,true);
 });

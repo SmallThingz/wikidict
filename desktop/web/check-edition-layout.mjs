@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {constants, createReadStream} from 'node:fs';
-import {mkdir, open, readFile, realpath, rename, writeFile} from 'node:fs/promises';
+import {lstat, mkdir, open, readFile, realpath, rename, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {createInterface} from 'node:readline';
 import {spawnSync} from 'node:child_process';
@@ -20,6 +20,7 @@ const web = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(web, '../..');
 if (process.argv.slice(2).join(' ') === '--help') {
   console.log('node desktop/web/check-edition-layout.mjs INVENTORY.tsv NEW_OUTPUT_DIR EDITION... [--resume] [--require-source-pages] [--compare-transport] [--verify-viewport-parity] [--pause-after-members N] [--checkpoint-rows N] [--pause-after-rows N] [--scroll-review CASES.json] [--source-partitions FILE.json] [--figure-witness FILE.json]');
+  console.log('If local-edition-reader-checks.tsv is absent, Web inspection still runs. The report records no-reader-table and exits incomplete (2); a present but invalid table is an error.');
   console.log('Atomic checkpoints retain each completed member and at most 2048 processed rows within a member. --resume requires the same inputs and renderer. --checkpoint-rows N (1..2048) selects a smaller interval; --pause-after-rows N stops at the next checkpoint. Pause options exit 75.');
   console.log('--require-source-pages requires source-bound selections and a distinct page and revision ID for every selected XML page, matched to the sealed producer index by page and counted by namespace. This does not attest content fidelity.');
   console.log('A --scroll-review row may specify sourceSense:{heading,code,section,text} for one directly owned visible definition. Add etymology (a compiled section anchor or explicit null for no origin) to require its recorded lexical owner. Its group must also match sourceInventorySha256 in the inventory.');
@@ -94,17 +95,26 @@ function selectedSourceHash(edition) {
   return hash;
 }
 // Native Reader counts distinct resolved destinations. Web coverage visits each stored body, including redirect envelopes.
-const readerTable = await readFile(path.join(path.dirname(inventory), 'local-edition-reader-checks.tsv'));
-const [readerHead, ...readerLines] = readerTable.toString('utf8').trimEnd().split('\n');
-const columns = readerHead.split('\t');
-const readColumn = key => {const i = columns.indexOf(key); assert(i >= 0); return i;};
-const [editionCol, hashCol, countCol] = ['edition','selected_complete_sha256','records'].map(readColumn);
-const summaryCol = columns.indexOf('scan_summary'), summaryShaCol = columns.indexOf('scan_summary_sha256');
-const readerRows = new Map(readerLines.map(line => {
-  const fields = line.split('\t');
-  return [fields[editionCol], {sha: fields[hashCol], count: fields[countCol], summary: fields[summaryCol], summarySha: fields[summaryShaCol]}];
-}));
-assert.equal(readerRows.size, readerLines.length, 'Duplicate Reader edition row');
+const readerPath = path.join(path.dirname(inventory), 'local-edition-reader-checks.tsv');
+// A missing companion is not a missing Web input. A dangling link or an
+// unreadable, malformed or changed companion must still fail normally.
+const hasReaderTable = await lstat(readerPath).then(()=>true,error=>{if(error.code==='ENOENT')return false;throw error;});
+const readerTable = hasReaderTable ? await readFile(readerPath) : null;
+const readerDigest = readerTable===null ? null : digest(readerTable);
+function parseReaderRows(bytes) {
+  const [readerHead, ...readerLines] = bytes.toString('utf8').trimEnd().split('\n');
+  const columns = readerHead.split('\t');
+  const readColumn = key => {const i = columns.indexOf(key); assert(i >= 0); return i;};
+  const [editionCol, hashCol, countCol] = ['edition','selected_complete_sha256','records'].map(readColumn);
+  const summaryCol = columns.indexOf('scan_summary'), summaryShaCol = columns.indexOf('scan_summary_sha256');
+  const rows = new Map(readerLines.map(line => {
+    const fields = line.split('\t');
+    return [fields[editionCol], {sha: fields[hashCol], count: fields[countCol], summary: fields[summaryCol], summarySha: fields[summaryShaCol]}];
+  }));
+  assert.equal(rows.size, readerLines.length, 'Duplicate Reader edition row');
+  return rows;
+}
+const readerRows = readerTable===null ? null : parseReaderRows(readerTable);
 const selected = editions.map(id => {
   assert(/^[a-z0-9_-]+wiktionary$/.test(id));
   const row = selections.get(id);
@@ -128,7 +138,7 @@ for (const [edition, status, relative, sha] of selected) {
   const evidence = await verifyPublicationEvidence(root, edition, status, sha, sourceHash,
     {includePageCounts:true, includeExcludedTitles:true, memberStamps:memberStamps.get(edition)});
   if (evidence.excludedTitles) exclusions.set(edition,evidence.excludedTitles);
-  scans.set(edition, await nativeScan(readerRows.get(edition), sha, path.dirname(inventory), sourceHash,
+  scans.set(edition, readerRows===null ? {nativeComparison:'no-reader-table'} : await nativeScan(readerRows.get(edition), sha, path.dirname(inventory), sourceHash,
     evidence.namespaceCoverageTotals, evidence.pageCounts));
 }
 
@@ -209,7 +219,7 @@ const directory = await open(out, 'r');
 const lock = spawnSync('flock', ['-n','3'], {stdio:['ignore','ignore','inherit',directory.fd]});
 assert.equal(lock.status, 0, 'Layout output is in use or cannot be locked');
 const checkpointPath = path.join(out, 'checkpoint.json');
-const selectionBinding = {selected, inventory:digest(inventoryBytes), reader:digest(readerTable)};
+const selectionBinding = {selected, inventory:digest(inventoryBytes), reader:readerDigest};
 let saved;
 if (resume) {
   const {state, sha256} = JSON.parse(await readFile(checkpointPath,'utf8'));
@@ -910,7 +920,7 @@ try {
     // Earlier editions (including fully resumed ones) and separate review
     // witnesses may have changed while later editions were being rendered.
     for (const edition of memberStamps.keys()) await finishPublication(edition);
-    await writeFile(path.join(out,'run.json'),JSON.stringify({editions,widths,requireSourcePages,...(partitionCases && {sourcePartitionsSha256:binding.sourcePartitionsSha256}),inventorySha256:digest(inventoryBytes),readerTableSha256:digest(readerTable),productBundleSha256:digest(js),cssSha256:digest(css),fontSha256:digest(font),browser:browser.version(),issues:issueCount,incompleteEditions})+'\n');
+    await writeFile(path.join(out,'run.json'),JSON.stringify({editions,widths,requireSourcePages,...(partitionCases && {sourcePartitionsSha256:binding.sourcePartitionsSha256}),inventorySha256:digest(inventoryBytes),readerTableSha256:readerDigest,productBundleSha256:digest(js),cssSha256:digest(css),fontSha256:digest(font),browser:browser.version(),issues:issueCount,incompleteEditions})+'\n');
   }
   if (process.exitCode !== 75 && incompleteEditions) process.exitCode = 2;
 } finally {await browser.close(); await summary.close(); await failures.close(); await progress.close(); await directory.close();}
