@@ -1701,32 +1701,6 @@ def verify_publication_members(root, snapshot, members):
                 'publication member differs: ' + name)
 
 
-def verify_source_page_sql(path, publication, producer_ids):
-    """Read the selected inventory member in place; never unpack it to disk."""
-    import category_tree_snapshot
-    import zlib
-    name = f"{publication['edition']}-{publication['date']}-page.sql.gz"
-    rows = [row for row in publication['build_inputs']['files'] if row[:3] == [publication['edition'], publication['date'], name]]
-    require(path.name == name and len(rows) == 1, 'Page SQL not selected by edition source inventory')
-    size, sha1 = rows[0][3:]
-    # Authenticate and parse the same descriptor. A replaced or edited file
-    # cannot acquire the identity of the originally selected compressed dump.
-    before = file_binding(path)
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
-        info = os.fstat(stream.fileno())
-        require(stat.S_ISREG(info.st_mode) and info.st_size == size and
-                os.path.samestat(info, path.lstat()), 'Page SQL size or type differs from selected inventory')
-        require(hashlib.file_digest(stream, 'sha1').hexdigest() == sha1, 'Page SQL digest differs from selected inventory')
-        stream.seek(0)
-        columns = ('page_id', 'page_namespace', 'page_latest', 'page_is_redirect', 'page_content_model', 'page_len')
-        try:
-            proof = producer_ids.compare_page_sql(category_tree_snapshot.rows(stream, columns, table=b'page'))
-        except (EOFError, zlib.error) as error:
-            raise ValueError('Invalid compressed page SQL') from error
-        require(file_binding(path) == before, 'Page SQL changed during comparison')
-    return dict(proof, page_sql_sha1=sha1)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     installed_reader = Path('zig-out/bin/wikidict')
@@ -1850,7 +1824,7 @@ def run_audit(args, report_files):
                 if index_path is not None:
                     pending = fallback_titles
                     if args.definition_dump or sql_path:
-                        producer_ids = page_index_audit.PageIdMembership(retain_xml=bool(args.definition_dump))
+                        producer_ids = page_index_audit.PageIdMembership(retain_xml=bool(args.definition_dump), track_sql_titles=sql_path is not None)
                         if pending and args.definition_dump:
                             # The XML must witness each title independently of the index.
                             pending = {ns: titles.copy() for ns, titles in pending.items()}
@@ -1860,7 +1834,8 @@ def run_audit(args, report_files):
                         index_path, coverage, page_ids=producer_ids, fallback_titles=pending, reviewed_exclusions=exclusions)
                     if sql_path is not None:
                         sql_before = file_binding(sql_path)
-                        producer_index['source_page_sql'] = verify_source_page_sql(sql_path, publication, producer_ids)
+                        producer_index['source_page_sql'] = page_index_audit.verify_source_page_sql(
+                            sql_path, publication['edition'], publication['date'], publication['build_inputs']['files'], producer_ids)
                         if not args.definition_dump:
                             producer_ids = None
                     if exclusions:

@@ -142,6 +142,10 @@ class _PageBand:
         self.size_ids |= bit
 
 
+def _id_title_hash(page_id, title):
+    return int.from_bytes(hashlib.sha256(page_id.to_bytes(8, 'big') + title).digest(), 'big')
+
+
 class PageIdMembership:
     """Transient exact (page ID, namespace) membership for a paired XML audit.
 
@@ -154,8 +158,9 @@ class PageIdMembership:
     population in any traversal order, without retaining every title.
     This fingerprint supplements (does not replace) exact ID membership.
     """
-    def __init__(self, *, retain_xml=True):
+    def __init__(self, *, retain_xml=True, track_sql_titles=False):
         self.retain_xml = retain_xml
+        self._sql_titles = 0 if track_sql_titles else None
         self.bands = {}
         self.redirects = {}
         self.unavailable = {}
@@ -171,8 +176,7 @@ class PageIdMembership:
         # Each side supplies each wiki-wide ID exactly once. Bind the literal
         # UTF-8 to its fixed-width ID so exchanging two titles changes the
         # fingerprint even if the complete bag of spellings is unchanged.
-        value = hashlib.sha256(page_id.to_bytes(8, 'big') + title).digest()
-        self._ordinary_titles ^= int.from_bytes(value, 'big')
+        self._ordinary_titles ^= _id_title_hash(page_id, title)
 
     def add(self, page_id, ns, title, target=None, *, revision, content_model, timestamp, contributor=b'', has_source=True, revision_size=None):
         if not page_id:
@@ -194,6 +198,15 @@ class PageIdMembership:
         part.ids |= bit
         part.owners[ns] = part.owners.get(ns, 0) | bit
         part.models[content_model] = part.models.get(content_model, 0) | bit
+        if self._sql_titles is not None:
+            # DB keys exclude a non-main namespace prefix. Its numeric ID is
+            # matched separately. A colon in a main-namespace title is literal.
+            local = title
+            if ns:
+                prefix, sep, local = title.partition(b':')
+                if not prefix or not sep or not local:
+                    raise ValueError(f'Producer title has no local name in namespace {ns} at page ID {page_id}')
+            self._sql_titles ^= _id_title_hash(page_id, local)
         if not self.retain_xml:
             # A SQL-only join needs the redirect flag, not either title, the
             # actor table, timestamps, availability or the title fingerprint.
@@ -225,19 +238,21 @@ class PageIdMembership:
 
     def compare_page_sql(self, records):
         """Compare, but do not consume, a sealed index before any XML pass."""
-        if self.index_sha256 is None:
-            raise ValueError('Page SQL requires a sealed producer index')
+        if self.index_sha256 is None or self._sql_titles is None:
+            raise ValueError('Page SQL requires a sealed producer index with local title identities')
         seen = {}
         matched = models = sizes = 0
-        for page_id, ns, rev, redirect, model, size in records:
+        titles = 0
+        for page_id, ns, rev, redirect, model, size, key in records:
             if (any(type(n) is not int or n < 0 for n in (page_id, ns, rev, redirect, size))
-                    or not page_id or redirect not in (0, 1) or (model is not None and not isinstance(model, bytes))):
+                    or not isinstance(key, bytes) or not key or not page_id or redirect not in (0, 1) or (model is not None and not isinstance(model, bytes))):
                 raise ValueError(f'Invalid page SQL metadata at page ID {page_id}')
             band = page_id >> 10
             bit = mark_page_id(seen, band, page_id, 'SQL')
             part = self.bands.get(band)
             if part is None or not (part.owners.get(ns, 0) & bit):
                 raise ValueError(f'Page SQL ID {page_id} in namespace {ns} absent from producer index')
+            titles ^= _id_title_hash(page_id, key.replace(b'_', b' '))
             if rev != part.revisions[(part.ids & (bit - 1)).bit_count()]:
                 raise ValueError(f'Page SQL latest revision differs at page ID {page_id}')
             if bool(redirect) != (page_id in self.redirects):
@@ -255,7 +270,9 @@ class PageIdMembership:
             missing = part.ids & ~seen.get(band, 0)
             if missing:
                 raise ValueError(f'Producer page ID {(band << 10) + missing.bit_length() - 1} absent from page SQL')
-        return dict(page_index_sha256=self.index_sha256, matched_pages=matched,
+        if titles != self._sql_titles:
+            raise ValueError('Page SQL local titles differ for matched producer page IDs')
+        return dict(page_index_sha256=self.index_sha256, matched_pages=matched, matched_local_titles=matched,
                     matched_explicit_models=models, matched_single_slot_sizes=sizes)
 
     def take(self, page_id, ns, title, target=None, *, revision=None, content_model=None, timestamp=None, contributor=None, verify_size=False, revision_size=None):
@@ -356,7 +373,7 @@ def producer_census(path, coverage, *, page_ids=None, fallback_titles=None, revi
     return _scan_producer_index(path, coverage, page_ids, fallback_titles, reviewed_exclusions=reviewed_exclusions)
 
 
-def selected_index_census(path, *, dump_size=None, raw_dump=None, whole_raw_export=False, expected_database=None, templates=None, modules=None, module_redirects=None, zstd_table=None, stage_offsets=False):
+def selected_index_census(path, *, page_ids=None, dump_size=None, raw_dump=None, whole_raw_export=False, expected_database=None, templates=None, modules=None, module_redirects=None, zstd_table=None, stage_offsets=False):
     """Inspect the input before encoding, optionally binding an entire raw export."""
     if expected_database is not None and not whole_raw_export:
         raise ValueError('A raw XML database check requires a whole raw export')
@@ -366,7 +383,7 @@ def selected_index_census(path, *, dump_size=None, raw_dump=None, whole_raw_expo
     if zstd_table is not None and (raw_dump is None or dump_size is None):
         raise ValueError('Zstd frame check requires the selected physical source')
     ranges = CompressedTextRanges() if zstd_table is not None else None
-    result = _scan_producer_index(path, None, None, None, dump_size, raw_dump, owners, templates, modules,
+    result = _scan_producer_index(path, None, page_ids, None, dump_size, raw_dump, owners, templates, modules,
                                   module_redirects=module_redirects, zstd_ranges=ranges)
     if ranges is not None:
         if 'highest_stream_id' not in result:
@@ -598,7 +615,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
     # Two distinct pages can agree with the XML on the same revision ID.
     # Count distinct positive current revisions in a sealed input without
     # retaining rows or allocating up to the highest revision ID.
-    revision_bands = {} if coverage is not None else None
+    revision_bands = {} if coverage is not None or page_ids is not None else None
     # reviewed_nonlexical.Review.rowIndex checks a collision on either the
     # page ID or the literal title. Keep the title keys after a match so a
     # second, differently numbered row cannot reuse an already consumed name.
@@ -730,3 +747,30 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                 redirect_rows={str(k):v for k,v in redirects.items()},
                 rows_without_source={str(k):v for k,v in absent.items()},
                 redirect_rows_without_source={str(k):v for k,v in absent_redirects.items()})
+
+def verify_source_page_sql(path, edition, date, files, producer_ids):
+    """Compare the dated compressed member selected by an authenticated inventory."""
+    import category_tree_snapshot
+    import zlib
+    from audit_checkpoint import file_binding
+    name = f'{edition}-{date}-page.sql.gz'
+    selected = [row for row in files if tuple(row[:3]) == (edition, date, name)]
+    if path.name != name or len(selected) != 1:
+        raise ValueError('Page SQL not selected by edition source inventory')
+    size, sha1 = selected[0][3:]
+    before = file_binding(path)
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size != size or not os.path.samestat(info, path.lstat()):
+            raise ValueError('Page SQL size or type differs from selected inventory')
+        if hashlib.file_digest(stream, 'sha1').hexdigest() != sha1:
+            raise ValueError('Page SQL digest differs from selected inventory')
+        stream.seek(0)
+        columns = ('page_id', 'page_namespace', 'page_latest', 'page_is_redirect', 'page_content_model', 'page_len', 'page_title')
+        try:
+            proof = producer_ids.compare_page_sql(category_tree_snapshot.rows(stream, columns, table=b'page'))
+        except (EOFError, zlib.error) as error:
+            raise ValueError('Invalid compressed page SQL') from error
+        if file_binding(path) != before:
+            raise ValueError('Page SQL changed during comparison')
+    return dict(proof, page_sql_sha1=sha1)
