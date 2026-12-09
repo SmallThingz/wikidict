@@ -343,6 +343,29 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 else:
                     self.assertEqual(producer_census(index,coverage,page_ids=PageIdMembership())['distinct_revision_id_rows'],expected)
 
+    def test_raw_preflight_rejects_a_second_owner_of_the_same_current_revision(self):
+        from page_index_audit import selected_index_census
+        # Keep genuine Manx rows, changing only the second revision. Their page
+        # IDs, source extents and titles still identify two different pages.
+        original = Path(__file__).with_name('testdata')/'gv-regional-proper-nouns/dated-page-index.tsv'
+        with original.open('rb') as f:
+            a, b = [next(f).rstrip(b'\n').split(b'\t') for _ in range(2)]
+        self.assertNotEqual(a[4], b[4]); self.assertNotEqual(a[5], b[5])
+        with tempfile.TemporaryDirectory() as tmp:
+            index = Path(tmp)/'page-index.tsv'
+            def write():
+                index.write_bytes(b'\t'.join(a) + b'\n' + b'\t'.join(b) + b'\n')
+            write()
+            self.assertEqual(selected_index_census(index)['input_pages'], 2)
+            b[5] = b'0' + a[5]
+            write()
+            with self.assertRaisesRegex(ValueError,'Duplicate producer current revision ID'):
+                selected_index_census(index)
+            # A zero sentinel reports no known current revision, not a collision.
+            a[5] = b[5] = b'0'
+            write()
+            self.assertEqual(selected_index_census(index)['distinct_revision_id_rows'], 0)
+
     def test_exact_membership_of_retained_hsb_and_manx_page_ids(self):
         from page_index_audit import PageIdMembership, producer_census
         data = Path(__file__).with_name('testdata')
