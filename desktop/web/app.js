@@ -252,17 +252,39 @@ function chooseLinkLanguage(title,choices,isCurrent,originPosition){
  panel.append(dialog);
  dialog.showModal();
 }
+function speechLocale(tag){
+ if(typeof tag!=='string')return null;
+ try{return new Intl.Locale(tag.trim().replaceAll('_','-'));}catch{return null;}
+}
+function offlineVoice(voices,requested,device){
+ // As on Android, honor a matching local default first. For an unqualified
+ // dictionary language, prefer the device dialect, not the first engine row.
+ const preferred=requested.region||requested.script||device?.language!==requested.language?requested:device;
+ let best=null,score=-1;
+ for(const voice of voices){
+  if(!voice.localService)continue;
+  const locale=speechLocale(voice.lang);
+  if(locale?.language!==requested.language)continue;
+  if(voice.default)return voice;
+  const rank=locale.baseName===preferred.baseName?3:
+   preferred.region&&locale.region===preferred.region&&(!preferred.script||locale.script===preferred.script)?2:
+   locale.baseName===requested.language?1:0;
+  if(rank>score){best=voice;score=rank;}
+ }
+ return best;
+}
 function speak(){
  if(!current)return;
- const lang=current.language_code;
- if(!lang||lang==='und'){status('No language is identified for offline pronunciation.');return;}
+ const lang=speechLocale(current.language_code);
+ if(!lang?.language||lang.language==='und'){status('No language is identified for offline pronunciation.');return;}
  const synth=globalThis.speechSynthesis;
  if(!synth||typeof SpeechSynthesisUtterance!=='function'){status('Offline pronunciation is unavailable in this browser.');return;}
- const voices=synth.getVoices().filter(v=>v.localService&&v.lang.split('-')[0]===lang.split('-')[0]);
- const voice=voices.find(v=>v.default)||voices.find(v=>v.lang===navigator.language)||voices[0];
- if(!voice){status('No offline voice for this language is installed.');return;}
+ const voice=offlineVoice(synth.getVoices(),lang,speechLocale(navigator.language));
+ const unavailable='No offline voice for this language is installed.';
+ if(!voice){status(unavailable);return;}
  synth.cancel();
  const speech=new SpeechSynthesisUtterance(current.title);speech.voice=voice;speech.lang=voice.lang;synth.speak(speech);
+ if($('status').textContent===unavailable)status('');
 }
 function renderWord(){
  if(!current){navigate('search');return;}
