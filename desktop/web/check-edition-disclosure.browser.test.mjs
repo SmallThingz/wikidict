@@ -5699,6 +5699,46 @@ test('Greek study card reveals authored content instead of repeating its languag
   assert.ok(await noun.evaluate(s=>s.parentElement.open && s.parentElement.innerText.includes('διεύρυνση του γυναικείου ρόλου')));
 });
 
+test('every credited title in the Android English development member renders its complete stored article in Web',async t=>{
+  const assets=new URL('../../android/app/src/debug/assets/',import.meta.url);
+  const attribution=await readFile(new URL('../ATTRIBUTION.md',assets),'utf8');
+  const titles=Array.from(attribution.matchAll(/^- \[([^\]]+)\]\(https:\/\/en\.wiktionary\.org\/wiki\//gm),m=>m[1]);
+  const {source,index}=await openPublicationIndex(fileURLToPath(assets),'English.wikblb',{size:3365898,
+    sha256:'1388760245fdfc7aaadebe1770415f44cf26e391811abae8d62b4044528b4ee3'});
+  assert.equal(titles.length,30);
+  assert.deepEqual(index.rows.map(row=>row.title).sort(),titles.slice().sort());
+  const member={...index,id:'en-dev',name:'English.wikblb',source}, views=collections([member]);
+  const page=await readerPage(t);
+  await page.evaluate(async()=>{
+    window.Product=Object.assign({},...await Promise.all([import('/renderer.js'),import('/media.js'),
+      import('/check-edition-text.js'),import('/check-edition-link-name.js')]));
+    if(!(await document.fonts.load('16px Reader')).length) throw Error('Reader font unavailable');
+  });
+  const failures=[];
+  for(const title of titles){
+    const hit=exact(views,{context:member.id,title});
+    assert.equal(hit?.raw_key,title);
+    const entry=await readEntry([member],hit,(d,r)=>d.source.read(r.offset,r.length));
+    assert.deepEqual([entry.title,entry.language],[title,'English']);
+    // One article in memory; no unpacked dictionary or screenshots written to disk.
+    for(const width of [360,900]){
+      await page.setViewportSize({width,height:780});
+      const [result]=await page.evaluate(inspectBatch,{edition:'enwiktionary',entries:[entry]});
+      if(result.problems?.outsideViewportCandidates){
+        // Wide authored content may live in a horizontal scroller. Exercise both
+        // edges of every flagged text range rather than treating overflow as lost text.
+        const reach=await page.evaluate(inspectScroll);
+        assert.equal(reach.outsideNodes,result.problems.outsideViewportCandidates,title);
+        if(reach.reachableNodes===reach.outsideNodes)delete result.problems.outsideViewportCandidates;
+        else result.problems.unreachable=reach.unreachableExamples;
+      }
+      if(result.error||!result.bodyNodes||Object.keys(result.problems).length)
+        failures.push({title,width,issue:result.error??result.problems,bodyNodes:result.bodyNodes});
+    }
+  }
+  assert.deepEqual(failures,[]);
+});
+
 test('legacy language lookup stops at the visible owner in the retained English development dictionary',async t=>{
   const root=fileURLToPath(new URL('../../android/app/src/debug/assets/',import.meta.url));
   const {source,index}=await openPublicationIndex(root,'English.wikblb',{size:3365898,
