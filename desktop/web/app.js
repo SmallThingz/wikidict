@@ -42,10 +42,13 @@ function exposedReadingLink(link){
  }
  return false;
 }
-function readingPosition(){
- if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)
+function readingPosition(activatedAnchor){
+ if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__){
+  if(__WIKIDICT_NATIVE_ARTICLE__.hasDirectDocument())
+   return {...documentReadingPosition(undefined,activatedAnchor),directDocument:true};
   return {hit:{...currentHit},nativeRow:__WIKIDICT_NATIVE_ARTICLE__.snapshot(),scroll:[window.scrollX,window.scrollY]};
- else return stockReadingPosition();
+ }
+ else return documentReadingPosition(readingDisclosureState(entryView));
 }
 const articleTablePorts='.table-scroll,table.compiled-caption-scroll';
 function tablePortOwner(port){
@@ -71,8 +74,8 @@ function restoreScrolledTables(saved){
   if(now&&now.every((field,i)=>field===owner[i]))port.scrollTo({left:x,top:y,behavior:'instant'});
  }
 }
-function stockReadingPosition(){
- const links=[...entryView.querySelectorAll('a')],index=links.indexOf(document.activeElement);
+function documentReadingPosition(disclosures,activatedAnchor){
+ const links=[...entryView.querySelectorAll('a')],index=links.indexOf(activatedAnchor??document.activeElement);
  const link=index<0?null:links[index],ports=[];
  // A page may be scrolled inside an inflection table, independently of the
  // window. A focused link also owns reflow adjustment along its path.
@@ -81,19 +84,27 @@ function stockReadingPosition(){
   if(width!==undefined||el.scrollLeft||el.scrollTop)
    ports.push({depth,tag:el.localName,cls:el.getAttribute('class'),x:el.scrollLeft,y:el.scrollTop,width});
  }
- return {hit:{...currentHit},tables:scrolledReadingTables(link),disclosures:readingDisclosureState(entryView),details:[...entryView.querySelectorAll('details')].map(el=>el.open),
+ return {hit:{...currentHit},tables:scrolledReadingTables(link),disclosures,details:[...entryView.querySelectorAll('details')].map(el=>el.open),
   scroll:[window.scrollX,window.scrollY],link:link&&{index,href:link.getAttribute('href'),ports,
    viewport:exposedReadingLink(link)?[window.innerWidth,window.innerHeight]:null}};
 }
-function restoreReadingPosition(previous){
+function restoreReadingPosition(previous,restoreFocus=true){
  const version=renderVersion;
  const details=[...entryView.querySelectorAll('details')];
- if(details.length===previous.details.length)details.forEach((el,i)=>{el.open=previous.details[i];});
- restoreReadingDisclosures(entryView,previous.disclosures);
+ if(details.length===previous.details.length)details.forEach((el,i)=>{
+  // Closing leaves this section's own summary visible, but must not
+  // hide a control the reader has just focused inside its body.
+  if(restoreFocus||previous.details[i]||!el.contains(document.activeElement)||
+     el.querySelector(':scope > summary')?.contains(document.activeElement))el.open=previous.details[i];
+ });
+ if(typeof __WIKIDICT_NATIVE_MODE__==='undefined'||!__WIKIDICT_NATIVE_MODE__)
+  restoreReadingDisclosures(entryView,previous.disclosures);
+ if(!restoreFocus)return; // The reader moved focus while this direct document mounted.
  restoreScrolledTables(previous.tables);
  const link=previous.link&&entryView.querySelectorAll('a')[previous.link.index];
  if(link&&link.getAttribute('href')===previous.link.href){
-  revealReadingAncestors(entryView,link);
+  if(typeof __WIKIDICT_NATIVE_MODE__==='undefined'||!__WIKIDICT_NATIVE_MODE__)
+   revealReadingAncestors(entryView,link);
   const ports=previous.link.ports||[];
   for(let el=link.parentElement,depth=0,i=0;el&&el!==entryView&&i<ports.length;el=el.parentElement,++depth){
    if(depth!==ports[i].depth)continue;
@@ -195,7 +206,13 @@ async function open(hit,fragment,{fromLink=false,restore=null,originPosition=nul
   if(historyError)status(historyError,true);
   entryView.focus({preventScroll:true});
   await opening;
-  if(restore&&page==='reading'&&currentHit===hit&&renderVersion===owner)window.scrollTo(...restore.scroll);
+  if(restore&&page==='reading'&&currentHit===hit&&renderVersion===owner){
+   // Only the same installed direct-document route owns these disclosures
+   // and anchor occurrences. Paged/unsupported articles keep their row path.
+   if(restore.directDocument&&__WIKIDICT_NATIVE_ARTICLE__.hasDirectDocument()){
+    restoreReadingPosition(restore,document.activeElement===entryView);
+   }else window.scrollTo(...restore.scroll);
+  }
  }else{
   navigate('reading');
   if(historyError)status(historyError,true);
@@ -209,7 +226,7 @@ async function open(hit,fragment,{fromLink=false,restore=null,originPosition=nul
   }
  }
 }
-async function openLink(target,targetFragment){
+async function openLink(target,targetFragment,activatedAnchor){
  const {title:name,fragment:anchor,lookupTitle}=readingLinkParts(target,targetFragment);
  if(isSourceSpecialPageTitle(name)){
   const url=sourceSpecialPageURL(target,current?.source_edition,targetFragment);
@@ -219,7 +236,7 @@ async function openLink(target,targetFragment){
  if(name){
   // Preserve the activated link and its view before an asynchronous lookup
   // or chooser gives the user time to move focus elsewhere.
-  const originPosition=readingPosition();
+  const originPosition=readingPosition(activatedAnchor);
   const version=++renderVersion,isCurrent=()=>page==='reading'&&version===renderVersion;
   const result=await readForView('exact',{title:lookupTitle,
    fragment:anchor,context:current?.navigation_context||currentHit?.context||currentHit?.dictionary,offerLanguages:true},isCurrent);
@@ -346,7 +363,7 @@ function renderWord(){
   return __WIKIDICT_NATIVE_ARTICLE__.mount({
    entryView,entry,hit,actions,settings:state.settings,fragment:arguments[0]?.fragment,restore:arguments[0]?.restore,
    onFindWord:readingTrail.length?undefined:()=>owns()&&navigate('search'),
-   onInternal:(target,fragment)=>owns()&&performAction(()=>openLink(target,fragment)),
+   onInternal:(target,fragment,anchor)=>owns()&&performAction(()=>openLink(target,fragment,anchor)),
    onExternal:target=>owns()&&performAction(()=>{
     const url=safeURL(target,entry.source_edition);
     if(url)window.open(url,'_blank','noopener,noreferrer');else status('Unsupported external link in the native article.');

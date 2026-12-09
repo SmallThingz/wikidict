@@ -53,13 +53,62 @@ export async function compareDirectLexical(browser,stock,native) {
       await first.press('Enter');
       await page.waitForFunction(()=>document.getElementById('status').textContent==='Word is not installed in this dictionary.');
       assert.ok(await first.evaluate(el=>el===document.activeElement));
-      await details.last().getByRole('link',{name:label,exact:true}).press('Enter');
+      // Only direct language records are installed. Returning from the
+      // second same-label link must restore that occurrence, not the first.
+      await details.first().locator('summary').press('Space');
+      assert.equal(await details.first().evaluate(el=>el.open),false);
+      const second=details.last().getByRole('link',{name:label,exact:true});
+      await second.press('Enter');
       await entry.getByRole('heading',{name:'abuse',exact:true}).first().waitFor({state:'attached'});
+      if(role==='native')await page.locator('#entry[data-native-article=unsupported]').waitFor();
+      await entry.getByRole('button',{name:'Back',exact:true}).press('Enter');
+      await entry.getByRole('heading',{name:'abandon',exact:true}).first().waitFor({state:'attached'});
+      const returned=details.last().getByRole('link',{name:label,exact:true});
+      await page.waitForFunction(a=>a===document.activeElement,await returned.elementHandle(),{timeout:4500}).catch(error=>{
+        throw Error(width+'px '+role+' Back did not restore the actual activated link',{cause:error});
+      });
+      assert.deepEqual(await details.evaluateAll(ds=>ds.map(d=>d.open)),[false,true]);
       assert.deepEqual(lookups,[label,'abuse']);
-      assert.deepEqual(reads,[extent('abandon'),extent('abandon'),extent('abuse')]);
+      assert.deepEqual(reads,[extent('abandon'),extent('abandon'),extent('abuse'),extent('abandon')]);
       assert.deepEqual(errors,[]);
-      result[width+'/'+role]={article,sections};
+      result[width+'/'+role]={article,sections,returned:await digest(entry)};
       if(role==='native')assert.deepEqual(result[width+'/native'],result[width+'/stock'],width+'px direct article pixels');
+      if(role==='native'&&width===900){
+        // A trusted pointer can activate a link without moving DOM focus.
+        // Compare the activated occurrence, not screenshots from different
+        // pointer/keyboard states.
+        await details.first().locator('summary').focus();
+        await second.evaluate(a=>{
+          a.addEventListener('mousedown',e=>e.preventDefault(),{once:true});
+          a.addEventListener('click',()=>{window.focusAtActivation=document.activeElement.tagName;},{once:true});
+        });
+        await second.click();
+        assert.equal(await page.evaluate(()=>window.focusAtActivation),'SUMMARY');
+        await page.locator('#entry[data-native-article=unsupported]').waitFor();
+        await entry.getByRole('button',{name:'Back',exact:true}).press('Enter');
+        await page.locator('#entry[data-native-article=native]').waitFor();
+        assert.ok(await returned.evaluate(a=>a===document.activeElement));
+        assert.deepEqual(await details.evaluateAll(ds=>ds.map(d=>d.open)),[false,true]);
+        // A user choosing another control during the second Back keeps that
+        // focus. It does not invalidate the direct document's section state.
+        for(const focus of ['.article-bookmark','details > summary','details .body a']){
+          await returned.press('Enter');
+          await page.locator('#entry[data-native-article=unsupported]').waitFor();
+          await entry.evaluate((el,selector)=>{
+            const obs=new MutationObserver(()=>{
+              const target=el.dataset.nativeArticle==='native'&&el.querySelector(selector);
+              if(target){obs.disconnect();target.focus({preventScroll:true});}
+            });
+            obs.observe(el,{childList:true,subtree:true,attributes:true,attributeFilter:['data-native-article']});
+          },focus);
+          await entry.getByRole('button',{name:'Back',exact:true}).press('Enter');
+          await page.locator('#entry[data-native-article=native]').waitFor();
+          assert.ok(await entry.locator(focus).first().evaluate(b=>b===document.activeElement));
+          assert.deepEqual(await details.evaluateAll(ds=>ds.map(d=>d.open)),[focus==='details .body a',true]);
+        }
+        assert.deepEqual(reads.slice(4),Array.from({length:4},()=>[extent('abuse'),extent('abandon')]).flat());
+        assert.deepEqual(errors,[]);
+      }
     } finally {await ctx.close();}
   }
   return result;

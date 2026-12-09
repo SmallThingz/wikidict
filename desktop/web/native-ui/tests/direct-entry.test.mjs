@@ -65,7 +65,7 @@ test('direct: only current typed delivery; no alias mark, paging or blanket clos
   closed=true; click(body1); click(headEvent); click(body2); click({});
   assert.deepEqual(delivered, [[heading],[sense1],[sense2],[heading],[sense2]]);
   assert.equal(events.length, 7);
-  assert.deepEqual(Object.keys(controller).sort(), ['dispose','status']);
+  assert.deepEqual(Object.keys(controller).sort(), ['activatingAnchor','dispose','status']);
   controller.dispose(); click(body2); controller.dispose();
   assert.equal(handle.frees, 1); assert.equal(host.click, undefined);
   assert.equal(delivered.length, 5);
