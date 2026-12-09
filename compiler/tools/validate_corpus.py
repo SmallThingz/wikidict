@@ -20,7 +20,7 @@ from audit_checkpoint import file_binding
 from build_disk_limits import XZ_LIST_BATCH, indexed_blob_sizes
 from module_source_audit import ModuleRedirects, read_module_inventory, require_module_files_unchanged, verify_module_files
 from template_source_audit import TemplateInputs, optional_binding
-from build_wiktionaries import (DUMP_STAGING_VERSION, index_identity, open_fallback_report, read_namespace_coverage,
+from build_wiktionaries import (DUMP_STAGING_VERSION, dump_input_fingerprint, stage_part_order, index_identity, open_fallback_report, read_namespace_coverage,
                                 read_namespace_routes, shard_blob_paths, validate_namespace_coverage_routes, validate_page_coverage)
 from edition_publication import (FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, check_language_member_names,
                                 fallback_record_counts, read_language_catalog, read_language_registry, registry_content_language, require_dated_member, verify_reviewed_namespaces)
@@ -448,7 +448,7 @@ def selected_staging_offsets(path, record, frames, streams):
     return dict(bytes=expected, sha256=packed.hexdigest(), matched_stream_offsets=streams)
 
 
-def selected_staging_dump(path, frames, pages, *, offsets=None, streams=None):
+def selected_staging_dump(path, frames, pages, *, offsets=None, streams=None, source_files=None):
     """Compare the repacker marker to the selected dump and any retained offset index."""
     if path.is_symlink():
         raise ValueError('Unsafe staging marker')
@@ -464,6 +464,14 @@ def selected_staging_dump(path, frames, pages, *, offsets=None, streams=None):
     # authenticated the original upstream parts.
     proof = dict(marker_sha256=digest, recorded_input_sha256=record['input_sha256'],
                  source_pages=pages, dump_sha256=frames['sha256'])
+    if source_files is not None:
+        # Discovery already validated every member's role and name. Only the
+        # compressed XML parts (not auxiliary SQL) enter the repacker identity.
+        xml = [dict(wiki=wiki, date=date, name=name, size=size, sha1=sha1)
+               for wiki, date, name, size, sha1 in source_files if name.endswith('.bz2')]
+        if dump_input_fingerprint(xml, part_order=stage_part_order(record)) != record['input_sha256']:
+            raise ValueError('Selected staging recipe differs from the pinned XML inventory')
+        proof['matched_xml_inventory_parts'] = len(xml)
     if offsets is not None:
         proof['offset_index'] = selected_staging_offsets(offsets, record, frames, streams)
     return proof
@@ -565,7 +573,7 @@ def validate(args):
                     raise ValueError("Namespace routing input changed during whole-corpus validation")
 
             authority = read_namespace_routes(registry) if registry is not None else None
-            sql_ids = None
+            source_files = sql_ids = None
             if sql is not None:
                 from verify_source_index import selected_source_files
                 if authority is None:
@@ -622,7 +630,7 @@ def validate(args):
                     table = census['selected_stream_table']
                     if marker_binding is not None:
                         status['selected_staging_dump'] = selected_staging_dump(staging_marker, table['zstd_frames'], census['input_pages'],
-                            offsets=offset_path if offset_binding is not None else None, streams=table['streams'])
+                            offsets=offset_path if offset_binding is not None else None, streams=table['streams'], source_files=source_files)
                 else:
                     stream_binding = optional_binding(stream_table)
                     if stream_binding is None:
