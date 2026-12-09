@@ -117,7 +117,8 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
   const scheme=Object.assign(new EventTarget(),{matches:systemDark,media:'(prefers-color-scheme:dark)'});
   const mediaQueries=[],mediaListeners=[],themeWrites=[],addMediaListener=scheme.addEventListener.bind(scheme);
   scheme.addEventListener=(type,listener,options)=>{assert.equal(type,'change');mediaListeners.push(listener);addMediaListener(type,listener,options);};
-  const window = {addEventListener() {}, scrollTo(...position) {scrollPort?.(...position);}, scrollX: 0, scrollY: 0, open: (...args) => opened.push(args),
+  const windowEvents = new EventTarget();
+  const window = {addEventListener:windowEvents.addEventListener.bind(windowEvents), removeEventListener:windowEvents.removeEventListener.bind(windowEvents), scrollTo(...position) {scrollPort?.(...position);}, scrollX: 0, scrollY: 0, open: (...args) => opened.push(args),
     location: {origin: 'https://reader.example'}, HTMLElement: Element, getComputedStyle: () => ({visibility: 'visible'}),
     requestAnimationFrame(cb) { frame = cb; onFrame?.(); return 1; }, cancelAnimationFrame() { frame = null; },
     ResizeObserver: class { constructor(cb) { resize = cb; } observe() {} disconnect() {} }};
@@ -179,7 +180,8 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
   }
   const wasm = {mountArticle(host, json, w, h, row) {
     attempts.push({entry: JSON.parse(json), row, w, h});
-    if (mountError) throw mountError;
+    const refusal = typeof mountError === 'function' ? mountError(w,h,row) : mountError;
+    if (refusal) throw refusal;
     // One action token per committed ABI page, not a layout implementation.
     const publish = () => host.replaceChildren(el('button'));
     publish();
@@ -277,7 +279,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
       assert.equal(native,false);if(storedState===undefined)await runtime.refresh();await settingsTab.onclick();
       await control(panel,'Dictionaries').onclick();
     }, entry, status: shell.status, requests, replies, attempts, handles, legacy, opened, linkActions, importActions, inlineImages,
-    notifyResize() { resize(); }, paint() { const cb = frame; frame = null; cb?.(); },
+    notifyResize() { resize(); }, viewportHeight(height) { window.innerHeight=height;windowEvents.dispatchEvent(new Event('resize')); }, paint() { const cb = frame; frame = null; cb?.(); },
     reported: state => new Promise(resolve => reports.addEventListener(state, resolve, {once: true}))};
 }
 
@@ -389,6 +391,29 @@ for (const [state, options, reason, attempts] of [
   assert.match(h.entry.textContent, reason);
   assert.equal(h.attempts.length, attempts);
   assert.deepEqual(h.legacy, []);
+});
+
+bounded('a layout refusal can recover the same article on resize without another lookup or stale remount',async()=>{
+  const refused=Object.assign(Error('row no longer fits'),{name:'ArticleLayoutError'});
+  let reject=true;
+  const h=harness({mountError:()=>reject?refused:null,beforeTurn:()=>{if(reject)throw refused;}});
+  await h.openHit();
+  const root=h.entry.firstChild,{pager,next}=pagingControls(h),host=pager.parentNode.children[1];
+  assert.equal(h.entry.dataset.nativeArticle,'error');assert.equal(host.hidden,true);
+  h.notifyResize();assert.equal(h.attempts.length,1,'ignore the observer’s initial delivery');
+  reject=false;root.clientWidth=host.clientWidth=600;h.notifyResize();
+  assert.equal(h.entry.firstChild,root);assert.equal(h.entry.dataset.nativeArticle,'native');
+  next.onclick();const row=h.handles[0].firstRow;assert.ok(row>0);
+  reject=true;root.clientWidth=host.clientWidth=240;h.notifyResize();h.paint();
+  assert.equal(h.entry.dataset.nativeArticle,'error');assert.equal(h.handles[0].freed,1);
+  reject=false;host.clientHeight=300;h.viewportHeight(740);
+  assert.equal(h.attempts.at(-1).row,row);assert.equal(h.entry.dataset.nativeArticle,'native');
+  reject=true;root.clientWidth=host.clientWidth=220;h.notifyResize();h.paint();
+  assert.equal(h.entry.dataset.nativeArticle,'error');
+  await h.requestSearch();root.clientWidth=host.clientWidth=620;h.notifyResize();h.viewportHeight(760);
+  assert.equal(h.attempts.length,3,'a queued resize cannot revive a disposed route');
+  assert.deepEqual(h.requests.filter(r=>r.type==='read').map(r=>r.args.title),[origin]);
+  assert.deepEqual(h.legacy,[]);
 });
 
 bounded('a late bindings load cannot mount over a newer search result', async () => {
