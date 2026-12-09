@@ -366,9 +366,10 @@ export function observeSourceBodyFragment(main, section, fragment, kind, reveal)
   }
 }
 
-export function observeSourceLookup(main, section, target, tableCell) {
+export function observeSourceLookup(main, section, target, tableCell, fragment) {
   const {owner,details}=sourceSection(main,section);
-  const href='#'+encodeURIComponent(target);
+  const legacy='#'+encodeURIComponent(fragment===undefined?target:target+'#'+fragment);
+  const component=fragment===undefined?null:'#'+encodeURIComponent(target)+'#'+encodeURIComponent(fragment);
   const links=main.querySelectorAll('a');
   let cell;
   if(details && tableCell) {
@@ -377,15 +378,17 @@ export function observeSourceLookup(main, section, target, tableCell) {
       t.closest('details')===details && !details.contains(t.parentElement?.closest('table')));
     cell=tables[tableNo-1]?.rows[rowNo-1]?.cells[cellNo-1];
   }
-  let targets=0,index=-1,name=null;
+  let targets=0,index=-1,name=null,componentized=false;
   if(details) for(const [i,a] of links.entries()) {
-    if(a.closest('details')!==details || a.getAttribute('href')!==href ||
+    const href=a.getAttribute('href');
+    if(a.closest('details')!==details || (href!==legacy && (component===null || href!==component)) ||
         (tableCell && (!cell || a.closest('td,th')!==cell))) continue;
     ++targets;
     index=i;
+    componentized=component!==null && href===component;
     name=drawnBodyText(a);
   }
-  return {owner,targets,index,name};
+  return {owner,targets,index,name,componentized};
 }
 
 // Only a directly owned top-level definition can satisfy a source sense witness.
