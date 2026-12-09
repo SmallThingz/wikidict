@@ -54,7 +54,7 @@ import {validateColumnBreakInside,validateSourceAnchor,validateSourceAnchorDesti
 import {validateInlineDestinationList,validateInlineDestinationEntry} from './validate.js';
 import {validateResponsiveCaptionTable,validateCellBoxHeight,validateTablePrincipalViewport} from './validate.js';
 import {containerDisclosureItems,installContainerDisclosure} from './container-disclosure.js';
-import {isPoem,poemTokens,legacyDestinations,emptyLanguageOwner,sectionHeadingCompanion,visibleBlock,sectionIsRendered} from './heading-addresses.js';
+import {isPoem,poemTokens,legacyDestinations,emptyLanguageOwner,sectionHeadingCompanion,visibleBlock,sectionIsRendered,visitBlocks,authoredFragmentIds,reserveNoteId} from './heading-addresses.js';
 export {sectionHeadingCompanion} from './heading-addresses.js';
 import {previewBlocks,inlineText} from './preview.js';
 import {figureImageSize,audioControlView,videoControlView} from './media.js';
@@ -1460,12 +1460,6 @@ function appendSenseDetail(item,view){
   if(details?.tagName!=='DL'){details=node('dl',null,'compiled-sense-details');item.append(details);}
   const description=node('dd');description.append(view);details.append(description);
 }
-function visitBlocks(values,visit){
-  const figure=value=>{if(value.caption_blocks!=null)visitBlocks(value.caption_blocks,visit);};
-  const flow=parts=>{for(const part of parts){if(part.figure)figure(part.figure);if(part.scope)flow(part.scope.parts);}};
-  const table=value=>{if(value.caption_blocks!=null)visitBlocks(value.caption_blocks,visit);for(const row of value.rows||[])for(const cell of row.cells||[]){if(cell.blocks!=null)visitBlocks(cell.blocks,visit);else if(cell.nested_table)table(cell.nested_table);}};
-  for(const block of values||[]){visit(block);if(block.table)table(block.table);if(block.figure)figure(block.figure);if(block.flow)flow(block.flow);const box=block.description_body?.box??block.container;if(box)visitBlocks(box.blocks,visit);}
-}
 let containerSequence=0;
 const containerWidthCSS=value=>value.length?(value.length.unit==='percent'?value.length.value+'%':styleLength(value.length)):Object.hasOwn(value,'fit_content')?'fit-content':Object.hasOwn(value,'max_content')?'max-content':Object.hasOwn(value,'none')?'none':'auto';
 const containerColorCSS=(value,dark)=>Object.hasOwn(value,'rgb')?value.rgb:value.light_dark?value.light_dark[dark?'dark':'light']:'transparent';
@@ -1771,7 +1765,7 @@ const pronunciationHeadings = new Set(['prononciacion', 'prononciation', 'pronun
 
 export function renderEntry(entry, onLink, settings = {}, mediaView = () => null, inlineImage = () => {}, imageActionURL = () => null) {
   const legacy=legacyDestinations(entry);
-  const headingContentDestinations=validateHeadingContentDestinations(entry,legacy.values());
+  validateHeadingContentDestinations(entry,legacy.values());
   const sourceAnchors=validateRichEntry(entry);
   const fragment = document.createDocumentFragment(), references = new Map();
   let hasTableFloat=false;
@@ -1786,17 +1780,7 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
   for(const ref of entry.references||[])if(Array.isArray(ref.blocks))visitBlocks(ref.blocks,inspectFloat);
   const root=hasTableFloat?node('div',null,'compiled-table-flow'):fragment;
   if(hasTableFloat)fragment.append(root);
-  const authoredDestinations = new Set();
-  const observeDestination=value=>{for(const id of [value.anchor,value.anchor_fallback,legacy.get(value)])if(id)authoredDestinations.add(id);};
-  for(const id of headingContentDestinations)authoredDestinations.add(id);
-  const observeBlock=block=>{if(sourceAnchors||block.kind==='heading')observeDestination(block);for(const value of block.inline_destinations||[])authoredDestinations.add(value.id);};
-  for(const section of entry.sections){observeDestination(section);visitBlocks(section.blocks,observeBlock);}
-  for(const ref of entry.references||[]){
-    if(ref.blocks!=null){
-      if(!Array.isArray(ref.blocks)||!Array.isArray(ref.spans)||ref.spans.length)throw Error('Invalid structured reference');
-      visitBlocks(ref.blocks,observeBlock);
-    }
-  }
+  const authoredDestinations = authoredFragmentIds(entry,legacy,sourceAnchors);
   const explanationRows=[], explanationKeys=new Map();
   const mediaOwnerPrefix='wikidict-media-file-',mediaOwners=new Map();
   const audioKinds=new Map();
@@ -1879,13 +1863,11 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
   }
   if (entry.references?.length) {
     const section=fold('References',!settings.collapseOtherSections);
-    const referenceIDs=new Set(authoredDestinations);
+    const referenceIDs=new Set();
     for (const ref of entry.references) {
       const p=node(ref.blocks!=null?'div':'p',null,'reference'),kind=ref.kind??'note';
       if(kind==='note'){
-        const target=`reference-${ref.number}`;let id=target;
-        while(referenceIDs.has(id))id='citation-'+id;
-        referenceIDs.add(id);p.id=id;p.tabIndex=-1;references.set(`#${target}`,p);
+        const target=`reference-${ref.number}`;p.id=reserveNoteId(ref.number,authoredDestinations,referenceIDs);p.tabIndex=-1;references.set(`#${target}`,p);
         // Float-flow references use inline siblings instead of the normal flex
         // gap. Keep the note label separate from the first word in either mode.
         p.append(node('span',`[${ref.group?ref.group+' ':''}${ref.group_number}]`+(ref.blocks==null?' ':'')));

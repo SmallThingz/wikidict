@@ -93,3 +93,56 @@ export function legacyFragmentRank(entry, matches) {
   }
   return rank;
 }
+
+export function visitBlocks(values,visit){
+  const figure=value=>{if(value.caption_blocks!=null)visitBlocks(value.caption_blocks,visit);};
+  const flow=parts=>{for(const part of parts){if(part.figure)figure(part.figure);if(part.scope)flow(part.scope.parts);}};
+  const table=value=>{if(value.caption_blocks!=null)visitBlocks(value.caption_blocks,visit);for(const row of value.rows||[])for(const cell of row.cells||[]){if(cell.blocks!=null)visitBlocks(cell.blocks,visit);else if(cell.nested_table)table(cell.nested_table);}};
+  for(const block of values||[]){visit(block);if(block.table)table(block.table);if(block.figure)figure(block.figure);if(block.flow)flow(block.flow);const box=block.description_body?.box??block.container;if(box)visitBlocks(box.blocks,visit);}
+}
+
+// The Reader reserves source IDs before assigning any generated citation IDs.
+// Input here is a decoded record; the renderer still validates rich owners before mounting.
+export function authoredFragmentIds(entry, legacy, sourceAnchors) {
+  const ids = new Set();
+  const observe = value => {
+    for (const id of [value.anchor, value.anchor_fallback, legacy.get(value)]) if (id) ids.add(id);
+  };
+  const block = value => {
+    if (sourceAnchors || value.kind === 'heading') observe(value);
+    for (const dest of value.inline_destinations || []) ids.add(dest.id);
+  };
+  for (const section of entry.sections) {
+    observe(section);
+    if (section.heading_content_destination) ids.add(section.heading_content_destination);
+    visitBlocks(section.blocks, block);
+  }
+  for (const ref of entry.references || []) if (ref.blocks != null) {
+    if (!Array.isArray(ref.blocks) || !Array.isArray(ref.spans) || ref.spans.length)
+      throw Error('Invalid structured reference');
+    visitBlocks(ref.blocks, block);
+  }
+  return ids;
+}
+
+export function reserveNoteId(number, authored, assigned) {
+  let id = 'reference-' + number;
+  while (authored.has(id) || assigned.has(id)) id = 'citation-' + id;
+  assigned.add(id);
+  return id;
+}
+
+// Generated notes are body destinations, never a reason to outrank a section in a sibling.
+export function ownsNoteFragment(entry, fragment) {
+  if (!entry.references?.length) return false;
+  const match = /^(?:citation-)*(reference-([0-9]+))$/u.exec(fragment);
+  if (!match) return false;
+  const note = ref => (ref.kind ?? 'note') === 'note' && String(ref.number) === match[2];
+  if (!entry.references.some(note)) return false;
+  // If an authored ID displaced this note, the canonical address still belongs to this entry.
+  if (fragment === match[1]) return true;
+  const authored = authoredFragmentIds(entry, legacyDestinations(entry),
+    entry.presentation_version === 'DPRa' || entry.presentation_version === 'DPRb');
+  const assigned = new Set();
+  return entry.references.some(ref => note(ref) && reserveNoteId(ref.number, authored, assigned) === fragment);
+}

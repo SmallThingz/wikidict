@@ -1,5 +1,5 @@
 import {aliasIndexSourceKind,aliasTargetIndexKey,decode,decodeAlias} from './blob.js';
-import {legacyFragmentRank} from './heading-addresses.js';
+import {legacyFragmentRank, ownsNoteFragment} from './heading-addresses.js';
 import {sha256} from '@noble/hashes/sha2.js';
 
 // Edition provenance is external to DAL1. Unnamed imports remain independent.
@@ -197,7 +197,7 @@ export async function exactWithFragment(views, args, read) {
   }
   const rank = (entry, needBody) => {
     if (entry.sections.some(ownsHeading)) return 2;
-    return legacyFragmentRank(entry,matchesId) || Number(needBody && (ownsDestination(entry.sections) || ownsDestination(entry.references)));
+    return legacyFragmentRank(entry,matchesId) || Number(needBody && (ownsNoteFragment(entry,args.fragment) || ownsDestination(entry.sections) || ownsDestination(entry.references)));
   };
   if (rank(await read(first), true)) return first;
   let bodyOwner;

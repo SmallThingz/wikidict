@@ -5802,3 +5802,45 @@ test('a Cherokee alias without the cached kind still appears in English and reop
   const history=await page.evaluate(()=>window.saves.at(-1).history[0]);
   assert.deepEqual([history.kind,history.title,history.context,history.raw_key],['language','Abandon','english','1\tAbandon']);
 });
+
+test('Scottish Gaelic cat opens the cited note in its owning language record', async t => {
+  const records = new Map(), members = [];
+  for (const [stem,hash,count] of [
+    ['en','3afed8296ab1f110a9de50b9f238e92c2a4035ab9d816a829689eb72e0f6c95b',0],
+    ['gd','487f43c307404b485cc06a637f5030310e389500aff526c34dab01f2bc8af365',1],
+    ['support','fc3427a5a5651f26e2e50e0679fc9d3a20a5d2bce31b38fe6a36816db4772a81',3],
+  ]) {
+    const raw = await readFile(new URL('../../compiler/src/encoder/gd-cat-'+stem+'-reader.json',import.meta.url));
+    assert.equal(createHash('sha256').update(raw).digest('hex'),hash);
+    const {entries:[entry]} = JSON.parse(raw);
+    assert.equal(entry.title,'cat'); assert.equal(entry.references.length,count);
+    records.set(stem,entry);
+    // Collection keys and import order are test inputs; the three reader replies are unchanged.
+    const key = createHash('sha256').update(entry.language).digest('hex');
+    members.push({id:stem,name:'gdwiktionary-20261001-'+key+'.wikblb',
+      metadata:{kind:'language',language:entry.language},rows:[{title:entry.title}]});
+  }
+  const views=collections(members), page=await readerPage(t);
+  for(const [fragment,owner,needle] of [
+    ['reference-3','support','Erxleben, J. C. P. (1777)'],
+    ['reference-1','gd','Am Faclair Beag'],
+    ['reference-4','en',null],
+  ]){
+    const hit=await readingLink(views,{title:'cat',context:'en',fragment},h=>records.get(h.dictionary));
+    assert.equal(hit.dictionary,owner);
+    const seen=await page.evaluate(async ({entry,fragment})=>{
+      const {renderEntry,revealFragment}=await import('/renderer.js');
+      const main=document.querySelector('main');
+      main.replaceChildren(renderEntry(entry,()=>{throw Error('Fragment focus activated a link');},{collapseOtherSections:true}));
+      const note=main.querySelector('[id="'+fragment+'"]'),before=note?.closest('details')?.open;
+      const opened=revealFragment(main,fragment);
+      const r=note?.getBoundingClientRect();
+      return {opened,before,focused:!!note&&note===document.activeElement,after:note?.closest('details')?.open,
+        visible:!!r&&r.height>0&&r.top<innerHeight&&r.bottom>0,text:note?.textContent};
+    },{entry:records.get(owner),fragment});
+    if(needle){
+      assert.deepEqual([seen.opened,seen.before,seen.focused,seen.after,seen.visible],[true,false,true,true,true]);
+      assert.ok(seen.text.includes(needle));
+    }else assert.deepEqual([seen.opened,seen.focused,seen.visible],[false,false,false]);
+  }
+});
