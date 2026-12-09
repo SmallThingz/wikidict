@@ -1,7 +1,7 @@
 import {articleCredit} from './article-credit.js';
 import {appendRedirectNotices} from './redirect-notices.js';
 import {validateMissingFigure} from './missing-figure.js';
-import {missingTableFigureView} from './missing-figure-view.js';
+import {missingTableFigureView,prepareMissingLabel} from './missing-figure-view.js';
 import {validateVideoTableLayout,validateVideoTableFigure} from './video-table-layout.js';
 import {tableVideoFigureView,validateVideoTableWebLayout} from './video-table-view.js';
 import {fontFamilyCSS,validateFontFamily} from './font-family.js';
@@ -814,8 +814,8 @@ function validateRichEntry(entry){
   const figure=(value,tableDepth,depth,inReference)=>{
     const video=Object.hasOwn(value,'video_content'),missing=Object.hasOwn(value,'missing_content');
     const common=['format','placement','clear','margins','image_insets','caption_padding','caption_font_scale','caption_line_height','frame_background','frame_border','image_background','image_border','caption_foreground','caption_background'];
-    const required=[...common,...(video?['video_content']:missing?['missing_content','table_caption_layout']:['image_span','sizing'])];
-    richObject(value,[...required,'caption','caption_blocks','caption_text_align','frame_min_width',...(video||missing?[]:['intrinsic_size'])],required);
+    const required=[...common,...(video?['video_content']:missing?['missing_content']:['image_span','sizing'])];
+    richObject(value,[...required,...(missing?['table_caption_layout']:[]),'caption','caption_blocks','caption_text_align','frame_min_width',...(video||missing?[]:['intrinsic_size'])],required);
     if(video){
       if(!videoVersion||value.format!=='thumbnail')richError();
       validateVideoContent(value.video_content);charge(2+value.video_content.control.sources.length+(Object.hasOwn(value.video_content,'screen_max_width')?1:0));
@@ -993,7 +993,7 @@ function mappedImage(el,image,onLink,explanations){
 }
 let videoFigureSequence=0;
 function figureView(value,onLink,explanations,context={}){
-  if(value.missing_content){
+  if(value.missing_content && value.table_caption_layout){
     const label=value.missing_content.label;
     const labelFragment=spans([{...label,font_scale:1,font_scale_basis:'context'}],onLink,false,explanations);
     const caption=document.createDocumentFragment();
@@ -1017,15 +1017,23 @@ function figureView(value,onLink,explanations,context={}){
   styleEdges(frame,'margin',value.margins);frame.style.clear=value.clear;frame.style.background=figureColor(value.frame_background,'var(--surface)');frame.style.border=figureBorder(value.frame_border);
   if(value.frame_min_width!=null)frame.style.minWidth=styleLength(value.frame_min_width);
   if(value.placement.startsWith('float_'))frame.style.cssFloat=value.placement.slice(6);
-  const imageBox=node('div',null,'compiled-figure-image');imageBox.style.cssText='box-sizing:content-box;width:max-content;line-height:0;';styleEdges(imageBox,'margin',value.image_insets);imageBox.style.background=figureColor(value.image_background,'var(--bg)');imageBox.style.border=figureBorder(value.image_border);
-  const video=value.video_content!=null;
-  if(video)imageBox.append(explanations.videoControl(value.video_content));
-  else{
-    const imageExplanations={...explanations,figureSizing:value.sizing,figureIntrinsicSize:value.intrinsic_size,figureImage:true};
-    imageBox.append(spans([value.image_span],onLink,false,imageExplanations,false,context.background));
+  const video=value.video_content!=null, missing=value.missing_content;
+  let imageBox;
+  if(missing){
+    const label=missing.label;
+    const runs=spans([{...label,font_scale:1,font_scale_basis:'context'}],onLink,false,explanations);
+    imageBox=prepareMissingLabel(value,runs,{length:styleLength,edges:styleEdges,color:figureColor,border:figureBorder,labelSize:semanticFontSize(label)});
+    frame.append(runs);
+  }else{
+    imageBox=node('div',null,'compiled-figure-image');imageBox.style.cssText='box-sizing:content-box;width:max-content;line-height:0;';styleEdges(imageBox,'margin',value.image_insets);imageBox.style.background=figureColor(value.image_background,'var(--bg)');imageBox.style.border=figureBorder(value.image_border);
+    if(video)imageBox.append(explanations.videoControl(value.video_content));
+    else{
+      const imageExplanations={...explanations,figureSizing:value.sizing,figureIntrinsicSize:value.intrinsic_size,figureImage:true};
+      imageBox.append(spans([value.image_span],onLink,false,imageExplanations,false,context.background));
+    }
+    frame.append(imageBox);
   }
-  frame.append(imageBox);
-  const image=video?null:imageBox.querySelector('img');
+  const image=video||missing?null:imageBox.querySelector('img');
   // The image, not an unbreakable caption, owns the frame width. The authored
   // physical minimum remains a separate content-box floor.
   const size=()=>{
@@ -1033,7 +1041,7 @@ function figureView(value,onLink,explanations,context={}){
     // An unloaded image is replaced by a small status icon. A width-only
     // requested fit already determines the image width without fetching it.
     if(video)imageBox.style.width=value.video_content.control.width_px+'px';
-    else{
+    else if(!missing){
       const spec=value.image_span.image;
       const knownWidth=image.hidden&&value.sizing==='requested_fit'&&spec.width_px!=null&&spec.height_px==null;
       imageBox.style.width=knownWidth?image.style.width:'max-content';

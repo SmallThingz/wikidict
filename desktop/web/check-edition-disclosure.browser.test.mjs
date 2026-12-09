@@ -3671,6 +3671,39 @@ test('Greek reused notes and Ukrainian numbered groups keep the Reader marker on
   }
 });
 
+test('Serbian missing thumbnail keeps the authored upload label, hit box and caption without a table layout',async t=>{
+  const raw=await readFile(new URL('../../compiler/src/encoder/testdata/sr-fuhe-senses/reader.json',import.meta.url));
+  const observed=await readFile(new URL('../../compiler/tools/testdata/figure-page-observations/sr-fuhe-served-set/figure-page-observations.json',import.meta.url));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'4379aa83d54f857cdd571419dd38d698296476921b584c91c3779882b43697e6');
+  assert.equal(createHash('sha256').update(observed).digest('hex'),'82fa07db16c03215dfd6167b85acff8b476d7c67a732833a7e0403e0701b64b3');
+  const [entry]=JSON.parse(raw).entries,{wiki,pages:[source]}=JSON.parse(observed);
+  assert.deepEqual([entry.title,source.title,source.page_id,source.revision_id],['符合','符合',31899,147909]);
+  const page=await readerPage(t);
+  const expect=await page.evaluate(html=>{
+    const doc=new DOMParser().parseFromString(html,'text/html'),label=doc.querySelector('figure .mw-broken-media');
+    return {label:label.textContent,width:Number(label.dataset.width),link:label.closest('a').getAttribute('href'),
+      caption:label.closest('figure').querySelector('figcaption').textContent};
+  },JSON.parse(source.response).parse.text);
+  await page.evaluate(async entry=>{
+    const main=document.querySelector('main');
+    main.replaceChildren((await import('/renderer.js')).renderEntry(entry,()=>{}));
+    for(const details of main.querySelectorAll('details'))details.open=true;
+    await document.fonts.ready;
+  },{...entry,source_edition:wiki}); // supplied by the selected library, not inferred from the language
+  const link=page.getByRole('link',{name:expect.label,exact:true}),label=link.locator('.compiled-missing-label');
+  const frame=page.locator('figure').filter({has:label});
+  assert.equal(await frame.locator('figcaption').innerText(),expect.caption);
+  assert.equal(await frame.locator('img,table').count(),0);
+  assert.equal(await link.evaluate(a=>a.href),new URL(expect.link,'https://sr.wiktionary.org').href);
+  // The compiled width matches data-width, not necessarily the serving skin's computed CSS.
+  assert.equal(await label.evaluate(el=>parseFloat(getComputedStyle(el).width)),expect.width);
+  assert.equal(await frame.evaluate(el=>getComputedStyle(el).cssFloat),'right');
+  await link.focus();
+  assert.ok(await link.evaluate(a=>{const r=a.querySelector('span.compiled-missing-label').getBoundingClientRect();
+    return document.activeElement===a && r.width>0 && r.height>0 &&
+      a.contains(document.elementFromPoint(r.right-2,r.top+r.height/2));}));
+});
+
 test('a refused Ancient Greek article keeps its identity and a keyboard way back',async t=>{
   const raw=await readFile(new URL('../../compiler/src/encoder/testdata/el-lekani-synonym/reader.json',import.meta.url));
   assert.equal(createHash('sha256').update(raw).digest('hex'),'b8caa414f8444e0ee84b70aa13fa7fd32fcdda994ca4af9c52c0e42265959e61');

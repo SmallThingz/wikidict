@@ -107,10 +107,13 @@ export function validateMissingFigure(value) {
   const label=missing.label;
   check(label && ['text','link','external_link'].includes(label.kind) && typeof label.text==='string' && label.text.length && !label.trail && !label.image);
   check(typeof label.target==='string' && (label.kind==='text'?label.target==='':label.target.length>0||label.kind==='link'&&label.target_fragment!=null));
+  check(!(label.classes??'').split(/[ \t\r\n\f]+/u).includes('wikidict-media'));
   check(!label.audio_control&&!label.ruby&&!label.inline_action_group&&!label.inline_box_group&&!label.clipped_absolute&&!label.inputbox_create);
   length(missing.width); length(missing.line_height);
-  check(missing.width.value>0 && missing.line_height.value>0 && value.frame_border?.kind==='none');
+  check(missing.width.value>0 && missing.line_height.value>0);
   if(missing.link_paint!=null) check(missing.link_paint==='vector_new_link_v1' && label.kind!=='text' && !label.foreground && !label.link_paint);
+  if(!Object.hasOwn(value,'table_caption_layout')) return;
+  check(value.frame_border?.kind==='none');
   fields(layout,['collapse','wrapper','table_border','caption_border','media','caption_before','viewport_states','missing_link_paint','caption_link_paint']);
   check(layout.collapse==='collapse' && Array.isArray(layout.viewport_states) && layout.viewport_states.length<=16);
   validateState(layout);
