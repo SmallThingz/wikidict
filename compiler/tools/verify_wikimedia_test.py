@@ -177,6 +177,22 @@ class VerifyWikimediaTest(unittest.TestCase):
         self.assertEqual((target['ordinal'],target['index_offset'],target['revision']),(0,len(prefix),2203))
         self.assertEqual(selected_index_census(index)['input_pages'],1)
 
+    def test_sampling_cannot_bind_two_manx_pages_to_one_known_current_revision(self):
+        index = self.root/'index'
+        dated = Path(__file__).with_name('testdata')/'gv-regional-proper-nouns/dated-page-index.tsv'
+        with dated.open('rb') as source:
+            rows = [source.readline().rstrip(b'\n').split(b'\t') for _ in range(2)]
+        self.assertEqual([r[4:6] for r in rows], [[b'17',b'2203'],[b'59',b'2245']])
+        for revisions in ((b'2203',b'2245'),(b'2203',b'2203'),(b'0',b'0')):
+            for r, rev in zip(rows,revisions): r[5]=rev
+            index.write_bytes(b''.join(b'\t'.join(r)+b'\n' for r in rows))
+            with self.subTest(revisions=revisions):
+                if revisions==(b'2203',b'2203'):
+                    with self.assertRaisesRegex(ValueError,'Duplicate producer current revision ID 2203'):
+                        select_pages(index,0,42,[])
+                else:
+                    self.assertEqual(len(select_pages(index,0,42,[])[2]),2)
+
     def test_v5_request_serializes_selected_identity_and_fragment(self):
         page = dict(title="Acara:Wikilatih Wikioca'", ordinal=7, index_offset=123,
                     page_id=8451, revision=32521, namespace=0)
@@ -825,15 +841,15 @@ class VerifyWikimediaTest(unittest.TestCase):
 
     def test_differential_cannot_credit_two_pages_using_one_current_revision(self):
         from verify_wikimedia import main
-        # Only A is requested. Both rows and the raw export agree even on
-        # the bad revision for B; neither comparison engine should be called.
+        # Only A is requested. The index has distinct revision IDs, but the
+        # original XML assigns the same revision to B. Check the XML independently.
         dump=self.root/'dump.xml'
         head='<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11"><siteinfo><dbname>gvwiktionary</dbname></siteinfo>'
         pages=''.join(f'<page><title>{title}</title><ns>0</ns><id>{pid}</id><revision><id>12</id><timestamp>T</timestamp><model>wikitext</model><text>{title} body</text></revision></page>'
                       for pid,title in [(1,'A'),(2,'B')])
         raw=head+pages+'</mediawiki>'
         dump.write_text(raw)
-        (self.root/'page-index.tsv').write_text(''.join(f'{raw.index(title+" body")}\t6\t{title}\t\t{pid}\t12\tT\t\twikitext\t0\t1\t0\n'
+        (self.root/'page-index.tsv').write_text(''.join(f'{raw.index(title+" body")}\t6\t{title}\t\t{pid}\t{11+pid}\tT\t\twikitext\t0\t1\t0\n'
                                                      for pid,title in [(1,'A'),(2,'B')]))
         (self.root/'manifest.jsonl').write_text('')
         argv=['verify_wikimedia','--corpus-only','--samples','0','--title','A','--no-render',
@@ -1464,11 +1480,15 @@ class VerifyWikimediaTest(unittest.TestCase):
         # ET.fromstring(...).text used to drop the child and everything
         # following it. Refuse instead of feeding two engines a damaged page.
         for inner in [b'<child/>',b'<!--hidden-->',b'<![CDATA[text]]>',b'<?x y?>']:
-            with self.subTest(inner=inner):
-                data=b'head&amp;'+inner+b'tail'
-                dump.write_bytes(data)
-                with self.assertRaisesRegex(ValueError,'markup.*selected'):
-                    source_at(dump,dict(offset=0,length=len(data),decode=True))
+            for prefix, decode in ((b'head&amp;',True),(b'head',False)):
+                with self.subTest(inner=inner, decode=decode):
+                    data=prefix+inner+b'tail'
+                    dump.write_bytes(data)
+                    with self.assertRaisesRegex(ValueError,'markup.*selected'):
+                        source_at(dump,dict(offset=0,length=len(data),decode=decode))
+        literal='é\r\ntext\r'.encode()
+        dump.write_bytes(literal)
+        self.assertEqual(source_at(dump,dict(offset=0,length=len(literal),decode=False)).encode(),literal)
         # A reference and a multibyte scalar straddle successive read buffers.
         data=b'x'*65534+b'&amp;amp;'+b'y'*(65535-7)+'é'.encode()+b'&#13;z'
         dump.write_bytes(data)

@@ -32,7 +32,7 @@ from html.parser import HTMLParser
 from template_source_audit import TemplateInputs, optional_binding
 from module_source_audit import ModuleRedirects, match_indexed_module, read_module_inventory, verify_module_extent
 from page_index_audit import MAX_LINE_BYTES, check_raw_extent, mark_page_id, page_fields, split_index_row, stream_declaration
-from raw_export_extents import EXPORT, ExtentOwners, decode_extent
+from raw_export_extents import EXPORT, ExtentOwners, decode_extent, observe_current_revision
 
 DEFAULT_TITLES = ['cat', 'water', 'run', 'école', 'كتاب', '日本', '兇', 'აღმოაჩენს']
 # name, source, independent of live templates/modules, intentional error
@@ -114,7 +114,7 @@ def select_pages(index, count, seed, titles, *, digest=None, pending_modules=Non
     rng = random.Random(seed)
     selected, targets, revisions = [], {}, {}
     wanted = set(titles)
-    seen_ids = {}  # sparse 1024-ID bands, released before comparison starts
+    seen_ids, seen_revisions = {}, {}  # sparse ID bands, released before comparison starts
     population = ordinal = 0
     with index.open('rb') as f:
         next_index_offset = 0
@@ -133,6 +133,8 @@ def select_pages(index, count, seed, titles, *, digest=None, pending_modules=Non
             fields = split_index_row(raw, ordinal)
             offset, length, page_id, revision, namespace = page_fields(fields, ordinal, dump_size)
             mark_page_id(seen_ids, page_id >> 10, page_id)
+            if revision:
+                observe_current_revision(seen_revisions, revision, source='producer')
             via_template = templates is not None and templates.check(
                 ordinal, fields, page_id, revision, namespace, offset, length, module_stream)
             if module_stream is not None and len(fields) == 14 and not via_template:
@@ -202,16 +204,12 @@ def source_at(dump, page, *, expected_stamp=None):
         if offset < 0 or offset > size or length < 0 or length > size - offset:
             raise ValueError('Selected source extent is outside the dump')
         f.seek(offset)
-        if page['decode']:
-            with io.BytesIO() as decoded:
-                decode_extent(f, length, decoded.write, 'selected raw XML source')
-                raw = decoded.getvalue()
-        else:
-            raw = f.read(length)
-            if len(raw) != length:
-                raise ValueError('Truncated dump source')
-            if b'&' in raw:
-                raise ValueError('Indexed decode flag disagrees with selected raw XML source')
+        # Both engines must receive the indexed XML character data, never the
+        # surrounding markup. A literal slice can be misaddressed just as an
+        # escaped one can. The shared decoder preserves original CR/LF bytes.
+        with io.BytesIO() as decoded:
+            decode_extent(f, length, decoded.write, 'selected raw XML source', needs_decode=page['decode'])
+            raw = decoded.getvalue()
     expected = page.get('revision_size')
     if expected is not None and len(raw) != expected:
         raise ValueError(f"Selected source differs from proved revision size for {page['title']!r}")
