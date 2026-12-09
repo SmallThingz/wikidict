@@ -413,6 +413,43 @@ export function legacyAudioControlSpan(span,media) {
   return candidate;
 }
 
+// A writer may divide one literal address into several styled link runs.
+// Confirm their exact spelling without joining the links or changing labels.
+function literalAddress(runs, start) {
+  const url=runs[start].target;
+  if(!/^https?:\/\//i.test(url))return null;
+  for(let i=start,n=0;i<runs.length;i++){
+    const s=runs[i];
+    if(s.kind!=='external_link'||s.target!==url||!s.text||s.inputbox_create||s.image||s.ruby||s.clipped_absolute||
+       s.inline_action_group||s.inline_box_group||s.audio_control!=null||!url.startsWith(s.text,n))return null;
+    n+=s.text.length;
+    if(n===url.length){
+      const cuts=url.matchAll(/(?<!:\/\/)(?<=[./?&#=])(?=[^./?&#=])|(?<=[^./?&#=])(?=&)/gu);
+      return {end:i,offset:0,cuts,cut:cuts.next().value?.index};
+    }
+    if(s.trail)return null;
+  }
+  return null;
+}
+
+function wrapAddressRun(state, text, link, content) {
+  const start=state.offset, end=start+text.length;
+  if(!start||state.cut===start)link.append(node('wbr'));
+  if(state.cut===start)state.cut=state.cuts.next().value?.index;
+  if(state.cut<end){
+    const parts=document.createDocumentFragment();
+    let cursor=0;
+    while(state.cut<end){
+      const at=state.cut-start;
+      parts.append(text.data.slice(cursor,at),node('wbr'));cursor=at;
+      state.cut=state.cuts.next().value?.index;
+    }
+    parts.append(text.data.slice(cursor));text.replaceWith(parts);
+  }
+  link.append(content);
+  state.offset=end;
+}
+
 export function spans(values = [], onLink = () => {}, preserve = false, explanations = null, withinSummary = false, cellBackground = null, rubyFontContext = null, darkReadingSurface = null, normalizedEmphasis = false, runStarts = null) {
   if(runStarts&&!preserve)throw Error('Inline destination requires complete serialized runs');
   for(const value of values)if(value.font_family!=null)validateFontFamily(value.font_family);
@@ -479,7 +516,16 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
     if(canonicalRGB(span.background)){trail.style.backgroundColor=span.background;trail.style.whiteSpace='pre-wrap';}
     return trail;
   };
+  let address=null;
   for (const [i,span] of visible.entries()) {
+    // Older audio rows place the metadata link directly after the displayed
+    // filename. Keep the parenthesized label together without adding a space.
+    if(!preserve&&span.kind==='text'&&span.text==='('&&poemTokens(span).includes('audiometa')){
+      const file=visible[i-1],label=visible[i+1];
+      if(file?.kind==='link'&&!file.trail&&file.target?.startsWith('File:')&&file.text===file.target.slice(5)&&
+         poemTokens(file).includes('wikidict-media')&&label?.kind==='link'&&label.target===file.target)
+        fragment.append(node('wbr'));
+    }
     if (span.kind === 'line_break') {
       const trail=trailNode(span,i);
       if(scaled(span)){
@@ -555,20 +601,16 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
       link.addEventListener('click', event => { event.preventDefault(); if(withinSummary)event.stopPropagation(); if(span.target_fragment==null)onLink(span.target);else onLink(span.target,span.target_fragment); }); link.append(el); el = link;
     } else if (span.kind === 'external_link' && externalURL && !span.image?.map) {
       const link = node('a'); link.href = externalURL; link.rel = 'noopener noreferrer'; link.target = '_blank';
-      // Prefer URL separators to emergency breaks inside a displayed address.
-      if (!preserve && textStart && span.text === span.target && /^https?:\/\//i.test(span.target)) {
-        const parts = span.text.split(/(?<!:\/\/)(?<=[/?&#])(?=[^/?&#])/u);
-        if (parts.length > 1) {
-          const label = document.createDocumentFragment();
-          for (const [index, part] of parts.entries()) {
-            if (index > 0) label.append(node('wbr'));
-            label.append(part);
-          }
-          textStart.replaceWith(label);
-        }
-      }
       nameBlankLink(link,span,el,externalURL);
-      if(withinSummary)link.addEventListener('click',event=>event.stopPropagation()); link.append(el); el = link;
+      if(withinSummary)link.addEventListener('click',event=>event.stopPropagation());
+      if(!preserve&&textStart){
+        if(!address||address.end<i)address=literalAddress(visible,i);
+        if(address){
+          wrapAddressRun(address,textStart,link,el);
+          if(i===address.end)link.append(node('wbr'));
+        }else link.append(el);
+      }else link.append(el);
+      el=link;
     }
     if(described.has(i) && el.tagName==='A')el.setAttribute('aria-describedby',described.get(i));
     if(span.tooltip!=null){if(typeof span.tooltip!=='string')throw Error('Invalid compiled tooltip');el.title=span.tooltip;}
