@@ -1726,9 +1726,30 @@ fn germanNounMeanings(section: anytype, owner: ?[]const u8) ?MarkedParagraphPart
     return .{ .kind = "Noun", .first = first, .end = end, .bracket_numbered = true };
 }
 
-// BEW -n-/-adj- call S|def with explicit POS; the retained S switch emits
+// Sablonan:S (7373/52701) prints these exact labels for def|pos=...
+// The lexical language is not the edition: e.g. the Amis headword 'edef
+// uses the Betawi verb marker. Do not interpret these as global POS titles.
+fn betawiTermKind(label: []const u8, heading: []const wiki.Span, code: []const u8) ?[]const u8 {
+    // The two retained Amis headwords store the brackets and code as
+    // separate subscript runs. A neighboring language's marker cannot lend
+    // its POS, even if its translated label happens to be identical.
+    if (code.len == 0 or heading.len < 3) return null;
+    const suffix = heading[heading.len - 3 ..];
+    for (suffix, [_][]const u8{ "[", code, "]" }) |span, expected| {
+        if (!span.flags.subscript or !std.mem.eql(u8, span.text, expected)) return null;
+    }
+    const terms = .{
+        .{ "Kata kereja", "Verb" },       .{ "Kata pengangka", "Numeral" },
+        .{ "Kata penerang", "Adverb" },   .{ "Kata pembungsel", "Conjunction" },
+        .{ "Kata nama", "Proper noun" },
+    };
+    inline for (terms) |term| if (std.mem.eql(u8, label, term[0])) return term[1];
+    return null;
+}
+
+// BEW POS templates call S|def with explicit POS; the retained S switch emits
 // this icon and label below Modul:head's H3. None of these supplies an owner.
-fn bewTermParagraphPart(blocks: []const wiki.Block, owner: ?[]const u8, level: u8) ?MarkedParagraphPart {
+fn bewTermParagraphPart(blocks: []const wiki.Block, owner: ?[]const u8, level: u8, betawi_code: []const u8) ?MarkedParagraphPart {
     const language = owner orelse return null;
     if (language.len == 0 or std.mem.eql(u8, language, "Unclassified") or level != 3 or blocks.len < 3) return null;
     const heading = blocks[0];
@@ -1760,7 +1781,9 @@ fn bewTermParagraphPart(blocks: []const wiki.Block, owner: ?[]const u8, level: u
         } else {
             if (!icon or kind != null) return null;
             const label = std.mem.trim(u8, span.text, " \t\r\n");
-            kind = if (std.mem.eql(u8, label, "Kata peada")) "Noun" else if (std.mem.eql(u8, label, "Kata penyipat")) "Adjective" else return null;
+            kind = if (std.mem.eql(u8, label, "Kata peada")) "Noun"
+                else if (std.mem.eql(u8, label, "Kata penyipat")) "Adjective"
+                else betawiTermKind(label, heading.spans, betawi_code) orelse return null;
         }
     }
     if (!icon or kind == null) return null;
@@ -1777,8 +1800,8 @@ fn bewTermParagraphPart(blocks: []const wiki.Block, owner: ?[]const u8, level: u
     return .{ .kind = kind.?, .first = 2, .end = end };
 }
 
-fn markedParagraphPart(blocks: []const wiki.Block, owner: ?[]const u8, level: u8) ?MarkedParagraphPart {
-    return sloveneParagraphPart(blocks, owner, level) orelse croatianParagraphPart(blocks, owner, level) orelse icelandicParagraphPart(blocks, owner, level) orelse idTermParagraphPart(blocks, owner, level) orelse bewTermParagraphPart(blocks, owner, level);
+fn markedParagraphPart(blocks: []const wiki.Block, owner: ?[]const u8, level: u8, betawi_code: []const u8) ?MarkedParagraphPart {
+    return sloveneParagraphPart(blocks, owner, level) orelse croatianParagraphPart(blocks, owner, level) orelse icelandicParagraphPart(blocks, owner, level) orelse idTermParagraphPart(blocks, owner, level) orelse bewTermParagraphPart(blocks, owner, level, betawi_code);
 }
 fn analyzeCroatianParagraph(a: A, marker: MarkedParagraphPart, index: usize, etymology: ?usize, blocks: []const wiki.Block) !Lexeme {
     var senses: std.ArrayList(Sense) = .empty;
@@ -3209,6 +3232,7 @@ pub fn buildForEntryWithClassifiedCode(a: A, sections: anytype, unclassified: bo
     // Manx templates Clowan:-noun- (2046/6670) and Clowan:-ennym- (2249/5343)
     // both emit Ennymockle for nouns, including words in other languages.
     const owned_noun_label: ?[]const u8 = if (unclassified or owner == null or owner_code.len == 0) null else if (std.mem.eql(u8, wiki_id, "mlwiktionary")) "നാമം" else if (std.mem.eql(u8, wiki_id, "gvwiktionary")) "Ennymockle" else null;
+    const betawi_code: []const u8 = if (std.mem.eql(u8, wiki_id, "bewwiktionary")) owner_code else "";
     const af_dictionary = std.mem.eql(u8, wiki_id, "afwiktionary");
     var lexemes: std.ArrayList(Lexeme) = .empty;
     var other: std.ArrayList(usize) = .empty;
@@ -3257,7 +3281,7 @@ pub fn buildForEntryWithClassifiedCode(a: A, sections: anytype, unclassified: bo
         const named_kind = declared_kind orelse (if (numbered_part) |proof| proof.kind else null) orelse grammar_kind orelse (if (estonian_form) @as(?[]const u8, "Noun form") else null) orelse if (unclassified) null else
             angQualifiedPronounPart(section, owner, wiki_id) orelse aragoneseGrammarPart(section, owner, wiki_id) orelse ownedKinyarwandaNounPart(section, owner) orelse ownedTurkishNounPart(section, owner) orelse ownedTurkishForeignNounPart(section, owner, owner_code, wiki_id) orelse ownedUrduNounPart(section, owner) orelse ownedPersianNounPart(section, owner) orelse ownedSindhiNounPart(section, owner) orelse ownedNavderNounPart(section, owner) orelse ownedMalagasyProperNounPart(section, owner) orelse ownedAuthoredLexicalPart(section, owner) orelse teluguGrammarMeaningPart(sections, i, owner) orelse morphologySiblingPart(sections, i, owner) orelse
             (if (active == null) ukrainianMorphologyMeaningPart(sections, i, owner) else null);
-        const paragraph_part = if (named_kind == null and !unclassified) sourceLexemeParagraph(section, i, owner, source_lexeme) orelse germanNounMeanings(section, owner) orelse (if (aromanian_noun) aromanianIndentedSenses(section.blocks) else null) orelse markedParagraphPart(section.blocks, owner, section.level) else null;
+        const paragraph_part = if (named_kind == null and !unclassified) sourceLexemeParagraph(section, i, owner, source_lexeme) orelse germanNounMeanings(section, owner) orelse (if (aromanian_noun) aromanianIndentedSenses(section.blocks) else null) orelse markedParagraphPart(section.blocks, owner, section.level, betawi_code) else null;
         const meaning_paragraph = if (named_kind == null and paragraph_part == null and !unclassified)
             serbianMeaningParagraph(section.blocks, owner, section.level) else null;
         const own_kind: ?[]const u8 = named_kind orelse if (paragraph_part) |marker| marker.kind
@@ -3318,7 +3342,7 @@ pub fn buildForEntryWithClassifiedCode(a: A, sections: anytype, unclassified: bo
                 const following_named: ?[]const u8 = if (unclassified and following.level == 2) null else
                     partOfSpeech(following.title) orelse if (unclassified) null else morphologySiblingPart(sections, i + 1, owner);
                 const following_paragraph = if (following_named == null and !unclassified)
-                    markedParagraphPart(following.blocks, owner, following.level) else null;
+                    markedParagraphPart(following.blocks, owner, following.level, betawi_code) else null;
                 break :child following_named == null and following_paragraph == null;
             } else false;
             const has_senses = try hasLexicalDefinitions(section.blocks, declared_kind != null, 0);
@@ -5198,7 +5222,7 @@ test "SL headword and meanings profile reuses definition parents examples and bl
     var renderer: wiki.Renderer = .{ .a = a, .context = .{ .title = "word" } };
     const source = "''word, [[glagol]]'', [[nedovršen]]\n\n'''Transkripcija:'''\n\n*word\n\n'''Pomeni:'''\n\n# first [[Target]]\n## second\n#: example\n##* quotation\n# third\n\n'''Sources:'''\n\n# bibliography\n";
     const blocks = try renderer.renderBody(source);
-    const marker = markedParagraphPart(blocks, "Independent owner", 2).?;
+    const marker = markedParagraphPart(blocks, "Independent owner", 2, "").?;
     try std.testing.expectEqualStrings("Verb", marker.kind);
     const actual = try analyzeMarkedParagraph(a, marker, 0, null, blocks);
     try std.testing.expectEqual(@as(usize, 3), actual.definitions.len);
@@ -5233,7 +5257,7 @@ test "SL headword and meanings profile reuses definition parents examples and bl
     const direct_result = try buildOwned(a, &direct_pos, "Independent owner");
     try std.testing.expectEqual(@as(?usize, 0), direct_result.lexemes[0].etymology);
     const noun = try renderer.renderBody("''oko'', [[samostalnik]] [[srednji|srednjega]] [[spol]]a, '''oko''' dv '''očesi'''\n\n'''Pomeni:'''\n\n# organ\n");
-    try std.testing.expectEqualStrings("Noun", markedParagraphPart(noun, "slovenščina", 2).?.kind);
+    try std.testing.expectEqualStrings("Noun", markedParagraphPart(noun, "slovenščina", 2, "").?.kind);
 }
 
 test "SL paragraph POS requires parsed headword local grammar link meanings and resolved owner" {
@@ -5251,7 +5275,7 @@ test "SL paragraph POS requires parsed headword local grammar link meanings and 
     }) |prefix| {
         errdefer std.debug.print("unexpected SL profile acceptance: {s}\n", .{prefix});
         const source = try std.fmt.allocPrint(a, "{s}\n\n'''Pomeni:'''\n\n# definition\n", .{prefix});
-        try std.testing.expect(markedParagraphPart(try renderer.renderBody(source), "owner", 2) == null);
+        try std.testing.expect(markedParagraphPart(try renderer.renderBody(source), "owner", 2, "") == null);
     }
     for ([_][]const u8{
         "Pomeni:\n\n# definition", "'''<nowiki>Pomeni:</nowiki>'''\n\n# definition",
@@ -5261,13 +5285,13 @@ test "SL paragraph POS requires parsed headword local grammar link meanings and 
     }) |tail| {
         errdefer std.debug.print("unexpected SL meaning profile acceptance: {s}\n", .{tail});
         const source = try std.fmt.allocPrint(a, "''word, [[glagol]]''\n\n{s}\n", .{tail});
-        try std.testing.expect(markedParagraphPart(try renderer.renderBody(source), "owner", 2) == null);
+        try std.testing.expect(markedParagraphPart(try renderer.renderBody(source), "owner", 2, "") == null);
     }
     const valid = try renderer.renderBody("''word, [[glagol]]''\n\n'''Pomeni:'''\n\n# definition\n");
     for ([_]?[]const u8{ null, "", "Unclassified" }) |owner|
-        try std.testing.expect(markedParagraphPart(valid, owner, 2) == null);
+        try std.testing.expect(markedParagraphPart(valid, owner, 2, "") == null);
     for ([_]u8{ 1, 3, 4, 5, 6 }) |level|
-        try std.testing.expect(markedParagraphPart(valid, "owner", level) == null);
+        try std.testing.expect(markedParagraphPart(valid, "owner", level, "") == null);
     const Section = struct { title: []const u8, level: u8, blocks: []const wiki.Block };
     const separated = [_]Section{
         .{ .title = "First owner", .level = 2, .blocks = try renderer.renderBody("''word, [[glagol]]''") },
@@ -5481,7 +5505,7 @@ test "SL parsed POS admits only trailing entity whitespace without lending liter
         }
     }
     try std.testing.expectEqual(@as(usize, 1), entity_spaces);
-    const marker = markedParagraphPart(blocks, "Independent owner", 2) orelse return error.MissingParsedSlovenePos;
+    const marker = markedParagraphPart(blocks, "Independent owner", 2, "") orelse return error.MissingParsedSlovenePos;
     try std.testing.expectEqualStrings("Verb", marker.kind);
     const actual = try analyzeMarkedParagraph(a, marker, 0, null, blocks);
     try std.testing.expectEqual(@as(usize, 1), actual.definitions.len);
@@ -5498,7 +5522,7 @@ test "SL parsed POS admits only trailing entity whitespace without lending liter
     }) |prefix| {
         errdefer std.debug.print("SL entity authority boundary: {s}\n", .{prefix});
         const source = try std.fmt.allocPrint(a, "{s}{s}", .{ prefix, tail });
-        try std.testing.expect(markedParagraphPart(try renderer.renderBody(source), "Independent owner", 2) == null);
+        try std.testing.expect(markedParagraphPart(try renderer.renderBody(source), "Independent owner", 2, "") == null);
     }
     const spans = try a.dupe(wiki.Span, blocks[0].spans);
     const copied = try a.dupe(wiki.Block, blocks);
@@ -5509,10 +5533,10 @@ test "SL parsed POS admits only trailing entity whitespace without lending liter
             span.target = "glagol";
         }
     }
-    try std.testing.expect(markedParagraphPart(copied, "Independent owner", 2) == null);
+    try std.testing.expect(markedParagraphPart(copied, "Independent owner", 2, "") == null);
     for ([_]?[]const u8{ null, "", "Unclassified" }) |owner|
-        try std.testing.expect(markedParagraphPart(blocks, owner, 2) == null);
-    try std.testing.expect(markedParagraphPart(blocks, "Independent owner", 3) == null);
+        try std.testing.expect(markedParagraphPart(blocks, owner, 2, "") == null);
+    try std.testing.expect(markedParagraphPart(blocks, "Independent owner", 3, "") == null);
 }
 
 
@@ -5768,10 +5792,10 @@ test "SL noun template entity spacing follows a parsed headword and comma" {
     try std.testing.expectEqual(@as(usize, 1), noun.definitions.len);
     try std.testing.expectEqual(@as(usize, 2), noun.definitions[0].block);
     try std.testing.expectEqual(@as(usize, 0), (try buildUnclassified(a, &sections)).lexemes.len);
-    try std.testing.expect(markedParagraphPart(blocks, null, 2) == null);
-    try std.testing.expect(markedParagraphPart(blocks, "", 2) == null);
-    try std.testing.expect(markedParagraphPart(blocks, "Unclassified", 2) == null);
-    try std.testing.expect(markedParagraphPart(blocks, "Independent supplied owner", 3) == null);
+    try std.testing.expect(markedParagraphPart(blocks, null, 2, "") == null);
+    try std.testing.expect(markedParagraphPart(blocks, "", 2, "") == null);
+    try std.testing.expect(markedParagraphPart(blocks, "Unclassified", 2, "") == null);
+    try std.testing.expect(markedParagraphPart(blocks, "Independent supplied owner", 3, "") == null);
     const multiple = try renderer.renderBody("''oko'',&#32;&#32;[[samostalnik]]");
     try std.testing.expectEqualStrings("Noun", sloveneHeadwordPart(multiple[0]).?);
     // Numeric LF/HT references normalize to ordinary entity-literal space.
@@ -11463,10 +11487,10 @@ test "BEW source term roles require independent owner current icon headword and 
         try std.testing.expectEqualStrings("asem", body[2].spans[0].target);
         try std.testing.expectEqual(@as(usize, 0), (try buildUnclassified(a, &sections)).lexemes.len);
         for ([_]?[]const u8{ null, "", "Unclassified" }) |owner|
-            try std.testing.expect(bewTermParagraphPart(body, owner, 3) == null);
+            try std.testing.expect(bewTermParagraphPart(body, owner, 3, "") == null);
         // POS evidence never overrides a separately supplied language.
         try std.testing.expectEqualStrings("Independent owner", (try buildOwned(a, &sections, "Independent owner")).lexemes[0].language);
-        try std.testing.expect(bewTermParagraphPart(body, "Amis", 2) == null);
+        try std.testing.expect(bewTermParagraphPart(body, "Amis", 2, "") == null);
         for (0..18) |negative| {
             const changed = try a.dupe(wiki.Block, body);
             const head = try a.dupe(wiki.Span, body[0].spans); changed[0].spans = head;
@@ -11499,13 +11523,13 @@ test "BEW source term roles require independent owner current icon headword and 
                 17 => { var icon = term[ii].image.?; icon.map = .{}; term[ii].image = icon; },
                 else => unreachable,
             }
-            try std.testing.expect(bewTermParagraphPart(changed, "Amis", 3) == null);
+            try std.testing.expect(bewTermParagraphPart(changed, "Amis", 3, "") == null);
         }
         const support = try a.alloc(wiki.Block, body.len + 2);
         @memcpy(support[0..body.len], body);
         support[3] = .{ .kind = .term, .depth = 1, .list_path = ";", .spans = &.{.{ .text = "Tarjiman" }} };
         support[4] = body[2];
-        const marker = bewTermParagraphPart(support, "Amis", 3).?;
+        const marker = bewTermParagraphPart(support, "Amis", 3, "").?;
         const lexical = try analyzeMarkedParagraph(a, marker, 0, null, support);
         try std.testing.expectEqual(@as(usize, 1), lexical.definitions.len);
         try std.testing.expectEqualSlices(usize, &.{ 3, 4 }, lexical.other_blocks);
@@ -11584,25 +11608,25 @@ test "BEW source instantiated current icon body preserves complete compiled grap
     const encoder = @import("blob_encoder");
     const document = @import("presentation_document.zig");
     const F = struct {
-        fn compile(allocator: A, text: []const u8, classified: bool) !encoder.presentation_types.Stored {
-            var namespaces = try @import("namespace_registry").Registry.init(allocator, ControlledFigureFixture.namespace_bytes);
+        fn compile(allocator: A, text: []const u8, title: []const u8, ns_bytes: []const u8, classified: bool) !encoder.presentation_types.Stored {
+            var namespaces = try @import("namespace_registry").Registry.init(allocator, ns_bytes);
             defer namespaces.deinit();
             const label: []const u8 = if (classified) "Amis" else "Unclassified";
             const code: []const u8 = if (classified) "ami" else "";
             const bytes = try document.compileClassifiedWithHeadingAnchorsAlloc(
-                allocator, "'acicim", .language, label, code, document.MissingText.untracked(text),
+                allocator, title, .language, label, code, document.MissingText.untracked(text),
                 null, .{}, &namespaces, null, null, .{}, null, null, &.{}, null, &.{},
                 if (classified) .{ .heading = label, .code = code } else null,
             );
-            const decoded = try encoder.presentation_codec.decodeAlloc(allocator, bytes, "'acicim", .language, .{ .heading = label, .code = code });
+            const decoded = try encoder.presentation_codec.decodeAlloc(allocator, bytes, title, .language, .{ .heading = label, .code = code });
             try std.testing.expectEqualSlices(u8, bytes, try encoder.presentation_codec.encodeAlloc(allocator, decoded));
             return decoded;
         }
     };
     inline for (.{ .{ "Kata penyipat", "Adjective" }, .{ "Kata peada", "Noun" } }) |case| {
         const text = try BewTermTest.source(a, case[0]);
-        const actual = try F.compile(a, text, true);
-        const unknown = try F.compile(a, text, false);
+        const actual = try F.compile(a, text, "'acicim", ControlledFigureFixture.namespace_bytes, true);
+        const unknown = try F.compile(a, text, "'acicim", ControlledFigureFixture.namespace_bytes, false);
         try std.testing.expectEqual(@as(usize, 1), actual.entry.organization.lexemes.len);
         const lexical = actual.entry.organization.lexemes[0];
         try std.testing.expectEqualStrings(case[1], lexical.kind);
@@ -11618,6 +11642,41 @@ test "BEW source instantiated current icon body preserves complete compiled grap
         restored.entry.language_code = unknown.entry.language_code;
         restored.entry.organization = unknown.entry.organization;
         try std.testing.expectEqualDeep(unknown, restored);
+    }
+
+    // Normal compilation supplies the wiki from its namespace registry and
+    // the language from the independently classified owner. These are
+    // source-instantiated cases, not captures of a newly compiled edition.
+    const fixture_ns = try std.mem.replaceOwned(u8, a, ControlledFigureFixture.namespace_bytes,
+        "# wiki\tenwiktionary", "# wiki\tbewwiktionary");
+    const term_source = @embedFile("testdata/bew-term/S.wikitext");
+    inline for (.{
+        .{ "v", "Kata kereja", "Verb", "'edef", "tutup" },
+        .{ "num", "Kata pengangka", "Numeral", "cecay", "atu" },
+        .{ "adv", "Kata penerang", "Adverb", "aca", "cuma" },
+        .{ "conj", "Kata pembungsel", "Conjunction", "aci", "èn" },
+        .{ "pn", "Kata nama", "Proper noun", "Wikipitiya", "Wikipédi" },
+    }) |case| {
+        try std.testing.expect(std.mem.indexOf(u8, term_source, "|" ++ case[0] ++ "=" ++ case[1] ++ "\n") != null);
+        const head = try std.mem.replaceOwned(u8, a, try BewTermTest.source(a, case[1]), "'acicim", case[3]);
+        const text = try std.mem.replaceOwned(u8, a, head, "[[asem]]", "[[" ++ case[4] ++ "]]");
+        const actual = try F.compile(a, text, case[3], fixture_ns, true);
+        const org = actual.entry.organization;
+        try std.testing.expectEqual(@as(usize, 1), org.lexemes.len);
+        const lexeme = org.lexemes[0];
+        try std.testing.expectEqualStrings(case[2], lexeme.kind);
+        try std.testing.expectEqualStrings("Amis", lexeme.language);
+        try std.testing.expectEqual(@as(usize, 1), lexeme.definitions.len);
+        const sense = actual.entry.sections[lexeme.section].blocks[lexeme.definitions[0].block];
+        try std.testing.expectEqualStrings(case[4], sense.spans[0].target);
+
+        const other = try F.compile(a, text, case[3], ControlledFigureFixture.namespace_bytes, true);
+        try std.testing.expectEqual(@as(usize, 0), other.entry.organization.lexemes.len);
+        const unknown = try F.compile(a, text, case[3], fixture_ns, false);
+        try std.testing.expectEqual(@as(usize, 0), unknown.entry.organization.lexemes.len);
+        const mismatched = try std.mem.replaceOwned(u8, a, text, "&#91;ami&#93;", "&#91;en&#93;");
+        const wrong_head = try F.compile(a, mismatched, case[3], fixture_ns, true);
+        try std.testing.expectEqual(@as(usize, 0), wrong_head.entry.organization.lexemes.len);
     }
 }
 
