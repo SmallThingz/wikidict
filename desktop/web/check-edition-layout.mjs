@@ -13,7 +13,7 @@ import {build} from 'esbuild';
 import {decode, decodeAlias} from './blob.js';
 import {activateLink,parityObservation} from './check-edition-viewport.mjs';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
-import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifyMemberLookup, verifySourceSense, reviewedBannerCheck, sourcePartitionReview, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
+import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifyMemberLookup, verifySourceSense, reviewedBannerCheck, reviewedNativeLookup, sourcePartitionReview, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
 import {recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationInventory, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, extendDirectTables, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
@@ -25,6 +25,7 @@ if (process.argv.slice(2).join(' ') === '--help') {
   console.log('A --scroll-review row may specify sourceSense:{heading,code,section,text} for one directly owned visible definition. Add etymology (a compiled section anchor or explicit null for no origin) to require its recorded lexical owner. Its group must also match sourceInventorySha256 in the inventory.');
   console.log('An optional sourceLookup:{heading,code,section,name,target} checks one visible and keyboard-accessible lookup against the same source selection. Add fragment to require the exact dispatched section or sense; this does not attest that the destination exists. Optional tableCell:[table,row,cell] uses one-based direct section table, physical row and cell positions (not expanded spans).');
   console.log('--source-partitions reads [{edition,completeHash,sourceInventorySha256,titles:[{title,owners:[{code,section}],exhaustive:false}]}]. Each code needs one direct record with its own literal level-2 section and no other reviewed owner’s section. Set exhaustive only if all source owners are known. Results are in editions.jsonl and issues.jsonl; not source derivation or layout evidence. Reviewed titles for the Lithuanian 20261001 source are in desktop/web/testdata/lt-20261001-source-partitions.json; supply a matching private selection, not a guessed digest.');
+  console.log('A standalone scroll-review row nativeLookup:{file,sha256,memberSha256} compares a pinned native exact-lookup JSON with the selected ordinary record at width. The group must bind sourceInventorySha256. file is relative to the review file (or absolute). Checks Web text, viewport pixels, ordered links and visible internal keyboard actions; not a new native run or native UI parity.');
   console.log('A memberLookup uses the sourceLookup fields with a required fragment and destination:{ordinal,offset,length,focusedId}. It follows the keyboard dispatch to that exact direct record in the same selected language member, and verifies visible focus. This compiled-route check does not compare source pages or search sibling members.');
   console.log('A sourceHeadingFragment:{heading,code,section,label,fragment} requires the literal source destination to navigate to the visible, focused section heading in that entry.');
   console.log('A sourceBodyFragment:{heading,code,section,kind,fragment,text} checks one addressed direct definition or paragraph against its source and visible focus target.');
@@ -161,12 +162,23 @@ for (const {edition,completeHash,sourceInventorySha256,titles} of partitionCases
   assert.equal(sourceInventorySha256,selectedSourceHash(edition),'Source partition inventory differs from discovery');
   partitionsByEdition.set(edition,sourcePartitionReview(titles));
 }
+const nativeReceipts=new Map(); // external, reviewer-selected inputs; no edition copy
 for (const group of scrollCases ?? []) {
-  if (Object.values(group.members).some(items=>items.some(hasSourceCheck))) {
+  if (Object.values(group.members).some(items=>items.some(j=>hasSourceCheck(j)||Object.hasOwn(j,'nativeLookup')))) {
     assert.match(group.sourceInventorySha256 ?? '', /^[0-9a-f]{64}$/, 'Source-bound review requires its discovery digest');
     assert.equal(selectedSourceHash(group.edition),group.sourceInventorySha256,'Source-bound selection differs from discovery');
   }
   await bindReview(group.edition, group.completeHash, Object.keys(group.members));
+  for(const [member,items] of Object.entries(group.members)) for(const j of items) if(Object.hasOwn(j,'nativeLookup')){
+    assert.ok(Object.keys(j).every(k=>['ordinal','title','offset','length','width','nativeLookup'].includes(k))&&
+      Number.isSafeInteger(j.width)&&j.width>0&&j.width<=2147483647,'Native lookup requires a separate row with a valid viewport width');
+    const spec=j.nativeLookup;
+    assert.ok(spec&&typeof spec.file==='string'&&spec.file.length&&/^[a-f0-9]{64}$/.test(spec.sha256),'Invalid native lookup receipt');
+    assert.equal(spec.memberSha256,reviewPublications.get(group.edition).members.get(member).sha256,'Native lookup member digest differs');
+    const file=path.resolve(path.dirname(scrollFile),spec.file);
+    if(nativeReceipts.has(file))assert.equal(nativeReceipts.get(file),spec.sha256,'Conflicting native receipt digests');
+    nativeReceipts.set(file,spec.sha256);
+  }
 }
 if (figureWitness) {
   assert.ok(!editions.includes(figureWitness.edition), 'Figure witness requires a separate edition');
@@ -214,6 +226,7 @@ if (resume) {
   const reviewed = new Map();
   if (state.scrollDigest) {
     assert.ok(scrollCases, 'Missing committed scroll review selection');
+    for(const [file,pin] of nativeReceipts)assert.equal(await fileDigest(file),pin,'Committed native lookup receipt changed');
     for (const group of scrollCases) {
       if (!reviewed.has(group.edition)) reviewed.set(group.edition, new Set());
       for (const name of Object.keys(group.members)) reviewed.get(group.edition).add(name);
@@ -419,6 +432,23 @@ try {
           const entry=alias ? alias.entry : decode(payload,{...index.metadata,title:row.title});
           entry.source_title=alias ? alias.alias.source_title : row.title;
           entry.source_edition=group.edition;
+          if(Object.hasOwn(j,'nativeLookup')){
+            const spec=j.nativeLookup, file=path.resolve(path.dirname(scrollFile),spec.file);
+            const native=reviewedNativeLookup(await readFile(file),spec.sha256,index,entry);
+            const observe=async body=>{
+              const p=await openViewport(j.width);
+              try{return await parityObservation(p,group.edition,body,{reviewAllLinks:true});}
+              finally{await p.close();}
+            };
+            const reference=await observe(native),wire=await observe(entry);
+            assert.equal(wire.linksSha256,reference.linksSha256,'Native lookup ordered link destinations or keyboard actions differ');
+            assert.deepEqual(wire,reference,'Native lookup Web presentation differs');
+            await reviewed.writeFile(JSON.stringify({edition:group.edition,completeHash:group.completeHash,
+              sourceInventorySha256:group.sourceInventorySha256,member,memberSha256:spec.memberSha256,nativeLookupSha256:spec.sha256,
+              ordinal:j.ordinal,title:row.title,offset:row.offset,length:row.length,presentationVersion:entry.presentation_version,
+              width:j.width,webComparison:wire})+'\n');
+            continue;
+          }
           const page=await viewport(j.width);
           const [layout]=await page.evaluate(inspectBatch,{entries:[entry],edition:group.edition});
           if (hasSourceCheck(j)) {

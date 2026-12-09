@@ -3839,3 +3839,21 @@ test('reviewed Lithuanian source partitions require separate direct records, not
   for(const kind of ['alias','supplemental'])plan.observe(controls,{...entries[0],kind},'not a language');
   assert.equal(plan.finish(controls,true).status,'matched');
 });
+
+test('native lookup comparison rejects a partial, relabelled or differently versioned direct response',async()=>{
+  const {reviewedNativeLookup}=await import('./check-edition-record-owners.mjs');
+  const bytes=await readFile(new URL('../tests/fixtures/bew-pisany/lookup.expected.json',import.meta.url));
+  const pin='61dddeca2cd127ef498096682bd9f8f286a4c9e186ca3b932fc2d882a970b554';
+  const idx={rows:[{title:'pisany'}]},entry={kind:'language',title:'pisany',language:'Pol',language_code:'pl',
+    source_title:'pisany',source_edition:'bewwiktionary',presentation_version:'DPRa'};
+  const original=JSON.parse(bytes);
+  assert.equal(reviewedNativeLookup(bytes,pin,idx,entry).sections.length,original.entries[0].sections.length);
+  for(const edit of [r=>r.has_more=true,r=>r.offset=1,r=>r.record_count=2,r=>r.total_matches=2,r=>r.match_mode='prefix',
+    r=>r.query='Pisany',r=>r.entries.push(r.entries[0]),r=>r.entries[0].language_code='bew',
+    r=>r.entries[0].redirect={followed:true},r=>r.entries[0].source_edition='plwiktionary',
+    r=>r.entries[0].presentation_version='DPRb',r=>r.entries[0].presentation_features=0]){
+    const bad=structuredClone(original);edit(bad);const data=Buffer.from(JSON.stringify(bad));
+    assert.throws(()=>reviewedNativeLookup(data,sha(data),idx,entry),/Native (?:lookup|response)/);
+  }
+  assert.throws(()=>reviewedNativeLookup(bytes,'0'.repeat(64),idx,entry),/digest differs/);
+});

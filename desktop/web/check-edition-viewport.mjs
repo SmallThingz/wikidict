@@ -33,7 +33,7 @@ export async function activateLink(page,link) {
     return {href,before,after,expectedParts,...(fragment!==null&&{localFragment:fragment}),confirmedBy,unconfirmed:!confirmedBy};
 }
 
-export async function parityObservation(page, edition, entry) {
+export async function parityObservation(page, edition, entry, {reviewAllLinks=false}={}) {
   const [observed] = await page.evaluate(inspectBatch,{edition,entries:[entry],measureFigure:true});
   assert(observed?.problems && !observed.error && !observed.problems.missingHeading && !observed.problems.emptyVisibleBody,
     `Viewport parity requires a rendered entry: ${edition}/${entry.title}: ${observed?.error || 'missing heading or expected article body'}`);
@@ -46,6 +46,31 @@ export async function parityObservation(page, edition, entry) {
   // Compare the painted viewport before keyboard focus can scroll it. Keep
   // just the digest, not duplicate screenshots for the fresh and reused page.
   const viewportPngSha256=createHash('sha256').update(await page.screenshot({animations:'disabled',caret:'hide'})).digest('hex');
+  if (reviewAllLinks) {
+    const anchors=page.locator('main a');
+    const links=await anchors.evaluateAll(all=>all.map(a=>[
+      a.getAttribute('href'),a.dataset.localFragment??null,a.textContent,a.getAttribute('aria-label'),
+      a.getAttribute('title'),a.getClientRects().length>0
+    ]));
+    const hash=createHash('sha256');let keyboardLinks=0;
+    for(const [i,descriptor] of links.entries()){
+      const [href,,,,,visible]=descriptor;
+      let action=null;
+      // Never activate external destinations. Hidden links still own their
+      // ordered addresses, but aren't keyboard witnesses in this disclosure state.
+      if(visible && href?.startsWith('#')){
+        await page.evaluate(()=>{window.auditActions.length=0;});
+        const result=await activateLink(page,anchors.nth(i));
+        assert(!result.unconfirmed,`Keyboard activation unconfirmed: ${edition}/${entry.title} link ${i}: ${href}`);
+        action=[result.confirmedBy,result.after.actions,result.after.focused,result.after.hash];
+        ++keyboardLinks;
+      }
+      hash.update(JSON.stringify([descriptor,action])+'\n');
+    }
+    return {viewportPngSha256,visibleTextSha256:createHash('sha256').update(geometry.text).digest('hex'),
+      geometry:{font:geometry.font,rect:geometry.rect,width:geometry.width},metrics,
+      links:links.length,keyboardLinks,linksSha256:hash.digest('hex')};
+  }
   const link=page.locator('main a[href^="#"]:visible').filter({hasText:/\S/}).first();
   const activation=await link.count()?await activateLink(page,link):null;
   assert(!activation?.unconfirmed,`Keyboard activation unconfirmed: ${edition}/${entry.title}: ${activation?.href}`);
