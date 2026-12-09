@@ -1,4 +1,4 @@
-import {emptyLanguageBody} from './entry-body.js';
+import {emptyLanguageBody,usesArticleFlowRoot} from './entry-body.js';
 import {articleCredit} from './article-credit.js';
 import {appendRedirectNotices} from './redirect-notices.js';
 import {validateMissingFigure} from './missing-figure.js';
@@ -56,7 +56,7 @@ import {validateColumnBreakInside,validateSourceAnchor,validateSourceAnchorDesti
 import {validateInlineDestinationList,validateInlineDestinationEntry} from './validate.js';
 import {validateResponsiveCaptionTable,validateCellBoxHeight,validateTablePrincipalViewport} from './validate.js';
 import {containerDisclosureItems,installContainerDisclosure} from './container-disclosure.js';
-import {isPoem,poemTokens,legacyDestinations,emptyLanguageOwner,sectionHeadingCompanion,visibleBlock,sectionIsRendered,visitBlocks,authoredFragmentIds,reserveNoteId} from './heading-addresses.js';
+import {isPoem,poemTokens,legacyDestinations,emptyLanguageOwner,sectionHeadingCompanion,visibleBlock,sectionIsRendered,authoredFragmentIds,reserveNoteId} from './heading-addresses.js';
 export {sectionHeadingCompanion} from './heading-addresses.js';
 import {previewBlocks,inlineText} from './preview.js';
 import {figureImageSize,audioControlView,videoControlView} from './media.js';
@@ -1844,16 +1844,7 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
   validateHeadingContentDestinations(entry,legacy.values());
   const sourceAnchors=validateRichEntry(entry);
   const fragment = document.createDocumentFragment(), references = new Map();
-  let hasTableFloat=false;
-  const inspectTableFloat=table=>{
-    if(table.style?.float_side!=null){if(!['left','right'].includes(table.style.float_side))throw Error('Invalid table float side');hasTableFloat=true;}
-    for(const row of table.rows||[])for(const cell of row.cells||[])if(cell.nested_table)inspectTableFloat(cell.nested_table);
-  };
-  const figureFloats=value=>value?.placement?.startsWith('float_')||!!(value?.video_content?.layout&&[value.video_content.layout.table.wide,value.video_content.layout.table.narrow].some(state=>state.wrapper.float_side!=='none'));
-  const flowFloat=parts=>parts.some(part=>figureFloats(part.figure)||(part.scope&&flowFloat(part.scope.parts)));
-  const inspectFloat=block=>{if(block.table)inspectTableFloat(block.table);if(block.container||figureFloats(block.figure)||(block.flow&&flowFloat(block.flow)))hasTableFloat=true;};
-  for(const section of entry.sections)visitBlocks(section.blocks,inspectFloat);
-  for(const ref of entry.references||[])if(Array.isArray(ref.blocks))visitBlocks(ref.blocks,inspectFloat);
+  const hasTableFloat=usesArticleFlowRoot(entry);
   const root=hasTableFloat?node('div',null,'compiled-table-flow'):fragment;
   if(hasTableFloat)fragment.append(root);
   const authoredDestinations = authoredFragmentIds(entry,legacy,sourceAnchors);
