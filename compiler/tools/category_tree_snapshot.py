@@ -29,7 +29,7 @@ def unquote(value):
     return ESCAPE.sub(lambda m: ESCAPES.get(m[1], m[1]), value[1:-1])
 
 
-def rows(path, wanted):
+def rows(path, wanted, *, table=None):
     """Read mysqldump quoted strings without interpreting binary sort keys."""
     columns = []
     indexes = None
@@ -39,13 +39,19 @@ def rows(path, wanted):
         while line := source.readline(16 * 1024 * 1024 + 1):
             if len(line)>16*1024*1024:raise ValueError(f"SQL line exceeds bounded 16 MiB admission limit: {path}")
             if line.startswith(b"CREATE TABLE "):
+                if table is not None and (columns or indexes is not None or line.rstrip() != b"CREATE TABLE `" + table + b"` ("):
+                    raise ValueError(f"Unexpected SQL schema in {path}")
                 in_schema = True
             elif in_schema and line.startswith(b"  `"):
                 columns.append(line.split(b"`", 2)[1].decode("ascii"))
             elif in_schema and line.startswith(b")"):
                 in_schema = False
+                if table is not None and len(columns) != len(set(columns)):
+                    raise ValueError(f"Duplicate SQL column in {path}")
                 indexes = [columns.index(name) for name in wanted]
             if line.startswith(b"INSERT INTO "):
+                if table is not None and not line.startswith(b"INSERT INTO `" + table + b"` VALUES"):
+                    raise ValueError(f"Unexpected SQL insert table in {path}")
                 in_insert = True
                 line = line.split(b" VALUES", 1)[1]
             elif not in_insert:

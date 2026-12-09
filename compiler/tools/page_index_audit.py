@@ -154,7 +154,8 @@ class PageIdMembership:
     population in any traversal order, without retaining every title.
     This fingerprint supplements (does not replace) exact ID membership.
     """
-    def __init__(self):
+    def __init__(self, *, retain_xml=True):
+        self.retain_xml = retain_xml
         self.bands = {}
         self.redirects = {}
         self.unavailable = {}
@@ -187,6 +188,18 @@ class PageIdMembership:
         # at most one band. The stable mask gives exact ranks in either pass.
         rank = (part.ids & (bit - 1)).bit_count()
         part.revisions.insert(rank, revision)
+        if revision_size is not None:
+            part.add_size(bit, revision_size)
+            self.size_proof_rows += 1
+        part.ids |= bit
+        part.owners[ns] = part.owners.get(ns, 0) | bit
+        part.models[content_model] = part.models.get(content_model, 0) | bit
+        if not self.retain_xml:
+            # A SQL-only join needs the redirect flag, not either title, the
+            # actor table, timestamps, availability or the title fingerprint.
+            if target is not None:
+                self.redirects[page_id] = None
+            return
         stamp = _stamp(timestamp)
         if stamp is None:
             # Noncanonical literals (including legacy fixture values) do not
@@ -200,12 +213,6 @@ class PageIdMembership:
         if actor > 0xffffffff and part.contributors.typecode == 'I':
             part.contributors = array('Q', part.contributors)
         part.contributors.insert(rank, actor)
-        if revision_size is not None:
-            part.add_size(bit, revision_size)
-            self.size_proof_rows += 1
-        part.ids |= bit
-        part.owners[ns] = part.owners.get(ns, 0) | bit
-        part.models[content_model] = part.models.get(content_model, 0) | bit
         if not has_source:
             self.unavailable[band] = self.unavailable.get(band, 0) | bit
         if target is None:
@@ -215,6 +222,41 @@ class PageIdMembership:
 
     def seal(self, index_sha256):
         self.index_sha256 = index_sha256
+
+    def compare_page_sql(self, records):
+        """Compare, but do not consume, a sealed index before any XML pass."""
+        if self.index_sha256 is None:
+            raise ValueError('Page SQL requires a sealed producer index')
+        seen = {}
+        matched = models = sizes = 0
+        for page_id, ns, rev, redirect, model, size in records:
+            if (any(type(n) is not int or n < 0 for n in (page_id, ns, rev, redirect, size))
+                    or not page_id or redirect not in (0, 1) or (model is not None and not isinstance(model, bytes))):
+                raise ValueError(f'Invalid page SQL metadata at page ID {page_id}')
+            band = page_id >> 10
+            bit = mark_page_id(seen, band, page_id, 'SQL')
+            part = self.bands.get(band)
+            if part is None or not (part.owners.get(ns, 0) & bit):
+                raise ValueError(f'Page SQL ID {page_id} in namespace {ns} absent from producer index')
+            if rev != part.revisions[(part.ids & (bit - 1)).bit_count()]:
+                raise ValueError(f'Page SQL latest revision differs at page ID {page_id}')
+            if bool(redirect) != (page_id in self.redirects):
+                raise ValueError(f'Page SQL redirect flag differs at page ID {page_id}')
+            if model is not None:
+                if not (part.models.get(model, 0) & bit):
+                    raise ValueError(f'Page SQL content model differs at page ID {page_id}')
+                models += 1
+            if part.size_ids & bit:
+                if size != part.sizes[(part.size_ids & (bit - 1)).bit_count()]:
+                    raise ValueError(f'Page SQL single-slot size differs at page ID {page_id}')
+                sizes += 1
+            matched += 1
+        for band, part in self.bands.items():
+            missing = part.ids & ~seen.get(band, 0)
+            if missing:
+                raise ValueError(f'Producer page ID {(band << 10) + missing.bit_length() - 1} absent from page SQL')
+        return dict(page_index_sha256=self.index_sha256, matched_pages=matched,
+                    matched_explicit_models=models, matched_single_slot_sizes=sizes)
 
     def take(self, page_id, ns, title, target=None, *, revision=None, content_model=None, timestamp=None, contributor=None, verify_size=False, revision_size=None):
         """Consume this exact identity and return the row's producer has_source bit."""

@@ -910,6 +910,78 @@ class PublicationPageCoverageTests(unittest.TestCase):
             check(title,xml_title=title)
             check(title,xml_title=title+'x')
 
+    def test_dated_page_sql_binds_every_id_before_browsing_with_partial_size_proof(self):
+        with Fixture() as fixture, tempfile.TemporaryDirectory() as tmp:
+            base, root = Path(tmp), fixture.root
+            wiki, date = 'testwiktionary', '20261001'
+            sql = base/f'{wiki}-{date}-page.sql.gz'
+            index = base/'pages.tsv'
+            # Two records in one band, not in SQL order. Only one is a
+            # proved single-slot record. A SQL NULL must not attest a model.
+            index.write_bytes(b'1\t3\tTemplate:B\tTemplate:A\t3\t8\tdate\tuser\twikitext\t10\t1\t0\n'
+                              b'4\t2\tTemplate:A\t\t2\t7\tdate\tuser\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t2\n')
+            index_sha = audit.file_sha256(index)
+            (root/'page-coverage.json').write_text(json.dumps(dict(version=1, start_page=0, requested_limit=None,
+                index_byte_offset=0, pages_seen=2, expected_input_pages=2, page_index_sha256=index_sha,
+                page_index_identity=dict(size=index.stat().st_size,device_major=0,device_minor=1,inode=1,mtime_ns=1))))
+            files = {p.name:dict(sha256=audit.file_sha256(p),size=p.stat().st_size) for p in root.iterdir()}
+            columns = ('page_id','page_namespace','page_latest','page_is_redirect','page_content_model','page_len')
+            types = ('int','int','int','int','varbinary(32)','int')
+            schema = 'CREATE TABLE `page` (\n'+',\n'.join(f'  `{name}` {typ}' for name,typ in zip(columns,types))+'\n);\n'
+            xml = base/f'{wiki}-{date}-pages-meta-current.xml.bz2'
+            xml.write_bytes(bz2.compress((f'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11"><siteinfo><dbname>{wiki}</dbname></siteinfo>'
+                '<page><title>Template:A</title><ns>10</ns><id>2</id><revision><id>7</id><timestamp>date</timestamp>'
+                '<contributor><username>user</username></contributor><model>wikitext</model><format>text/x-wiki</format>'
+                '<text bytes="2" xml:space="preserve">ab</text></revision></page>'
+                '<page><title>Template:B</title><ns>10</ns><id>3</id><redirect title="Template:A"/><revision><id>8</id>'
+                '<timestamp>date</timestamp><contributor><username>user</username></contributor><model>wikitext</model><format>text/x-wiki</format><text bytes="3" xml:space="preserve">xyz</text></revision></page></mediawiki>').encode()))
+            a,b = "(2,10,7,0,'wikitext',2)", "(3,10,8,1,NULL,99)"
+            def check(rows, error=None, *, table='page', sha1=None, filename=None, pair=False):
+                sql.write_bytes(gzip.compress((schema+f'INSERT INTO `{table}` VALUES\n'+',\n'.join(rows)+';\n').encode()))
+                sql_sha = sha1 or hashlib.sha1(sql.read_bytes()).hexdigest()
+                inventory = [[wiki,date,xml.name,xml.stat().st_size,hashlib.sha1(xml.read_bytes()).hexdigest()],
+                             [wiki,date,filename or sql.name,sql.stat().st_size,sql_sha]]
+                manifest = dict(edition=wiki,date=date,status='empty',blobs=0,input_pages=2,publication_files=files,
+                                build_inputs=dict(files=inventory))
+                (root/'complete.json').write_text(json.dumps(manifest))
+                args = ['audit','--binary',audit.__file__,'--root',str(root),'--report',str(base/'report.json'),'--summary-json',
+                        '--publication-sha256',audit.file_sha256(root/'complete.json'),'--producer-page-index',str(index),
+                        '--source-inventory-sha256',audit.edition_publication._inventory_digest(inventory),'--source-page-sql',str(sql)]
+                if pair:
+                    args.extend(['--definition-dump',str(xml)])
+                with mock.patch('sys.argv',args), mock.patch('sys.stdout',new_callable=io.StringIO) as out, mock.patch.object(
+                        audit,'cli_query',side_effect=lambda _exe,_root,*parts:fixture.query(*parts)) as reader:
+                    rc = audit.main()
+                    result = json.loads(out.getvalue())
+                    if error:
+                        self.assertEqual(rc,2,result)
+                        self.assertIn(error,result['error'])
+                        self.assertNotIn('producer_page_index',result)
+                        reader.assert_not_called()
+                    else:
+                        self.assertEqual(rc,0,result)
+                        reader.assert_called()
+                        self.assertEqual(result['producer_page_index']['source_page_sql'],dict(page_sql_sha1=sql_sha,
+                            page_index_sha256=index_sha,matched_pages=2,matched_explicit_models=1,matched_single_slot_sizes=1))
+                        if pair:
+                            self.assertEqual(result['source_xml_page_coverage']['matched_page_ids_index_sha256'],index_sha)
+                            self.assertEqual(result['source_xml_page_coverage']['matched_revision_id_rows'],2)
+                        else:
+                            self.assertNotIn('source_xml_page_coverage',result)
+            check([a,b])
+            check([a,b],pair=True)
+            check([a.replace(',7,',',8,'),b.replace(',8,',',7,')], 'latest revision differs')
+            check([a,a], 'Duplicate SQL page ID')
+            check([b], 'absent from page SQL')
+            check([a,b.replace('(3','(4')], 'absent from producer index')
+            check([a,b.replace(',10,',',11,')], 'absent from producer index')
+            check([a,b.replace(',1,NULL',',0,NULL')], 'redirect flag differs')
+            check([a.replace('wikitext','json'),b], 'content model differs')
+            check([a.replace(',2)',',3)'),b], 'single-slot size differs')
+            check([a,b], 'Unexpected SQL insert table',table='other')
+            check([a,b], 'digest differs',sha1='2'*40)
+            check([a,b], 'not selected',filename='unrelated.sql.gz')
+
     def test_retained_producer_index_reconciles_with_sealed_generation_and_xml_before_browsing(self):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)

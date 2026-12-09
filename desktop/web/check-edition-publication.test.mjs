@@ -3271,3 +3271,37 @@ test('Manx DAL1 first-hop fragments agree with the separately reviewed redirect 
   await assert.rejects(report([2373,2373]),/Invalid native reviewed SQL redirect IDs/);
   await assert.rejects(report([1560]),/Invalid native reviewed SQL redirect IDs/);
 });
+
+test('dated page SQL comparisons identify the selected source, producer and exact checked subsets', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'page-sql-'));
+  t.after(() => rm(root, {recursive:true,force:true}));
+  const date = '20261001', prefix = edition+'-'+date+'-', idx = sha('producer index'), sqlSha = '7'.repeat(40);
+  const rows = [[edition,date,prefix+'page.sql.gz',42,sqlSha], [edition,date,prefix+'pages-meta-current.xml.bz2',99,'6'.repeat(40)]];
+  const source = sha(JSON.stringify(rows)), name = 'page-coverage.json';
+  const page = JSON.stringify({version:1,start_page:0,index_byte_offset:0,requested_limit:null,pages_seen:3,expected_input_pages:3,
+    page_index_identity:{device_major:0,device_minor:1,inode:1,size:100,mtime_ns:1},page_index_sha256:idx});
+  const body = JSON.stringify({edition,date,status:'empty',blobs:0,input_pages:3,build_inputs:{files:rows},
+    publication_files:{[name]:{size:Buffer.byteLength(page),sha256:sha(page)}}});
+  const seal = sha(body);
+  await writeFile(path.join(root, name),page);
+  await writeFile(path.join(root,'complete.json'),body);
+  const {pageCounts} = await verifyPublicationEvidence(root,edition,'empty',seal,source,true);
+  assert.equal(pageCounts.pageSqlSha1,sqlSha);
+  const unpinned = await verifyPublicationEvidence(root,edition,'empty',seal,undefined,true);
+  assert.equal(unpinned.pageCounts.pageSqlSha1,undefined);
+  const proof = {page_index_sha256:idx,page_sql_sha1:sqlSha,matched_pages:3,matched_explicit_models:2,matched_single_slot_sizes:1};
+  async function compare(sql, counts=pageCounts, pin=source) {
+    const census = {page_index_sha256:idx,input_pages:3,namespaces_checked:false,namespace_rows:{0:3},
+      redirect_rows:{},rows_without_source:{},revision_size_proof_rows:1,source_page_sql:sql};
+    const bytes = JSON.stringify({status:'passed',scan_complete:true,records:0,publication_manifest_sha256:seal,
+      source_inventory_sha256:pin,producer_page_index:census});
+    await writeFile(path.join(root,'summary.json'),bytes);
+    return nativeScan({sha:seal,count:'0',summary:'summary.json',summarySha:sha(bytes)},seal,root,pin,undefined,counts);
+  }
+  assert.deepEqual((await compare(proof)).nativeProducerPageSql,{sha1:sqlSha,pages:3,explicitModels:2,singleSlotSizes:1});
+  assert.equal((await compare(undefined)).nativeProducerPageSql,undefined);
+  for (const change of [{page_index_sha256:sha('other')},{page_sql_sha1:'8'.repeat(40)},{matched_pages:2},
+    {matched_explicit_models:4},{matched_explicit_models:true},{matched_single_slot_sizes:3}])
+    await assert.rejects(compare({...proof,...change}),/page SQL comparison differs/);
+  await assert.rejects(compare(proof,unpinned.pageCounts),/page SQL comparison differs/);
+});
