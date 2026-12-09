@@ -1036,6 +1036,69 @@ class PublicationPageCoverageTests(unittest.TestCase):
             self.assertEqual(stub.returncode,2,stub.stderr)
             self.assertEqual(json.loads(stub.stdout)['original_xml_revisions']['main_text_rows'],{'stored':1,'stub':1})
 
+    def test_sql_explanation_is_bound_to_the_disputed_xml_revision_and_cannot_clear_it(self):
+        import download_wiktionaries as discovery
+        import verify_source_index as check
+        from raw_export_extents import EXPORT
+        with self.alpha_source() as (base,wiki,date,_,status,sql,index):
+            index.unlink()
+            jobs=json.loads(status.read_bytes())['jobs']
+            xml=base/f'{wiki}-{date}-pages-meta-current.xml.bz2'
+            # 2 delivered UTF-8 bytes, XML claims 1. No changed source is
+            # admitted regardless of whether SQL agrees with either number.
+            xml.write_bytes(bz2.compress((f'<mediawiki xmlns="{EXPORT}" version="0.11"><siteinfo><dbname>{wiki}</dbname>'
+                '</siteinfo><page><title>A:B C</title><ns>0</ns><id>3</id><revision><id>7</id><model>wikitext</model>'
+                '<format>text/x-wiki</format><text bytes="1">é</text></revision></page></mediawiki>').encode()))
+            schema=gzip.decompress(sql.read_bytes()).partition(b'INSERT INTO')[0]
+            def run(records, wrong=False):
+                data=schema+(b'INSERT INTO `page` VALUES '+records+b';\n' if records else b'')
+                sql.write_bytes(gzip.compress(data))
+                for job,path in [('metacurrentdump',xml),('pagetable',sql)]:
+                    d=path.read_bytes()
+                    jobs[job]['files'][path.name].update(size=len(d),sha1='0'*40 if wrong and path==sql else hashlib.sha1(d).hexdigest())
+                status.write_text(json.dumps(dict(jobs=jobs)))
+                pin=discovery.source_inventory_sha256(discovery.files_from_status(wiki,date,discovery.JOBS,jobs))
+                return subprocess.run([sys.executable,check.__file__,'--xml-only','--edition',wiki,'--date',date,
+                    '--source-inventory-sha256',pin,'--dumpstatus',str(status),'--source-xml',str(xml),
+                    '--explain-page-lengths',str(sql)],capture_output=True,text=True)
+            row=b"('A:B_C',0,7,NULL,3,0,2)"
+            for size,expected in [(2,'delivered'),(1,'declared'),(0,'neither')]:
+                outcome=run(row[:-2]+str(size).encode()+b')')
+                self.assertEqual(outcome.returncode,2,outcome.stderr)
+                report=json.loads(outcome.stdout)
+                self.assertEqual(report['revision_differences']['mismatched_fields'],{'bytes':1})
+                self.assertNotIn('source_page_sql',report)
+                exp=report['disputed_page_lengths']
+                self.assertEqual((exp['compared_revisions'],exp['agrees_with'],exp['page_sql_sha1']),
+                                 (1,{expected:1},hashlib.sha1(sql.read_bytes()).hexdigest()))
+                self.assertEqual(exp['examples'],[dict(page_id=3,revision_id=7,namespace=0,page_len=size,
+                                    xml_declared_bytes=1,delivered_main_bytes=2,agrees_with=expected)])
+            for records,wrong in [(b'',False),(row+b','+row,False),(row.replace(b'0,7',b'0,8'),False),
+                                  (row.replace(b'0,7',b'1,7'),False),(row,True)]:
+                bad=run(records,wrong)
+                self.assertEqual(bad.returncode,1)
+                self.assertEqual(bad.stdout,'')
+
+            # The normal discrepancy display is bounded. A 21st size conflict
+            # still has to join its own latest revision even though it is not printed.
+            template=bz2.decompress(xml.read_bytes()).decode()
+            first=template[template.index('<page>'):template.index('</page>')+7]
+            pages=[first.replace('A:B C',str(n)).replace('<id>3</id>',f'<id>{n}</id>')
+                   .replace('<id>7</id>',f'<id>{100+n}</id>') for n in range(1,22)]
+            xml.write_bytes(bz2.compress(template.replace(first,''.join(pages)).encode()))
+            records=[f"('{n}',0,{100+n},NULL,{n},0,{2 if n<21 else 1})".encode() for n in range(1,22)]
+            joined=run(b','.join(reversed(records)))
+            self.assertEqual(joined.returncode,2,joined.stderr)
+            exp=json.loads(joined.stdout)['disputed_page_lengths']
+            self.assertEqual((exp['compared_revisions'],exp['agrees_with']),(21,{'delivered':20,'declared':1}))
+            self.assertEqual([e['page_id'] for e in exp['examples']],list(range(1,21)))
+            missed=run(b','.join(records[:-1]))
+            self.assertEqual(missed.returncode,1)
+            self.assertIn('missing from selected page SQL',missed.stderr)
+            duplicate=run(b','.join(records+[records[-1]]))
+            self.assertEqual(duplicate.returncode,1)
+            self.assertIn('unique matching',duplicate.stderr)
+
     def test_source_only_joins_xml_to_sql_without_a_writer_index(self):
         import download_wiktionaries as discovery
         import verify_source_index as check

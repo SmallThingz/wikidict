@@ -690,6 +690,12 @@ counts stored, suppressed, externally referenced, stub and missing main revision
 bodies across content models. An unavailable body prevents a successful audit
 even when all available checksums and redirects agree.
 
+For an original XML size discrepancy, `--xml-only --explain-page-lengths PAGE_SQL`
+also reports the dated table's `page_len` for the same page, namespace and current
+revision. This compares every disputed size, counts agreements with each side, and
+prints at most 20 examples. Agreement with either byte count
+does not clear the XML error, replace text, or qualify the rest of the table.
+
 The index-to-SQL comparison checks page IDs, numeric namespaces, local titles,
 latest revisions and redirect flags. Model and byte-length counts are limited to explicit SQL models
 and proved single-slot index rows, respectively. An optional
