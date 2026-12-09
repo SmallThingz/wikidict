@@ -759,13 +759,20 @@ export async function datedSourcePartitions(edition,date,inventory,xmlCensus) {
     // this review specifically depends on its one exact dated primary XML.
     if(!/^[0-9a-f]{64}$/.test(inventory??'') || xmlCensus?.sha1!=='10bf199f5a19af31bd1b980e9ab7b5db9e109631' ||
         xmlCensus.size!==366003)return null;
-    const doc=JSON.parse(await reviewedInput(cherokeeSenses,'159c47c8b18e7acc3cab1f0b3179fe233767ebe386beae7d4368425f361229da'));
+    const doc=JSON.parse(await reviewedInput(cherokeeSenses,'31ae675f6ca176a4236b90d7af0148ad80b4497b3795d7a9864ead362d099c81'));
     assert.ok(doc.edition===edition && doc.date===date && doc.xml_sha1===xmlCensus.sha1 && doc.xml_size===xmlCensus.size);
     const cases=[];
-    for(const [, , title,code] of doc.pages){
+    for(const [, , title,code,link,roman,italicGap] of doc.pages){
       const {level,label}=doc.providers[code];
       // A banner may be visible inline text but not an authored heading.
-      if(level!==null)cases.push({title,owners:[{code,section:label+' ('+code+')',level}]});
+      if(level===null)continue;
+      const prefix='[1] ',end=prefix.length+[...link].length,gap=italicGap??' ';
+      const suffix=roman ? gap+'('+roman+')' : '';
+      const start=end+gap.length+1;
+      const styles=italicGap===undefined?[]:[[start,start+[...roman].length,'italic']];
+      const runs=[prefix+link+suffix,[[prefix.length,end,link.trim()]],styles];
+      cases.push({title,owners:[{code,section:label+' ('+code+')',level,
+        definitions:{kind:'first-sense-indent',count:1,sha256:definitionDigest([runs])}}]});
     }
     return sourcePartitionReview(cases);
   }
@@ -790,8 +797,13 @@ function definitionDigest(runs) {
 
 function sectionDefinitionsMatch(section, proof) {
   if (!proof) return true;
-  const definitions=section.blocks.filter(b=>b.kind==='definition');
-  return definitions.length===proof.count && definitions.every(b=>b.path==='#') &&
+  // The Cherokee witness is the literal [1] line, not every piece of
+  // indented prose a template may also contribute to the section.
+  const indented=proof.kind==='first-sense-indent';
+  const definitions=section.blocks.filter(b=>indented
+    ? b.kind==='indent' && /^\s*\[1\]/u.test(b.spans.map(s=>s.text).join(''))
+    : b.kind==='definition');
+  return definitions.length===proof.count && definitions.every(b=>indented ? b.path===':' && b.depth===1 : b.path==='#') &&
     definitionDigest(definitions.map(b=>flatSourceRuns(b.spans)))===proof.sha256;
 }
 
@@ -812,7 +824,7 @@ export function sourcePartitionReview(cases) {
         assert.ok(nonblank(heading) && !headings.has(heading),'Invalid or repeated source partition heading');
         headings.add(heading);
       }
-      if (definitions!==undefined) assert.ok(definitions && Number.isSafeInteger(definitions.count) && definitions.count>0 &&
+      if (definitions!==undefined) assert.ok(definitions && (definitions.kind===undefined || definitions.kind==='first-sense-indent') && Number.isSafeInteger(definitions.count) && definitions.count>0 &&
         typeof definitions.sha256==='string' && /^[0-9a-f]{64}$/.test(definitions.sha256),'Invalid source definition proof');
       codes.set(code,i);labels.set(section,{index:i,level});
     }

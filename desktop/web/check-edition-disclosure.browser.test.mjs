@@ -7814,7 +7814,7 @@ test('removing a saved redirect survives a Reader reload without removing its ot
 
 test('Cherokee retained definitions display and activate the links authored in their dated first senses',async t=>{
   const raw=await readFile(new URL('../../compiler/tools/testdata/chr-terminal-doc/source-senses.json',import.meta.url));
-  assert.equal(createHash('sha256').update(raw).digest('hex'),'159c47c8b18e7acc3cab1f0b3179fe233767ebe386beae7d4368425f361229da');
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'31ae675f6ca176a4236b90d7af0148ad80b4497b3795d7a9864ead362d099c81');
   const {providers,pages}=JSON.parse(raw);
   const page=await readerPage(t),byTitle=new Map(pages.map(p=>[p[2],p]));
   const records=[];
@@ -7832,7 +7832,7 @@ test('Cherokee retained definitions display and activate the links authored in t
   assert.equal(records.length,29);assert.equal(new Set(records.map(([e])=>e.title)).size,29);
   for(const width of [390,900]){
     await page.setViewportSize({width,height:760});
-    for(const [entry,[id,revision,title,code,label,roman]] of records){
+    for(const [entry,[id,revision,title,code,label,roman,italicGap]] of records){
       const where=title+' (p'+id+'/r'+revision+')';
       await page.evaluate(async entry=>{
         const {renderEntry}=await import('/renderer.js');
@@ -7848,6 +7848,15 @@ test('Cherokee retained definitions display and activate the links authored in t
       assert.equal(await sense.count(),1,where);
       const clean=s=>s.replace(/\s+/gu,' ').trim(), target=label.trim();
       assert.equal(clean(await sense.innerText()),'[1] '+target+(roman?' ('+roman+')':''),where);
+      const observed=await sense.locator(':scope > .body').evaluate(body=>{
+        const nodes=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);
+        let italic='';
+        for(let n=nodes.nextNode();n;n=nodes.nextNode())
+          if(getComputedStyle(n.parentElement).fontStyle==='italic')italic+=n.data;
+        return {text:body.textContent,italic};
+      });
+      const tail=roman ? (italicGap??' ')+'('+roman+')' : '';
+      assert.deepEqual(observed,{text:'[1] '+label+tail,italic:italicGap===undefined?'':roman},where);
       const link=sense.getByRole('link',{name:target,exact:true});
       assert.equal(await link.textContent(),label,where);
       assert.equal(await link.getAttribute('href'),'#'+encodeURIComponent(target),where);

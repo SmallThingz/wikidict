@@ -4,7 +4,7 @@
   "xml_sha1": "10bf199f5a19af31bd1b980e9ab7b5db9e109631",
   "xml_sha256": "8a449b5dad679cd63cabee7406cafa0aeb9aacf8f27500331f5a925a537a55a8",
   "xml_size": 366003,
-  "scope": "Single leading language marker, one literal [1] linked sense, and a dated static category/banner provider with matching literal code. Pages list page ID, revision ID, title, provider code, linked label and romanization. Level null denotes text, not a section. These cases do not assert exclusive ownership.",
+  "scope": "Single leading language marker, one literal [1] linked sense, and a dated static category/banner provider with matching literal code. Pages list page ID, revision ID, title, provider code, linked label and romanization. An optional final string gives the literal gap before an italic romanization; otherwise the romanization is plain. Level null denotes text, not a section. These cases do not assert exclusive ownership.",
   "providers": {
     "ar": {
       "page": 2465,
@@ -230,7 +230,7 @@
     [2435,779072,"fuego","es","ᎠᏥᎳ","a-tsi-la"],
     [2436,632443,"fuoco","it","ᎠᏥᎳ","a-tsi-la"],
     [2446,778358,"feu","fr","ᎠᏥᎳ","a-tsi-la"],
-    [2448,778359,"sky","en","ᎦᎷᎾᏗ","ga-lu-na-di"],
+    [2448,778359,"sky","en","ᎦᎷᎾᏗ","ga-lu-na-di"," "],
     [2452,627789,"eu","pt","ᎠᏯ","aya"],
     [2453,778360,"je","fr","ᎠᏯ","aya"],
     [2457,778361,"ich","de","ᎠᏯ","aya"],
@@ -240,8 +240,8 @@
     [2469,747100,"كتاب","ar","ᎪᏪᎵ","go-we-li"],
     [2484,778364,"Buch","de","ᎪᏪᎵ","go-we-li"],
     [2488,648299,"kitap","tr","ᎪᏪᎵ","go-we-li"],
-    [2493,743254,"بقرة","ar","ᏩᎦ","wa-ga"],
-    [2494,746548,"عنكبوت","ar","ᎧᎾᏁᏍᎩ ","ka-na-ne-s-gi"],
+    [2493,743254,"بقرة","ar","ᏩᎦ","wa-ga"," "],
+    [2494,746548,"عنكبوت","ar","ᎧᎾᏁᏍᎩ ","ka-na-ne-s-gi",""],
     [2517,758350,"ᏲᏁᎦ","chr","ᎩᎵᏏ",""],
     [2526,668908,"oui","fr","Ꭵ-Ꭵ","v-v"],
     [2527,644716,"jao","li","Ꭵ-Ꭵ","v-v"],
