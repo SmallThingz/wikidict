@@ -345,7 +345,7 @@ async function nativeSearch(){
  return update(draft??'',draft!==undefined);
 }
 function search(){if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)return nativeSearch();else return legacySearch();}
-function legacySearch(){title('Find a word');const input=node('input');input.id='query';input.type='search';input.placeholder='Search your dictionaries';input.setAttribute('aria-label','Find a word');const matches=node('div',undefined,'word-list');matches.id='matches';panel.append(input,matches);
+function legacySearch(){title('Find a word');const input=node('input');input.id='query';input.type='search';input.dir='auto';input.placeholder='Search your dictionaries';input.setAttribute('aria-label','Find a word');const matches=node('div',undefined,'word-list');matches.id='matches';panel.append(input,matches);
  const owns=()=>page==='search'&&input.parentNode===panel&&matches.parentNode===panel;
  try{input.focus();}catch(error){if(owns())throw error;return;}
  const update=async(edited=false)=>{
@@ -364,9 +364,9 @@ function legacySearch(){title('Find a word');const input=node('input');input.id=
 function sourceLabel(item){const edition=item.source_edition||libraries.find(d=>d.id===(item.context||item.dictionary))?.source_edition;return edition?' · '+edition.slice(0,-10).replaceAll('_','-')+'.wiktionary.org':'';}
 function wordDetail(hit){return (hit.language||hit.kind)+sourceLabel(hit);}
 function wordButton(hit,owns,detail=wordDetail(hit)){
- const b=button(hit.title,'Open '+hit.title,()=>{if(!owns||owns())return open(hit);},'word');
+ const b=button(undefined,'Open '+hit.title,()=>{if(!owns||owns())return open(hit);},'word');
  b.setAttribute('aria-description',hit.clue?detail+'. '+hit.clue:detail);
- b.append(node('small',detail));if(hit.clue)b.append(node('p',hit.clue));return b;
+ b.append(node('bdi',hit.title),node('small',detail));if(hit.clue)b.append(node('p',hit.clue));return b;
 }
 function listedWordAction(which,hit,remove){
  const live=state[which];

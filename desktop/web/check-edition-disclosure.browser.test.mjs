@@ -5739,10 +5739,14 @@ test('every credited title in the Android English development member renders its
   assert.deepEqual(failures,[]);
 });
 
-async function installedEnglishPage(t){
-  const name='English.wikblb',root=fileURLToPath(new URL('../../android/app/src/debug/assets/',import.meta.url));
-  const {source,index}=await openPublicationIndex(root,name,{size:3365898,
-    sha256:'1388760245fdfc7aaadebe1770415f44cf26e391811abae8d62b4044528b4ee3'});
+function installedEnglishPage(t){
+  return installedMemberPage(t,'../../android/app/src/debug/assets/','English.wikblb',
+    {size:3365898,sha256:'1388760245fdfc7aaadebe1770415f44cf26e391811abae8d62b4044528b4ee3'});
+}
+
+async function installedMemberPage(t,directory,name,pin){
+  const root=fileURLToPath(new URL(directory,import.meta.url));
+  const {source,index}=await openPublicationIndex(root,name,pin);
   const member={source,...index,id:name,name},views=collections([member]),reads=[],lookups=[];
   const read=hit=>readEntry([member],hit,(m,r)=>{reads.push(r.raw_key??r.title);return m.source.read(r.offset,r.length);});
   const page=await readerPage(t,{app:true,setup:async p=>{
@@ -5764,14 +5768,68 @@ async function installedEnglishPage(t){
     };});
   }});
   const article=page.getByRole('article',{name:'Dictionary entry'});
-  async function openWord(origin){
+  async function findWord(origin){
     await page.getByRole('button',{name:'Search',exact:true}).press('Enter');
     await page.getByRole('searchbox',{name:'Find a word'}).fill(origin);
-    await page.getByRole('button',{name:'Open '+origin,exact:true}).press('Enter');
+    const result=page.getByRole('button',{name:'Open '+origin,exact:true});
+    await result.waitFor();
+    return result;
+  }
+  async function openWord(origin){
+    await (await findWord(origin)).press('Enter');
     await article.getByRole('heading',{name:origin,exact:true,level:1}).waitFor();
   }
-  return {page,article,member,reads,lookups,openWord};
+  return {page,article,member,reads,lookups,findWord,openWord};
 }
+
+test('both installed Arabic portrait titles preserve logical text and first-strong glyph order',async t=>{
+  // Same unchanged 20261001 excerpt and plain-title direction contract as the
+  // Android EntryTitle portrait case. Measure painted text positions, not just dir.
+  const {page,article,member,findWord}=await installedMemberPage(t,'../../android/app/src/androidTest/assets/','arabic-visual.wikblb',
+    {size:4442,sha256:'e88272c938178f2a74a9c5ab0f96608bb6cb56d3524f27ae98d25c16545a016e'});
+  assert.deepEqual(member.rows.map(r=>r.title),['-هُم','آ']);
+  async function titleLayout(el){
+    await document.fonts.ready;
+    const text=document.createTreeWalker(el,NodeFilter.SHOW_TEXT).nextNode(),range=document.createRange();
+    range.selectNodeContents(text);
+    const lines=[...range.getClientRects()];
+    const visible=lines.every(r=>r.width>0 && r.height>0 && r.left>=0 && r.right<=innerWidth &&
+      r.top>=0 && r.bottom<=innerHeight && el.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2)));
+    let hyphenOnRight;
+    if(text.data.startsWith('-')){
+      range.setStart(text,0);range.setEnd(text,1);
+      const hyphen=range.getBoundingClientRect();
+      range.setStart(text,1);range.setEnd(text,text.length);
+      const letters=range.getBoundingClientRect();
+      hyphenOnRight=letters.width>0 && hyphen.width>0 && hyphen.left>=letters.right-1;
+    }
+    return {title:text.data,singleLine:new Set(lines.map(r=>r.top)).size===1,visible,hyphenOnRight,
+      direction:getComputedStyle(text.parentElement).direction};
+  }
+  function check(layout,title,where){
+    assert.equal(layout.title,title);
+    assert.ok(layout.singleLine && layout.visible,where);
+    if(title.startsWith('-'))assert.equal(layout.hyphenOnRight,true,'The hyphen belongs on the visual right: '+where);
+    assert.equal(layout.direction,'rtl',where);
+  }
+  for(const width of [320,390]){
+    await page.setViewportSize({width,height:730});
+    for(const title of ['-هُم','آ']){
+      const result=await findWord(title);
+      check(await result.evaluate(titleLayout),title,'search result at '+width);
+      const query=page.getByRole('searchbox',{name:'Find a word'});
+      assert.equal(await query.evaluate(el=>getComputedStyle(el).direction),'rtl');
+      await result.press('Enter');
+      const heading=article.getByRole('heading',{level:1,name:title,exact:true});
+      check(await heading.evaluate(titleLayout),title,'article at '+width);
+      assert.equal(await page.evaluate(()=>getComputedStyle(document.body).direction),'ltr');
+    }
+  }
+  await page.getByRole('button',{name:'Search',exact:true}).press('Enter');
+  const query=page.getByRole('searchbox',{name:'Find a word'});
+  await query.fill('-abc');
+  assert.equal(await query.evaluate(el=>getComputedStyle(el).direction),'ltr');
+});
 
 test('all thirteen unfragmented links between installed English development entries round-trip by keyboard',async t=>{
   const {page,article,member:{name},reads,lookups,openWord}=await installedEnglishPage(t);
