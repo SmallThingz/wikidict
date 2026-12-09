@@ -685,7 +685,10 @@ not checked against the destination text. No page table, Writer index or
 unpacked XML copy is needed. Matching edges do not clear revision errors or
 prove that a Reader can open a target. For the reviewed historical empty
 editions, `python compiler/tools/audit_empty_source_revisions.py --redirects INPUTS`
-performs this comparison in place on the original ZIP or directory.
+performs this comparison in place on the original ZIP or directory. Each report
+counts stored, suppressed, externally referenced, stub and missing main revision
+bodies across content models. An unavailable body prevents a successful audit
+even when all available checksums and redirects agree.
 
 The index-to-SQL comparison checks page IDs, numeric namespaces, local titles,
 latest revisions and redirect flags. Model and byte-length counts are limited to explicit SQL models
