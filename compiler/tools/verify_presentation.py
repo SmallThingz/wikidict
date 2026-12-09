@@ -31,6 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import edition_publication
+import ik_source_partitions
 import missing_snapshot
 from missing_snapshot import script_error_span
 import page_index_audit
@@ -686,6 +687,20 @@ def dated_interlanguage_body_actions(publication):
     return proof if (proof['xml_size'], proof['xml_sha1']) == (census['size'], census['sha1']) else None
 
 
+def dated_direct_titles(census):
+    # These are literal titles, not a language guess based on the edition or a
+    # requirement that the source language declaration render as an H2.
+    spec = (census or {}).get('required_direct_titles')
+    if spec is None:
+        return None
+    raw = (Path(__file__).with_name('testdata') / spec['file']).read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == spec['sha256'], 'Changed dated direct-title roster')
+    titles = raw.decode().removesuffix('\n').split('\n')
+    require(len(titles) == spec['count'] and titles == sorted(set(titles)) and all(titles),
+            'Invalid dated direct-title roster')
+    return spec['code'], {title: i for i, title in enumerate(titles)}
+
+
 def interlanguage_body_action_leaks(entry, proof):
     def walk(value, path):
         if isinstance(value, dict):
@@ -705,7 +720,7 @@ def interlanguage_body_action_leaks(entry, proof):
 
 def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=None, audit_references=False, row_factory=list,
          catalog_page_size=None, audit_alias_references=False, checkpoint=None, checkpoint_guard=None, browse_page=None,
-         source_namespace_rows=None, source_redirect_rows=None, source_availability=None, reviewed_records=None, sole_owners=None, validated_coverage=None, main_sources=None, main_fragments=None, xml_redirect_target=None, publication=False, source_redirects=None, reviewed_main_redirects=None, interlanguage_proof=None):
+         source_namespace_rows=None, source_redirect_rows=None, source_availability=None, reviewed_records=None, sole_owners=None, validated_coverage=None, main_sources=None, main_fragments=None, xml_redirect_target=None, publication=False, source_redirects=None, reviewed_main_redirects=None, interlanguage_proof=None, direct_title_proof=None, ik_partition_review=None):
     require(root.is_dir(), 'root does not exist')
     result = dict(records=0, issues=row_factory(), annotations=row_factory(), views=[], search_matches=0,
                   duplicate_destinations=0, alias_views=0, commands=0, image_alternatives=0,
@@ -955,6 +970,10 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                     require(actual_title == title and actual_kind == view['kind'].replace('-', '_'),
                             'unjoined export destination')
                     ordinary_keys = hashlib.sha256(ordinary_keys + title.encode()).digest()
+                    if (direct_title_proof and actual_kind == 'language' and entry.get('alias') is None
+                            and entry.get('language_code') == direct_title_proof[0]
+                            and (ordinal := direct_title_proof[1].get(title)) is not None):
+                        summary.setdefault('dated_title_ordinals', []).append(ordinal)
                     section_destinations = extend_section_destinations(section_destinations, entry)
                     definition_runs, ndefs, body_ids, nids = extend_direct_blocks(definition_runs, body_ids, entry)
                     definition_count += ndefs
@@ -1001,6 +1020,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                     is_witness = redirect is None if actual_kind == 'language' else prior_digest is None
                     if is_witness:
                         observe_record(entry)
+                if ik_partition_review is not None:
+                    ik_partition_review.observe(summary, entry)
                 # A redirect may already have populated destinations. Check
                 # this obligation only on the direct source key, before dedup.
                 if (interlanguage_cases and redirect is None and actual_kind == 'language' and not entry.get('alias')
@@ -1195,6 +1216,19 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
     result['direct_definition_runs'] = dict(count=sum(v['direct_definitions'] for v in result['views']),
                                             sha256=view_fingerprint(result['views'], 'definition_runs_sha256'))
     result['scan_complete'] = True
+    if ik_partition_review is not None:
+        result['dated_ik_source_partitions'] = ik_partition_review.finish(result['views'], result['issues'])
+    if direct_title_proof:
+        code, ordinals = direct_title_proof
+        counts = [0] * len(ordinals)
+        for view in result['views']:
+            for ordinal in view.pop('dated_title_ordinals', []):
+                counts[ordinal] += 1
+        for title, ordinal in ordinals.items():
+            if counts[ordinal] != 1:
+                result['issues'].append(dict(kind='language', title=title, language_code=code,
+                    observed=counts[ordinal], categories=['dated-direct-title-count'], nonwaivable=True))
+        result['dated_direct_titles'] = dict(code=code, expected=len(counts), matched=counts.count(1))
     if interlanguage_cases:
         checked = failures = 0
         for case_id, case in interlanguage_cases.values():
@@ -1977,6 +2011,7 @@ def run_audit(args, report_files):
     def query(*parts):
         return cli_query(args.binary, args.root, *parts)
 
+    ik_partition_review = None
     attempted_xml_revision = None
     bound_publication = bool(args.publication_sha256 or args.source_inventory_sha256)
     try:
@@ -1989,7 +2024,7 @@ def run_audit(args, report_files):
         fallback_titles = None
         source_review = None
         reviewed_xml = None
-        interlanguage_proof = None
+        interlanguage_proof = direct_title_proof = direct_title_spec = None
         producer_index = producer_ids = validated_coverage = None
         index_path = getattr(args, 'producer_page_index', None)
         sql_path = getattr(args, 'source_page_sql', None)
@@ -2019,6 +2054,10 @@ def run_audit(args, report_files):
                 edition_publication.validate_publication_inventory(
                     args.root, publication, require_count=bound_publication)
                 interlanguage_proof = dated_interlanguage_body_actions(publication)
+                census = reviewed_xml if reviewed_xml is not None else edition_publication.reviewed_xml_member(publication)
+                ik_partition_review = ik_source_partitions.load(publication, census)
+                direct_title_spec = (census or {}).get('required_direct_titles')
+                direct_title_proof = dated_direct_titles(census)
                 coverage = edition_publication.verify_whole_page_coverage(args.root, publication)
                 if (index_path is not None or args.definition_dump) and 'fallback_report' in publication:
                     fallback_titles = {}
@@ -2103,8 +2142,14 @@ def run_audit(args, report_files):
                     tooling.append(ZA_INTERLANGUAGE_PROOF)
                 if args.definition_dump and source_definition_audit.chr_body_image_member(publication):
                     tooling.append(source_definition_audit.CHR_BODY_IMAGE_ORACLE)
-                if args.source_inventory_sha256 or args.definition_dump or interlanguage_proof is not None:
+                if direct_title_spec:
+                    tooling.append(Path(__file__).with_name('testdata') / direct_title_spec['file'])
+                if args.source_inventory_sha256 or args.definition_dump or interlanguage_proof or direct_title_proof:
                     tooling.append(edition_publication.REVIEWED_SOURCE_PAGE_COUNTS)
+                if ik_partition_review is not None:
+                    tooling.extend([Path(ik_source_partitions.__file__), ik_source_partitions.PROOF])
+                    if edition_publication.REVIEWED_SOURCE_PAGE_COUNTS not in tooling:
+                        tooling.append(edition_publication.REVIEWED_SOURCE_PAGE_COUNTS)
                 if index_path is not None or args.definition_dump:
                     tooling.append(Path(page_index_audit.__file__))
                 if sql_path is not None:
@@ -2262,7 +2307,8 @@ def run_audit(args, report_files):
             result = scan(args.root, query, exports, observe_record=review.observe if review and (review.has_definitions or review.heading_pairs or review.chr_body_images) else None,
                           reviewed_records=records, sole_owners=sole_owners, validated_coverage=validated_coverage, main_sources=main_sources, main_fragments=main_fragments,
                           publication=verify_publication, source_redirects=source_redirects,
-                          interlanguage_proof=interlanguage_proof,
+                          interlanguage_proof=interlanguage_proof, direct_title_proof=direct_title_proof,
+                          ik_partition_review=ik_partition_review,
                           reviewed_main_redirects=reviewed_xml.get('main_redirect_targets') if reviewed_xml else None,
                           source_namespace_rows=review.namespace_rows if xml_pages is not None and dispositions is not None else None,
                           source_redirect_rows=review.redirect_rows if xml_pages is not None else None,
@@ -2368,6 +2414,8 @@ def run_audit(args, report_files):
     except (OSError, subprocess.SubprocessError, sqlite3.Error, ValueError, KeyError, TypeError) as error:
         result = dict(status='error', scan_complete=False, diagnostic_only=True,
                       semantic_acceptance=False, error=f'{type(error).__name__}: {error}')
+        if ik_partition_review is not None:
+            result['dated_ik_source_partitions'] = ik_partition_review.incomplete()
         if attempted_xml_revision is not None:
             result['attempted_xml_revision'] = attempted_xml_revision
     write_report(args.report, result, require_regular=bool(args.checkpoint or args.discard_new_indexes or bound_publication))
@@ -2384,7 +2432,7 @@ def run_audit(args, report_files):
             print(f'AUDIT_INDEX_CLEANUP error {type(error).__name__}: {error}', file=sys.stderr)
             cleanup_failed = True
     if args.summary_json:
-        summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'dated_interlanguage_body_actions', 'error', 'attempted_xml_revision', 'records', 'empty_language_records',
+        summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'dated_direct_titles', 'dated_interlanguage_body_actions', 'dated_ik_source_partitions', 'error', 'attempted_xml_revision', 'records', 'empty_language_records',
                                           'search_keys_sha256', 'redirect_edges_sha256', 'alias_view_counts_sha256', 'direct_language_redirects',
                                           'section_destinations_sha256', 'direct_body_destinations', 'direct_definition_runs', 'direct_tables', 'sense_owners', 'direct_noun_lists', 'reviewed_body_images', 'language_catalog_sha256', 'shared_redirect_edge_variants',
                                           'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',

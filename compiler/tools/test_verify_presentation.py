@@ -6118,6 +6118,49 @@ class Fixture:
         assert '--case-sensitive' in parts and parts[-2:] == ('--', '')
 
 
+class AymaraDirectTitleTests(unittest.TestCase):
+    def test_roster_uses_exact_source_not_edition_name(self):
+        wiki, date = 'aywiktionary', '20261001'
+        name = f'{wiki}-{date}-pages-meta-current.xml.bz2'
+        row = [wiki, date, name, 174446, 'bac21a1a119e97734b6ed7bacf9c469aebfe16f9']
+        def plan(files):
+            census = audit.edition_publication.reviewed_xml_member(dict(
+                edition=wiki, date=date, build_inputs=dict(files=files)))
+            return audit.dated_direct_titles(census)
+        code, titles = plan([row])
+        self.assertEqual((code, len(titles)), ('ay', 795))
+        self.assertTrue({'chinchilla', 'achachila', '-naka', 'wila'} <= titles.keys())
+        self.assertFalse({'Максим', 'Portada'} & titles.keys())
+        for files in ([row[:-1] + ['0'*40]], [row, row], []):
+            self.assertIsNone(plan(files))
+
+    def test_direct_keys_not_total_count_or_followed_destinations(self):
+        def row(title, code='ay', owner='Aymar aru'):
+            return dict(Fixture.entry(title, 'body', language=owner), language_code=code)
+        proof = ('ay', {'achachila': 0, 'wila': 1})
+        with Fixture() as f:
+            alias = dict(row('wila'), redirect=dict(source_title='A', target_title='wila', fragment='', followed=True))
+            def run(entries, aliases=None):
+                f.language('Aymar aru', entries, aliases)
+                return audit.scan(f.root, f.query, direct_title_proof=proof)
+            for entries in ([row('achachila'), row('wrong')], [row('wila'), row('achachila', 'en')],
+                            [row('wila'), dict(row('achachila'), alias={})]):
+                report = run(entries)
+                self.assertEqual(report['dated_direct_titles'], dict(expected=2, matched=1, code='ay'))
+                self.assertEqual(report['status'], 'failed')
+            report = run([row('achachila')], {'A': alias})
+            issue, = [item for item in report['issues'] if item.get('categories') == ['dated-direct-title-count']]
+            self.assertEqual((issue['title'], issue['observed']), ('wila', 0))
+            report = run([row('achachila'), row('wila')], {'A': alias})
+            self.assertEqual(report['dated_direct_titles']['matched'], 2)
+            self.assertEqual(report['status'], 'passed')
+            f.language('Second heading', [row('wila', owner='Second heading')])
+            report = run([row('achachila'), row('wila')])
+            self.assertEqual(report['status'], 'failed')
+            issue, = [i for i in report['issues'] if i.get('categories') == ['dated-direct-title-count']]
+            self.assertEqual((issue['title'], issue['observed']), ('wila', 2))
+
+
 class ZhuangInterlanguageAuditTests(unittest.TestCase):
     def audit_export(self, entries, *, date='20261001', xml_sha1='b6d3890d017732aa64121a18884e3abe6da0bf0c',
                      resume=False, interrupt_after_dutch=False):

@@ -4689,6 +4689,67 @@ test('dated Betawi source banner aliases preserve literal language ownership', a
   assert.equal(shifted.issues.find(issue=>issue.title==='pisany').unexpected,1);
 });
 
+test('dated Inupiaq partitions bind the exact XML and reject the retained wrong aasiak owner', async()=>{
+  const {datedPartitionInput,datedSourcePartitions}=await import('./check-edition-record-owners.mjs');
+  const {reviewedXmlMember}=await import('./check-edition-publication.mjs');
+  const {validate}=await import('./validate.js');
+  const edition='ikwiktionary',date='20261001';
+  const archive=[edition,date,`${edition}-${date}-pages-meta-current.xml.bz2`,155688,'a65e804514b93b99207d8a7b170c16d53a6f5237'];
+  const manifest=(...files)=>({edition,date,build_inputs:{files}});
+  const census=reviewedXmlMember(manifest(archive));
+  const inventory=files=>sha(JSON.stringify(files));
+  const inv=inventory([archive]);
+  assert.equal(datedPartitionInput(edition),'ik-lexical-owners/source-partitions.json');
+  assert.ok(census);
+  const plan=await datedSourcePartitions(edition,date,inv,census);
+  const empty=plan.finish(plan.start(),false);
+  assert.deepEqual([empty.titles,empty.expected,empty.directDefinitions.expected,empty.status],[105,106,106,'incomplete-scan']);
+  const sombra=empty.issues.find(x=>x.title==='sombra');
+  assert.deepEqual(sombra.unresolved.map(x=>x.code),['pt','es']);
+  for(const args of [
+    [edition,'20260901',inv,census], ['unreviewedwiktionary',date,inv,census], ['zawiktionary',date,inv,census],
+    [edition,date,undefined,census], [edition,date,inv,null],
+    [edition,date,inv,{...census,sha1:'0'.repeat(40)}], [edition,date,inv,{...census,size:census.size+1}],
+  ]) assert.equal(await datedSourcePartitions(...args),null);
+  const sql=[edition,date,`${edition}-${date}-redirect.sql.gz`,100,'1'.repeat(40)];
+  const withSQL=await datedSourcePartitions(edition,date,inventory([archive,sql]),reviewedXmlMember(manifest(archive,sql)));
+  assert.equal(withSQL.casesSha256,plan.casesSha256);
+
+  const fixture=new URL('../../compiler/src/encoder/testdata/ik-aasiak-lrm/reader-current100.json',import.meta.url);
+  const bytes=await readFile(fixture);
+  assert.equal(sha(bytes),'8348e7c8b21b1ed021a3b8d81a64eb06371cec0689b952e2eee40a2ea663a98a');
+  const response=validate(JSON.parse(bytes));
+  const [entry]=response.entries;
+  assert.deepEqual([response.operation,response.query,response.entries.length,entry.title,entry.language,entry.language_code],
+    ['lookup','aasiak',1,'aasiak','Unclassified','']);
+  assert.equal(entry.redirect,null);
+  assert.equal(entry.alias,null);
+  // Native JSON spells the same field 'list_path'; the normal Web decoder uses 'path'.
+  for(const section of entry.sections)for(const block of section.blocks){
+    assert.ok(typeof block.list_path==='string' && !Object.hasOwn(block,'path'));
+    block.path=block.list_path;delete block.list_path;
+  }
+  const inspect=record=>{
+    const state=plan.start();
+    plan.observe(state,record,'retained/aasiak');
+    plan.validate(state,1);
+    return plan.finish(state,false);
+  };
+  const actual=inspect(entry);
+  assert.deepEqual([actual.status,actual.matched,actual.directDefinitions.matched],['incomplete-scan',0,0]);
+  const bad=actual.issues.find(x=>x.title==='aasiak');
+  assert.equal(bad.unresolved[0].code,'kl');
+  assert.equal(bad.examples[0].reason,'unexpected-owner');
+  // Only ownership changes in this control; the stored Reader body is unchanged.
+  const corrected={...entry,language:'Kalaallisut',language_code:'kl'};
+  const good=inspect(corrected);
+  assert.deepEqual([good.status,good.matched,good.directDefinitions.matched],['incomplete-scan',1,1]);
+  assert.ok(!good.issues.some(x=>x.title==='aasiak'));
+  const damaged=structuredClone(corrected);
+  damaged.sections[0].blocks.find(b=>b.kind==='indent').spans.find(s=>s.kind==='link').target='aarsivak';
+  assert.equal(inspect(damaged).issues.find(x=>x.title==='aasiak').examples[0].reason,'different-definitions');
+});
+
 test('dated Cherokee source headings distinguish a correctly displayed sense from its language owner', async()=>{
   const {datedSourcePartitions}=await import('./check-edition-record-owners.mjs');
   const {publicationInventory,reviewedXmlMember}=await import('./check-edition-publication.mjs');

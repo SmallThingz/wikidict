@@ -19,6 +19,38 @@ async function reviewedInput(name, sha256) {
   return bytes.toString('utf8');
 }
 
+// Only an ordinary decoded record in the declared language counts. A followed
+// alias has a lookup key and destination but does not store that headword.
+export async function datedDirectTitles(xmlCensus) {
+  const spec=xmlCensus?.required_direct_titles;
+  if (!spec) return null;
+  const titles=(await reviewedInput(spec.file,spec.sha256)).replace(/\n$/,'').split('\n');
+  const ordinals=new Map(titles.map((title,i)=>[title,i]));
+  assert.ok(ordinals.size===titles.length && titles.length===spec.count && !ordinals.has(''),
+    'Invalid dated direct-title roster');
+  return {
+    casesSha256:spec.sha256,
+    start:()=>[],
+    validate(state,decoded) {
+      assert.ok(Array.isArray(state) && Number.isSafeInteger(decoded) && state.length<=decoded &&
+        state.every(i=>Number.isSafeInteger(i) && i>=0 && i<titles.length),'Invalid direct-title checkpoint');
+    },
+    observe(state,entry) {
+      if (entry.kind!=='language' || entry.language_code!==spec.code || entry.redirect || entry.alias) return;
+      const i=ordinals.get(entry.title);
+      if (i!==undefined) state.push(i);
+    },
+    finish(state,complete) {
+      const counts=new Array(titles.length).fill(0), issues=[];
+      for (const i of state) ++counts[i];
+      for (const [i,count] of counts.entries())
+        if (count!==1) issues.push({title:titles[i],observed:count});
+      return {code:spec.code,expected:titles.length,matched:titles.length-issues.length,issues,
+        status:!complete?'incomplete-scan':issues.length?'different':'matched'};
+    }
+  };
+}
+
 // Dated source-provider review, not a language classifier. These seven direct
 // flag/category banners are independently preserved in lt-source-banner01
 // and lt-owner148. Never infer an owner from the template name, translated
@@ -750,10 +782,23 @@ const partitionInputs = new Map([
 ]);
 const cherokeeSenses='chr-terminal-doc/source-senses.json';
 export function datedPartitionInput(edition){
+  if(edition==='ikwiktionary')return 'ik-lexical-owners/source-partitions.json';
   return edition==='chrwiktionary' ? cherokeeSenses : partitionInputs.get(edition)?.[1];
 }
 export async function datedSourcePartitions(edition,date,inventory,xmlCensus) {
   if(date!=='20261001')return null;
+  if(edition==='ikwiktionary'){
+    // The reviewed single XML member identifies these source revisions;
+    // separately verified SQL sidecars do not change their glosses.
+    if(!/^[0-9a-f]{64}$/.test(inventory??'') || xmlCensus?.sha1!=='a65e804514b93b99207d8a7b170c16d53a6f5237' ||
+        xmlCensus.size!==155688)return null;
+    const doc=JSON.parse(await reviewedInput(datedPartitionInput(edition),'7aba2c1caf4c481af960fe0e4366c56635145dd7878b0c8d198d2d8bcf80eb6b'));
+    assert.ok(doc.edition===edition && doc.date===date && doc.xml_sha1===xmlCensus.sha1 && doc.xml_size===xmlCensus.size);
+    return sourcePartitionReview(doc.pages.map(([, ,title,...owners])=>({title,owners:owners.map(([code,sha256])=>{
+      assert.ok(Object.hasOwn(doc.providers,code),'Unreviewed Inupiaq source banner');
+      return {code,section:doc.providers[code],level:2,definitions:{kind:'first-sense-indent',count:1,sha256}};
+    })})));
+  }
   if(edition==='chrwiktionary'){
     // SQL selections can vary. The caller verifies the entire discovery hash;
     // this review specifically depends on its one exact dated primary XML.
