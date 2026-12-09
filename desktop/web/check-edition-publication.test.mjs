@@ -4496,3 +4496,40 @@ test('dated Betawi source banner aliases preserve literal language ownership', a
   assert.equal(shifted.matched,0);
   assert.equal(shifted.issues.find(issue=>issue.title==='pisany').unexpected,1);
 });
+
+test('dated Cherokee source headings distinguish a correctly displayed sense from its language owner', async()=>{
+  const {datedSourcePartitions}=await import('./check-edition-record-owners.mjs');
+  const {publicationInventory,reviewedXmlMember}=await import('./check-edition-publication.mjs');
+  const {retainedCherokeeMembers}=await import('./cherokee-fixtures.mjs');
+  const edition='chrwiktionary',date='20261001',xml=edition+'-'+date+'-pages-meta-current.xml.bz2';
+  const files=[[edition,date,xml,366003,'10bf199f5a19af31bd1b980e9ab7b5db9e109631']];
+  function selection(files){
+    const raw=JSON.stringify({edition,date,status:'empty',blobs:0,publication_files:{},build_inputs:{files}});
+    const inventory=sha(JSON.stringify(files));
+    return [inventory,reviewedXmlMember(publicationInventory(raw,edition,'empty',sha(raw),inventory).manifest)];
+  }
+  const bound=selection(files),plan=await datedSourcePartitions(edition,date,...bound);
+  assert.ok(plan);
+  for(const args of [[edition,'20260901',...bound],[edition,date,undefined,bound[1]],
+    [edition,date,...selection([[edition,date,xml,files[0][3],'0'.repeat(40)]])],
+    [edition,date,...selection([[edition,date,xml,files[0][3]+1,files[0][4]]])]])
+    assert.equal(await datedSourcePartitions(...args),null);
+  const rows=plan.start();let count=0;
+  for(const member of await retainedCherokeeMembers(true)){
+    if(member.metadata.kind!=='language')continue;
+    const views=collections([member]);
+    for(const row of member.rows){
+      const entry=await readEntry([member],exact(views,{context:member.id,title:row.title}),
+        (d,r)=>d.source.read(r.offset,r.length));
+      plan.observe(rows,entry,member.id);++count;
+    }
+  }
+  plan.validate(rows,count);const result=plan.finish(rows,false);
+  assert.equal(count,213);assert.equal(result.status,'incomplete-scan');
+  assert.equal(result.expected,93);assert.equal(result.matched,19);
+  assert.equal(result.issues.filter(i=>i.unexpected).length,8);
+  const arabic=result.issues.find(i=>i.title==='طير');
+  assert.equal(arabic.unresolved[0].code,'ar');assert.equal(arabic.unexpected,1);
+  assert.equal(arabic.examples[0].reason,'unexpected-owner');
+  assert.ok(!result.issues.some(i=>i.title==='apple'||i.title==='水')); // Japanese banner isn't an H1.
+});

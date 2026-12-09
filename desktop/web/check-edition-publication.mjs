@@ -245,7 +245,7 @@ function verifySourceFiles(manifest, rows, expected) {
   return names;
 }
 
-function reviewedXmlMember(manifest) {
+export function reviewedXmlMember(manifest) {
   const rows=manifest.build_inputs?.files;
   if (!Array.isArray(rows)) return null;
   let member;
