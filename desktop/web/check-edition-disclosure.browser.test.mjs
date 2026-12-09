@@ -8,6 +8,7 @@ import {chromium} from 'playwright';
 import {editionCoverage, openPublicationIndex} from './check-edition-publication.mjs';
 import {collections, exact, readingLink, readEntry, search} from './library.js';
 import {decode,decodeAlias} from './blob.js';
+import {retainedCherokeeMembers} from './cherokee-fixtures.mjs';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
 
 async function readerPage(t, {app=false, setup}={}) {
@@ -5695,19 +5696,6 @@ async function savedSelectionPage(t,members,saved,listed,reads,history=[]){
   }});
 }
 
-async function retainedCherokeeMembers(includeUnclassified=false){
-  const root=fileURLToPath(new URL('./testdata/chr-redirect/',import.meta.url));
-  const members=[];
-  for(const [id,stem,size,sha256] of [
-    ['english','a63b467cfe34b2b81bf4eda43f46823b638c6a991826756b803c86bb22eea3cf',4100,'02bf63c6f22891dd26b69fc71cfec79c8d5bd9dad7c805123d421dd72ddc0171'],
-    ...(includeUnclassified?[['unclassified','1372a3810da5224a8d1007de41ff5f9bc16030f824f09ed65e954e00a1ade1a6',8928,'ce11146ae96dc59d247d4dbd36b9162eba77d40eb6bba52e936072f75ee3911a']]:[]),
-    ['aliases','aliases',1088,'bcb8c77ae938fe9c95c4a43f22d259662bdac9ee6263bf89e7b7e3fd35a133e3'],
-  ]){
-    const file=stem+'.wikblb.xz',{source,index}=await openPublicationIndex(root,file,{size,sha256});
-    members.push({id,name:'chrwiktionary-20261001-'+file,source,...index});
-  }
-  return members;
-}
 
 test('Saved refuses a stale dated alias without reading it, then opens the surviving Cherokee word by keyboard',async t=>{
   const members=await retainedCherokeeMembers();
@@ -7618,4 +7606,51 @@ test('sibling review keeps the Cherokee direct destination distinct from its cap
   // This is a different source page, not a second spelling of the direct row.
   await assert.rejects(catalogFor('Abandon'),/requires an alias-aware review for Abandon/);
   assert.deepEqual(reads,[['english',5786,1430]]);
+});
+
+test('Saved and History keep both Cherokee arrivals when the redirect key and displayed target are identical',async t=>{
+  const members=await retainedCherokeeMembers(true),views=collections(members),reads=[];
+  const owners=members.filter(m=>m.metadata.kind==='language'),title='Abstinence',target='abstinence';
+  const saved=owners.map(m=>({...exact(views,{context:m.id,title}),clue:'Old clue: '+m.metadata.language}));
+  assert.deepEqual(saved.map(h=>[h.dictionary,h.raw_key]),[['aliases','1\tAbstinence'],['aliases','1\tAbstinence']]);
+  const listed=members.map(m=>({id:m.id,name:m.name,...m.metadata,count:m.rows.length}));
+  const page=await savedSelectionPage(t,members,saved,listed,reads);
+  await page.setViewportSize({width:390,height:740});
+  const article=page.getByRole('article',{name:'Dictionary entry'}),cdp=await page.context().newCDPSession(page);
+  const go=name=>page.getByRole('button',{name,exact:true}).press('Enter');
+  const controls=(action,owner)=>page.getByRole('button',{name:action+' '+title,exact:true})
+    .and(page.locator('[aria-description^="'+owner.metadata.language+' · chr.wiktionary.org"]'));
+  await go('Saved');
+  const open=page.getByRole('button',{name:'Open '+title,exact:true});await open.first().waitFor();
+  const ax=await cdp.send('Accessibility.getFullAXTree');
+  assert.deepEqual(ax.nodes.filter(n=>n.role?.value==='button'&&n.name?.value==='Open '+title)
+    .map(n=>n.description?.value).sort(),owners.map(m=>m.metadata.language+' · chr.wiktionary.org. Old clue: '+m.metadata.language).sort());
+  for(const owner of owners){
+    const prior=reads.length;
+    await controls('Open',owner).press('Enter');
+    await article.getByRole('heading',{name:target,exact:true,level:1}).waitFor();
+    assert.equal(await article.locator('.entry-language').textContent(),owner.metadata.language);
+    assert.deepEqual(reads.slice(prior),[['aliases','1\tAbstinence'],[owner.id,target]]);
+    assert.equal(await article.getByRole('button',{name:'Bookmark'}).getAttribute('aria-pressed'),'true');
+    const sense=article.locator('details').filter({hasText:'ᎠᏑᎳᎪᎢᏍᏗ'});
+    assert.equal(await sense.count(),owner.id==='english'?1:0);
+    if(owner.id==='english'){
+      if(!await sense.evaluate(d=>d.open))await sense.locator(':scope > summary').press('Enter');
+      assert.match(await sense.innerText(),/ᎠᏑᎳᎪᎢᏍᏗ/u);
+    }
+    await go('Saved');
+  }
+  const state=await page.evaluate(()=>window.saves.at(-1));
+  assert.deepEqual(state.saved.map(h=>h.context),owners.map(m=>m.id));
+  assert.deepEqual(state.history.map(h=>h.context),owners.map(m=>m.id).reverse());
+  assert.ok(state.saved.every(h=>!h.clue.startsWith('Old clue:')));
+  assert.notEqual(state.saved[0].clue,state.saved[1].clue);
+  await controls('Remove',owners[0]).press('Enter');
+  await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Remove Abstinence');
+  assert.ok(await controls('Remove',owners[1]).evaluate(b=>b===document.activeElement));
+  await go('History');assert.equal(await open.count(),2);
+  await controls('Open',owners[0]).press('Enter');await article.getByRole('heading',{name:target,exact:true,level:1}).waitFor();
+  assert.equal(await article.locator('.entry-language').textContent(),owners[0].metadata.language);
+  assert.equal(await article.getByRole('button',{name:'Bookmark'}).getAttribute('aria-pressed'),'false');
+  assert.deepEqual(await page.evaluate(()=>window.saves.at(-1).saved.map(h=>h.context)),[owners[1].id]);
 });

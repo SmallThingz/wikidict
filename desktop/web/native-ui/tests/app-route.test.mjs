@@ -3100,3 +3100,37 @@ for(const native of [false,true])bounded('Load more preserves the live query and
   if(native){assert.deepEqual(probe.queries,[editor]);assert.equal(probe.focuses,1);}
  }finally{release.resolve();await late;}
 });
+
+bounded('native word-list actions retain two language targets of the identical Cherokee redirect selection',async()=>{
+  const {retainedCherokeeMembers}=await import('../../cherokee-fixtures.mjs');
+  const members=await retainedCherokeeMembers(true),owners=members.filter(m=>m.metadata.kind==='language');
+  const views=collections(members),title='Abstinence',target='abstinence';
+  const hits=owners.map(m=>({...exact(views,{context:m.id,title}),clue:'old: '+m.metadata.language}));
+  const lists=savedListPort(undefined,true),h=harness({wordLists:lists.api,dictionaryInputs:members,
+    storedState:{saved:hits,history:[],sources:[],scores:{},settings:{historyLimit:10}}});
+  await h.ready;
+  const act=async(which,id,remove=false)=>{
+    await h.requestRoute(which);
+    const mount=lists.mounted.at(-1),i=mount.hits.findIndex(hit=>hit.context===id);assert.ok(i>=0);
+    const leaf=(remove?mount.removals:mount.rows)[i];
+    h.panel.dispatchEvent(Object.assign(new Event('click'),{leaf}));await lists.actions.at(-1);
+  };
+  for(const m of owners){
+    await act('saved',m.id);
+    const value=h.replies.at(-1);
+    assert.deepEqual([value.title,value.language,value.redirect?.followed,value.redirect?.source_title,value.navigation_context],
+      [target,m.metadata.language,true,title,m.id]);
+    assert.equal(JSON.stringify(value.sections).includes('ᎠᏑᎳᎪᎢᏍᏗ'),m.id==='english');
+    assert.equal(control(h.entry,'Bookmark').getAttribute('aria-pressed'),'true');
+  }
+  const state=()=>h.requests.filter(r=>r.type==='saveState').at(-1).args;
+  assert.deepEqual(Array.from(state().history,x=>x.context),['unclassified','english']);
+  assert.deepEqual(Array.from(state().saved,x=>x.context),['english','unclassified']);
+  assert.notEqual(state().saved[0].clue,state().saved[1].clue);
+  await act('saved','english',true);
+  assert.deepEqual(Array.from(state().saved,x=>x.context),['unclassified']);
+  assert.equal(lists.focusTargets.at(-1).target,lists.mounted.at(-1).removals[0]);
+  await act('history','english');
+  assert.equal(h.replies.at(-1).language,owners[0].metadata.language);
+  assert.equal(control(h.entry,'Bookmark').getAttribute('aria-pressed'),'false');
+});
