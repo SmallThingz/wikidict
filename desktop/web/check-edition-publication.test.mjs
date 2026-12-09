@@ -4593,13 +4593,14 @@ test('dated Cherokee source headings distinguish a correctly displayed sense fro
     [edition,date,...selection([[edition,date,xml,files[0][3],'0'.repeat(40)]])],
     [edition,date,...selection([[edition,date,xml,files[0][3]+1,files[0][4]]])]])
     assert.equal(await datedSourcePartitions(...args),null);
-  const rows=plan.start();let count=0;
+  const rows=plan.start();let count=0,sky,skyMember;
   for(const member of await retainedCherokeeMembers(true)){
     if(member.metadata.kind!=='language')continue;
     const views=collections([member]);
     for(const row of member.rows){
       const entry=await readEntry([member],exact(views,{context:member.id,title:row.title}),
         (d,r)=>d.source.read(r.offset,r.length));
+      if(member.id==='english' && row.title==='sky'){sky=entry;skyMember=member.id;}
       plan.observe(rows,entry,member.id);++count;
     }
   }
@@ -4607,6 +4608,28 @@ test('dated Cherokee source headings distinguish a correctly displayed sense fro
   assert.equal(count,213);assert.equal(result.status,'incomplete-scan');
   assert.equal(result.expected,93);assert.equal(result.matched,19);
   assert.equal(result.issues.filter(i=>i.unexpected).length,8);
+  assert.ok(sky);
+  const extra=structuredClone(sky),body=extra.sections.find(s=>s.title==='ᎩᎵᏏ (en)').blocks;
+  const aside=structuredClone(body.find(b=>b.kind==='indent'));
+  aside.spans=[{kind:'text',text:'An unrelated indented note.'}];body.push(aside);
+  const withNote=plan.start();plan.observe(withNote,extra,skyMember);
+  assert.ok(!plan.finish(withNote,false).issues.some(i=>i.title==='sky'),'only the numbered first sense is scoped');
+  for(const change of ['target','style','path','section','duplicate']){
+    const altered=structuredClone(sky);
+    const section=altered.sections.find(s=>s.title==='ᎩᎵᏏ (en)'),sense=section.blocks.find(b=>b.kind==='indent');
+    if(change==='target')sense.spans.find(s=>s.kind==='link').target='unchanged label, wrong target';
+    if(change==='style')sense.spans.find(s=>s.italic).italic=false;
+    if(change==='path')sense.path='::';
+    if(change==='section'){
+      section.blocks.splice(section.blocks.indexOf(sense),1);
+      altered.sections.find(s=>s!==section).blocks.push(sense);
+    }
+    if(change==='duplicate')section.blocks.push(structuredClone(sense));
+    const mutated=plan.start();plan.observe(mutated,altered,skyMember);
+    const issue=plan.finish(mutated,false).issues.find(i=>i.title==='sky');
+    assert.equal(issue?.examples[0]?.reason,'different-definitions',change);
+  }
+  assert.deepEqual(result.directDefinitions,{expected:93,matched:19});
   const arabic=result.issues.find(i=>i.title==='طير');
   assert.equal(arabic.unresolved[0].code,'ar');assert.equal(arabic.unexpected,1);
   assert.equal(arabic.examples[0].reason,'unexpected-owner');
