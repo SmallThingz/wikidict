@@ -5411,6 +5411,36 @@ test('Macedonian aller disclosure keeps the retained conjugation cells and links
   }
 });
 
+async function checkLearnCard(t,hit,word,size,meaning){
+  const page=await readerPage(t,{app:true,setup:p=>p.addInitScript(({hit,word,size})=>{
+    // Read-only fixture connection. The card, clue, activation and accessible
+    // name come from stock app.js, not a replacement view.
+    window.Worker=class {
+      postMessage({id,type,args}){
+        let value,error;
+        if(type==='state')value={history:[hit],settings:{randomPool:'history'}};
+        else if(type==='list')value=[{id:hit.dictionary,language:word.language,count:1,bytes:size}];
+        else if(type==='search')value=args?.includeCollectionState?{hits:[],hasDictionaries:true}:[];
+        else if(type==='read'&&args.title===hit.title&&args.dictionary===hit.dictionary)value=word;
+        else if(type!=='saveState')error='Unexpected request '+type;
+        queueMicrotask(()=>this.onmessage({data:{id,value,error}}));
+      }
+    };
+  },{hit,word,size})});
+  for(const width of [360,900]){
+    await page.setViewportSize({width,height:700});
+    await page.getByRole('button',{name:'Learn',exact:true}).click();
+    const hidden=page.getByRole('button',{name:hit.title+'. Reveal meaning',exact:true});
+    await hidden.focus();await page.keyboard.press('Enter');
+    const shown=page.getByRole('button',{name:hit.title+'. '+meaning+'. Hide meaning',exact:true});
+    assert.equal(await shown.getAttribute('aria-expanded'),'true');
+    assert.equal(await shown.locator('p').innerText(),meaning);
+    assert.ok(await shown.evaluate(el=>el===document.activeElement && el.clientWidth>0 && el.clientHeight>0));
+    await page.keyboard.press('Space');
+    assert.equal(await hidden.getAttribute('aria-expanded'),'false');
+  }
+}
+
 test('stock Learn reveals the Chinese edition’s table-only Japanese meaning from the original Writer record', async t => {
   const name='zh-tabiji-typed-ruby.wikblb', root=fileURLToPath(new URL('../../android/app/src/test/resources/',import.meta.url));
   const {index,source}=await openPublicationIndex(root,name,{size:1852,sha256:'5a674511ec65701532d90c002e9285d76dcbe806c050a488c463b79a24bfcce4'});
@@ -5419,31 +5449,20 @@ test('stock Learn reveals the Chinese edition’s table-only Japanese meaning fr
   const word=await readEntry([member],hit,(_member,row)=>source.read(row.offset,row.length));
   // Android's retained test asserts the ruby fallback against these Writer bytes.
   const meaning='對於 たびぢ 的發音和釋義，請參見下方詞條。 · 【旅路（たびじ）】 · [名词] (詩歌) 旅途，旅程 · (本詞條「たびぢ (tabidi)」是上方詞條的歷史假名表記。)';
-  const page=await readerPage(t,{app:true,setup:p=>p.addInitScript(({hit,word})=>{
-    // Read-only fixture connection. The card, clue, activation and accessible
-    // name come from stock app.js, not a replacement view.
-    window.Worker=class {
-      postMessage({id,type,args}){
-        let value,error;
-        if(type==='state')value={history:[hit],settings:{randomPool:'history'}};
-        else if(type==='list')value=[{id:hit.dictionary,language:word.language,count:1,bytes:1852}];
-        else if(type==='search')value=args?.includeCollectionState?{hits:[],hasDictionaries:true}:[];
-        else if(type==='read'&&args.title===hit.title&&args.dictionary===hit.dictionary)value=word;
-        else if(type!=='saveState')error='Unexpected request '+type;
-        queueMicrotask(()=>this.onmessage({data:{id,value,error}}));
-      }
-    };
-  },{hit,word})});
-  for(const width of [360,900]){
-    await page.setViewportSize({width,height:700});
-    await page.getByRole('button',{name:'Learn',exact:true}).click();
-    const hidden=page.getByRole('button',{name:'たびぢ. Reveal meaning',exact:true});
-    await hidden.focus();await page.keyboard.press('Enter');
-    const shown=page.getByRole('button',{name:'たびぢ. '+meaning+'. Hide meaning',exact:true});
-    assert.equal(await shown.getAttribute('aria-expanded'),'true');
-    assert.equal(await shown.locator('p').innerText(),meaning);
-    assert.ok(await shown.evaluate(el=>el===document.activeElement && el.clientWidth>0 && el.clientHeight>0));
-    await page.keyboard.press('Space');
-    assert.equal(await hidden.getAttribute('aria-expanded'),'false');
-  }
+  await checkLearnCard(t,hit,word,1852,meaning);
+});
+
+test('stock Learn reveals cow rather than just the Cherokee dictionary headword C',async t=>{
+  const name='1372a3810da5224a8d1007de41ff5f9bc16030f824f09ed65e954e00a1ade1a6.wikblb.xz';
+  const root=fileURLToPath(new URL('./testdata/chr-redirect/',import.meta.url));
+  const {index,source}=await openPublicationIndex(root,name,{size:8928,sha256:'ce11146ae96dc59d247d4dbd36b9162eba77d40eb6bba52e936072f75ee3911a'});
+  const member={...index,id:'unclassified',name:'chrwiktionary-20261001-'+name},views=collections([member]);
+  const hit=exact(views,{context:member.id,title:'C'});
+  const word=await readEntry([member],hit,async(_,row)=>{
+    assert.deepEqual([row.offset,row.length],[151,153]);
+    const bytes=await source.read(row.offset,row.length);
+    assert.equal(createHash('sha256').update(bytes).digest('hex'),'3317d14e10433812b64b1f1c44464c630010f0e7474d02c008b0d62d8ed5c61d');
+    return bytes;
+  });
+  await checkLearnCard(t,hit,word,8928,'C · cow');
 });

@@ -114,3 +114,17 @@ test('table-only saved clues respect authoritative body order, media filtering a
  assert.equal(entryClue(entry(early)),'x'.repeat(419));
  assert.equal(entryClue(entry(table([[{spans:[span('ignore','audiotable')]}]]))),'Fallback title');
 });
+
+test('a repeated title uses subsequent authored prose but neither controls nor code in place of a meaning',()=>{
+ const title=block('paragraph',span('Fallback title')), code=block('preformatted',span('example source code'));
+ const value=entry(title,block('heading',span('Examples')),code,block('paragraph',span('hidden.wav','wikidict-media')),
+   block('list_item',span('a'.repeat(401)+'😀suffix')),block('paragraph',span('later')));
+ assert.equal(entryClue(value),'Fallback title · '+'a'.repeat(401)+'😀');
+ const split=entry(title,block('list_item',span('a'.repeat(402)+'😀tail')));
+ assert.equal(entryClue(split),'Fallback title · '+'a'.repeat(402));
+ const prefix=block('paragraph',span('a'.repeat(399)));
+ assert.equal(entryClue(entry(title,prefix,block('list_item',span('😀')),block('list_item',span('z')))),
+   'Fallback title · '+'a'.repeat(399));
+ assert.equal(entryClue(entry(title,code)),'Fallback title');
+ assert.equal(entryClue(entry(title,code,block('definition',span('A real definition')))),'A real definition');
+});

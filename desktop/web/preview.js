@@ -93,28 +93,49 @@ function* previewContent(values,tableOnly=false) {
 
 export const previewBlocks=values=>Array.from(previewContent(values));
 
+// Bound multi-run clues in UTF-16 units, like the native saved card. A new
+// separator is emitted only when at least one entire code point fits.
+function appendClue(clue,text) {
+  if(!text)return clue;
+  const separator=clue?' · ':'',room=420-clue.length-separator.length;
+  let n=Math.min(room,text.length);
+  if(n<text.length&&n>0&&/[\uD800-\uDBFF]/.test(text[n-1])&&/[\uDC00-\uDFFF]/.test(text[n]))n--;
+  return n>0?clue+separator+text.slice(0,n):clue;
+}
+
 export function entryClue(entry) {
   const blocks=entry.sections.flatMap(section=>section.blocks);
-  let first='';
+  let first='',headword=false;
   for(const block of previewContent(blocks)){
     if(block.kind==='definition'){
       const meaning=previewText(block);
       if(meaning)return meaning;
-    }else if(!first&&!block.table)first=previewText(block);
+    }else if(!first&&!block.table){
+      first=previewText(block);
+      headword=!!first&&first===entry.title;
+      if(headword)first=appendClue('',first);
+    }else if(headword&&first.length<417&&!block.table&&
+             block.kind!=='heading'&&block.kind!=='preformatted'&&block.kind!=='blank'&&block.kind!=='rule'){
+      // A literal headword isn't a meaning. Keep the authored explanation
+      // after it; never turn a section label or standalone code into one.
+      const text=previewText(block);
+      if(text){
+        const next=appendClue(first,text);
+        if(next===first)headword=false;
+        first=next;
+      }
+    }
   }
   if(first)return first;
-  // Match the native table-only saved clue: caption, then cells in source
-  // order. Stop at 420 UTF-16 units, without cutting a surrogate pair.
+  // Match the native table-only saved clue: caption, then cells in source order.
   let clue='';
   for(const run of previewContent(blocks,true)){
     const text=previewText(run).replace(/\s+/gu,' ');
     if(!text)continue;
-    const separator=clue?' · ':'',room=420-clue.length-separator.length;
-    let n=Math.min(room,text.length);
-    if(n<text.length&&n>0&&/[\uD800-\uDBFF]/.test(text[n-1])&&/[\uDC00-\uDFFF]/.test(text[n]))n--;
-    if(n<=0)break;
-    clue+=separator+text.slice(0,n);
-    if(n<text.length||clue.length>=417)break;
+    const next=appendClue(clue,text);
+    if(next===clue)break;
+    clue=next;
+    if(clue.length>=417)break;
   }
   return clue||entry.title;
 }
