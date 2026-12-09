@@ -676,6 +676,17 @@ and hashes. It reports discrepancies only after every compressed member has
 matched its original digest. Exit 2 means metadata disagreed or some main
 bodies were unavailable. This mode does **not** compare the SQL page table.
 
+If the dated redirect table is available, add `--source-redirect-sql PATH` to
+`--xml-only`. This compares every redirect ID and target against the complete
+XML, using its own namespace declarations. The report follows chains through
+exact local page titles and distinguishes existing pages, missing titles,
+virtual namespaces, interwiki targets and cycles. SQL fragments are counted,
+not checked against the destination text. No page table, Writer index or
+unpacked XML copy is needed. Matching edges do not clear revision errors or
+prove that a Reader can open a target. For the reviewed historical empty
+editions, `python compiler/tools/audit_empty_source_revisions.py --redirects INPUTS`
+performs this comparison in place on the original ZIP or directory.
+
 The index-to-SQL comparison checks page IDs, numeric namespaces, local titles,
 latest revisions and redirect flags. Model and byte-length counts are limited to explicit SQL models
 and proved single-slot index rows, respectively. An optional

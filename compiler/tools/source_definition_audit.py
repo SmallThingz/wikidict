@@ -632,28 +632,31 @@ def _revision_contributor(rev, prefix, page_id):
     return (field.text or '').encode() if field is not None else b''
 
 
+def xml_site_child(owner, name):
+    matches = [el for el in owner if el.tag.rpartition('}')[2] == name]
+    if len(matches) != 1 or matches[0].tag != '{'+EXPORT+'}'+name:
+        raise ValueError('Missing or ambiguous XML siteinfo ' + name)
+    return matches[0]
+
+
+def xml_namespace_rows(site):
+    for row in xml_site_child(site, 'namespaces'):
+        key = row.get('key', '')
+        if (row.tag != '{'+EXPORT+'}namespace' or len(row)
+                or not re.fullmatch(r'0|-?[1-9][0-9]{0,9}', key)):
+            raise ValueError('Invalid XML namespace declaration')
+        yield int(key), row.text or '', row.get('case')
+
+
 def check_site_namespaces(site, registry):
     """Compare only declarations owned by the dated XML, never API aliases or roles."""
-    prefix = '{' + EXPORT + '}'
-
-    def child(owner, name):
-        matches = [el for el in owner if el.tag.rpartition('}')[2] == name]
-        if len(matches) != 1 or matches[0].tag != prefix + name:
-            raise ValueError('Missing or ambiguous XML siteinfo ' + name)
-        return matches[0]
-
-    database = child(site, 'dbname')
+    database = xml_site_child(site, 'dbname')
     if len(database) or database.text != registry.wiki:
         raise ValueError('XML site database differs from selected edition')
     seen = set()
-    for row in child(site, 'namespaces'):
-        key = row.get('key', '')
-        if (row.tag != prefix + 'namespace' or len(row)
-                or not re.fullmatch(r'0|-?[1-9][0-9]{0,9}', key)):
-            raise ValueError('Invalid XML namespace declaration')
-        ns = int(key)
-        if (ns in seen or ns not in registry.routes or registry.routes[ns][0] != (row.text or '')
-                or row.get('case') != registry.case_by_id[ns]):
+    for ns, name, case in xml_namespace_rows(site):
+        if (ns in seen or ns not in registry.routes or registry.routes[ns][0] != name
+                or case != registry.case_by_id[ns]):
             raise ValueError(f'XML namespace {ns} differs from selected registry or is repeated')
         seen.add(ns)
     if seen != registry.routes.keys():
@@ -731,7 +734,7 @@ class SourcePageAudit:
         self.xml_other_model_source_rows = 0 if producer_page_ids is not None else None
 
     def read_member(self, xml, edition, bounds=None, id_masks=None, revision_bands=None, *, visit=None, original_slices=None,
-                    indexed_page=None, on_revision_mismatch=None, collect_sql_rows=None, measure_original=False):
+                    indexed_page=None, on_revision_mismatch=None, collect_sql_rows=None, measure_original=False, redirect_graph=None):
         # A diagnostic census may finish reading an original input, but it
         # still fails at EOF. Never feed questionable rows to a producer join,
         # a publication source witness, or a Reader checkpoint.
@@ -768,6 +771,8 @@ class SourcePageAudit:
         measure_original = measure_original or collect_sql_rows is not None
         if measure_original and (self._producer_page_ids is not None or not complete_export):
             raise ValueError('Original source comparison requires the complete 0.11 export')
+        if redirect_graph is not None and (not complete_export or id_masks is None):
+            raise ValueError('Redirect graph requires a complete export with distinct XML page IDs')
         timestamp_tag = prefix + 'timestamp'
         content_tag, page_tag, id_tag = (prefix + name for name in ('content','page','id'))
         # A complete 0.11 export gives these identity fields a specific owner.
@@ -795,6 +800,8 @@ class SourcePageAudit:
                 if self.namespace_authority is not None:
                     check_site_namespaces(page, self.namespace_authority)
                     case_sensitive_titles = self.namespace_authority.case_by_id[0] == 'case-sensitive'
+                if redirect_graph is not None:
+                    redirect_graph.declarations(xml_namespace_rows(page))
                 saw_siteinfo = True
                 continue
             if event != 'end' or page.tag.rsplit('}', 1)[-1] != 'page':
@@ -839,6 +846,10 @@ class SourcePageAudit:
                 if not fields['redirect'].get('title') or len(page.findall('{*}redirect')) != 1:
                     raise ValueError('Invalid XML page redirect')
                 self.redirect_rows[ns] = self.redirect_rows.get(ns, 0) + 1
+            if redirect_graph is not None:
+                title = fields.get('title')
+                redirect_graph.page(page_id, int(ns), title.text if title is not None else None,
+                                    fields['redirect'].get('title') if 'redirect' in fields else None)
             measured_size = slot = None
             other_slot = False
             # Never infer main source availability from a secondary slot.

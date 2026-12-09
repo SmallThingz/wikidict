@@ -1180,7 +1180,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
             index.write_bytes(b''.join(f'0\t1\t{title}\t{to}\t{pid}\t{revision}\tdate\tuser\twikitext\t{ns}\t1\t0\n'.encode()
                                        for title,ns,pid,revision,to in rows))
             sql.write_bytes(gzip.compress(gzip.decompress(sql.read_bytes()).replace(b',3,0,0);',b",3,0,1),('From',0,9,NULL,4,1,1);")))
-            def verify(ns,dbkey,writer=False,original=False,records=None):
+            def verify(ns,dbkey,writer=False,original=False,records=None,graph=False):
                 schema=('CREATE TABLE `redirect` (\n  `rd_from` int,\n  `rd_namespace` int,\n  `rd_title` varbinary(255),\n'
                         '  `rd_interwiki` varbinary(255),\n  `rd_fragment` varbinary(255)\n);\n')
                 if records is None:
@@ -1193,6 +1193,8 @@ class PublicationPageCoverageTests(unittest.TestCase):
                         size=len(data),sha1=hashlib.sha1(data).hexdigest())
                 status.write_text(json.dumps(dict(jobs=jobs)))
                 pin=discovery.source_inventory_sha256(discovery.files_from_status(wiki,date,discovery.JOBS,jobs))
+                if graph:
+                    return check.verify(wiki,date,pin,status,None,None,source_xml=[xml],xml_only=True,redirect_sql=redirect)
                 if original:
                     return check.verify(wiki,date,pin,status,sql,None,namespace_registry=registry,
                                         registry_sha256=audit.file_sha256(registry),source_xml=[xml],
@@ -1242,6 +1244,24 @@ class PublicationPageCoverageTests(unittest.TestCase):
                     (10,'A_B',"(4,10,'A_B',NULL,'S'),(4,10,'A_B',NULL,'S')",'Duplicate')]:
                 with self.subTest(reason=reason), self.assertRaisesRegex(ValueError,reason):
                     verify(ns,dbkey,original=True,records=records)
+
+            registry.unlink()
+            exact=verify(10,'A_B',graph=True)
+            self.assertEqual(exact['scope'],'original-xml-vs-redirect-sql')
+            topology=exact['source_redirect_graph']
+            self.assertEqual(topology,dict(matched_targets=1,sql_fragment_rows=1,destinations={'page':1},
+                main_destinations={'page':1},acyclic_chain_lengths={1:1},distinct_cycles=0,
+                redirect_sql_sha1=hashlib.sha1(redirect.read_bytes()).hexdigest(),redirect_sql_sha256=audit.file_sha256(redirect)))
+            self.assertNotIn('source_page_sql',exact)
+            self.assertNotIn('producer_page_index',exact)
+            for ns,key,records,reason in [
+                    (0,'Template:A_B',None,'wrong-namespace'),
+                    (10,'Other',None,'XML and SQL redirect differ'),
+                    (10,'A_B','','XML and SQL redirect differ'),
+                    (10,'A_B',"(4,10,'A_B',NULL,NULL),(99,10,'A_B',NULL,NULL)",'not matched'),
+                    (10,'A_B',"(4,10,'A_B',NULL,NULL),(4,10,'A_B',NULL,NULL)",'Duplicate')]:
+                with self.subTest(ns=ns,key=key,records=records),self.assertRaisesRegex(ValueError,reason):
+                    verify(ns,key,records=records,graph=True)
 
     def test_redirect_destination_partition_counts_edges_not_distinct_titles_or_fake_follows(self):
         from types import SimpleNamespace

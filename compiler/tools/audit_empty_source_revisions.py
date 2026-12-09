@@ -11,6 +11,10 @@ import json
 from pathlib import Path
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
+
+from prepare_page_redirects import source_records
+from source_redirect_graph import SourceRedirectGraph
 
 from source_definition_audit import CompressedDigestReader, RevisionDifferences, RevisionMetadataMismatch, SourcePageAudit
 
@@ -18,15 +22,15 @@ from source_definition_audit import CompressedDigestReader, RevisionDifferences,
 REVIEW = Path(__file__).resolve().parents[1] / 'docs/empty-source-audit-2026-11-26.json'
 
 
-def audit_member(stream, review, source):
+def audit_member(stream, review, source, graph=None):
     pages = SourcePageAudit()
     issues, ids, revisions = RevisionDifferences(), {}, {}
     reader = CompressedDigestReader(stream, sha256=True)
     with bz2.BZ2File(reader) as xml:
         try:
-            pages.read_member(xml, review['edition'], id_masks=ids, revision_bands=revisions, on_revision_mismatch=issues.record)
-        except RevisionMetadataMismatch:
-            if not issues.pages:
+            pages.read_member(xml, review['edition'], id_masks=ids, revision_bands=revisions, on_revision_mismatch=issues.record, redirect_graph=graph)
+        except RevisionMetadataMismatch as error:
+            if error.issue is not None or not issues.pages:
                 raise
     # Do not attribute any findings to this edition unless the full member
     # (including its last compressed block) matches the independent review.
@@ -43,29 +47,42 @@ def audit_member(stream, review, source):
                 **issues.summary())
 
 
-def audit_selection(path, reviews):
+def audit_selection(path, reviews, *, redirects=False):
     with ExitStack() as stack:
         archive = None if path.is_dir() else stack.enter_context(zipfile.ZipFile(path))
         names = Counter(archive.namelist()) if archive else None
+        def selected(row, suffix):
+            edition = row['edition']
+            name = f'data/inputs/dumps/{edition}/20261001/{edition}-20261001-{suffix}'
+            source, = [s for s in row['sources'] if s['path'] == name]
+            if archive:
+                if names[name] != 1 or archive.getinfo(name).file_size != source['bytes']:
+                    raise ValueError('Missing, ambiguous or wrong-sized selected member: '+name)
+                return source, archive.open(name)
+            member = path / name
+            if member.stat().st_size != source['bytes']:
+                raise ValueError('Wrong selected member size: '+name)
+            return source, member.open('rb')
+
         for row in reviews:
             edition = row['edition']
             try:
                 if row['status'] != 'EXACT_DATED_SOURCE_JOIN_PASS' or row['xml_eof'] is not True:
                     raise ValueError('Not a complete original source review')
-                name = f'data/inputs/dumps/{edition}/20261001/{edition}-20261001-pages-meta-current.xml.bz2'
-                source, = [s for s in row['sources'] if s['path'] == name]
-                if archive:
-                    if names[name] != 1 or archive.getinfo(name).file_size != source['bytes']:
-                        raise ValueError('Missing, ambiguous or wrong-sized selected XML member')
-                    stream = archive.open(name)
-                else:
-                    member = path / name
-                    if member.stat().st_size != source['bytes']:
-                        raise ValueError('Wrong selected XML size')
-                    stream = member.open('rb')
+                graph = None
+                if redirects:
+                    sql, stream = selected(row, 'redirect.sql.gz')
+                    with stream:
+                        reader = CompressedDigestReader(stream, sha256=True)
+                        graph = SourceRedirectGraph(source_records(reader))
+                        if stream.tell() != sql['bytes'] or reader.strong.hexdigest() != sql['sha256']:
+                            raise ValueError('Compressed redirect SQL differs from reviewed archive')
+                source, stream = selected(row, 'pages-meta-current.xml.bz2')
                 with stream:
-                    result = audit_member(stream, row, source)
-            except (EOFError, OSError, ValueError, ET.ParseError, zipfile.BadZipFile) as err:
+                    result = audit_member(stream, row, source, graph)
+                if graph is not None:
+                    result['source_redirect_graph'] = dict(graph.summary(), redirect_sql_sha256=sql['sha256'])
+            except (EOFError, OSError, ValueError, ET.ParseError, zipfile.BadZipFile, zlib.error) as err:
                 result = dict(edition=edition,status='not-verified',error=str(err))
             yield result
 
@@ -73,12 +90,13 @@ def audit_selection(path, reviews):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('inputs', type=Path, help='Original dated XML collection (ZIP or directory containing data/inputs/dumps)')
+    parser.add_argument('--redirects', action='store_true', help='Compare every XML redirect to the original SQL and trace all local chains in the same XML pass')
     args = parser.parse_args()
     review = json.loads(REVIEW.read_bytes())
     if review['schema'] != 'wikidict.dated-empty-source-audit.v1':
         raise ValueError('Unknown dated review')
     statuses = Counter()
-    for result in audit_selection(args.inputs, review['editions']):
+    for result in audit_selection(args.inputs, review['editions'], redirects=args.redirects):
         statuses[result['status']] += 1
         print(json.dumps(result,separators=(',',':')))
     return 0 if statuses and set(statuses) == {'checked'} else 2
