@@ -1218,6 +1218,31 @@ function principalTableView(table,value){
   host.append(style,table);return host;
 }
 const revealReadingPart=new WeakMap();
+// Visit history keeps data, never mounted elements. Use the controller's own
+// setter so labels, controlled rows and category actions stay synchronized;
+// restoring a visit is not a click or an edition preference change.
+const readingDisclosures=new WeakMap();
+function registerReadingDisclosure(button,kind,policy,setCollapsed,extra){
+  readingDisclosures.set(button,{setCollapsed,isCollapsed:()=>button.getAttribute('aria-expanded')==='false',identity:()=>[kind,button.closest('details[id]')?.id,
+    policy.expand_label,policy.collapse_label,policy.initially_collapsed,extra]});
+}
+function visitControls(root){
+  // A partially expanded category retains its last aggregate action. Restore
+  // it after the individual controls regardless of where the nav is mounted.
+  return [...root.querySelectorAll('.table-disclosure > button,.compiled-container-disclosure'),
+    ...root.querySelectorAll('.table-visibility > button')].map(b=>readingDisclosures.get(b)).filter(Boolean);
+}
+export function readingDisclosureState(root){
+  return visitControls(root).map(c=>[JSON.stringify(c.identity()),c.isCollapsed()]);
+}
+export function restoreReadingDisclosures(root,saved){
+  if(!saved?.length)return;
+  const controls=visitControls(root);
+  // A re-read can return an updated article. Never apply a partial positional match.
+  if(controls.length!==saved.length||controls.some((c,i)=>JSON.stringify(c.identity())!==saved[i][0]))return;
+  controls.forEach((c,i)=>{if(c.isCollapsed()!==saved[i][1])c.setCollapsed(saved[i][1]);});
+}
+
 let captionTableSequence=0;
 function responsiveCaptionView(table,value){
   const owner=value.caption_viewport,caption=table.caption;
@@ -1321,6 +1346,8 @@ function tableDisclosureCategory(categories,edition,policy){
     for(const show of members.keys()){members.set(show,collapsed);show(collapsed);}
     if(key){try{localStorage.setItem(key,String(!collapsed));}catch{/* Retain the current page state. */}}
   });
+  readingDisclosures.set(button,{identity:()=>['category',edition,name],isCollapsed:()=>collapsed,
+    setCollapsed:next=>{collapsed=next;label();}});
   label();categories.set(name,category);return category;
 }
 
@@ -1355,6 +1382,7 @@ function installTableCaptionDisclosure(table,group,policy){
   revealReadingPart.set(group,reveal);
   group.addEventListener('beforematch',event=>{if(event.target===group)reveal();});
   button.addEventListener('click',()=>show(!collapsed));
+  registerReadingDisclosure(button,'caption',policy,show,table.caption.textContent);
   show(policy.initially_collapsed);
 }
 
@@ -1388,6 +1416,8 @@ function installTableDisclosure(group,policy,explanations){
     if(event.target.closest('th,td')!==header||event.target.closest('a,button,input,select,textarea,summary,audio,[role="link"]'))return;
     category.change(show,!collapsed);
   });
+  registerReadingDisclosure(button,'rows',policy,next=>category.change(show,next),
+    [policy.category,policy.header_row,policy.header_cell,policy.row_modes]);
   category.add(show);
 }
 
@@ -1620,7 +1650,9 @@ function containerView(value,onLink,explanations,context,before=null){
   },explanations?.sourceAnchors);
   if(value.disclosure!=null){
     if(targets!==1||!(content instanceof Element))throw Error('Missing compiled disclosure content owner');
-    revealReadingPart.set(content,installContainerDisclosure(el,content,value).reveal);
+    const control=installContainerDisclosure(el,content,value);
+    revealReadingPart.set(content,control.reveal);
+    registerReadingDisclosure(control.button,'container',value.disclosure,control.setCollapsed,value.disclosure.content_index);
   }
   return el;
 }

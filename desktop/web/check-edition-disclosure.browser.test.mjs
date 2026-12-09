@@ -4312,6 +4312,73 @@ test('Reader Back reveals the specific collapsed Italian translation before focu
   assert.deepEqual(lookups,[['cedilo',undefined]]);assert.deepEqual(reads,['cediglia','cediglia','cediglia']);
 });
 
+test('Reader Back keeps a Betawi caption open when focus was outside the table',async t=>{
+  const base=new URL('../tests/fixtures/',import.meta.url);
+  const contract=JSON.parse(await readFile(new URL('bew-pisany-contract01.json',base))),name=contract.member_relative;
+  const {source,index}=await openPublicationIndex(fileURLToPath(new URL('bew-pisany/',base)),name,
+    {size:contract.member.bytes,sha256:contract.member.sha256});
+  const {page,article,reads,lookups}=await oneRecordBack(t,source,{...index,id:name,name},'pisany');
+  const table=article.locator('table').filter({hasText:contract.expected.caption_text}),toggle=table.locator('caption button');
+  const outside=article.getByRole('link',{name:'pisać',exact:true}),back=article.getByRole('button',{name:'Back',exact:true});
+  for(const width of [390,1000]){
+    await page.setViewportSize({width,height:780});
+    assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+    await toggle.press('Enter');await outside.focus();
+    assert.ok(await outside.evaluate(a=>a===document.activeElement&&!a.closest('table')));
+    const opened=await table.screenshot({animations:'disabled'}),tree=await table.ariaSnapshot();
+    await page.evaluate(()=>window.revisitWord());
+    assert.equal(await toggle.getAttribute('aria-expanded'),'false','new visit uses the compiled default');
+    await back.press('Enter');await back.waitFor({state:'detached'});
+    await page.waitForFunction(()=>document.activeElement?.textContent==='pisać');
+    assert.equal(await toggle.getAttribute('aria-expanded'),'true','Back must also restore tables outside the focused link path');
+    assert.equal(await table.ariaSnapshot(),tree);
+    assert.equal(createHash('sha256').update(await table.screenshot({animations:'disabled'})).digest('hex'),
+      createHash('sha256').update(opened).digest('hex'),'restored table paint');
+    await toggle.press('Enter');
+  }
+  assert.equal(reads.length,5);assert.deepEqual(lookups,[]);
+});
+
+test('Reader Back restores a mixed Marathi row category without overwriting the newer edition preference',async t=>{
+  const root=fileURLToPath(new URL('../../android/app/src/androidTest/assets/tl-society/',import.meta.url));
+  const {source,index}=await openPublicationIndex(root,'disclosure.wikblb.xz',
+    {size:2832,sha256:'e0939f8fe55bb31f92ffa4b5ad2b25d9d593e3d8e83983dfa166bcbf52d89918'});
+  // A scoped name for the preference test, not evidence of a complete generation.
+  const name='tlwiktionary-20261001-'+createHash('sha256').update(index.metadata.language).digest('hex')+'.wikblb.xz';
+  const {page,article,reads,lookups}=await oneRecordBack(t,source,{...index,id:name,name},'समाज');
+  const toggles=article.locator('.table-disclosure-header > .table-disclosure > button');
+  const group=article.getByRole('navigation',{name:'Visibility'}).getByRole('button');
+  const outside=article.getByRole('link',{name:'lipunan',exact:true}),back=article.getByRole('button',{name:'Back',exact:true});
+  const states=()=>toggles.evaluateAll(bs=>bs.map(b=>b.getAttribute('aria-expanded')));
+  const pref=()=>page.evaluate(()=>localStorage.getItem('wikidict.visibility.'+JSON.stringify(['tlwiktionary','inflection'])));
+  await toggles.first().press('Enter');await toggles.last().press('Enter');await toggles.first().press('Enter');
+  assert.deepEqual(await states(),['false','true']);assert.equal(await group.textContent(),'Hide inflection');assert.equal(await pref(),null);
+  await outside.focus();await page.evaluate(()=>window.revisitWord());
+  assert.deepEqual(await states(),['false','false']);
+  // Set the edition default explicitly on this new visit. The first visit had
+  // the same persisted default but a different local category action.
+  await group.press('Enter');await group.press('Enter');assert.equal(await pref(),'false');
+  await back.press('Enter');await page.waitForFunction(()=>document.activeElement?.textContent==='lipunan');
+  assert.deepEqual(await states(),['false','true']);assert.equal(await group.textContent(),'Hide inflection');assert.equal(await pref(),'false');
+  await group.press('Enter');assert.deepEqual(await states(),['false','false']);assert.equal(await pref(),'false');
+  assert.deepEqual(reads,['समाज','समाज','समाज']);assert.deepEqual(lookups,[]);
+});
+
+test('Reader Back preserves an independently revealed Italian translation container',async t=>{
+  const base=new URL('../tests/fixtures/it-cediglia-disclosure/',import.meta.url);
+  const {files}=JSON.parse(await readFile(new URL('manifest.json',base)));
+  const [name]=Object.keys(files).filter(k=>k.endsWith('.wikblb'));
+  const {source,index}=await openPublicationIndex(fileURLToPath(base),name,{size:files[name].bytes,sha256:files[name].sha256});
+  const {page,article,reads,lookups}=await oneRecordBack(t,source,{...index,id:name,name},'cediglia');
+  const toggle=article.locator('button.compiled-container-disclosure'),translation=article.getByRole('link',{name:'cedilo',exact:true});
+  const outside=article.getByRole('link',{name:'ortografico',exact:true}),back=article.getByRole('button',{name:'Back',exact:true});
+  await toggle.press('Enter');await translation.waitFor({state:'visible'});await outside.focus();
+  await page.evaluate(()=>window.revisitWord());assert.equal(await translation.count(),0);
+  await back.press('Enter');await page.waitForFunction(()=>document.activeElement?.textContent==='ortografico');
+  assert.equal(await toggle.getAttribute('aria-expanded'),'true');assert.equal(await translation.count(),1);
+  assert.deepEqual(reads,['cediglia','cediglia','cediglia']);assert.deepEqual(lookups,[]);
+});
+
 test('Reader Back distinguishes the second pisane link inside the compiled Betawi caption group',async t=>{
   const base=new URL('../tests/fixtures/',import.meta.url);
   const contract=JSON.parse(await readFile(new URL('bew-pisany-contract01.json',base)));
