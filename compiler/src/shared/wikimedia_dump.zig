@@ -290,6 +290,38 @@ fn sizeSchemaAfter(initial: SizeExportSchema, prefix: []const u8) SizeExportSche
     return schema;
 }
 
+// Count the bytes delivered by one XML unescape, not a recursive HTML
+// unescape. Literal runs (including CR and LF) are retained by the Writer.
+// No second copy of the page is needed, even for long numeric references.
+pub fn xmlTextByteCount(stored: []const u8) !usize {
+    var length = stored.len;
+    var rest = stored;
+    while (std.mem.indexOfAny(u8, rest, "&<")) |i| {
+        if (rest[i] == '<') return error.InvalidPageSizeMetadata;
+        const tail = rest[i + 1 ..];
+        const semi = std.mem.indexOfScalar(u8, tail, ';') orelse return error.InvalidPageSizeMetadata;
+        const ref = tail[0..semi];
+        const width: usize = if (std.mem.startsWith(u8, ref, "#")) numeric: {
+            const hex = std.mem.startsWith(u8, ref, "#x");
+            const start: usize = if (hex) 2 else 1;
+            const digits = ref[start..];
+            if (digits.len == 0) return error.InvalidPageSizeMetadata;
+            for (digits) |c| {
+                if (!(if (hex) std.ascii.isHex(c) else std.ascii.isDigit(c))) return error.InvalidPageSizeMetadata;
+            }
+            const cp = std.fmt.parseInt(u21, digits, if (hex) 16 else 10) catch return error.InvalidPageSizeMetadata;
+            if (cp < 0x20 and cp != 9 and cp != 10 and cp != 13) return error.InvalidPageSizeMetadata;
+            if ((cp >= 0xd800 and cp <= 0xdfff) or cp == 0xfffe or cp == 0xffff or cp > 0x10ffff)
+                return error.InvalidPageSizeMetadata;
+            break :numeric if (cp < 0x80) 1 else if (cp < 0x800) 2 else if (cp < 0x10000) 3 else 4;
+        } else if (std.mem.eql(u8, ref, "amp") or std.mem.eql(u8, ref, "lt") or std.mem.eql(u8, ref, "gt") or
+            std.mem.eql(u8, ref, "quot") or std.mem.eql(u8, ref, "apos")) 1 else return error.InvalidPageSizeMetadata;
+        length -= (semi + 2) - width;
+        rest = tail[semi + 1 ..];
+    }
+    return length;
+}
+
 fn bindRevisionSize(page: *PageView, schema: SizeExportSchema) !void {
     if (schema != .v011) return;
     if (!std.mem.eql(u8, page.model_raw orelse "", "wikitext") or
@@ -318,11 +350,7 @@ fn bindRevisionSize(page: *PageView, schema: SizeExportSchema) !void {
         page.text_raw = null;
         return;
     }
-    // This is the stored in-stream XML spelling, including any entity
-    // references. A decoded UTF-8 byte count cannot grow, or shrink in
-    // literal text. Do not allocate a second copy of each page to check it.
-    if (size > stored.len or (size < stored.len and std.mem.indexOfScalar(u8, stored, '&') == null))
-        return error.InvalidPageSizeMetadata;
+    if ((try xmlTextByteCount(stored)) != size) return error.InvalidPageSizeMetadata;
     page.revision_size = size;
 }
 
@@ -1878,6 +1906,30 @@ test "page index numeric authority is optional explicit and rejects invalid proo
     inline for (.{ "\t3", "\tunknown\t3", "\t" ++ revision_size_proof, "\t" ++ revision_size_proof ++ "\t01", "\t" ++ revision_size_proof ++ "\t3\textra" }) |suffix| {
         try std.testing.expectError(error.InvalidPageIndex, parsePageIndexLine(.raw_xml, old ++ suffix));
     }
+}
+
+test "export size counts exactly one XML escape layer and retains Writer line endings" {
+    const a = std.testing.allocator;
+    const T = SizeExportTest;
+    const body = "é&amp;amp;\r\n&#x1F642;&#128578;&apos;&quot;&lt;&gt;&#13;";
+    const decoded = "é&amp;\r\n🙂🙂'\"<>\r";
+    for ([_]usize{ decoded.len, decoded.len + 1, decoded.len - 1, body.len }) |size| {
+        const tag = try std.fmt.allocPrint(a, "<text bytes='{d}' xml:space='preserve'>{s}</text>", .{ size, body });
+        defer a.free(tag);
+        const xml = try T.document(a, T.root, T.content, tag, "");
+        defer a.free(xml);
+        var input: PageIterator = .{ .bytes = xml };
+        if (size == decoded.len) {
+            const page = (try input.next()).?;
+            try std.testing.expectEqual(@as(?u64, decoded.len), page.revision_size);
+            try std.testing.expectEqualStrings(body, page.text_raw.?);
+        } else try std.testing.expectError(error.InvalidPageSizeMetadata, input.next());
+    }
+    for ([_][]const u8{ "&nbsp;", "&amp#91;", "&#x;", "&#X20;", "&#1_0;", "&#0;", "&#xD800;",
+        "&#xFFFE;", "&#1114112;", "&amp", "<![CDATA[x]]>" }) |invalid| {
+        try std.testing.expectError(error.InvalidPageSizeMetadata, xmlTextByteCount(invalid));
+    }
+    try std.testing.expectEqual(@as(usize, 1), try xmlTextByteCount("&#00000000000000000000000000065;"));
 }
 
 test "proved positive size requires a nonempty raw or compressed source extent" {
