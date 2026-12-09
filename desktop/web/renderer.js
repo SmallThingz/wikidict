@@ -459,6 +459,11 @@ function wrapAddressRun(state, text, link, content) {
   state.offset=end;
 }
 
+// Like a DOM listener, an internal-link callback receives the activated
+// anchor as its receiver. Keep its existing target/optional-fragment arguments.
+function dispatchReadingLink(onLink,anchor,target,fragment){
+  return fragment==null?onLink.call(anchor,target):onLink.call(anchor,target,fragment);
+}
 export function spans(values = [], onLink = () => {}, preserve = false, explanations = null, withinSummary = false, cellBackground = null, rubyFontContext = null, darkReadingSurface = null, normalizedEmphasis = false, runStarts = null) {
   if(runStarts&&!preserve)throw Error('Inline destination requires complete serialized runs');
   for(const value of values)if(value.font_family!=null)validateFontFamily(value.font_family);
@@ -608,7 +613,7 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
       }
       markLocalFragment(link,span.target,span.target_fragment);
       nameBlankLink(link,span,el);
-      link.addEventListener('click', event => { event.preventDefault(); if(withinSummary)event.stopPropagation(); if(span.target_fragment==null)onLink(span.target);else onLink(span.target,span.target_fragment); }); link.append(el); el = link;
+      link.addEventListener('click', event => { event.preventDefault(); if(withinSummary)event.stopPropagation(); dispatchReadingLink(onLink,link,span.target,span.target_fragment); }); link.append(el); el = link;
     } else if (span.kind === 'external_link' && externalURL && !span.image?.map) {
       const link = node('a'); link.href = externalURL; link.rel = 'noopener noreferrer'; link.target = '_blank';
       nameBlankLink(link,span,el,externalURL);
@@ -974,7 +979,7 @@ function richAction(action,onLink,explanations,label=action.label){
   const el=node('a',label);let href=null;
   if(action.kind==='external')href=safeURL(action.target,explanations?.sourceEdition);
   else if(action.target.startsWith('File:'))href=safeURL(explanations?.imageActionURL?.(action.target,action.target_fragment));
-  else {const p=linkTargetParts(action.target,action.target_fragment);if (!p.title && p.fragment) el.dataset.localFragment=p.fragment;href='#'+encodeURIComponent(p.title)+(p.fragment===undefined?'':'#'+encodeURIComponent(p.fragment));el.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();action.target_fragment==null?onLink(action.target):onLink(action.target,action.target_fragment);});}
+  else {const p=linkTargetParts(action.target,action.target_fragment);if (!p.title && p.fragment) el.dataset.localFragment=p.fragment;href='#'+encodeURIComponent(p.title)+(p.fragment===undefined?'':'#'+encodeURIComponent(p.fragment));el.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();dispatchReadingLink(onLink,el,action.target,action.target_fragment);});}
   if(href){el.href=href;if(action.kind==='external'||action.target.startsWith('File:')){el.target='_blank';el.rel='noopener noreferrer';}}
   else {el.setAttribute('role','link');el.setAttribute('aria-disabled','true');el.dataset.actionTarget=action.target;}
   return el;
@@ -1888,9 +1893,9 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
     let id;do{id='abbreviation-explanation-'+(++explanationSequence);}while(authoredDestinations.has(id));
     explanationKeys.set(key,id);explanationRows.push({id,label,explanation});return id;
   }};
-  const followLink = (target,targetFragment) => {
+  function followLink(target,targetFragment) {
     const parts=linkTargetParts(target,targetFragment),fragment=parts.title===''?parts.fragment:null;
-    const dispatch=()=>targetFragment==null?onLink(target):onLink(target,targetFragment);
+    const dispatch=()=>dispatchReadingLink(onLink,this,target,targetFragment);
     // Authored destinations take precedence over generated citation IDs.
     if (fragment && (authoredDestinations.has(fragment)||authoredDestinations.has(fragment.replaceAll(' ','_')))) { dispatch(); return; }
     const reference = fragment?references.get('#'+fragment):null;
@@ -1899,7 +1904,7 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
       if (parent.tagName === 'DETAILS') parent.open = true;
     reference.scrollIntoView({block:'center'});
     reference.focus({preventScroll:true});
-  };
+  }
   const language=node('p',entry.language || entry.kind,'entry-language');
   const emptyOwner=emptyLanguageOwner(entry);
   // Keep the compiled language destination on its visible label, without an empty disclosure.

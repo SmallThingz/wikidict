@@ -47,8 +47,11 @@ function readingPosition(activatedAnchor){
   if(__WIKIDICT_NATIVE_ARTICLE__.hasDirectDocument())
    return {...documentReadingPosition(undefined,activatedAnchor),directDocument:true};
   return {hit:{...currentHit},nativeRow:__WIKIDICT_NATIVE_ARTICLE__.snapshot(),scroll:[window.scrollX,window.scrollY]};
+ }else{
+  // A pointer need not have focused the ordinary article link it activated.
+  const origin=current?.kind==='language'&&!current.redirect&&!current.alias?activatedAnchor:undefined;
+  return documentReadingPosition(readingDisclosureState(entryView),origin);
  }
- else return documentReadingPosition(readingDisclosureState(entryView));
 }
 const articleTablePorts='.table-scroll,table.compiled-caption-scroll';
 function tablePortOwner(port){
@@ -75,7 +78,8 @@ function restoreScrolledTables(saved){
  }
 }
 function documentReadingPosition(disclosures,activatedAnchor){
- const links=[...entryView.querySelectorAll('a')],index=links.indexOf(activatedAnchor??document.activeElement);
+ const links=[...entryView.querySelectorAll('a')],activated=activatedAnchor?links.indexOf(activatedAnchor):-1;
+ const index=activated>=0?activated:links.indexOf(document.activeElement);
  const link=index<0?null:links[index],ports=[];
  // A page may be scrolled inside an inflection table, independently of the
  // window. A focused link also owns reflow adjustment along its path.
@@ -381,7 +385,9 @@ function renderWord(){
  }else{
   const generation=renderVersion;
   try{
-   const content=renderEntry(current,(target,targetFragment)=>owns()&&performAction(()=>openLink(target,targetFragment)),state.settings,(m,canonicalIdentity)=>mediaView(m,state.settings,current.source_edition,canonicalIdentity),(el,image,occurrence)=>loadInlineImage(el,image,state.settings,current.source_edition,occurrence),(target,targetFragment)=>inlineImageActionURL(target,current.source_edition,targetFragment));
+   const content=renderEntry(current,function(target,fragment){
+    return owns()&&performAction(()=>openLink(target,fragment,this));
+   },state.settings,(m,canonicalIdentity)=>mediaView(m,state.settings,current.source_edition,canonicalIdentity),(el,image,occurrence)=>loadInlineImage(el,image,state.settings,current.source_edition,occurrence),(target,targetFragment)=>inlineImageActionURL(target,current.source_edition,targetFragment));
    // Keep the actions beside the heading without narrowing the whole flow root.
    const actionParent=content.querySelector('.compiled-table-flow')??content;
    actionParent.prepend(actions);
