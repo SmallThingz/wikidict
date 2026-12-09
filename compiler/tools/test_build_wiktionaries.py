@@ -3066,7 +3066,8 @@ class BuildTest(PreparedToolsFixture):
             archive = directory/'pages.xml.bz2'
             xml = b'<mediawiki><page>A</page><page>B</page></mediawiki>'
             archive.write_bytes(bz2.compress(xml[:19]) + bz2.compress(xml[19:]))
-            items = [dict(wiki='testwiktionary', date='20260901', name=archive.name)]
+            items = [dict(wiki='testwiktionary', date='20260901', name=archive.name,
+                          size=archive.stat().st_size, sha1=b.digest(archive))]
             decoder = root/'lbzip2'
             program = (
                 f'#!{sys.executable}\n'
@@ -3091,7 +3092,16 @@ class BuildTest(PreparedToolsFixture):
                     results.append(record)
                 self.assertEqual(results[0], results[1])
                 lookup.assert_called_once_with('lbzip2')
-                decoder.write_text(program + 'sys.exit(19)\n')
+                # A successful decoder exit cannot certify a different member.
+                mismatch=root/'mismatched';mismatch.mkdir()
+                with self.assertRaisesRegex(ValueError,'differs from manifest'):
+                    b.stage_seekable_dump([dict(items[0],sha1='0'*40)],root,mismatch,workers=3)
+                self.assertEqual(list(mismatch.iterdir()),[])
+                # More than a pipeful of incompressible data. A decoder that
+                # exits before reading stdin must not strand the feeder.
+                archive.write_bytes(bz2.compress(os.urandom(512*1024)))
+                items[0].update(size=archive.stat().st_size,sha1=b.digest(archive))
+                decoder.write_text(f'#!{sys.executable}\nimport sys\nsys.exit(19)\n')
                 bad = root/'incomplete'
                 bad.mkdir()
                 with self.assertRaisesRegex(OSError, 'exit 19'):
@@ -3754,11 +3764,91 @@ class BuildTest(PreparedToolsFixture):
                 b.cached_shard_dump(items,root,workspace)
                 self.assertEqual(stage.call_count,6)
                 changed_items=[dict(items[0],sha1='0'*40)]
-                b.cached_shard_dump(changed_items,root,workspace)
+                prior={p.name:(p.stat().st_ino,p.read_bytes()) for p in marker.parent.iterdir()}
+                with self.assertRaisesRegex(ValueError,'differs from manifest'):
+                    b.cached_shard_dump(changed_items,root,workspace)
                 self.assertEqual(stage.call_count,7)
+                self.assertEqual({p.name:(p.stat().st_ino,p.read_bytes()) for p in marker.parent.iterdir()},prior)
+                self.assertEqual(b.validated_staged_dump(items,workspace/'input')[0]['input_sha256'],
+                                 b.dump_input_fingerprint(items))
+                newer=bz2.compress(b'<mediawiki><page>another word</page></mediawiki>')
+                (folder/name).write_bytes(newer)
+                changed_items=[dict(items[0],size=len(newer),sha1=hashlib.sha1(newer).hexdigest())]
+                with patch.object(b,'_atomic_rename',side_effect=OSError('swap unavailable')):
+                    with self.assertRaisesRegex(OSError,'swap unavailable'):
+                        b.cached_shard_dump(changed_items,root,workspace)
+                self.assertEqual({p.name:(p.stat().st_ino,p.read_bytes()) for p in marker.parent.iterdir()},prior)
+                self.assertEqual(list(workspace.parent.glob('.repack-*')),[])
+                b.cached_shard_dump(changed_items,root,workspace)
+                self.assertEqual(stage.call_count,9)
                 with patch.object(b,'DUMP_STAGING_VERSION','page-aligned-zstd-parallel-v3'):
                     b.cached_shard_dump(changed_items,root,workspace)
-                self.assertEqual(stage.call_count,8)
+                self.assertEqual(stage.call_count,10)
+
+    def test_legacy_repack_cannot_reuse_other_xml_under_the_same_manifest(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);folder=root/'testwiktionary/20260901';folder.mkdir(parents=True)
+            part=folder/'testwiktionary-20260901-pages-meta-current.xml.bz2'
+            def select(word):
+                data=bz2.compress(b'<mediawiki><page>'+word+b'</page></mediawiki>')
+                part.write_bytes(data)
+                return [dict(wiki=folder.parent.name,date=folder.name,name=part.name,
+                             size=len(data),sha1=hashlib.sha1(data).hexdigest())]
+            workspace=root/'work';workspace.mkdir()
+            other=select(b'bat')
+            dump=b.cached_shard_dump(other,root,workspace,1);index=dump.with_name('pages-index.txt.bz2')
+            marker=dump.parent/'.complete.json';record=json.loads(marker.read_bytes())
+            # A legacy producer sealed the declared input identity and measured
+            # each output hash, but never bound the two at decoder ingress.
+            selected=select(b'cat')
+            record['input_sha256']=b.dump_input_fingerprint(selected)
+            for tagged in (True,False):
+                if not tagged:record.pop('archive_verification')
+                marker.write_text(json.dumps(record))
+                verified=b.validated_staged_dump(selected,dump.parent)
+                old={p:(p.stat().st_ino,p.read_bytes()) for p in (dump,index,marker)}
+                for checked in (None,verified):
+                    with self.assertRaisesRegex(ValueError,'repack differs'):
+                        b.cached_shard_dump(selected,root,workspace,1,_validated=checked)
+                self.assertEqual({p:(p.stat().st_ino,p.read_bytes()) for p in old},old)
+            # The actual legacy generation is still intact; selecting its
+            # matching originals succeeds without rewriting its old seal.
+            other=select(b'bat');record['input_sha256']=b.dump_input_fingerprint(other)
+            marker.write_text(json.dumps(record))
+            old={p:(p.stat().st_ino,p.read_bytes()) for p in (dump,index,marker)}
+            self.assertEqual(b.cached_shard_dump(other,root,workspace,1),dump)
+            self.assertEqual({p:(p.stat().st_ino,p.read_bytes()) for p in old},old)
+
+    def test_unreadable_seal_and_interrupted_exchange_preserve_the_prior_repack(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);workspace=root/'work';workspace.mkdir()
+            folder=root/'testwiktionary/20260901';folder.mkdir(parents=True)
+            part=folder/'testwiktionary-20260901-pages-meta-current.xml.bz2'
+            def select(word):
+                data=bz2.compress(b'<mediawiki><page>'+word+b'</page></mediawiki>')
+                part.write_bytes(data)
+                return [dict(wiki='testwiktionary',date='20260901',name=part.name,
+                             size=len(data),sha1=hashlib.sha1(data).hexdigest())]
+            dump=b.cached_shard_dump(select(b'cat'),root,workspace,1)
+            prior={p:(p.stat().st_ino,p.read_bytes()) for p in dump.parent.iterdir()}
+            new=select(b'bat')
+            with patch.object(b,'read_small_json',side_effect=PermissionError('seal unreadable')):
+                with self.assertRaisesRegex(PermissionError,'seal unreadable'):
+                    b.cached_shard_dump(new,root,workspace,1)
+            self.assertEqual({p:(p.stat().st_ino,p.read_bytes()) for p in prior},prior)
+            # Model process exit after preparing the candidate but before the
+            # exchange/cleanup. A retry must neither use nor delete that tree.
+            with patch.object(b,'_atomic_rename',side_effect=OSError('interrupted')) as swap, \
+                 patch.object(b,'remove_artifact_tree') as cleanup:
+                with self.assertRaisesRegex(OSError,'interrupted'):
+                    b.cached_shard_dump(new,root,workspace,1)
+            pending=swap.call_args.args[0];cleanup.assert_called_once_with(pending)
+            self.assertTrue((pending/'.complete.json').is_file())
+            self.assertEqual({p:(p.stat().st_ino,p.read_bytes()) for p in prior},prior)
+            orphan={p:(p.stat().st_ino,p.read_bytes()) for p in pending.iterdir()}
+            self.assertEqual(b.cached_shard_dump(new,root,workspace,1),dump)
+            self.assertEqual(decode_staged_dump(dump),b'<mediawiki><page>bat</page></mediawiki>')
+            self.assertEqual({p:(p.stat().st_ino,p.read_bytes()) for p in orphan},orphan)
 
     def test_partial_cached_repack_cannot_be_reused(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -6751,6 +6841,32 @@ class PageCountRoutingTests(unittest.TestCase):
             expected='sharded' if pages>100_000 else 'one-shot'
             self.assertEqual(calls,[(expected,dump)]*attempts)
 
+    def test_repack_uses_the_original_verified_before_workspace_preparation(self):
+        # Count and lengths do not detect a different definition in the same slot.
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td); folder=root/'testwiktionary/20260901';folder.mkdir(parents=True)
+            write_namespace_fixture(folder)
+            name='testwiktionary-20260901-pages-meta-current.xml.bz2'
+            prefix=b'<mediawiki><page>';suffix=b'</page></mediawiki>'
+            a,bad=[bz2.compress(prefix+v+suffix) for v in (b'cat',b'bat')]
+            self.assertEqual(len(a),len(bad))
+            part=folder/name;part.write_bytes(a)
+            item=dict(wiki=folder.parent.name,date=folder.name,name=name,
+                      url=f'https://dumps.wikimedia.org/{folder.parent.name}/{folder.name}/{name}',
+                      size=len(a),sha1=hashlib.sha1(a).hexdigest())
+            tool=root/'zig';tool.write_text('not executed');tool.chmod(0o700)
+            real=b.cached_shard_dump
+            def replace_before_stage(*args,**kwargs):
+                part.write_bytes(bad)
+                return real(*args,**kwargs)
+            with patch.object(b,'PROJECT',root),patch.object(b,'source_fingerprint',return_value='source'), \
+                 patch.object(b,'cached_shard_dump',side_effect=replace_before_stage), \
+                 patch.object(b,'timed_run',side_effect=AssertionError('changed source reached Writer')):
+                with self.assertRaisesRegex(ValueError,'archive changed'):
+                    b.build([item],root,root/'output',str(tool),1)
+            cache=root/'output/testwiktionary/20260901.shards/input'
+            self.assertFalse(any((cache/name).exists() for name in ('.complete.json','pages.xml.zst','pages-index.txt.bz2')))
+
     def test_direct_build_only_verifies_blobs_after_matching_source_ranges_and_writer_inode(self):
         import edition_publication
         from page_index_audit import ZSTD_HEADER
@@ -8318,13 +8434,34 @@ class BorrowedStagedInputTests(PreparedToolsFixture):
                 for outcome in ('success','failure'):
                     with self.subTest(outcome=outcome):
                         try:
-                            with b.borrowed_staged_input([item],borrowed,root/'new-output',extraction_cache_root=cache) as (selected,check):
+                            with b.borrowed_staged_input([item],borrowed,root/'new-output',extraction_cache_root=cache,downloads=root) as (selected,check):
                                 self.assertEqual(selected,borrowed)
                                 b.validated_staged_dump([item],selected)
                                 if outcome=='failure':raise self.RouteReached()
                         except self.RouteReached:pass
                         self.assertEqual(self.identities(borrowed),before)
                 self.assertEqual(stage.call_count,1)
+
+    def test_borrowed_payload_must_match_the_selected_original_without_repair(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);item,borrowed=self.fixture(root)
+            path=root/item['wiki']/item['date']/item['name']
+            data=bz2.compress(b'<mediawiki><page>not the borrowed page</page></mediawiki>')
+            path.write_bytes(data)
+            selected=dict(item,size=len(data),sha1=hashlib.sha1(data).hexdigest())
+            marker=borrowed/'.complete.json';record=json.loads(marker.read_bytes())
+            record['input_sha256']=b.dump_input_fingerprint([selected])
+            # Even a consistent self-reported receipt is not independent proof
+            # of the bytes behind a borrowed dump.
+            record['archive_verification']=b._repack_stream_identity(record)
+            marker.write_text(json.dumps(record))
+            before=self.identities(borrowed)
+            with self.assertRaisesRegex(ValueError,'Original downloads'):
+                with b.borrowed_staged_input([selected],borrowed,root/'out'):self.fail('unchecked source')
+            with patch.object(b,'_build_locked',side_effect=AssertionError('unbound input reached build')):
+                with self.assertRaisesRegex(ValueError,'repack differs'):
+                    b.build_locked([selected],root,root/'out','not-run',staged_input_root=borrowed)
+            self.assertEqual(self.identities(borrowed),before)
 
     def test_rejects_invalid_marker_dump_and_index_without_repair(self):
         for mode in ('marker','input','dump','index','symlink'):
@@ -8369,7 +8506,7 @@ class BorrowedStagedInputTests(PreparedToolsFixture):
             with self.assertRaisesRegex(ValueError,'overlaps'):
                 with b.borrowed_staged_input([item],borrowed,root,raw_shard_root=borrowed.parent):pass
             with self.assertRaisesRegex(ValueError,'changed during build'):
-                with b.borrowed_staged_input([item],borrowed,root/'new-output'):
+                with b.borrowed_staged_input([item],borrowed,root/'new-output',downloads=root):
                     path=borrowed/'pages.xml.zst';old=path.stat();data=path.read_bytes();path.write_bytes(data)
                     os.utime(path,ns=(old.st_atime_ns,old.st_mtime_ns))
 
@@ -20420,6 +20557,21 @@ class StagePartOrderTests(unittest.TestCase):
             root=Path(td);items,_=self.fixture(root);work=root/'work';(work/'expander').mkdir(parents=True);keep=work/'expander/keep';keep.write_bytes(b'worker');before=keep.stat()
             with self.assertRaisesRegex(ValueError,'restore'):b.normal_repack_selection(items,work)
             self.assertEqual(keep.read_bytes(),b'worker');self.assertEqual(keep.stat(),before);self.assertFalse((work/'input').exists())
+    def test_repack_hashes_each_multipart_stream_including_symlinked_downloads(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td); items,raws=self.fixture(root);workspace=root/'work';workspace.mkdir()
+            target=root/items[-1]['wiki']/items[-1]['date']/items[-1]['name']
+            source=root/'original.bz2';target.rename(source);target.symlink_to(source)
+            # Keep a real source link but substitute another manifest's bytes
+            # in the last part. Parallel workers must not publish a partial stage.
+            altered=items[:-1]+[dict(items[-1],sha1=items[0]['sha1'])]
+            with self.assertRaisesRegex(ValueError,'archive changed'):
+                b.cached_shard_dump(altered,root,workspace,2)
+            self.assertEqual(list((workspace/'input').iterdir()),[])
+            dump=b.cached_shard_dump(items,root,workspace,2)
+            self.assertTrue(dump.is_file())
+            self.assertEqual(b.validated_staged_dump(items,dump.parent)[0]['source_pages'],3)
+
     def test_owner_marker_alone_allows_first_repack_after_workspace_setup(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td)

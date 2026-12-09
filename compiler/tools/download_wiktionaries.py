@@ -878,6 +878,20 @@ def load_input_manifest(path, expected_sha256, downloads):
     return _load_input_manifest_state(path, expected_sha256, downloads)[0]
 
 
+class CompressedDigestReader:
+    def __init__(self, stream, *, sha256=False):
+        self.stream = stream
+        self.digest = hashlib.sha1()
+        self.strong = hashlib.sha256() if sha256 else None
+
+    def read(self, count=-1):
+        data = self.stream.read(count)
+        self.digest.update(data)
+        if self.strong is not None:
+            self.strong.update(data)
+        return data
+
+
 def digest(path):
     with path.open("rb") as source:
         return hashlib.file_digest(source, "sha1").hexdigest()
