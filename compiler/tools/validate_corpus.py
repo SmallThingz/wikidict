@@ -6,6 +6,7 @@ verifier passes. Failed/interrupted builds remain in a marked staging directory.
 """
 
 import argparse
+import bz2
 import datetime
 import hashlib
 import json
@@ -413,8 +414,42 @@ def bounded_receipt(path, limit, label):
         raise ValueError(f'Invalid {label} receipt') from error
 
 
-def selected_staging_dump(path, frames, pages):
-    """Compare just the existing repacker's dump and page-count claims."""
+def selected_staging_offsets(path, record, frames, streams):
+    """Bind the repacker's physical offset file and its decoded rows in one bounded pass."""
+    expected = record.get('index_size')
+    if (path.is_symlink() or type(expected) is not int or expected != path.stat().st_size or
+            not isinstance(record.get('index_sha256'), str) or not re.fullmatch('[a-f0-9]{64}', record['index_sha256'])):
+        raise ValueError('Invalid staging offset index identity')
+    packed, plain = hashlib.sha256(), hashlib.sha256()
+    decoder = bz2.BZ2Decompressor()
+    decoded = 0
+    chunk = 64 * 1024
+    with path.open('rb') as source:
+        while not decoder.eof:
+            data = b''
+            if decoder.needs_input:
+                data = source.read(chunk)
+                if not data:
+                    raise ValueError('Incomplete staging offset index')
+                packed.update(data)
+            try:
+                rows = decoder.decompress(data, max_length=chunk)
+            except OSError as error:
+                raise ValueError('Invalid compressed staging offset index') from error
+            decoded += len(rows)
+            if decoded > frames['offset_rows_bytes']:
+                raise ValueError('Oversized staging offset index rows')
+            plain.update(rows)
+        if decoder.unused_data or source.read(1):
+            raise ValueError('Trailing data in staging offset index')
+    if (packed.hexdigest() != record['index_sha256'] or decoded != frames['offset_rows_bytes']
+            or plain.hexdigest() != frames['offset_rows_sha256']):
+        raise ValueError('Selected staging offset index differs from marker or measured frames')
+    return dict(bytes=expected, sha256=packed.hexdigest(), matched_stream_offsets=streams)
+
+
+def selected_staging_dump(path, frames, pages, *, offsets=None, streams=None):
+    """Compare the repacker marker to the selected dump and any retained offset index."""
     if path.is_symlink():
         raise ValueError('Unsafe staging marker')
     record, digest = bounded_receipt(path, 64 * 1024, 'staging')
@@ -426,9 +461,12 @@ def selected_staging_dump(path, frames, pages):
             or not isinstance(record.get('input_sha256'), str) or not re.fullmatch('[a-f0-9]{64}', record['input_sha256'])):
         raise ValueError('Selected frames or indexed pages differ from staging marker')
     # input_sha256 is the marker's claim. This check has not opened or
-    # authenticated the original upstream parts or the offset-index sidecar.
-    return dict(marker_sha256=digest, recorded_input_sha256=record['input_sha256'],
-                source_pages=pages, dump_sha256=frames['sha256'])
+    # authenticated the original upstream parts.
+    proof = dict(marker_sha256=digest, recorded_input_sha256=record['input_sha256'],
+                 source_pages=pages, dump_sha256=frames['sha256'])
+    if offsets is not None:
+        proof['offset_index'] = selected_staging_offsets(offsets, record, frames, streams)
+    return proof
 
 
 def selected_stream_completion(path, streams, pages):
@@ -474,12 +512,15 @@ def validate(args):
             stream_binding = completion_binding = None
             strict_frames = getattr(args, 'verify_zstd_frames', False)
             staging_marker = None
-            marker_binding = None
+            marker_binding = offset_path = offset_binding = None
             if strict_frames:
                 selected_dump = args.dump.resolve(strict=True)
                 if selected_dump.name == 'pages.xml.zst':
                     staging_marker = selected_dump.with_name('.complete.json')
                     marker_binding = optional_binding(staging_marker)
+                    if marker_binding is not None:
+                        offset_path = selected_dump.with_name('pages-index.txt.bz2')
+                        offset_binding = optional_binding(offset_path)
                 stream_binding = optional_binding(stream_table)
                 if stream_binding is None:
                     raise ValueError('Missing selected Zstd dump stream table')
@@ -499,6 +540,8 @@ def validate(args):
             def require_original_inputs():
                 if staging_marker is not None and optional_binding(staging_marker) != marker_binding:
                     raise ValueError('Selected staging marker changed during whole-corpus validation')
+                if offset_path is not None and optional_binding(offset_path) != offset_binding:
+                    raise ValueError('Selected staging offset index changed during whole-corpus validation')
                 require_module_files_unchanged(module_files)
                 if optional_binding(redirects_path) != redirects_binding:
                     raise ValueError('Selected module redirects changed during whole-corpus validation')
@@ -532,7 +575,8 @@ def validate(args):
                 census = selected_index_census(index_path.resolve(strict=True), dump_size=args.dump.stat().st_size,
                                                raw_dump=raw_dump, whole_raw_export=whole_raw,
                                                expected_database=authority.wiki if whole_raw and authority else None, templates=templates, modules=modules,
-                                               module_redirects=redirects, zstd_table=stream_table if strict_frames else None)
+                                               module_redirects=redirects, zstd_table=stream_table if strict_frames else None,
+                                               stage_offsets=offset_binding is not None)
             if 'module_source' in census:
                 status['selected_module_manifest'] = dict(**census['module_source'], sha256=manifest_sha, **file_counts)
             if 'distinct_revision_id_rows' in census:
@@ -560,7 +604,8 @@ def validate(args):
                 if strict_frames:
                     table = census['selected_stream_table']
                     if marker_binding is not None:
-                        status['selected_staging_dump'] = selected_staging_dump(staging_marker, table['zstd_frames'], census['input_pages'])
+                        status['selected_staging_dump'] = selected_staging_dump(staging_marker, table['zstd_frames'], census['input_pages'],
+                            offsets=offset_path if offset_binding is not None else None, streams=table['streams'])
                 else:
                     stream_binding = optional_binding(stream_table)
                     if stream_binding is None:
@@ -641,7 +686,7 @@ if __name__ == "__main__":
     parser.add_argument("--whole-raw-export", action="store_true",
                         help="Check every raw 0.11 page/revision and main-text range before encoding, including the site database when namespace routes are selected")
     parser.add_argument("--verify-zstd-frames", action="store_true",
-                        help="Before encoding a v3 selection, bind every table member to one Zstd frame and check all page ranges against its declared size; compare the canonical staging marker's dump and page counts when present (no XML decoding)")
+                        help="Before encoding a v3 selection, bind every table member to one Zstd frame and check all page ranges against its declared size; check the staging marker and any retained repacker offset index against those frames (no XML decoding)")
     parser.add_argument("--verify-module-files", action="store_true",
                         help="Check every manifest Lua file and require the compiler redirect map to match indexed module redirects; does not attest to machine code")
     parser.add_argument("--workers", type=int, default=4)

@@ -314,7 +314,7 @@ def producer_census(path, coverage, *, page_ids=None, fallback_titles=None, revi
     return _scan_producer_index(path, coverage, page_ids, fallback_titles, reviewed_exclusions=reviewed_exclusions)
 
 
-def selected_index_census(path, *, dump_size=None, raw_dump=None, whole_raw_export=False, expected_database=None, templates=None, modules=None, module_redirects=None, zstd_table=None):
+def selected_index_census(path, *, dump_size=None, raw_dump=None, whole_raw_export=False, expected_database=None, templates=None, modules=None, module_redirects=None, zstd_table=None, stage_offsets=False):
     """Inspect the input before encoding, optionally binding an entire raw export."""
     if expected_database is not None and not whole_raw_export:
         raise ValueError('A raw XML database check requires a whole raw export')
@@ -330,7 +330,7 @@ def selected_index_census(path, *, dump_size=None, raw_dump=None, whole_raw_expo
         if 'highest_stream_id' not in result:
             raise ValueError('Zstd frame check requires a v3 selected index')
         result['selected_stream_table'] = check_stream_table(zstd_table, dump_size, result['highest_stream_id'],
-                                                            frame_check=ZstdFrameCheck(raw_dump, ranges))
+                                                            frame_check=ZstdFrameCheck(raw_dump, ranges, stage_offsets=stage_offsets))
     if owners is not None:
         raw_dump.seek(0)
         result['raw_xml_extent_owners'] = owners.compare_export(raw_dump, expected_database)
@@ -408,7 +408,7 @@ class CompressedTextRanges:
 
 class ZstdFrameCheck:
     """Check the framing SourceReader requires, without decoding or staging XML."""
-    def __init__(self, dump, ranges):
+    def __init__(self, dump, ranges, *, stage_offsets=False):
         try:
             from compression import zstd
         except ImportError as error:
@@ -417,6 +417,8 @@ class ZstdFrameCheck:
         self.start = None
         self.compressed = self.declared = 0
         self.digest = hashlib.sha256()
+        self.offset_digest = hashlib.sha256() if stage_offsets else None
+        self.offset_bytes = 0
 
     def member(self, sid, offset, length):
         if not 6 <= length <= self.ranges.LIMIT + 1024 * 1024:
@@ -441,13 +443,19 @@ class ZstdFrameCheck:
             raise ValueError(f'Invalid Zstd frame in stream {sid}') from error
         if max(self.ranges.ends.get(sid, 0), self.ranges.empty_ends.get(sid, 0)) > size:
             raise ValueError(f'Indexed page text exceeds declared Zstd frame size in stream {sid}')
+        if self.offset_digest is not None:
+            # The repacker uses frame ordinals, not XML page IDs or titles.
+            row = f'{offset}:{sid+1}:member{sid}\n'.encode('ascii')
+            self.offset_digest.update(row)
+            self.offset_bytes += len(row)
         self.digest.update(frame)
         self.compressed += length
         self.declared += size
 
     def summary(self):
         return dict(start=self.start, compressed_bytes=self.compressed, declared_bytes=self.declared,
-                    sha256=self.digest.hexdigest())
+                    sha256=self.digest.hexdigest(), **(dict(offset_rows_bytes=self.offset_bytes,
+                    offset_rows_sha256=self.offset_digest.hexdigest()) if self.offset_digest is not None else {}))
 
 
 def check_stream_table(path, dump_size, highest_id, *, frame_check=None):
