@@ -3,7 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from source_partition_review import SourcePartitions, flat_source_runs
+from source_partition_review import Owner, SourcePartitions, flat_source_runs
 
 PROOF = Path(__file__).with_name('testdata') / 'ik-lexical-owners/source-partitions.json'
 PROOF_SHA256 = '7aba2c1caf4c481af960fe0e4366c56635145dd7878b0c8d198d2d8bcf80eb6b'
@@ -45,7 +45,7 @@ def gloss_digest(section):
 class Review(SourcePartitions):
     def __init__(self, doc):
         providers = doc['providers']
-        titles = {title: (page, revision, {code: (providers[code], digest) for code, digest in owners})
+        titles = {title: (page, revision, {code: Owner(2, providers[code], digest, int(digest is not None)) for code, digest in owners})
                   for page, revision, title, *owners in doc['pages']}
         super().__init__(titles, 'ik', PROOF, lambda entry, owner, digest:
                          None if gloss_digest(owner) == digest else 'different-definitions')

@@ -827,23 +827,22 @@ export async function datedSourcePartitions(edition,date,inventory,xmlCensus) {
     return sourcePartitionReview(cases);
   }
   const input=partitionInputs.get(edition);
+  if(!input)return null;
+  // The exact dated XML determines these language sections and senses;
+  // changing only verified SQL sidecars cannot drop their obligations.
+  const reviewed=pageCounts.single_xml_members[edition+'-'+date+'-pages-meta-current.xml.bz2'];
+  if(xmlCensus){
+    if(!/^[0-9a-f]{64}$/.test(inventory??'') || !reviewed ||
+        xmlCensus.size!==reviewed.size || xmlCensus.sha1!==reviewed.sha1)return null;
+  }else if(inventory!==input[0])return null;
+  const doc=JSON.parse(await reviewedInput(input[1],input[2]));
+  assert.ok(doc.edition===edition && doc.date===date && doc.source_inventory_sha256===input[0]);
   if(edition==='bewwiktionary'){
-    // Same original XML, regardless of the verified SQL sidecars. The
-    // historical exact inventory also selects this XML for standalone callers.
-    if(xmlCensus){
-      if(!/^[0-9a-f]{64}$/.test(inventory??'') || xmlCensus.size!==985638 ||
-          xmlCensus.sha1!=='620644544efed6404de42ceae1b9ddec594edc99')return null;
-    }else if(inventory!==input[0])return null;
-    const doc=JSON.parse(await reviewedInput(input[1],input[2]));
-    assert.ok(doc.edition===edition && doc.date===date && (!xmlCensus ||
-      doc.xml_size===xmlCensus.size && doc.xml_sha1===xmlCensus.sha1));
+    assert.ok(doc.xml_size===reviewed.size && doc.xml_sha1===reviewed.sha1);
     return sourcePartitionReview(doc.pages.map(([, ,title,code,sense,marker])=>({title,owners:[{
       ...doc.providers[code],...(sense===undefined?{}:{definitions:{kind:'lexical-sense',count:1,sense,part:doc.pos_markers[marker].kind}})
     }]})));
   }
-  if(!input || inventory!==input[0])return null;
-  const doc=JSON.parse(await reviewedInput(input[1],input[2]));
-  assert.ok(doc.edition===edition && doc.date===date && doc.source_inventory_sha256===inventory);
   return sourcePartitionReview(doc.pages.map(([page, , title,...roles])=>({title,owners:roles.map(role=>{
     assert.ok(Object.hasOwn(doc.providers,role),'Unreviewed source banner');
     const {code,section,level}=doc.providers[role];
@@ -1037,7 +1036,7 @@ function sectionDefinitionProblem(section, proof, entry) {
   const definitions=section.blocks.filter(b=>indented
     ? b.kind==='indent' && /^\s*\[1\]/u.test(b.spans.map(s=>s.text).join(''))
     : b.kind==='definition');
-  return definitions.length===proof.count && definitions.every(b=>indented ? b.path===':' && b.depth===1 : b.path==='#') &&
+  return definitions.length===proof.count && definitions.every(b=>b.depth===1 && b.path===(indented ? ':' : '#')) &&
     definitionDigest(definitions.map(b=>flatSourceRuns(b.spans)))===proof.sha256 ? null : 'different-definitions';
 }
 

@@ -6194,7 +6194,9 @@ class ZhuangInterlanguageAuditTests(unittest.TestCase):
                         return f.query(*parts)
                     with mock.patch.object(audit, 'cli_query', side_effect=interrupted):
                         self.assertEqual(audit.main(), 2)
-                    self.assertFalse(json.loads(report.read_bytes())['scan_complete'])
+                    partial = json.loads(report.read_bytes())
+                    self.assertFalse(partial['scan_complete'])
+                    self.assertEqual(partial['dated_za_source_partitions']['status'], 'incomplete-scan')
                     def query(_, __, *parts):
                         self.assertFalse(parts[0] == 'export' and 'Dutch' in parts, 'repeated committed Dutch export')
                         return f.query(*parts)
@@ -6205,7 +6207,7 @@ class ZhuangInterlanguageAuditTests(unittest.TestCase):
                     with mock.patch.object(audit, 'cli_query', side_effect=AssertionError('repeated Reader query')):
                         self.assertEqual(audit.main(), code)
                     after = json.loads(report.read_bytes())
-                    for key in ('dated_interlanguage_body_actions', 'issues'):
+                    for key in ('dated_interlanguage_body_actions', 'dated_za_source_partitions', 'issues'):
                         self.assertEqual(after[key], before[key])
             return code, json.loads(report.read_bytes())
 
@@ -6228,10 +6230,11 @@ class ZhuangInterlanguageAuditTests(unittest.TestCase):
         self.assertEqual(status, 1, report.get('error'))
         self.assertTrue(report['scan_complete'])
         self.assertEqual(report['status'], 'failed')
-        self.assertEqual([(x['text'], x['source_page'], x['source_revision']) for x in report['issues']],
+        leaks = [x for x in report['issues'] if x['categories'] != ['dated-za-source-partition']]
+        self.assertEqual([(x['text'], x['source_page'], x['source_revision']) for x in leaks],
                          [('ko:Audaihleihya', 8795, 12221), ('https://lb.wiktionary.org/wiki/Audaihleihya', 8795, 12221)])
         self.assertTrue(all(x['categories'] == ['source-interlanguage-body-action'] and x['nonwaivable']
-                            for x in report['issues']))
+                            for x in leaks))
         for records, selection in [
             ([record], dict(date='20260901')), ([record], dict(xml_sha1='0' * 40)),
         ]:
@@ -6239,7 +6242,8 @@ class ZhuangInterlanguageAuditTests(unittest.TestCase):
             self.assertEqual((status, report.get('status')), (0, 'passed'), report.get('error'))
         del spans[-2:]
         status, report = self.audit_export([record, self.clean_canton()])
-        self.assertEqual((status, report.get('status')), (0, 'passed'), report.get('error'))
+        self.assertEqual((status, report['dated_interlanguage_body_actions']), (1, dict(checked=2, status='matched')))
+        self.assertTrue(all(i['categories'] == ['dated-za-source-partition'] for i in report['issues']))
 
     def test_completed_exact_source_scan_requires_direct_audaihleihya(self):
         audai, cung = (dict(Fixture.entry(title, 'Body', language='Zhuang'), language_code='za')
@@ -6247,11 +6251,11 @@ class ZhuangInterlanguageAuditTests(unittest.TestCase):
         for entries in ([cung], [cung, dict(audai, language_code='en')]):
             status, report = self.audit_export([*entries, self.clean_canton()], resume=True)
             self.assertEqual((status, report.get('status'), report['scan_complete']), (1, 'failed', True))
-            issue, = report['issues']
+            issue, = [i for i in report['issues'] if i['categories'] != ['dated-za-source-partition']]
             self.assertEqual((issue['title'], issue['source_page'], issue['source_revision'], issue['categories']),
                              ('Audaihleihya', 8795, 12221, ['missing-source-interlanguage-record']))
         status, report = self.audit_export([cung, audai, self.clean_canton()], resume=True)
-        self.assertEqual((status, report.get('status'), report['scan_complete']), (0, 'passed', True))
+        self.assertEqual((status, report.get('status'), report['scan_complete']), (1, 'failed', True))
         self.assertEqual(report['dated_interlanguage_body_actions'], dict(checked=2, status='matched'))
 
     def test_followed_alias_is_not_a_direct_witness(self):
@@ -6277,15 +6281,57 @@ class ZhuangInterlanguageAuditTests(unittest.TestCase):
         en = dict(nl, language='English', language_code='en')
         code, missing = self.audit_export([audai, en, fr], resume=True)
         self.assertEqual((code, missing['dated_interlanguage_body_actions']), (1, dict(checked=1, status='missing')))
-        issue, = missing['issues']
+        issue, = [i for i in missing['issues'] if i['categories'] != ['dated-za-source-partition']]
         self.assertEqual((issue['title'], issue['language_code'], issue['source_revision']), ('Canton', 'nl', 12108))
         code, red = self.audit_export([audai, en, fr, nl], resume=True, interrupt_after_dutch=True)
         self.assertEqual((code, red['dated_interlanguage_body_actions']), (1, dict(checked=2, status='different')))
-        issue, = red['issues']
+        issue, = [i for i in red['issues'] if i['categories'] != ['dated-za-source-partition']]
         self.assertEqual((issue['source_page'], issue['source_revision'], issue['language_code'], issue['text']),
                          (8720, 12108, 'nl', 'en:Canton'))
         code, green = self.audit_export([audai, en, fr, self.clean_canton()], resume=True)
-        self.assertEqual((code, green['dated_interlanguage_body_actions']), (0, dict(checked=2, status='matched')))
+        self.assertEqual((code, green['dated_interlanguage_body_actions']), (1, dict(checked=2, status='matched')))
+
+
+    def test_dated_partition_levels_and_flat_runs_share_the_native_publication_scan(self):
+        from source_partition_review import ZHUANG_PROOF
+
+        def definition(runs):
+            text, links, styles = runs
+            cuts = sorted({0, len(text), *(n for run in links + styles for n in run[:2])})
+            spans = []
+            for i, j in zip(cuts, cuts[1:]):
+                link = next((t for a, b, t in links if a <= i < j <= b), None)
+                style = next((t for a, b, t in styles if a <= i < j <= b), '')
+                spans.append(dict(kind='link' if link is not None else 'text', text=text[i:j], target=link or '',
+                                  bold='bold' in style, italic='italic' in style))
+            return dict(kind='definition', depth=1, list_path='#', spans=spans)
+
+        # Positive transport control from the dated source, not a Writer result.
+        source = json.loads(ZHUANG_PROOF.read_bytes())
+        entries = []
+        for page, _, title, *roles in source['pages']:
+            for role in roles:
+                provider = source['providers'][role]
+                code = provider['code']
+                blocks = [definition(runs) for runs in source['direct_definitions'].get(str(page), {}).get(role, [])]
+                section = dict(level=provider['level'], title=provider['section'], blocks=blocks)
+                entries.append(dict(Fixture.entry(title, '', language=code), language_code=code, sections=[section]))
+        status, report = self.audit_export(entries, resume=True)
+        expected = dict(status='matched', titles=169, expected=179, matched=179,
+                        direct_definitions=dict(expected=175, matched=175))
+        self.assertEqual(report['dated_za_source_partitions'], expected)
+        self.assertEqual((status, report['status']), (0, 'passed'), report.get('issues'))
+
+        english = next(e for e in entries if e['title'] == 'Canton' and e['language_code'] == 'en')
+        thai = next(e for e in entries if e['title'] == 'แม่')
+        english['sections'][0]['blocks'][0]['spans'][0]['target'] = 'Guangzhou'
+        thai['sections'][0]['level'] = 1
+        status, report = self.audit_export(entries)
+        self.assertEqual(status, 1)
+        parts = report['dated_za_source_partitions']
+        self.assertEqual((parts['matched'], parts['direct_definitions']['matched']), (177, 174))
+        self.assertCountEqual([(i['title'], i['source_revision'], i['language_code'], i['reason']) for i in report['issues']],
+                              [('Canton', 12108, 'en', 'different-definitions'), ('แม่', 12530, 'th', 'missing-section')])
 
 
 class CherokeeBodyImageAuditTests(unittest.TestCase):

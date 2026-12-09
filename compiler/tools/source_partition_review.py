@@ -2,18 +2,26 @@
 import hashlib
 import json
 from pathlib import Path
+from typing import NamedTuple
+
+
+class Owner(NamedTuple):
+    level: int
+    section: str
+    proof: object
+    senses: int
 
 
 class SourcePartitions:
     def __init__(self, titles, code, proof_path, definition_problem):
-        self.titles = titles  # title -> (page, revision, {code: (section label, optional definition proof)})
+        self.titles = titles  # title -> (page, revision, {code: (level, section label, optional definition proof, sense count)})
         self.view_key = f'{code}_source_partition_rows'
         self.report_key = f'dated_{code}_source_partitions'
         self.category = f'dated-{code}-source-partition'
         self.proof_path = proof_path
         self.definition_problem = definition_problem
         self.expected = sum(len(owners) for _, _, owners in titles.values())
-        self.definition_count = sum(proof is not None for _, _, owners in titles.values() for _, proof in owners.values())
+        self.definition_count = sum(o.senses for _, _, owners in titles.values() for o in owners.values())
 
     def observe(self, view, entry):
         if entry['kind'] != 'language' or entry.get('redirect') is not None or entry.get('alias') is not None:
@@ -23,21 +31,21 @@ class SourcePartitions:
             return
         _, _, owners = self.titles[title]
         code = entry.get('language_code')
-        names = {section for section, _ in owners.values()}
-        sections = [section for section in entry['sections'] if section['level'] == 2 and section['title'] in names]
+        headings = {(o.level, o.section) for o in owners.values()}
+        sections = [s for s in entry.get('sections', []) if (s.get('level'), s.get('title')) in headings]
         if code not in owners:
             if not sections:
                 return  # A record whose unrelated section belongs to another language is legal.
             reason = 'unexpected-owner'
         else:
-            label, digest = owners[code]
-            own = [section for section in sections if section['title'] == label]
+            owner = owners[code]
+            own = [s for s in sections if (s['level'], s['title']) == (owner.level, owner.section)]
             if len(sections) != len(own):
                 reason = 'foreign-section'
             elif len(own) != 1:
                 reason = 'missing-section' if not own else 'duplicate-section'
             else:
-                reason = self.definition_problem(entry, own[0], digest) if digest is not None else None
+                reason = self.definition_problem(entry, own[0], owner.proof) if owner.proof is not None else None
         # One export per search key per view. The summary is committed with
         # the existing page cursor; followed aliases never seed evidence.
         view.setdefault(self.view_key, {})[title] = [code, reason]
@@ -60,7 +68,7 @@ class SourcePartitions:
                     reason = rows[0][1]
                 if reason is None:
                     matched += 1
-                    matched_definitions += owners[code][1] is not None
+                    matched_definitions += owners[code].senses
                 else:
                     failures += 1
                     issues.append(dict(kind='language', title=title, language_code=code, source_page=page,
@@ -174,5 +182,44 @@ def load_betawi(publication, census):
         if (len(link) not in (0, 2) or provider['level'] != 2 or provider['code'] != code or title in titles):
             raise ValueError('Invalid Betawi source partition')
         sense = (link[0], doc['pos_markers'][link[1]]['kind']) if link else None
-        titles[title] = (page, revision, {code: (provider['section'], sense)})
+        titles[title] = (page, revision, {code: Owner(2, provider['section'], sense, int(sense is not None))})
     return SourcePartitions(titles, 'bew', BETAWI_PROOF, betawi_definition_problem)
+
+
+ZHUANG_PROOF = Path(__file__).with_name('testdata') / 'za-prefix-owner/source-partitions.json'
+ZHUANG_HASH = '57e54088353c841f42e4361feb75f77368b9c538a753a5c74c3a462660e8bea0'
+
+
+def zhuang_definition_problem(entry, section, expected):
+    # Source numbered lists sit directly under the reviewed language banner.
+    # Definitions in sibling/child sections are not its authored list.
+    actual = [b for b in section['blocks'] if b['kind'] == 'definition']
+    if (len(actual) != len(expected) or any(b.get('list_path') != '#' or b['depth'] != 1 or
+            flat_source_runs(b['spans']) != runs for b, runs in zip(actual, expected))):
+        return 'different-definitions'
+    return None
+
+
+def load_zhuang(publication, census):
+    if (publication.get('edition'), publication.get('date')) != ('zawiktionary', '20261001') or not census:
+        return None
+    if (census.get('size'), census.get('sha1')) != (124384, 'b6d3890d017732aa64121a18884e3abe6da0bf0c'):
+        return None
+    raw = ZHUANG_PROOF.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != ZHUANG_HASH:
+        raise ValueError('Changed Zhuang source partition proof')
+    doc = json.loads(raw)
+    if (doc['edition'], doc['date']) != (publication['edition'], publication['date']):
+        raise ValueError('Zhuang source selection differs')
+    titles = {}
+    for page, revision, title, *roles in doc['pages']:
+        owners = {}
+        for role in roles:
+            provider = doc['providers'][role]
+            runs = doc['direct_definitions'].get(str(page), {}).get(role)
+            code = provider['code']
+            if code in owners or title in titles:
+                raise ValueError('Duplicate Zhuang source partition')
+            owners[code] = Owner(provider['level'], provider['section'], runs, len(runs) if runs else 0)
+        titles[title] = (page, revision, owners)
+    return SourcePartitions(titles, 'za', ZHUANG_PROOF, zhuang_definition_problem)
