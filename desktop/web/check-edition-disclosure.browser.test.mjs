@@ -8037,3 +8037,37 @@ test('direct native section requests use mounted IDs, not equal labels, empty al
   },await Promise.all([read('entry'),read('hit')]));
   assert.deepEqual(result,{passive:true,fallback:true,primary:true,unknown:false,ambiguous:false,foreign:false,retired:false});
 });
+
+test('return to the activated Cherokee link even when a different occurrence kept DOM focus',async t=>{
+  const {directMembers,serveActions}=await import('./native-ui/tests/direct-reader.browser-fixture.mjs');
+  const books=await directMembers(), reads=[], lookups=[];
+  const page=await readerPage(t,{app:true,setup:p=>serveActions(p,books,reads,{onAction(type,args){
+    if(type==='exact')lookups.push(args.title);
+  }})});
+  const entry=page.getByRole('article',{name:'Dictionary entry'});
+  const links=entry.getByRole('link',{name:'ᏗᏲᎯᏍᏗ',exact:true});
+  const extent=title=>{
+    const book=books.find(b=>b.id==='english'),row=book.rows.find(r=>r.title===title);
+    return [book.id,row.offset,row.length];
+  };
+  await page.getByRole('searchbox',{name:'Find a word'}).fill('abandon');
+  await page.getByRole('button',{name:'Open abandon',exact:true}).press('Enter');
+  for(const width of [390,900]){
+    await page.setViewportSize({width,height:760});
+    assert.equal(await links.count(),2);
+    const first=links.first(),activated=links.last();
+    assert.notEqual(await first.getAttribute('href'),await activated.getAttribute('href'));
+    await first.focus();
+    // A pointer click need not focus its anchor; make that browser behavior
+    // deterministic without synthesizing the click or the Reader lookup.
+    await activated.evaluate(a=>a.addEventListener('mousedown',e=>e.preventDefault(),{once:true}));
+    await activated.click();
+    await entry.getByRole('heading',{name:'abuse',exact:true,level:1}).waitFor();
+    await entry.getByRole('button',{name:'Back',exact:true}).press('Enter');
+    await entry.getByRole('heading',{name:'abandon',exact:true,level:1}).waitFor();
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(await activated.evaluate(a=>document.activeElement===a),true,'Back selected the focused link rather than the activated link');
+  }
+  assert.deepEqual(lookups,['abuse','abuse']);
+  assert.deepEqual(reads,['abandon','abuse','abandon','abuse','abandon'].map(extent));
+});
