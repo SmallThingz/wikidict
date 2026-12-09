@@ -277,22 +277,39 @@ def verify_source_inventory(manifest, expected, *, root=None):
     return review
 
 
+def reviewed_xml_member(manifest, reviews=None):
+    """A complete XML census is independent of SQL sidecars, not of other XML parts."""
+    inputs = manifest.get('build_inputs')
+    files = inputs.get('files') if isinstance(inputs, dict) else None
+    if not isinstance(files, list) or not files:
+        return None
+    member = None
+    for row in files:
+        if not isinstance(row, list) or len(row) != 5 or not isinstance(row[2], str):
+            return None
+        if not row[2].endswith('.sql.gz'):
+            if member is not None:
+                return None
+            member = row
+    name = f"{manifest.get('edition')}-{manifest.get('date')}-pages-meta-current.xml.bz2"
+    if member is None or member[:3] != [manifest.get('edition'), manifest.get('date'), name]:
+        return None
+    if reviews is None:
+        reviews = json.loads(REVIEWED_SOURCE_PAGE_COUNTS.read_bytes())
+    census = reviews['single_xml_members'].get(name)
+    return census if census and member[3:] == [census['size'], census['sha1']] else None
+
+
+def verify_xml_page_total(manifest, census):
+    if 'input_pages' in manifest and (type(manifest['input_pages']) is not int or manifest['input_pages'] != census['pages']):
+        raise ValueError(f"Publication input pages differ from reviewed XML: expected {census['pages']}, got {manifest['input_pages']}")
+
+
 def reviewed_page_index(manifest, inventory_digest=None):
     """Look up independent counts after the caller has authenticated the selected inputs."""
     if inventory_digest is None:
         inventory_digest = _inventory_digest(manifest['build_inputs']['files'])
     reviews = json.loads(REVIEWED_SOURCE_PAGE_COUNTS.read_bytes())
-    # An XML census applies to that single complete member, independently
-    # of the optional SQL tables. Do not give it page-index or Reader credit.
-    rows = manifest.get('build_inputs', {}).get('files', [])
-    if 'input_pages' in manifest:
-        name = f"{manifest['edition']}-{manifest['date']}-pages-meta-current.xml.bz2"
-        census = reviews['single_xml_members'].get(name)
-        if census:
-            members = [row for row in rows if not row[2].endswith('.sql.gz')]
-            if members == [[manifest['edition'], manifest['date'], name, census['size'], census['sha1']]]:
-                if type(manifest['input_pages']) is not int or manifest['input_pages'] != census['pages']:
-                    raise ValueError(f"Publication input pages differ from reviewed XML: expected {census['pages']}, got {manifest['input_pages']}")
     review = reviews.get(inventory_digest)
     if review is not None:
         if (manifest['edition'], manifest['date']) != (review['edition'], review['date']):
@@ -300,6 +317,8 @@ def reviewed_page_index(manifest, inventory_digest=None):
         total = sum(review['namespace_rows'].values())
         if 'input_pages' in manifest and manifest['input_pages'] != total:
             raise ValueError(f'Publication input pages differ from reviewed source index: expected {total}, got {manifest["input_pages"]}')
+    if 'input_pages' in manifest and (census := reviewed_xml_member(manifest, reviews)):
+        verify_xml_page_total(manifest, census)
     return review
 
 
@@ -557,6 +576,11 @@ def verify_namespace_inputs(report, totals, manifest):
             raise ValueError('Namespace coverage registry mismatch')
         if uses_site_info and 'site-info' in pins and pins['site-info'] != site_info:
             raise ValueError('Site metadata coverage authority differs')
+
+    # A valid total does not prove the Writer routed all namespaces intact.
+    if census := reviewed_xml_member(manifest):
+        verify_xml_page_total(manifest, census)
+        verify_namespace_input_rows(report['namespaces'], census['namespace_rows'], 'reviewed XML')
 
 
 def verify_namespace_input_rows(rows, counts, source, *, redirect_rows=None, availability=None, absent_redirects=None):

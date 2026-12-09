@@ -42,6 +42,28 @@ class PublicationSourceInventoryTests(unittest.TestCase):
                          [row,[wiki,date,'legacy.xml.bz2',size,sha1]]):
                 self.assertIsNone(verify(rows, {'input_pages':n+1}))
 
+    def test_census_only_namespace_distribution_is_bound_to_the_single_original_member(self):
+        p = audit.edition_publication
+        cases = json.loads(p.REVIEWED_SOURCE_PAGE_COUNTS.read_bytes())['single_xml_members']
+        for name, census in cases.items():
+            wiki, date, _ = name.split('-', 2)
+            row = [wiki, date, name, census['size'], census['sha1']]
+            ns = census['namespace_rows']
+            def check(counts, files):
+                report = dict(namespaces=[dict(id=int(k),input_rows=v) for k,v in counts.items()])
+                p.verify_namespace_inputs(report, {}, dict(edition=wiki,date=date,build_inputs=dict(files=files)))
+            with self.subTest(edition=wiki):
+                self.assertEqual(sum(ns.values()), census['pages'])
+                check(ns, [row])
+                changed = dict(ns)
+                donor = next(k for k in ns if k != '0')
+                changed[donor] -= 1
+                changed['0'] = changed.get('0', 0) + 1
+                with self.assertRaisesRegex(ValueError, 'Namespace 0 differs from reviewed XML'):
+                    check(changed, [row])
+                check(changed, [[*row[:4], '0'*40]])
+                check(changed, [row, [wiki,date,'extra.xml.bz2',1,'0'*40]])
+
     def test_fallback_page_identity_from_authenticated_manx_source_index(self):
         import download_wiktionaries as discovery
         archive = Path(__file__).parent / 'testdata/gv-current-figure/dumpstatus.json.gz'
