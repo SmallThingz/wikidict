@@ -1701,6 +1701,32 @@ def verify_publication_members(root, snapshot, members):
                 'publication member differs: ' + name)
 
 
+def verify_source_page_sql(path, publication, producer_ids):
+    """Read the selected inventory member in place; never unpack it to disk."""
+    import category_tree_snapshot
+    import zlib
+    name = f"{publication['edition']}-{publication['date']}-page.sql.gz"
+    rows = [row for row in publication['build_inputs']['files'] if row[:3] == [publication['edition'], publication['date'], name]]
+    require(path.name == name and len(rows) == 1, 'Page SQL not selected by edition source inventory')
+    size, sha1 = rows[0][3:]
+    # Authenticate and parse the same descriptor. A replaced or edited file
+    # cannot acquire the identity of the originally selected compressed dump.
+    before = file_binding(path)
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_size == size and
+                os.path.samestat(info, path.lstat()), 'Page SQL size or type differs from selected inventory')
+        require(hashlib.file_digest(stream, 'sha1').hexdigest() == sha1, 'Page SQL digest differs from selected inventory')
+        stream.seek(0)
+        columns = ('page_id', 'page_namespace', 'page_latest', 'page_is_redirect', 'page_content_model', 'page_len')
+        try:
+            proof = producer_ids.compare_page_sql(category_tree_snapshot.rows(stream, columns, table=b'page'))
+        except (EOFError, zlib.error) as error:
+            raise ValueError('Invalid compressed page SQL') from error
+        require(file_binding(path) == before, 'Page SQL changed during comparison')
+    return dict(proof, page_sql_sha1=sha1)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     installed_reader = Path('zig-out/bin/wikidict')
@@ -1710,6 +1736,8 @@ def main():
     parser.add_argument('--publication-sha256', help='Require this complete.json digest and verify all published members before scanning.')
     parser.add_argument('--producer-page-index', type=Path,
                         help='Read the existing page index in place and reconcile its sealed bytes, namespace counts and declared fallback page titles; with --definition-dump, match every page ID and namespace exactly (requires --publication-sha256).')
+    parser.add_argument('--source-page-sql', type=Path,
+                        help='Compare every dated page SQL row to the sealed producer index; requires --producer-page-index and --source-inventory-sha256.')
     parser.add_argument('--source-inventory-sha256', help='Match the discovery digest for this edition against the published build inputs.')
     parser.add_argument('--summary-json', action='store_true', help='Print counts and status as JSON after writing the full report.')
     parser.add_argument('--qt-layout-test', type=Path,
@@ -1753,6 +1781,8 @@ def main():
         parser.error('--publication-sha256 requires a lowercase SHA-256 digest')
     if args.source_inventory_sha256 is not None and not re.fullmatch('[0-9a-f]{64}', args.source_inventory_sha256):
         parser.error('--source-inventory-sha256 requires a lowercase SHA-256 digest')
+    if args.source_page_sql and not (args.producer_page_index and args.source_inventory_sha256):
+        parser.error('--source-page-sql requires --producer-page-index and --source-inventory-sha256')
     if args.producer_page_index and not args.publication_sha256:
         parser.error('--producer-page-index requires --publication-sha256')
     if args.checkpoint or args.discard_new_indexes or args.publication_sha256 or args.source_inventory_sha256:
@@ -1762,6 +1792,8 @@ def main():
         inputs = [args.binary, *(args.definition_dump or []), *([args.definition_registry] if args.definition_registry else [])]
         if args.producer_page_index:
             inputs.append(args.producer_page_index)
+        if args.source_page_sql:
+            inputs.append(args.source_page_sql)
         reserved = ({checkpoint_path, *(Path(str(checkpoint_path) + suffix) for suffix in ('-journal', '-wal', '-shm'))}
                     if checkpoint_path is not None else set())
         if ((checkpoint_path is not None and checkpoint_path.is_relative_to(stage)) or report_path.is_relative_to(stage)
@@ -1788,6 +1820,7 @@ def run_audit(args, report_files):
         source_review = None
         producer_index = producer_ids = validated_coverage = None
         index_path = getattr(args, 'producer_page_index', None)
+        sql_path = getattr(args, 'source_page_sql', None)
         verify_publication = bool(args.checkpoint or bound_publication)
         if verify_publication:
             require('.incomplete' not in os.listdir(args.root), 'Unfinished publication')
@@ -1816,15 +1849,20 @@ def run_audit(args, report_files):
                     args.root, publication, source_review=source_review, xml_titles=fallback_titles)
                 if index_path is not None:
                     pending = fallback_titles
-                    if args.definition_dump:
-                        producer_ids = page_index_audit.PageIdMembership()
-                        if pending:
+                    if args.definition_dump or sql_path:
+                        producer_ids = page_index_audit.PageIdMembership(retain_xml=bool(args.definition_dump))
+                        if pending and args.definition_dump:
                             # The XML must witness each title independently of the index.
                             pending = {ns: titles.copy() for ns, titles in pending.items()}
                     validated_coverage = scan_coverage(args.root)
                     exclusions = validated_coverage[1]
                     producer_index = page_index_audit.producer_census(
                         index_path, coverage, page_ids=producer_ids, fallback_titles=pending, reviewed_exclusions=exclusions)
+                    if sql_path is not None:
+                        sql_before = file_binding(sql_path)
+                        producer_index['source_page_sql'] = verify_source_page_sql(sql_path, publication, producer_ids)
+                        if not args.definition_dump:
+                            producer_ids = None
                     if exclusions:
                         producer_index['reviewed_exclusions'] = dict(pages=len(exclusions),
                             review_sha256=publication['publication_files'][nonlexical.NAME]['sha256'])
@@ -1844,6 +1882,8 @@ def run_audit(args, report_files):
             def unchanged():
                 require(dictionary_snapshot(args.root, publication=verify_publication) == before, 'dictionary source changed during audit')
                 require(dictionary_snapshot(args.binary) == binary_before, 'CLI binary changed during audit')
+                if sql_path is not None:
+                    require(file_binding(sql_path) == sql_before, 'Page SQL changed during audit')
             if args.checkpoint:
                 import audit_checkpoint
                 import source_definition_audit
@@ -1854,9 +1894,14 @@ def run_audit(args, report_files):
                     tooling.append(edition_publication.REVIEWED_SOURCE_PAGE_COUNTS)
                 if index_path is not None or args.definition_dump:
                     tooling.append(Path(page_index_audit.__file__))
+                if sql_path is not None:
+                    import category_tree_snapshot
+                    tooling.append(Path(category_tree_snapshot.__file__))
                 inputs = [*(args.definition_dump or []), *([args.definition_registry] if args.definition_registry else []), *tooling]
                 if index_path is not None:
                     inputs.append(index_path)
+                if sql_path is not None:
+                    inputs.append(sql_path)
                 file_inputs = [file_binding(path) for path in inputs]
                 def checkpoint_guard():
                     unchanged()

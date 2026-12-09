@@ -305,7 +305,14 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
   if (status === 'empty') checkEmptyCatalog(names, files);
   const declared = ['languages.tsv', 'page-coverage.json', 'namespace-coverage.json'].filter(name => Object.hasOwn(files, name));
   const evidence = {verifiedMetadata:[...declared]};
-  if (includePageCounts && claimsPageCount) evidence.pageCounts = {inputPages:manifest.input_pages};
+  if (includePageCounts && claimsPageCount) {
+    evidence.pageCounts = {inputPages:manifest.input_pages};
+    if (sourceHash !== undefined) {
+      const name = `${edition}-${manifest.date}-page.sql.gz`;
+      const selected = manifest.build_inputs.files.find(row => row[2] === name);
+      if (selected) evidence.pageCounts.pageSqlSha1 = selected[4];
+    }
+  }
   let namespaces, excludedTitles, coverageIndexSha;
   for (const name of declared) {
     const filename = path.join(root, name);
@@ -673,6 +680,18 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
       assert.ok(Number.isSafeInteger(n) && n >= 0 && n <= census.input_pages - unavailable,
         'Invalid producer revision size proof count');
       scan.nativeProducerRevisionSizeProofRows = n;
+    }
+    if (Object.hasOwn(census, 'source_page_sql')) {
+      const sql = census.source_page_sql;
+      assert.ok(validDigest(sourceHash) && typeof pageCounts.pageSqlSha1 === 'string' && /^[0-9a-f]{40}$/.test(pageCounts.pageSqlSha1) &&
+        sql?.page_sql_sha1 === pageCounts.pageSqlSha1 && sql.page_index_sha256 === census.page_index_sha256 &&
+        sql.matched_pages === census.input_pages && Number.isSafeInteger(sql.matched_explicit_models) &&
+        sql.matched_explicit_models >= 0 && sql.matched_explicit_models <= sql.matched_pages &&
+        Number.isSafeInteger(sql.matched_single_slot_sizes) && sql.matched_single_slot_sizes === census.revision_size_proof_rows,
+        'Native page SQL comparison differs from selected source or producer index');
+      // The Web client verified the native report and its input bindings, not SQL bytes.
+      scan.nativeProducerPageSql = {sha1:sql.page_sql_sha1, pages:sql.matched_pages,
+        explicitModels:sql.matched_explicit_models, singleSlotSizes:sql.matched_single_slot_sizes};
     }
     const overlap = census.redirect_rows_without_source;
     if (overlap !== undefined) {
