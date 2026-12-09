@@ -1,5 +1,5 @@
 import {articleDefaults} from './article-defaults.js';
-import {sectionHeadingCompanion} from './renderer.js';
+import {readingDisclosureState,restoreReadingDisclosures,sectionHeadingCompanion} from './renderer.js';
 import {linkNameCandidate} from './check-edition-link-name.js';
 
 // Shared mount for bulk inspection and an actual fragment arrival. Leave disclosures
@@ -467,10 +467,29 @@ function sectionTableCell(details,[tableNo,rowNo,cellNo]) {
 // are owned by that table, even if the requested cell wraps the whole thing.
 export function observeSourceTableCell(main,section,address) {
   const {owner,details}=sourceSection(main,section), cell=details && sectionTableCell(details,address);
-  if (!cell || !textCanPaint(cell) || !cell.getClientRects().length) return {owner,cell:null};
-  const text=drawnBodyText(cell,false,true,{acceptNode:node=>
-    node.nodeName==='TABLE' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT});
-  return {owner,cell:{text:normalizeVisibleText(text),header:cell.tagName==='TH',rowspan:cell.rowSpan,colspan:cell.colSpan}};
+  const missing={owner,cell:null};
+  if (!cell) return missing;
+  const row=cell.parentElement, table=row.closest('table');
+  const buttonSelector='.table-disclosure-header > .table-disclosure > button';
+  const control=cell.matches('.table-disclosure-header') ? cell.querySelector(':scope > .table-disclosure > button')?.parentElement : null;
+  let saved;
+  try {
+    if (row.hidden) {
+      // Expanded and collapsed case rows are mutually exclusive. Only use the
+      // actual row controller; a hidden cell without a reachable control fails.
+      const button=Array.from(table.querySelectorAll(buttonSelector)).find(b=>b.closest('table')===table);
+      if (!button || button.disabled || !textCanPaint(button) || !button.getClientRects().length ||
+          (button.ariaControlsElements && !button.ariaControlsElements.includes(row))) return missing;
+      saved=readingDisclosureState(main);
+      button.click();
+    }
+    if (!textCanPaint(cell) || !cell.getClientRects().length) return missing;
+    const text=drawnBodyText(cell,false,true,{acceptNode:node=>
+      node.nodeName==='TABLE' || node===control ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT});
+    return {owner,cell:{text:normalizeVisibleText(text),header:cell.tagName==='TH',rowspan:cell.rowSpan,colspan:cell.colSpan}};
+  } finally {
+    if (saved) restoreReadingDisclosures(main,saved);
+  }
 }
 
 export function observeSourceLookup(main, section, target, tableCell, fragment) {
@@ -736,46 +755,53 @@ function bulletLinkMismatch(cell, element) {
   if (row+1 !== lines.length || n !== lines[row].length) return row+1;
 }
 
-// In an anchored section with just one ordinary table, its owner and cell
-// positions are unambiguous. Text elsewhere (even in an identically titled
-// section) cannot witness a grid. HTMLTableElement.rows excludes nested rows.
-function checkTableGrids(entry, main, problems) {
-  for (const section of entry.sections || []) {
-    if (!section.anchor || section.blocks.length !== 1) continue;
-    const [block] = section.blocks, value = block.table;
-    if (block.kind !== 'table' || !value?.rows?.length || block.feature || value.caption_viewport || value.principal_viewport) continue;
-    const fold = main.ownerDocument.getElementById(section.anchor);
-    const tables = main.contains(fold) && fold.tagName === 'DETAILS'
-      ? fold.querySelectorAll(':scope > .table-scroll > table') : [];
-    const rows = tables.length === 1 ? tables[0].rows : null;
-    let at;
-    if (!rows || rows.length !== value.rows.length) at = {expectedRows:value.rows.length,actualRows:rows?.length ?? null};
-    else for (let i = 0; i < rows.length && !at; ++i) {
-      const expected = value.rows[i].cells, actual = rows[i].cells;
-      if (actual.length !== expected.length) at = {row:i+1,expectedCells:expected.length,actualCells:actual.length};
-      else for (let j = 0; j < actual.length; ++j) {
-        const a = actual[j], e = expected[j];
-        if (a.tagName !== (e.header ? 'TH' : 'TD') || a.colSpan !== (e.colspan || 1) || a.rowSpan !== (e.rowspan || 1)) {
-          at = {row:i+1,cell:j+1,reason:'cell-span-or-role'}; break;
-        }
-        const label = !value.disclosure && !value.caption_disclosure && literalBlockOrCellText(e);
-        if (label && normalizeVisibleText(a.textContent) !== normalizeVisibleText(label)) {
-          at = {row:i+1,cell:j+1,reason:'cell-text'}; break;
-        }
-        const line = !value.disclosure && !value.caption_disclosure && bulletLinkMismatch(e,a);
-        if (line) { at = {row:i+1,cell:j+1,reason:'bullet-line-links',line}; break; }
-        const href = soleCellHref(e);
-        if (href !== null) {
-          const links = a.querySelectorAll('a[href]');
-          if (links.length !== 1 || links[0].getAttribute('href') !== href) {
-            at = {row:i+1,cell:j+1,reason:'link-destination'}; break;
-          }
-        }
+function gridMismatch(value,rows) {
+  if (rows.length!==value.rows.length) return {expectedRows:value.rows.length,actualRows:rows.length};
+  for (let i=0;i<rows.length;++i) {
+    const expected=value.rows[i].cells, actual=rows[i].cells;
+    if (actual.length!==expected.length) return {row:i+1,expectedCells:expected.length,actualCells:actual.length};
+    for (let j=0;j<actual.length;++j) {
+      const a=actual[j],e=expected[j];
+      if (a.tagName!==(e.header?'TH':'TD') || a.colSpan!==(e.colspan||1) || a.rowSpan!==(e.rowspan||1))
+        return {row:i+1,cell:j+1,reason:'cell-span-or-role'};
+      const label=!value.disclosure && !value.caption_disclosure && literalBlockOrCellText(e);
+      if (label && normalizeVisibleText(a.textContent)!==normalizeVisibleText(label))
+        return {row:i+1,cell:j+1,reason:'cell-text'};
+      const line=!value.disclosure && !value.caption_disclosure && bulletLinkMismatch(e,a);
+      if (line) return {row:i+1,cell:j+1,reason:'bullet-line-links',line};
+      const href=soleCellHref(e);
+      if (href!==null) {
+        const links=a.querySelectorAll('a[href]');
+        if (links.length!==1 || links[0].getAttribute('href')!==href)
+          return {row:i+1,cell:j+1,reason:'link-destination'};
       }
     }
-    if (at) {
-      problems.tableGridMismatches = (problems.tableGridMismatches ?? 0) + 1;
-      if (problems.tableGridMismatches <= 4) (problems.tableGridExamples ??= []).push({section:section.anchor,...at});
+  }
+}
+
+// Direct ordinary table blocks keep their order even when there is prose
+// between them. Nested grids, list tables and viewport/feature replacements
+// are not interchangeable positional witnesses.
+function checkTableGrids(entry, main, problems) {
+  for (const section of entry.sections || []) {
+    if (!section.anchor) continue;
+    const blocks=section.blocks.filter(b=>b.table);
+    if (!blocks.length || blocks.some(b=>b.kind!=='table' || !b.table.rows?.length || b.feature ||
+        b.table.caption_viewport || b.table.principal_viewport)) continue;
+    const fold=main.ownerDocument.getElementById(section.anchor);
+    const tables=main.contains(fold) && fold.tagName==='DETAILS'
+      ? fold.querySelectorAll(':scope > .table-scroll > table') : [];
+    const report=at=>{
+      problems.tableGridMismatches=(problems.tableGridMismatches??0)+1;
+      if (problems.tableGridMismatches<=4) (problems.tableGridExamples??=[]).push({section:section.anchor,...at});
+    };
+    if (tables.length!==blocks.length) {
+      report({expectedTables:blocks.length,actualTables:tables.length});
+      continue; // Don't report shifted rows from a different table.
+    }
+    for (let i=0;i<blocks.length;++i) {
+      const at=gridMismatch(blocks[i].table,tables[i].rows);
+      if (at) report(blocks.length===1 ? at : {table:i+1,...at});
     }
   }
 }

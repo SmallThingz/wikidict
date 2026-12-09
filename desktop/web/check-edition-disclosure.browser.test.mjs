@@ -7292,3 +7292,60 @@ test('an inflected word painted outside its Ukrainian dictionary cell cannot sat
   assert.deepEqual(observed,{owner:'Esperanto',singular:'tomaton',nominative:'tomatoj',accusative:null,stillMissing:null,
     nested:'',transparent:'',direct:{text:'tomatojn',rowspan:1,colspan:1,header:false}});
 });
+
+test('source cell review reads the alternate Marathi direct-case row without changing table preferences or taking focus',async t=>{
+  const name='disclosure.wikblb.xz',root=fileURLToPath(new URL('../../android/app/src/androidTest/assets/tl-society/',import.meta.url));
+  const {source,index}=await openPublicationIndex(root,name,{size:2832,sha256:'e0939f8fe55bb31f92ffa4b5ad2b25d9d593e3d8e83983dfa166bcbf52d89918'});
+  const member={...index,name,id:name},hit=exact(collections([member]),{title:'समाज',context:name});
+  const entry=await readEntry([member],hit,(_,r)=>source.read(r.offset,r.length));
+  const page=await readerPage(t);
+  const result=await page.evaluate(async entry=>{
+    const {renderEntry,readingDisclosureState}=await import('/renderer.js');
+    const {expandArticleForInspection,observeSourceTableCell}=await import('/check-edition-text.js');
+    const main=document.querySelector('main'),actions=[],key='wikidict.visibility.'+JSON.stringify(['tlwiktionary','inflection']);
+    localStorage.setItem(key,'false');
+    main.replaceChildren(renderEntry({...entry,source_edition:'tlwiktionary'},(...a)=>actions.push(a)));
+    expandArticleForInspection(main);
+    const fold=document.getElementById('Paukulan_2'),[left,right]=fold.querySelectorAll('.table-disclosure button');
+    right.click();right.focus(); // Deliberately mixed category state.
+    const inspect=(row,cell)=>observeSourceTableCell(main,fold.id,[1,row,cell]).cell;
+    const before=readingDisclosureState(main),hiddenBefore=left.closest('table').rows[1].hidden;
+    const header=inspect(1,1),alternate=inspect(2,1),regular=inspect(5,1);
+    return {header,alternate,regular,hiddenBefore,hiddenAfter:left.closest('table').rows[1].hidden,
+      sameState:JSON.stringify(before)===JSON.stringify(readingDisclosureState(main)),
+      preference:localStorage.getItem(key),focus:document.activeElement===right,actions};
+  },entry);
+  assert.deepEqual(result,{header:{text:'Declension of समाज (masc cons-stem)',header:true,rowspan:1,colspan:4},
+    alternate:{text:'direct singular',header:true,rowspan:1,colspan:1},regular:{text:'nominative प्रथमा',header:true,rowspan:1,colspan:1},
+    hiddenBefore:true,hiddenAfter:true,sameState:true,preference:'false',focus:true,actions:[]});
+});
+
+test('bulk review finds swapped or omitted Marathi grids within one section and a lost Ukrainian cell among prose blocks',async t=>{
+  const root=fileURLToPath(new URL('../../android/app/src/androidTest/assets/tl-society/',import.meta.url)),name='disclosure.wikblb.xz';
+  const {source,index}=await openPublicationIndex(root,name,{size:2832,sha256:'e0939f8fe55bb31f92ffa4b5ad2b25d9d593e3d8e83983dfa166bcbf52d89918'});
+  const member={...index,id:name,name},hit=exact(collections([member]),{title:'समाज',context:name});
+  const marathi=await readEntry([member],hit,(_,r)=>source.read(r.offset,r.length));
+  const reply=JSON.parse(await ukrainianTomatoEvidence('english-reader123.json','3a250492b52fba2156e80159ad98f016e189ce190027bac76ef73800e3f75065'));
+  const page=await readerPage(t);
+  const observed=await page.evaluate(async ({marathi,reply})=>{
+    const {renderEntry}=await import('/renderer.js'),{validate}=await import('/validate.js');
+    const {entryTextProblems,expandArticleForInspection}=await import('/check-edition-text.js');
+    const main=document.querySelector('main');
+    const audit=entry=>entryTextProblems(entry,main.innerText,main.querySelectorAll('td,th,p').length,[],main).tableGridExamples??[];
+    const mount=entry=>{main.replaceChildren(renderEntry(entry,()=>{}));expandArticleForInspection(main);};
+    mount(marathi);const first=audit(marathi),section=document.getElementById('Paukulan_2');
+    const [a,b]=section.querySelectorAll(':scope > .table-scroll');a.before(b);
+    const swapped=audit(marathi);b.remove();const omitted=audit(marathi);
+    const english=validate(reply).entries[0];mount(english);
+    const healthy=audit(english),grid=main.querySelector('table'),row=grid.rows[1];
+    const spelling=row.cells[1].textContent;
+    // Keep its spelling on the page, under the same section but outside the grid.
+    row.deleteCell(1);grid.closest('.table-scroll').after(document.createTextNode(spelling));
+    return {first,swapped,omitted,healthy,spelling,damaged:audit(english),section:grid.closest('details').id};
+  },{marathi,reply});
+  assert.deepEqual(observed.first,[]);assert.deepEqual(observed.healthy,[]);assert.equal(observed.spelling,'tomatoes');
+  assert.deepEqual(observed.swapped,[{section:'Paukulan_2',table:1,expectedRows:12,actualRows:6},
+    {section:'Paukulan_2',table:2,expectedRows:6,actualRows:12}]);
+  assert.deepEqual(observed.omitted,[{section:'Paukulan_2',expectedTables:2,actualTables:1}]);
+  assert.deepEqual(observed.damaged,[{section:observed.section,row:2,expectedCells:2,actualCells:1}]);
+});
