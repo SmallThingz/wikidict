@@ -34,6 +34,30 @@ export async function activateLink(page,link) {
 }
 
 const sha256=data=>createHash('sha256').update(data).digest('hex');
+// An accessibility snapshot gives a phrase its name but does not expose
+// its inherited HTML language. Record language boundaries in DOM text order
+// without transferring a second article or storing a per-node inventory.
+async function readingLanguages(page) {
+  const {textUnits,boundaries}=await page.evaluate(()=>{
+    const root=document.querySelector('main'),walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+    const range=document.createRange(),boundaries=[];
+    let textUnits=0,node;
+    while ((node=walker.nextNode())) {
+      const length=node.data.replace(/\s+/gu,'').length;
+      if (!length) continue;
+      const owner=node.parentElement;
+      if (owner.closest('script,style,[hidden],[inert],[aria-hidden="true" i]') ||
+          getComputedStyle(owner).visibility!=='visible') continue;
+      range.selectNodeContents(node);
+      if (![...range.getClientRects()].some(r=>r.width>0 && r.height>0)) continue;
+      const language=owner.closest('[lang]')?.getAttribute('lang').toLowerCase() ?? '';
+      if (boundaries.at(-1)?.[1]!==language) boundaries.push([textUnits,language]);
+      textUnits+=length;
+    }
+    return {textUnits,boundaries};
+  });
+  return {textUnits,runs:boundaries.length,sha256:sha256(JSON.stringify(boundaries))};
+}
 export async function parityObservation(page, edition, entry, {reviewAllLinks=false}={}) {
   let opening,observed;
   const payload={edition,entries:[entry],measureFigure:true};
@@ -50,7 +74,7 @@ export async function parityObservation(page, edition, entry, {reviewAllLinks=fa
           el.localName,el.id,el.getAttribute('aria-controls'),el.localName==='details'?el.open:el.getAttribute('aria-expanded'),
           (el.localName==='details'?el.querySelector(':scope > summary'):el)?.textContent,el.getClientRects().length>0])};
       },model);
-      opening={textSha256:sha256(state.text),disclosures:state.disclosures.length,
+      opening={readingLanguages:await readingLanguages(page),textSha256:sha256(state.text),disclosures:state.disclosures.length,
         disclosuresSha256:sha256(JSON.stringify(state.disclosures)),accessibilitySha256:sha256(await page.locator('main').ariaSnapshot()),
         viewportPngSha256:sha256(await page.screenshot({animations:'disabled',caret:'hide'}))};
       [observed]=await page.evaluate(inspectBatch,model);
@@ -68,6 +92,7 @@ export async function parityObservation(page, edition, entry, {reviewAllLinks=fa
   // just the digest, not duplicate screenshots for the fresh and reused page.
   const viewportPngSha256=createHash('sha256').update(await page.screenshot({animations:'disabled',caret:'hide'})).digest('hex');
   if (reviewAllLinks) {
+    const languages=await readingLanguages(page);
     const anchors=page.locator('main a');
     const links=await anchors.evaluateAll(all=>all.map(a=>[
       a.getAttribute('href'),a.dataset.localFragment??null,a.textContent,a.getAttribute('aria-label'),
@@ -88,7 +113,7 @@ export async function parityObservation(page, edition, entry, {reviewAllLinks=fa
       }
       hash.update(JSON.stringify([descriptor,action])+'\n');
     }
-    return {opening,viewportPngSha256,visibleTextSha256:sha256(geometry.text),
+    return {opening,readingLanguages:languages,viewportPngSha256,visibleTextSha256:sha256(geometry.text),
       geometry:{font:geometry.font,rect:geometry.rect,width:geometry.width},metrics,
       links:links.length,keyboardLinks,linksSha256:hash.digest('hex')};
   }
