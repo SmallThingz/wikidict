@@ -10,7 +10,7 @@ import {collections, exact, readingLink, readEntry, search} from './library.js';
 import {decode,decodeAlias} from './blob.js';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
 
-async function readerPage(t) {
+async function readerPage(t, {app=false, setup}={}) {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || '/opt/brave-bin/brave', headless:true});
   t.after(() => browser.close());
   const page = await browser.newPage({viewport:{width:480, height:780}});
@@ -19,7 +19,7 @@ async function readerPage(t) {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
     if (url.pathname === '/') return route.fulfill({contentType:'text/html',
-      body:'<!doctype html><meta charset=utf-8><link rel=stylesheet href=/style.css><main class="entry"></main>'});
+      body:app ? await readFile(new URL('./index.html',import.meta.url)) : '<!doctype html><meta charset=utf-8><link rel=stylesheet href=/style.css><main class="entry"></main>'});
     if (url.pathname === '/assets/phonos/volumeUp.svg') return route.fulfill({contentType:'image/svg+xml',
       body:await readFile(new URL('../../renderer/assets/phonos/volumeUp.svg', import.meta.url))});
     const file = url.pathname.slice(1);
@@ -27,6 +27,7 @@ async function readerPage(t) {
     const contentType = file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : 'font/ttf';
     return route.fulfill({contentType, body:await readFile(new URL(file, import.meta.url))});
   });
+  if(setup)await setup(page);
   await page.goto(origin);
   return page;
 }
@@ -5407,5 +5408,42 @@ test('Macedonian aller disclosure keeps the retained conjugation cells and links
     await button.focus();await page.keyboard.press('Space');
     assert.equal(await button.evaluate(b=>document.activeElement===b),true);
     assert.equal(await table.getByRole('row').count(),0);
+  }
+});
+
+test('stock Learn reveals the Chinese edition’s table-only Japanese meaning from the original Writer record', async t => {
+  const name='zh-tabiji-typed-ruby.wikblb', root=fileURLToPath(new URL('../../android/app/src/test/resources/',import.meta.url));
+  const {index,source}=await openPublicationIndex(root,name,{size:1852,sha256:'5a674511ec65701532d90c002e9285d76dcbe806c050a488c463b79a24bfcce4'});
+  const member={...index,name,id:name}, views=collections([member]);
+  const [hit]=search(views,'たびぢ',1);
+  const word=await readEntry([member],hit,(_member,row)=>source.read(row.offset,row.length));
+  // Android's retained test asserts the ruby fallback against these Writer bytes.
+  const meaning='對於 たびぢ 的發音和釋義，請參見下方詞條。 · 【旅路（たびじ）】 · [名词] (詩歌) 旅途，旅程 · (本詞條「たびぢ (tabidi)」是上方詞條的歷史假名表記。)';
+  const page=await readerPage(t,{app:true,setup:p=>p.addInitScript(({hit,word})=>{
+    // Read-only fixture connection. The card, clue, activation and accessible
+    // name come from stock app.js, not a replacement view.
+    window.Worker=class {
+      postMessage({id,type,args}){
+        let value,error;
+        if(type==='state')value={history:[hit],settings:{randomPool:'history'}};
+        else if(type==='list')value=[{id:hit.dictionary,language:word.language,count:1,bytes:1852}];
+        else if(type==='search')value=args?.includeCollectionState?{hits:[],hasDictionaries:true}:[];
+        else if(type==='read'&&args.title===hit.title&&args.dictionary===hit.dictionary)value=word;
+        else if(type!=='saveState')error='Unexpected request '+type;
+        queueMicrotask(()=>this.onmessage({data:{id,value,error}}));
+      }
+    };
+  },{hit,word})});
+  for(const width of [360,900]){
+    await page.setViewportSize({width,height:700});
+    await page.getByRole('button',{name:'Learn',exact:true}).click();
+    const hidden=page.getByRole('button',{name:'たびぢ. Reveal meaning',exact:true});
+    await hidden.focus();await page.keyboard.press('Enter');
+    const shown=page.getByRole('button',{name:'たびぢ. '+meaning+'. Hide meaning',exact:true});
+    assert.equal(await shown.getAttribute('aria-expanded'),'true');
+    assert.equal(await shown.locator('p').innerText(),meaning);
+    assert.ok(await shown.evaluate(el=>el===document.activeElement && el.clientWidth>0 && el.clientHeight>0));
+    await page.keyboard.press('Space');
+    assert.equal(await hidden.getAttribute('aria-expanded'),'false');
   }
 });
