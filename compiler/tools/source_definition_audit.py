@@ -614,29 +614,259 @@ def _revision_contributor(rev, prefix, page_id):
     return (field.text or '').encode() if field is not None else b''
 
 
-class SourceDefinitions:
+def check_site_namespaces(site, registry):
+    """Compare only declarations owned by the dated XML, never API aliases or roles."""
+    prefix = '{' + EXPORT + '}'
+
+    def child(owner, name):
+        matches = [el for el in owner if el.tag.rpartition('}')[2] == name]
+        if len(matches) != 1 or matches[0].tag != prefix + name:
+            raise ValueError('Missing or ambiguous XML siteinfo ' + name)
+        return matches[0]
+
+    database = child(site, 'dbname')
+    if len(database) or database.text != registry.wiki:
+        raise ValueError('XML site database differs from selected edition')
+    seen = set()
+    for row in child(site, 'namespaces'):
+        key = row.get('key', '')
+        if (row.tag != prefix + 'namespace' or len(row)
+                or not re.fullmatch(r'0|-?[1-9][0-9]{0,9}', key)):
+            raise ValueError('Invalid XML namespace declaration')
+        ns = int(key)
+        if (ns in seen or ns not in registry.routes or registry.routes[ns][0] != (row.text or '')
+                or row.get('case') != registry.case_by_id[ns]):
+            raise ValueError(f'XML namespace {ns} differs from selected registry or is repeated')
+        seen.add(ns)
+    if seen != registry.routes.keys():
+        raise ValueError('XML namespace declarations omit selected registry IDs')
+
+
+class CompressedDigestReader:
+    def __init__(self, stream):
+        self.stream = stream
+        self.digest = hashlib.sha1()
+
+    def read(self, count=-1):
+        data = self.stream.read(count)
+        self.digest.update(data)
+        return data
+
+
+class SourcePageAudit:
+    """Consume source page identities in place, independent of a Reader or sense database."""
+    def __init__(self, producer_page_ids=None):
+        self._producer_page_ids = producer_page_ids
+        self.namespace_authority = producer_page_ids.registry if producer_page_ids is not None else None
+        self.namespace_rows = {}
+        self.redirect_rows = {}
+        self.source_availability = {}
+        self.matched_main_text_sha1_rows = 0
+        self.matched_revision_sha1_rows = 0
+        self.xml_other_model_source_rows = 0 if producer_page_ids is not None else None
+
+    def read_member(self, xml, edition, bounds=None, id_masks=None, revision_bands=None, *, visit=None):
+        events = source_page_events(xml)
+        _, root = next(events)
+        if root.tag.rpartition('}')[2] != 'mediawiki':
+            raise ValueError('Expected a MediaWiki export root')
+        namespace = root.tag.rpartition('}')[0]
+        prefix = namespace + '}' if namespace else ''
+        rev_tag, model_tag, format_tag, text_tag = (prefix + name for name in ('revision', 'model', 'format', 'text'))
+        complete_export = (root.tag == '{http://www.mediawiki.org/xml/export-0.11/}mediawiki'
+                           and root.get('version') == '0.11')
+        if self.namespace_authority is not None and not complete_export:
+            raise ValueError('Namespace declaration comparison requires a complete 0.11 export')
+        timestamp_tag = prefix + 'timestamp'
+        content_tag, page_tag, id_tag = (prefix + name for name in ('content','page','id'))
+        # A complete 0.11 export gives these identity fields a specific owner.
+        # Never let the first local-name match decide a title, namespace or edge.
+        check_owners = complete_export or self._producer_page_ids is not None
+        identity_tags = {name:prefix + name for name in ('title','ns','id','redirect')} if check_owners else {}
+        case_sensitive_titles = None
+        site_tag, db_tag = prefix + 'siteinfo', prefix + 'dbname'
+        # The 0.11 export declares its own database in the first direct
+        # siteinfo. Require it even if this part has zero pages. Older partial
+        # snapshots without that declaration can still supply scoped evidence.
+        if complete_export:
+            event, first = next(events)
+            if event != 'start' or first.tag != site_tag:
+                raise ValueError(f'Missing XML site database before pages for {edition!r}')
+        saw_siteinfo = False
+        for event, page in events:
+            if event == 'end' and page.tag == site_tag and page in root:
+                # The selected filename and hash identify a member, not the
+                # database its bytes describe. Check each part, even if empty.
+                names = page.findall(db_tag)
+                if saw_siteinfo or ((complete_export or names) and
+                        (len(names) != 1 or len(names[0]) or names[0].text != edition)):
+                    raise ValueError(f'XML site database differs from selected edition {edition!r}')
+                if self.namespace_authority is not None:
+                    check_site_namespaces(page, self.namespace_authority)
+                    case_sensitive_titles = self.namespace_authority.case_by_id[0] == 'case-sensitive'
+                saw_siteinfo = True
+                continue
+            if event != 'end' or page.tag.rsplit('}', 1)[-1] != 'page':
+                continue
+            if bounds and page.tag != page_tag:
+                raise ValueError(f'XML page ID has no export page owner in selected range {bounds}')
+            if check_owners and page.tag != page_tag:
+                raise ValueError('XML page does not belong to the declared export namespace')
+            if case_sensitive_titles is None:
+                # Look up the main namespace once per authenticated dump member.
+                main = root.findall("{*}siteinfo/{*}namespaces/{*}namespace[@key='0']")
+                case_sensitive_titles = len(main) == 1 and main[0].get('case') == 'case-sensitive'
+            # Legacy partial captures lack the full export declaration. Preserve
+            # their previous first-field handling (and the existing shard ID guard).
+            fields = {}
+            for child in page:
+                key = child.tag.rpartition('}')[2]
+                if bounds and key == 'id' and (child.tag != id_tag or key in fields or len(child)):
+                    raise ValueError(f'Ambiguous XML page ID in selected range {bounds}')
+                if key in identity_tags and (child.tag != identity_tags[key] or key in fields or len(child)):
+                    raise ValueError(f'Ambiguous or misowned XML page {key}')
+                if key == 'revision' and check_owners and (child.tag != rev_tag or key in fields):
+                    raise ValueError('Ambiguous or misowned XML revision ID owner')
+                fields.setdefault(key, child)
+            if check_owners or bounds:
+                identity = fields.get('id')
+                value = identity.text if identity is not None else None
+                page_id = _xml_id(value)
+                if not page_id or (bounds and not bounds[0] <= page_id <= bounds[1]):
+                    raise ValueError('Missing, invalid or out-of-range XML page ID' + (f' (selected range {bounds})' if bounds else ''))
+                if id_masks is not None:
+                    mark_page_id(id_masks, page_id >> 10, page_id, 'XML')
+            ns = fields['ns'].text if 'ns' in fields else None
+            # Each page contributes once, even if none of its definitions is
+            # eligible. Namespace spelling is shared by many pages.
+            if ns not in self.namespace_rows:
+                if ns is None or not re.fullmatch(r'0|[1-9][0-9]{0,9}', ns) or int(ns) >= 2**32:
+                    raise ValueError('Invalid source page namespace')
+                self.namespace_rows[ns] = 0
+            self.namespace_rows[ns] += 1
+            if 'redirect' in fields:
+                if not fields['redirect'].get('title') or len(page.findall('{*}redirect')) != 1:
+                    raise ValueError('Invalid XML page redirect')
+                self.redirect_rows[ns] = self.redirect_rows.get(ns, 0) + 1
+            measured_size = slot = None
+            other_slot = False
+            # Never infer main source availability from a secondary slot.
+            # Only standard wikitext can carry the decoded-size proof.
+            rev = fields.get('revision')
+            # pages-meta-current supplies one revision, not a history. Require
+            # its own identity even for suppressed/non-main rows without an index.
+            if check_owners:
+                revision_id = _export_revision_id(rev, id_tag, page_id, complete_export)
+                if revision_bands is not None and revision_id is not None:
+                    observe_current_revision(revision_bands, revision_id, source='XML')
+            texts = rev.findall(text_tag) if rev is not None and rev.tag == rev_tag and (check_owners or len(page.findall(rev_tag)) == 1) else ()
+            text = texts[0] if len(texts) == 1 and len(texts[0]) == 0 else None
+            # The Writer routes by the decoded model of the direct main slot.
+            # Secondary content, a contributor field, or a matching namespace
+            # histogram must never stand in for that page's own model.
+            content_model = timestamp = contributor = None
+            if complete_export and self._producer_page_ids is not None:
+                models = rev.findall('{*}model')
+                if len(models) != 1 or models[0].tag != model_tag or len(models[0]) or not models[0].text:
+                    raise ValueError(f'Missing or ambiguous XML content model at page ID {page_id}')
+                content_model = models[0].text.encode('utf-8')
+                times = rev.findall('{*}timestamp')
+                if len(times) != 1 or times[0].tag != timestamp_tag or len(times[0]) or not times[0].text:
+                    raise ValueError(f'Missing or ambiguous XML revision timestamp at page ID {page_id}')
+                timestamp = times[0].text.encode('utf-8')
+                contributor = _revision_contributor(rev, prefix, page_id)
+            else:
+                models = rev.findall(model_tag) if text is not None else ()
+            stored = False
+            if text is not None:
+                size = text.get('bytes')
+                withheld = 'deleted' in text.attrib or 'location' in text.attrib
+                # Legacy <text/> is a present empty source. An empty tag
+                # claiming external bytes cannot witness a fallback or DAL1.
+                stored = not withheld and (bool(text.text) or size in (None, '0'))
+                formats = rev.findall(format_tag)
+                standard = (len(models) == len(formats) == 1 and models[0].text == 'wikitext'
+                            and formats[0].text == 'text/x-wiki')
+                revision_proof = (complete_export and standard and stored and size is not None
+                                  and text.get('{http://www.w3.org/XML/1998/namespace}space') == 'preserve'
+                                  and rev.find(content_tag) is None)
+                # The direct text attribute describes only the main slot, including
+                # empty stored text and non-wikitext. A revision with auxiliary slots
+                # may have an aggregate digest that does not describe any one slot.
+                slot_hash = text.get('sha1') if complete_export and stored else None
+                slot_size = canonical_slot_size(size) if complete_export and stored else None
+                if revision_proof or slot_hash or slot_size is not None:
+                    revision_hash = None
+                    if revision_proof:
+                        hashes = rev.findall(prefix + 'sha1')
+                        if len(hashes) > 1 or (hashes and len(hashes[0])):
+                            raise ValueError('Invalid stored revision SHA-1 element')
+                        if hashes and 'deleted' not in hashes[0].attrib:
+                            revision_hash = hashes[0].text
+                    value = text.text or ''
+                    payload = value.encode('utf-8') if slot_hash or revision_hash or not value.isascii() else None
+                    title = fields['title'].text if 'title' in fields else None
+                    length = len(value) if payload is None else len(payload)
+                    if (revision_proof or slot_size is not None) and slot_size != length:
+                        raise ValueError(f'Stored revision size differs in selected XML: {title!r}')
+                    if revision_proof:
+                        measured_size = length
+                    if slot_hash or revision_hash:
+                        digest = int.from_bytes(hashlib.sha1(payload).digest(), 'big')
+                        for checksum, label in ((slot_hash, 'main text'), (revision_hash, 'revision')):
+                            if checksum and (not re.fullmatch('[0-9a-z]{1,31}', checksum) or int(checksum, 36) != digest):
+                                raise ValueError(f'Stored {label} SHA-1 differs in selected XML: {title!r}')
+                        self.matched_main_text_sha1_rows += bool(slot_hash)
+                        self.matched_revision_sha1_rows += bool(revision_hash)
+                    del payload
+                # For a paired current export the Writer's has_source bit is
+                # model-independent, including CSS, JS and Scribunto inputs.
+                # Do not extend wikitext size/checksum or lexical evidence.
+                if withheld or text.text or size == '0':
+                    if standard:
+                        slot = 1 if withheld else 0
+                    elif content_model is not None and content_model != b'wikitext':
+                        other_slot = True
+            if self._producer_page_ids is not None:
+                title = fields.get('title')
+                if title is None or not title.text:
+                    raise ValueError('XML page lacks a source title for producer comparison')
+                target = fields['redirect'].get('title').encode('utf-8') if 'redirect' in fields else None
+                indexed_source = self._producer_page_ids.take(page_id, int(ns), title.text.encode('utf-8'), target, revision=revision_id,
+                                                             content_model=content_model, timestamp=timestamp, contributor=contributor, verify_size=complete_export, revision_size=measured_size)
+                if (slot is not None or other_slot) and indexed_source != stored:
+                    raise ValueError(f'XML source availability differs from producer index at page ID {page_id} in namespace {ns}')
+                if other_slot:
+                    self.xml_other_model_source_rows += 1
+            if slot is not None:
+                pair = self.source_availability.get(ns)
+                if pair is None:
+                    pair = self.source_availability[ns] = [0, 0]
+                pair[slot] += 1
+            if visit is not None:
+                eligible = (stored and (not models or (len(models) == 1 and models[0].text == 'wikitext'))
+                            and (not formats or (len(formats) == 1 and formats[0].text == 'text/x-wiki')))
+                visit(page, fields, ns, text, stored, eligible, case_sensitive_titles,
+                      page_id if complete_export else None, revision_id if complete_export else None)
+            root.remove(page)
+
+
+class SourceDefinitions(SourcePageAudit):
     def __init__(self, database, root, dumps, registry=None, checkpoint=None, *, fallback_titles=None, reviewed_exclusions=None, track_main_redirects=False,
                  producer_page_ids=None):
+        super().__init__(producer_page_ids)
         self.owns_db = checkpoint is None
         self.db = sqlite3.connect(database) if self.owns_db else checkpoint.db
         self.heading_pairs = ()
         self.matched_example = None
-        self.namespace_rows = {}
-        self.redirect_rows = {}
         self.track_main_redirects = track_main_redirects
-        self.source_availability = {}
-        self.matched_main_text_sha1_rows = 0
-        self.matched_revision_sha1_rows = 0
         # Most Reader titles can have no source witness (e.g. template-only
         # pages). A fixed occupancy table avoids SQLite calls for definite
         # misses. Collisions still go through the exact title/owner query.
         self._source_title_buckets = bytearray(65536)
-        self._producer_page_ids = producer_page_ids
-        self.namespace_authority = producer_page_ids.registry if producer_page_ids is not None else None
         self.xml_page_ids_index_sha256 = None
         self.xml_redirect_edges = None
         self.xml_indexed_revision_rows = None
-        self.xml_other_model_source_rows = 0 if producer_page_ids is not None else None
         self.xml_indexed_model_rows = None
         self.xml_indexed_timestamp_rows = self.xml_indexed_contributor_rows = None
         self.xml_indexed_size_rows = None
@@ -813,17 +1043,10 @@ class SourceDefinitions:
                     size, expected = members[path.name]
                     if path.stat().st_size != size:
                         raise ValueError(f'Dump size differs: {path.name}')
-                    digest = hashlib.sha1()
-
-                    class CompressedInput:
-                        def read(self, count=-1):
-                            data = raw.read(count)
-                            digest.update(data)
-                            return data
-
-                    with bz2.BZ2File(CompressedInput()) as xml:
+                    reader = CompressedDigestReader(raw)
+                    with bz2.BZ2File(reader) as xml:
                         self._read_pages(xml, headings, manifest['edition'], ranges.get(path.name), id_masks, revision_bands)
-                    if digest.hexdigest() != expected:
+                    if reader.digest.hexdigest() != expected:
                         raise ValueError(f'Dump SHA-1 differs: {path.name}')
                     self.inputs[path.name] = expected
             if id_masks is not None:
@@ -880,187 +1103,12 @@ class SourceDefinitions:
             raise
 
     def _read_pages(self, xml, headings, edition, bounds, id_masks, revision_bands):
-        events = source_page_events(xml)
-        _, root = next(events)
-        if root.tag.rpartition('}')[2] != 'mediawiki':
-            raise ValueError('Expected a MediaWiki export root')
-        namespace = root.tag.rpartition('}')[0]
-        prefix = namespace + '}' if namespace else ''
-        rev_tag, model_tag, format_tag, text_tag = (prefix + name for name in ('revision', 'model', 'format', 'text'))
-        complete_export = (root.tag == '{http://www.mediawiki.org/xml/export-0.11/}mediawiki'
-                           and root.get('version') == '0.11')
-        if self.namespace_authority is not None and not complete_export:
-            raise ValueError('Namespace declaration comparison requires a complete 0.11 export')
-        timestamp_tag = prefix + 'timestamp'
-        content_tag, page_tag, id_tag = (prefix + name for name in ('content','page','id'))
-        # A complete 0.11 export gives these identity fields a specific owner.
-        # Never let the first local-name match decide a title, namespace or edge.
-        check_owners = complete_export or self._producer_page_ids is not None
-        identity_tags = {name:prefix + name for name in ('title','ns','id','redirect')} if check_owners else {}
         insert = 'INSERT INTO sense (title,owner,code,line,list_path,text,links,emphasis,page,revision,noun_organized,noun_head_sha) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)'
         rows = []
         characters = 0
-        case_sensitive_titles = None
-        site_tag, db_tag = prefix + 'siteinfo', prefix + 'dbname'
-        # The 0.11 export declares its own database in the first direct
-        # siteinfo. Require it even if this part has zero pages. Older partial
-        # snapshots without that declaration can still supply scoped evidence.
-        if complete_export:
-            event, first = next(events)
-            if event != 'start' or first.tag != site_tag:
-                raise ValueError(f'Missing XML site database before pages for {edition!r}')
-        saw_siteinfo = False
-        for event, page in events:
-            if event == 'end' and page.tag == site_tag and page in root:
-                # The selected filename and hash identify a member, not the
-                # database its bytes describe. Check each part, even if empty.
-                names = page.findall(db_tag)
-                if saw_siteinfo or ((complete_export or names) and
-                        (len(names) != 1 or len(names[0]) or names[0].text != edition)):
-                    raise ValueError(f'XML site database differs from selected edition {edition!r}')
-                if self.namespace_authority is not None:
-                    from verify_source_index import check_site_namespaces
-                    check_site_namespaces(page, self.namespace_authority)
-                    case_sensitive_titles = self.namespace_authority.case_by_id[0] == 'case-sensitive'
-                saw_siteinfo = True
-                continue
-            if event != 'end' or page.tag.rsplit('}', 1)[-1] != 'page':
-                continue
-            if bounds and page.tag != page_tag:
-                raise ValueError(f'XML page ID has no export page owner in selected range {bounds}')
-            if check_owners and page.tag != page_tag:
-                raise ValueError('XML page does not belong to the declared export namespace')
-            if case_sensitive_titles is None:
-                # Look up the main namespace once per authenticated dump member.
-                main = root.findall("{*}siteinfo/{*}namespaces/{*}namespace[@key='0']")
-                case_sensitive_titles = len(main) == 1 and main[0].get('case') == 'case-sensitive'
-            # Legacy partial captures lack the full export declaration. Preserve
-            # their previous first-field handling (and the existing shard ID guard).
-            fields = {}
-            for child in page:
-                key = child.tag.rpartition('}')[2]
-                if bounds and key == 'id' and (child.tag != id_tag or key in fields or len(child)):
-                    raise ValueError(f'Ambiguous XML page ID in selected range {bounds}')
-                if key in identity_tags and (child.tag != identity_tags[key] or key in fields or len(child)):
-                    raise ValueError(f'Ambiguous or misowned XML page {key}')
-                if key == 'revision' and check_owners and (child.tag != rev_tag or key in fields):
-                    raise ValueError('Ambiguous or misowned XML revision ID owner')
-                fields.setdefault(key, child)
-            if check_owners or bounds:
-                identity = fields.get('id')
-                value = identity.text if identity is not None else None
-                page_id = _xml_id(value)
-                if not page_id or (bounds and not bounds[0] <= page_id <= bounds[1]):
-                    raise ValueError('Missing, invalid or out-of-range XML page ID' + (f' (selected range {bounds})' if bounds else ''))
-                if id_masks is not None:
-                    mark_page_id(id_masks, page_id >> 10, page_id, 'XML')
-            ns = fields['ns'].text if 'ns' in fields else None
-            # Each page contributes once, even if none of its definitions is
-            # eligible. Namespace spelling is shared by many pages.
-            if ns not in self.namespace_rows:
-                if ns is None or not re.fullmatch(r'0|[1-9][0-9]{0,9}', ns) or int(ns) >= 2**32:
-                    raise ValueError('Invalid source page namespace')
-                self.namespace_rows[ns] = 0
-            self.namespace_rows[ns] += 1
-            if 'redirect' in fields:
-                if not fields['redirect'].get('title') or len(page.findall('{*}redirect')) != 1:
-                    raise ValueError('Invalid XML page redirect')
-                self.redirect_rows[ns] = self.redirect_rows.get(ns, 0) + 1
-            measured_size = slot = None
-            other_slot = False
-            # Never infer main source availability from a secondary slot.
-            # Only standard wikitext can carry the decoded-size proof.
-            rev = fields.get('revision')
-            # pages-meta-current supplies one revision, not a history. Require
-            # its own identity even for suppressed/non-main rows without an index.
-            if check_owners:
-                revision_id = _export_revision_id(rev, id_tag, page_id, complete_export)
-                if revision_bands is not None and revision_id is not None:
-                    observe_current_revision(revision_bands, revision_id, source='XML')
-            texts = rev.findall(text_tag) if rev is not None and rev.tag == rev_tag and (check_owners or len(page.findall(rev_tag)) == 1) else ()
-            text = texts[0] if len(texts) == 1 and len(texts[0]) == 0 else None
-            # The Writer routes by the decoded model of the direct main slot.
-            # Secondary content, a contributor field, or a matching namespace
-            # histogram must never stand in for that page's own model.
-            content_model = timestamp = contributor = None
-            if complete_export and self._producer_page_ids is not None:
-                models = rev.findall('{*}model')
-                if len(models) != 1 or models[0].tag != model_tag or len(models[0]) or not models[0].text:
-                    raise ValueError(f'Missing or ambiguous XML content model at page ID {page_id}')
-                content_model = models[0].text.encode('utf-8')
-                times = rev.findall('{*}timestamp')
-                if len(times) != 1 or times[0].tag != timestamp_tag or len(times[0]) or not times[0].text:
-                    raise ValueError(f'Missing or ambiguous XML revision timestamp at page ID {page_id}')
-                timestamp = times[0].text.encode('utf-8')
-                contributor = _revision_contributor(rev, prefix, page_id)
-            else:
-                models = rev.findall(model_tag) if text is not None else ()
-            stored = False
-            if text is not None:
-                size = text.get('bytes')
-                withheld = 'deleted' in text.attrib or 'location' in text.attrib
-                # Legacy <text/> is a present empty source. An empty tag
-                # claiming external bytes cannot witness a fallback or DAL1.
-                stored = not withheld and (bool(text.text) or size in (None, '0'))
-                formats = rev.findall(format_tag)
-                standard = (len(models) == len(formats) == 1 and models[0].text == 'wikitext'
-                            and formats[0].text == 'text/x-wiki')
-                revision_proof = (complete_export and standard and stored and size is not None
-                                  and text.get('{http://www.w3.org/XML/1998/namespace}space') == 'preserve'
-                                  and rev.find(content_tag) is None)
-                # The direct text attribute describes only the main slot, including
-                # empty stored text and non-wikitext. A revision with auxiliary slots
-                # may have an aggregate digest that does not describe any one slot.
-                slot_hash = text.get('sha1') if complete_export and stored else None
-                slot_size = canonical_slot_size(size) if complete_export and stored else None
-                if revision_proof or slot_hash or slot_size is not None:
-                    revision_hash = None
-                    if revision_proof:
-                        hashes = rev.findall(prefix + 'sha1')
-                        if len(hashes) > 1 or (hashes and len(hashes[0])):
-                            raise ValueError('Invalid stored revision SHA-1 element')
-                        if hashes and 'deleted' not in hashes[0].attrib:
-                            revision_hash = hashes[0].text
-                    value = text.text or ''
-                    payload = value.encode('utf-8') if slot_hash or revision_hash or not value.isascii() else None
-                    title = fields['title'].text if 'title' in fields else None
-                    length = len(value) if payload is None else len(payload)
-                    if (revision_proof or slot_size is not None) and slot_size != length:
-                        raise ValueError(f'Stored revision size differs in selected XML: {title!r}')
-                    if revision_proof:
-                        measured_size = length
-                    if slot_hash or revision_hash:
-                        digest = int.from_bytes(hashlib.sha1(payload).digest(), 'big')
-                        for checksum, label in ((slot_hash, 'main text'), (revision_hash, 'revision')):
-                            if checksum and (not re.fullmatch('[0-9a-z]{1,31}', checksum) or int(checksum, 36) != digest):
-                                raise ValueError(f'Stored {label} SHA-1 differs in selected XML: {title!r}')
-                        self.matched_main_text_sha1_rows += bool(slot_hash)
-                        self.matched_revision_sha1_rows += bool(revision_hash)
-                    del payload
-                # For a paired current export the Writer's has_source bit is
-                # model-independent, including CSS, JS and Scribunto inputs.
-                # Do not extend wikitext size/checksum or lexical evidence.
-                if withheld or text.text or size == '0':
-                    if standard:
-                        slot = 1 if withheld else 0
-                    elif content_model is not None and content_model != b'wikitext':
-                        other_slot = True
-            if self._producer_page_ids is not None:
-                title = fields.get('title')
-                if title is None or not title.text:
-                    raise ValueError('XML page lacks a source title for producer comparison')
-                target = fields['redirect'].get('title').encode('utf-8') if 'redirect' in fields else None
-                indexed_source = self._producer_page_ids.take(page_id, int(ns), title.text.encode('utf-8'), target, revision=revision_id,
-                                                             content_model=content_model, timestamp=timestamp, contributor=contributor, verify_size=complete_export, revision_size=measured_size)
-                if (slot is not None or other_slot) and indexed_source != stored:
-                    raise ValueError(f'XML source availability differs from producer index at page ID {page_id} in namespace {ns}')
-                if other_slot:
-                    self.xml_other_model_source_rows += 1
-            if slot is not None:
-                pair = self.source_availability.get(ns)
-                if pair is None:
-                    pair = self.source_availability[ns] = [0, 0]
-                pair[slot] += 1
+
+        def visit(page, fields, ns, text, stored, eligible, case_sensitive_titles, page_id, revision_id):
+            nonlocal characters
             if stored and self.track_main_redirects and ns == '0' and 'redirect' in fields:
                 title = fields['title'].text if 'title' in fields else None
                 if not title:
@@ -1087,10 +1135,8 @@ class SourceDefinitions:
                 # text. Use the same stored main revision as the page census.
                 # Legacy snapshots may omit model/format; explicit metadata
                 # must not identify another model or compete for ownership.
-                eligible = (stored and (not models or (len(models) == 1 and models[0].text == 'wikitext'))
-                            and (not formats or (len(formats) == 1 and formats[0].text == 'text/x-wiki')))
                 source = (text.text or '') if eligible else ''
-                if (complete_export and edition == 'huwiktionary' and page_id == 83843 and revision_id == 3513767 and
+                if (edition == 'huwiktionary' and page_id == 83843 and revision_id == 3513767 and
                         title == HU_SECTION_TITLE and eligible):
                     if hashlib.sha256(source.encode()).hexdigest() != HU_SECTION_SOURCE:
                         raise ValueError('Hungarian reviewed section source differs at page 83843 revision 3513767')
@@ -1113,7 +1159,8 @@ class SourceDefinitions:
                         self.db.executemany(insert, rows)
                         rows.clear()
                         characters = 0
-            root.remove(page)
+
+        self.read_member(xml, edition, bounds, id_masks, revision_bands, visit=visit)
         if rows:
             self.db.executemany(insert, rows)
 

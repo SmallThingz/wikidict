@@ -962,6 +962,98 @@ class PublicationPageCoverageTests(unittest.TestCase):
             '10\tTemplate\tTemplate\tfirst-letter\t0\t0\t0\t\tcompile_only\tstandard_build_input\n'
             '14\tCategory\tCategory\tfirst-letter\t0\t0\t0\t\tcompile_only\tstandard_build_input\n')
 
+    def test_whole_xml_source_before_compilation_and_shared_reader_senses(self):
+        import argparse
+        import download_wiktionaries as discovery
+        import verify_source_index as check
+        import validate_corpus as corpus
+        from source_definition_audit import SourceDefinitions
+        from raw_export_extents import EXPORT
+        class WriterBoundary(Exception): pass
+        with self.alpha_source() as (base,wiki,date,_,status,sql,index):
+            self.alpha_namespace(base,wiki,date)
+            reg = base/'namespace-registry.tsv'
+            jobs = json.loads(status.read_bytes())['jobs']
+            selected = jobs['metacurrentdump']['files']
+            selected.clear()
+            parts = [base/f'{wiki}-{date}-pages-meta-current{i}.xml-p{lo}p{hi}.bz2'
+                     for i,lo,hi in [(1,1,3),(2,4,5)]]
+            table = ('<namespace key="0" case="case-sensitive"/>'
+                     '<namespace key="10" case="first-letter">Template</namespace>'
+                     '<namespace key="14" case="first-letter">Category</namespace>')
+            header = f'<mediawiki xmlns="{EXPORT}" version="0.11"><siteinfo><dbname>{wiki}</dbname><namespaces>{table}</namespaces></siteinfo>'
+            word = '==English==\n# a retained sense'
+            def page(pid,rev,title,text,edge=''):
+                return (f'<page><title>{title}</title><ns>0</ns><id>{pid}</id>{edge}<revision><id>{rev}</id>'
+                        f'<timestamp>date</timestamp><contributor><username>user</username></contributor>'
+                        f'<model>wikitext</model><format>text/x-wiki</format><text bytes="{len(text)}">{text}</text>'
+                        '</revision></page>')
+            main = page(3,7,'A:B C',word)
+            alias = page(4,9,'Other','alias','<redirect title="A:B C"/>')
+            data = gzip.decompress(sql.read_bytes()).replace(b',3,0,0);',f',3,0,{len(word)}),'.encode()+b"('Other',0,9,NULL,4,1,5);")
+            sql.write_bytes(gzip.compress(data))
+            jobs['pagetable']['files'][sql.name].update(size=sql.stat().st_size,sha1=hashlib.sha1(sql.read_bytes()).hexdigest())
+            index.write_bytes(f'0\t{len(word)}\tA:B C\t\t3\t7\tdate\tuser\twikitext\t0\t1\t0\n'.encode() +
+                b'0\t5\tOther\tA:B C\t4\t9\tdate\tuser\twikitext\t0\t1\t0\n')
+            def select(a=main,b=alias):
+                for path,body in zip(parts,(a,b)):
+                    data = bz2.compress((header+body+'</mediawiki>').encode())
+                    path.write_bytes(data)
+                    selected[path.name] = dict(size=len(data),sha1=hashlib.sha1(data).hexdigest(),url=f'/{wiki}/{date}/{path.name}')
+                status.write_text(json.dumps(dict(jobs=jobs)))
+                return discovery.source_inventory_sha256(discovery.files_from_status(wiki,date,discovery.JOBS,jobs))
+            def compare(pin):
+                return check.verify(wiki,date,pin,status,sql,index,namespace_registry=reg,registry_sha256=audit.file_sha256(reg),
+                                    source_xml=parts[::-1],verify_xml_pages=True)['source_xml_pages']
+            pin = select()
+            with mock.patch('sqlite3.connect',side_effect=AssertionError('unexpected database')):
+                proof = compare(pin)
+            self.assertEqual(proof['namespace_rows'],{'0':2})
+            self.assertEqual(proof['redirect_rows'],{'0':1})
+            self.assertEqual(proof['matched_revision_ids'],2)
+            self.assertEqual(proof['wikitext_availability'],{'0':[2,0]})
+            # Stream-relative indexes retain logical identity, not physical-offset evidence.
+            original = index.read_bytes()
+            index.write_bytes(audit.page_index_audit.ZSTD_HEADER+b'\n'+b''.join(str(i).encode()+b'\t'+row for i,row in enumerate(original.splitlines(True))))
+            self.assertEqual(compare(pin)['matched_contributors'],2)
+            index.write_bytes(original)
+            for a,b,error in [(main,'','absent from XML'), (main,alias*2,'already consumed'),(alias,main,'out-of-range'),
+                    (main.replace('A:B C','A:B X'),alias,'titles differ'),(main,alias.replace('title="A:B C"','title="Changed"'),'redirect differs'),
+                    (main,alias.replace('<id>9</id>','<id>19</id>'),'revision ID differs'),
+                    (main.replace('# a retained sense','# lost sense'),alias,'size differs'),
+                    (main,alias.replace('>date<','>yesterday<'),'timestamp differs')]:
+                with self.subTest(error=error), self.assertRaisesRegex(ValueError,error): compare(select(a,b))
+            # A readable page and matching XML declaration do not authenticate the member.
+            pin = select()
+            selected[parts[-1].name]['sha1'] = '0'*40
+            status.write_text(json.dumps(dict(jobs=jobs)))
+            with self.assertRaisesRegex(ValueError,'digest differs'):
+                compare(discovery.source_inventory_sha256(discovery.files_from_status(wiki,date,discovery.JOBS,jobs)))
+            # Same source-page iterator must still deliver lexical rows to the maintained reader audit.
+            pin = select()
+            root = base/'reader'
+            root.mkdir()
+            (root/'languages.tsv').write_text('heading\nEnglish\n')
+            (root/'complete.json').write_text(json.dumps(dict(edition=wiki,date=date,
+                build_inputs=dict(files=check.selected_source_files(wiki,date,pin,status)))))
+            with closing(SourceDefinitions('',root,parts[::-1],track_main_redirects=True)) as reader:
+                self.assertEqual(reader.report()['examples'][0]['text'],'a retained sense')
+                self.assertEqual(reader.main_redirect_target('Other'),'A:B C')
+            dump = base/'pages.xml'
+            dump.write_text(word)
+            for i,body in enumerate((alias.replace('>user<','>another<'),alias)):
+                args = argparse.Namespace(builder='writer',verifier='verifier',dump=dump,expander_root=base,
+                    output=base/f'out{i}',report=base/f'report{i}',workers=1,source_page_sql=sql,dumpstatus=status,
+                    source_inventory_sha256=select(main,body),source_xml=parts,verify_xml_pages=True)
+                with mock.patch.object(corpus.subprocess,'run',side_effect=WriterBoundary) as writer:
+                    if not i:
+                        with self.assertRaisesRegex(ValueError,'contributor differs'): corpus.validate(args)
+                        writer.assert_not_called()
+                    else:
+                        with self.assertRaises(WriterBoundary): corpus.validate(args)
+                        writer.assert_called_once()
+                        self.assertEqual(json.loads((args.report/'status.json').read_bytes())['source_xml_pages'],proof)
+
     def test_every_selected_site_header_binds_the_writer_registry_even_in_empty_parts(self):
         import argparse
         import build_wiktionaries as build

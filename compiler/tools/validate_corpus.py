@@ -494,6 +494,9 @@ def validate(args):
     if any(arg is not None for arg in (sql, dumpstatus, pin)) and not all((sql, dumpstatus, pin)):
         raise ValueError('Dated SQL verification requires --source-page-sql, --dumpstatus and --source-inventory-sha256 together')
     xml = getattr(args, 'source_xml', ())
+    verify_xml_pages = getattr(args, 'verify_xml_pages', False)
+    if verify_xml_pages and not xml:
+        raise ValueError('Whole XML page verification requires all original --source-xml inputs')
     if xml and sql is None:
         raise ValueError('Source XML header verification requires the dated source inventory and page SQL')
     staging = args.output.with_name("." + args.output.name + ".building")
@@ -578,13 +581,13 @@ def validate(args):
             authority = read_namespace_routes(registry) if registry is not None else None
             source_files = sql_ids = None
             if sql is not None:
-                from verify_source_index import selected_source_files, verify_source_headers
+                from verify_source_index import selected_source_files, verify_source_xml
                 if authority is None:
                     raise ValueError('Dated page SQL needs the selected namespace registry to identify the Writer edition')
                 source_files = selected_source_files(authority.wiki, authority.date, pin, dumpstatus)
-                if xml:
-                    status['source_xml_namespace_headers'] = verify_source_headers(xml, source_files, authority)
-                sql_ids = PageIdMembership(retain_xml=False, track_sql_titles=True, namespace_registry=authority)
+                if xml and not verify_xml_pages:
+                    status.update(verify_source_xml(xml, source_files, authority))
+                sql_ids = PageIdMembership(retain_xml=verify_xml_pages, track_sql_titles=True, namespace_registry=authority)
             if authority is not None:
                 # Prepared dumps may use an undated local name. Neither a dated
                 # operand nor its resolved original may contradict the registry.
@@ -606,6 +609,8 @@ def validate(args):
             if sql_ids is not None:
                 proof = verify_source_page_sql(sql, authority.wiki, authority.date, source_files, sql_ids)
                 status['selected_page_sql'] = dict(proof, source_inventory_sha256=pin)
+                if verify_xml_pages:
+                    status.update(verify_source_xml(xml, source_files, authority, sql_ids))
                 del sql_ids  # Never keep the join in memory across the Writer.
             if 'module_source' in census:
                 status['selected_module_manifest'] = dict(**census['module_source'], sha256=manifest_sha, **file_counts)
@@ -720,6 +725,8 @@ if __name__ == "__main__":
     parser.add_argument("--source-xml", type=Path, action="append",
                         help="Repeat for all original XML members to authenticate their namespace declarations against Writer routing before encoding",
                         default=[])
+    parser.add_argument("--verify-xml-pages", action="store_true",
+                        help="Compare every original XML page and current revision with the producer index before encoding")
     parser.add_argument("--whole-raw-export", action="store_true",
                         help="Check every raw 0.11 page/revision and main-text range before encoding, including the site database when namespace routes are selected")
     parser.add_argument("--verify-zstd-frames", action="store_true",

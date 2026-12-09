@@ -17,6 +17,8 @@ from pathlib import Path
 
 from audit_checkpoint import file_binding
 from download_wiktionaries import JOBS, files_from_status, read_saved_status, source_inventory_sha256
+from edition_publication import selected_page_ranges
+from source_definition_audit import SourcePageAudit, CompressedDigestReader, check_site_namespaces
 from raw_export_extents import EXPORT
 from page_index_audit import PageIdMembership, selected_index_census, verify_source_page_sql
 
@@ -31,34 +33,6 @@ def selected_source_files(edition, date, inventory_sha256, dumpstatus):
     if not files or source_inventory_sha256(files) != inventory_sha256:
         raise ValueError('Dated dump status differs from selected source inventory')
     return [(f['wiki'], f['date'], f['name'], f['size'], f['sha1']) for f in files]
-
-
-def check_site_namespaces(site, registry):
-    """Compare only declarations owned by the dated XML, never API aliases or roles."""
-    prefix = '{' + EXPORT + '}'
-
-    def child(owner, name):
-        matches = [el for el in owner if el.tag.rpartition('}')[2] == name]
-        if len(matches) != 1 or matches[0].tag != prefix + name:
-            raise ValueError('Missing or ambiguous XML siteinfo ' + name)
-        return matches[0]
-
-    database = child(site, 'dbname')
-    if len(database) or database.text != registry.wiki:
-        raise ValueError('XML site database differs from selected edition')
-    seen = set()
-    for row in child(site, 'namespaces'):
-        key = row.get('key', '')
-        if (row.tag != prefix + 'namespace' or len(row)
-                or not re.fullmatch(r'0|-?[1-9][0-9]{0,9}', key)):
-            raise ValueError('Invalid XML namespace declaration')
-        ns = int(key)
-        if (ns in seen or ns not in registry.routes or registry.routes[ns][0] != (row.text or '')
-                or row.get('case') != registry.case_by_id[ns]):
-            raise ValueError(f'XML namespace {ns} differs from selected registry or is repeated')
-        seen.add(ns)
-    if seen != registry.routes.keys():
-        raise ValueError('XML namespace declarations omit selected registry IDs')
 
 
 def read_site_namespaces(stream, registry):
@@ -103,12 +77,17 @@ def read_site_namespaces(stream, registry):
     raise ValueError('XML siteinfo exceeds the header size limit')
 
 
-def verify_source_headers(paths, source_files, registry):
+def verify_source_xml(paths, source_files, registry, page_ids=None):
     # Discovery has already validated every member name and role: only
     # metacurrentdump may end in .bz2. Do not infer completeness from a glob.
     selected = {name:(size, sha1) for _, _, name, size, sha1 in source_files if name.endswith('.bz2')}
     if not selected or len(paths) != len(selected) or {p.name for p in paths} != selected.keys():
         raise ValueError('Expected every selected XML member exactly once')
+    if page_ids is not None and (not page_ids.retain_xml or page_ids.index_sha256 is None or
+            page_ids.registry is None or page_ids.registry.sha256 != registry.sha256):
+        raise ValueError('Whole XML comparison requires the selected registry and sealed producer identities')
+    pages = SourcePageAudit(page_ids) if page_ids is not None else None
+    ranges = selected_page_ranges(selected)
     for path in paths:
         size, digest = selected[path.name]
         before = file_binding(path)
@@ -116,22 +95,39 @@ def verify_source_headers(paths, source_files, registry):
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_size != size or not os.path.samestat(info, path.lstat()):
                 raise ValueError(f'XML member size or type differs: {path.name}')
-            if hashlib.file_digest(stream, 'sha1').hexdigest() != digest:
-                raise ValueError(f'XML member digest differs: {path.name}')
-            stream.seek(0)
             try:
-                with bz2.BZ2File(stream) as xml:
-                    read_site_namespaces(xml, registry)
+                if pages is None:
+                    if hashlib.file_digest(stream, 'sha1').hexdigest() != digest:
+                        raise ValueError('XML member digest differs')
+                    stream.seek(0)
+                    with bz2.BZ2File(stream) as xml:
+                        read_site_namespaces(xml, registry)
+                else:
+                    # The complete scan reads every compressed byte anyway.
+                    # Only return evidence after checking all digests and membership.
+                    reader = CompressedDigestReader(stream)
+                    with bz2.BZ2File(reader) as xml:
+                        pages.read_member(xml, registry.wiki, ranges.get(path.name))
+                    if reader.digest.hexdigest() != digest:
+                        raise ValueError('XML member digest differs')
             except (OSError, EOFError, ET.ParseError, ValueError) as error:
                 raise ValueError(f'{path.name}: {error}') from error
             if file_binding(path) != before:
                 raise ValueError(f'XML member changed during comparison: {path.name}')
-    return dict(registry_sha256=registry.sha256, namespaces_per_member=len(registry.routes),
-                member_sha1={name:digest for name, (_, digest) in selected.items()})
+    result = dict(source_xml_namespace_headers=dict(registry_sha256=registry.sha256,
+        namespaces_per_member=len(registry.routes), member_sha1={name:digest for name, (_, digest) in selected.items()}))
+    if pages is not None:
+        result['source_xml_pages'] = dict(page_index_sha256=page_ids.finish(), namespace_rows=pages.namespace_rows,
+            redirect_rows=pages.redirect_rows, matched_revision_ids=page_ids.matched_revisions,
+            matched_models=page_ids.matched_models, matched_timestamps=page_ids.matched_timestamps,
+            matched_contributors=page_ids.matched_contributors, matched_single_slot_sizes=page_ids.matched_sizes,
+            wikitext_availability=pages.source_availability, matched_other_model_availability=pages.xml_other_model_source_rows,
+            matched_main_text_sha1=pages.matched_main_text_sha1_rows, matched_revision_sha1=pages.matched_revision_sha1_rows)
+    return result
 
 
 def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_sha256=None,
-           *, namespace_registry=None, registry_sha256=None, source_xml=()):
+           *, namespace_registry=None, registry_sha256=None, source_xml=(), verify_xml_pages=False):
     if index_sha256 is not None and not re.fullmatch(r'[a-f0-9]{64}', index_sha256):
         raise ValueError('Expected a lowercase SHA-256 pin')
     rows = selected_source_files(edition, date, inventory_sha256, dumpstatus)
@@ -144,18 +140,21 @@ def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_s
         registry = read_pinned_namespace_routes(namespace_registry, registry_sha256, edition, date)
     if source_xml and registry is None:
         raise ValueError('XML header verification requires the pinned namespace registry')
-    headers = verify_source_headers(source_xml, rows, registry) if source_xml else None
-    membership = PageIdMembership(retain_xml=False, track_sql_titles=True, namespace_registry=registry)
+    if verify_xml_pages and not source_xml:
+        raise ValueError('Whole XML page verification requires all original --source-xml inputs')
+    xml = verify_source_xml(source_xml, rows, registry) if source_xml and not verify_xml_pages else {}
+    membership = PageIdMembership(retain_xml=verify_xml_pages, track_sql_titles=True, namespace_registry=registry)
     census = selected_index_census(index, page_ids=membership)
     if index_sha256 is not None and census['page_index_sha256'] != index_sha256:
         raise ValueError('Producer index differs from selected digest')
     proof = verify_source_page_sql(page_sql, edition, date, rows, membership)
+    if verify_xml_pages:
+        xml = verify_source_xml(source_xml, rows, registry, membership)
     if file_binding(index) != before:
         raise ValueError('Producer index changed during source comparison')
     result = dict(scope='source-index-vs-page-sql', edition=edition, date=date,
                   source_inventory_sha256=inventory_sha256, producer_page_index=dict(census, source_page_sql=proof))
-    if headers is not None:
-        result['source_xml_namespace_headers'] = headers
+    result.update(xml)
     return result
 
 
@@ -171,11 +170,14 @@ def main(argv=None):
     parser.add_argument('--namespace-registry', type=Path, help='Compare literal non-main title prefixes with the dated Writer registry')
     parser.add_argument('--namespace-registry-sha256', help='Required independent pin with --namespace-registry')
     parser.add_argument('--source-xml', action='append', type=Path, default=[], help='Repeat for every selected original .xml*.bz2 to compare dated siteinfo namespace IDs, names and case with the pinned registry')
+    parser.add_argument('--verify-xml-pages', action='store_true',
+                        help='Also stream every original XML page against the selected index; no unpacked copy or compiled output')
     args = parser.parse_args(argv)
     try:
         result = verify(args.edition, args.date, args.source_inventory_sha256, args.dumpstatus,
                         args.source_page_sql, args.producer_page_index, args.page_index_sha256,
-                        namespace_registry=args.namespace_registry, registry_sha256=args.namespace_registry_sha256, source_xml=args.source_xml)
+                        namespace_registry=args.namespace_registry, registry_sha256=args.namespace_registry_sha256,
+                        source_xml=args.source_xml, verify_xml_pages=args.verify_xml_pages)
     except (ValueError, OSError, EOFError, zlib.error, KeyError, TypeError) as error:
         parser.exit(1, f'Source comparison failed: {error}\n')
     print(json.dumps(result, sort_keys=True))
