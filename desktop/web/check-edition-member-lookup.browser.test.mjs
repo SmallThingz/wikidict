@@ -403,3 +403,41 @@ test('paired intake rejects an in-range count when two Reader selections return 
   const issue=(await readFile(path.join(out,'issues.jsonl'),'utf8')).trimEnd().split('\n').map(JSON.parse).find(x=>x.problems.nativeDestinationCountMismatch);
   assert.deepEqual([issue.completeHash,issue.problems.nativeDestinationCountMismatch],[seal,{web:6,native:7}]);
 });
+
+test('source-bound Reader example must appear as a drawn definition of the named record, not in its table',async t=>{
+  const {tmp,seal,sourceHash,native}=await nativePisanySelection(t);
+  const [entry]=JSON.parse(native).entries;
+  const meaning='ragem dumanan penyipat mandaan lanangan deri pisać';
+  assert.ok(entry.sections.some(s=>s.blocks.some(b=>b.kind==='definition' &&
+    b.spans.map(s=>s.text+s.trail).join('')===meaning)));
+  for(const [label,owner,text,expected] of [
+    ['direct','Pol',meaning,true],['table','Pol','pisanych',false],['other-owner','French',meaning,false],
+  ]){
+    // Controlled compact scan: the member and native lookup above are retained
+    // Writer/Reader bytes, not a new source audit or edition compilation.
+    const edition='bewwiktionary',example={owner_heading:owner,exact_title:'pisany',visible_definition_witness:text,
+      page:'5351',revision:'57725',line:1};
+    const summary=JSON.stringify({status:'passed',scan_complete:true,records:1,eligible:1,matched:1,unmatched:0,
+      language_catalog_sha256:hash(JSON.stringify([[entry.language,entry.language_code,1]])),
+      matched_example:example,publication_manifest_sha256:seal,source_inventory_sha256:sourceHash});
+    await writeFile(path.join(tmp,'summary.json'),summary);
+    await writeFile(path.join(tmp,'local-edition-reader-checks.tsv'),'edition\tselected_complete_sha256\trecords\tscan_summary\tscan_summary_sha256\n'+
+      [edition,seal,1,'summary.json',hash(summary)].join('\t')+'\n');
+    const out=path.join(tmp,label);
+    const run=(...args)=>promisify(execFile)(process.execPath,[path.join(web,'check-edition-layout.mjs'),path.join(tmp,'editions.tsv'),out,edition,...args],{
+      env:{...process.env,TMPDIR:tmp,XDG_CONFIG_HOME:path.join(tmp,'c'),XDG_CACHE_HOME:path.join(tmp,'k'),XDG_DATA_HOME:path.join(tmp,'d')}})
+      .then(()=>({code:0}),e=>e);
+    if(expected){const pause=await run('--pause-after-members','1');assert.equal(pause.code,75,pause.stderr);}
+    const result=expected?await run('--resume'):await run();
+    const stat=JSON.parse(await readFile(path.join(out,'editions.jsonl')));
+    assert.equal(stat.fullLayoutAtBothWidths,true);
+    assert.equal(stat.nativeDefinitionExampleComparison,expected?'matched':'not-observed',label);
+    assert.deepEqual(stat.definitionExampleViews,expected?[1,1]:[0,0]);
+    if(!expected){
+      assert.equal(result.code,2);assert.equal(stat.readerReviewPending,true);
+      const issues=(await readFile(path.join(out,'issues.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+      const issue=issues.find(x=>x.problems.nativeDefinitionExample);
+      assert.deepEqual([issue.completeHash,issue.sourceInventorySha256],[seal,sourceHash]);
+    }else assert.equal(result.code,0,(await readFile(path.join(out,'issues.jsonl'),'utf8')).slice(0,600));
+  }
+});

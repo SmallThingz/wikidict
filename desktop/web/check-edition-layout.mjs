@@ -321,20 +321,20 @@ if (saved) {
   }
   assert.equal(creditedNames.size, 0, 'Progress names an uncommitted edition');
 }
-const productBundle = await build({stdin: {contents: "export {linkNameCandidate} from './check-edition-link-name.js'; export {mountAuditEntry,observeSourceBodyFragment,observeSourceHeadingFragment,observeSourceLookup,observeSourceSense,articleGeometryText,measureOutsideRange,hasRenderedHeading,entryTextProblems,expandArticleForInspection,normalizeVisibleText,unnamedLinksForInspection} from './check-edition-text.js'; export {renderEntry,revealFragment,unresolvedLocalFragments,validateInlineDestinationLayout} from './renderer.js'; export {mediaView,loadInlineImage,inlineImageActionURL} from './media.js';", resolveDir: web}, bundle: true, format: 'iife', globalName: 'Product', write: false});
+const productBundle = await build({stdin: {contents: "export {linkNameCandidate} from './check-edition-link-name.js'; export {mountAuditEntry,drawsDefinitionExample,observeSourceBodyFragment,observeSourceHeadingFragment,observeSourceLookup,observeSourceSense,articleGeometryText,measureOutsideRange,hasRenderedHeading,entryTextProblems,expandArticleForInspection,normalizeVisibleText,unnamedLinksForInspection} from './check-edition-text.js'; export {renderEntry,revealFragment,unresolvedLocalFragments,validateInlineDestinationLayout} from './renderer.js'; export {mediaView,loadInlineImage,inlineImageActionURL} from './media.js';", resolveDir: web}, bundle: true, format: 'iife', globalName: 'Product', write: false});
 const js = productBundle.outputFiles[0].text;
 const css = await readFile(path.join(web, 'style.css'), 'utf8');
 const font = await readFile(path.join(web, 'reader.ttf'));
 const browser = await chromium.launch({executablePath: process.env.CHROMIUM || '/opt/brave-bin/brave', headless: true, args: ['--no-sandbox']});
 
-async function inspectEntries(page, edition, entries, encoded=JSON.stringify({edition,entries})) {
+async function inspectEntries(page, edition, entries, definitionExample, encoded=JSON.stringify({edition,entries,definitionExample})) {
   try { return await page.evaluate(inspectBatch, encoded); }
   catch (e) {
     if (page.isClosed() || !browser.isConnected()) throw e;
     if (entries.length === 1) return [{error: String(e.message || e)}];
     const half = Math.ceil(entries.length / 2);
-    return [...await inspectEntries(page, edition, entries.slice(0, half)),
-      ...await inspectEntries(page, edition, entries.slice(half))];
+    return [...await inspectEntries(page, edition, entries.slice(0, half),definitionExample),
+      ...await inspectEntries(page, edition, entries.slice(half),definitionExample)];
   }
 }
 
@@ -725,7 +725,10 @@ try {
           rowsOnPage += batch.length;
           const entries=batch.map(r=>r.entry);
           const encodeStarted=performance.now();
-          const encoded=JSON.stringify({edition,entries});
+          const witness=scan.nativeDefinitionExample;
+          const definitionExample=witness && kind==='language' && isReaderMember(member) && index.metadata.language===witness.owner_heading &&
+            entries.some(e=>e.title===witness.exact_title) ? witness : undefined;
+          const model={edition,entries,definitionExample},encoded=JSON.stringify(model);
           costs.encode=(costs.encode || 0)+performance.now()-encodeStarted;
           if (verifyViewport && !parityDigest) {
             const results=[];
@@ -745,10 +748,10 @@ try {
           for (const [i,width] of widths.entries()) {
             const page=await viewport(width);
             const batchStarted=performance.now();
-            const rows = await inspectEntries(page,edition,entries,encoded);
+            const rows = await inspectEntries(page,edition,entries,definitionExample,encoded);
             const encodedMs=performance.now()-batchStarted;
             if (compareTransport && entries.length>=12 && !stat.transportParity?.some(v=>v.width===width)) {
-              const referenceStart=performance.now(),reference=await page.evaluate(inspectBatch,{edition,entries});
+              const referenceStart=performance.now(),reference=await page.evaluate(inspectBatch,model);
               const objectMs=performance.now()-referenceStart;
               const metricsOnly=rows=>rows.map(({batchExecutionMs,...metrics})=>metrics);
               assert.deepEqual(metricsOnly(rows),metricsOnly(reference),'Batch transport changed layout');
@@ -771,6 +774,9 @@ try {
                   } catch(e) { await issue(where,{sample:String(e.message || e)}); }
                 }
                 continue;
+              }
+              if (metrics.drawnDefinitionExample) {
+                stat.definitionExampleViews ??= widths.map(()=>0); ++stat.definitionExampleViews[i];
               }
               ++stat.views[i];
               stat.layout[i].bodyTextNodes += metrics.bodyNodes;
@@ -923,6 +929,8 @@ try {
     if (stat.reviewedExclusionSources === 'not-verified')
       await issue({completeHash},{reviewedExclusionSourcesNotVerified:stat.namespaceCoverageTotals.reviewed_nonlexical_rows});
     const pendingDefinitions = stat.nativeSourceDefinitions?.unmatched > 0;
+    if (stat.nativeDefinitionExampleComparison==='not-observed')
+      await issue({completeHash,sourceInventorySha256:sourceHash},{nativeDefinitionExample:stat.nativeDefinitionExample,views:stat.definitionExampleViews});
     if (pendingDefinitions)
       await issue({completeHash},{nativeSourceDefinitionsRequiringReview:stat.nativeSourceDefinitions});
     delete stat.languageCatalog;
