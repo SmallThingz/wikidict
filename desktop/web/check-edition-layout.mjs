@@ -13,17 +13,18 @@ import {build} from 'esbuild';
 import {decode, decodeAlias} from './blob.js';
 import {activateLink,parityObservation} from './check-edition-viewport.mjs';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
-import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifyMemberLookup, verifySourceSense, reviewedBannerCheck, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
+import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifyMemberLookup, verifySourceSense, reviewedBannerCheck, sourcePartitionReview, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
 import {recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationInventory, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, extendDirectTables, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(web, '../..');
 if (process.argv.slice(2).join(' ') === '--help') {
-  console.log('node desktop/web/check-edition-layout.mjs INVENTORY.tsv NEW_OUTPUT_DIR EDITION... [--resume] [--require-source-pages] [--compare-transport] [--verify-viewport-parity] [--pause-after-members N] [--checkpoint-rows N] [--pause-after-rows N] [--scroll-review CASES.json] [--figure-witness FILE.json]');
+  console.log('node desktop/web/check-edition-layout.mjs INVENTORY.tsv NEW_OUTPUT_DIR EDITION... [--resume] [--require-source-pages] [--compare-transport] [--verify-viewport-parity] [--pause-after-members N] [--checkpoint-rows N] [--pause-after-rows N] [--scroll-review CASES.json] [--source-partitions FILE.json] [--figure-witness FILE.json]');
   console.log('Atomic checkpoints retain each completed member and at most 2048 processed rows within a member. --resume requires the same inputs and renderer. --checkpoint-rows N (1..2048) selects a smaller interval; --pause-after-rows N stops at the next checkpoint. Pause options exit 75.');
   console.log('--require-source-pages requires source-bound selections and a distinct page and revision ID for every selected XML page, matched to the sealed producer index by page and counted by namespace. This does not attest content fidelity.');
   console.log('A --scroll-review row may specify sourceSense:{heading,code,section,text} for one directly owned visible definition. Add etymology (a compiled section anchor or explicit null for no origin) to require its recorded lexical owner. Its group must also match sourceInventorySha256 in the inventory.');
   console.log('An optional sourceLookup:{heading,code,section,name,target} checks one visible and keyboard-accessible lookup against the same source selection. Add fragment to require the exact dispatched section or sense; this does not attest that the destination exists. Optional tableCell:[table,row,cell] uses one-based direct section table, physical row and cell positions (not expanded spans).');
+  console.log('--source-partitions reads [{edition,completeHash,sourceInventorySha256,titles:[{title,owners:[{code,section}],exhaustive:false}]}]. Each code needs one direct record with its own literal level-2 section and no other reviewed owner’s section. Set exhaustive only if all source owners are known. Results are in editions.jsonl and issues.jsonl; not source derivation or layout evidence. Reviewed titles for the Lithuanian 20261001 source are in desktop/web/testdata/lt-20261001-source-partitions.json; supply a matching private selection, not a guessed digest.');
   console.log('A memberLookup uses the sourceLookup fields with a required fragment and destination:{ordinal,offset,length,focusedId}. It follows the keyboard dispatch to that exact direct record in the same selected language member, and verifies visible focus. This compiled-route check does not compare source pages or search sibling members.');
   console.log('A sourceHeadingFragment:{heading,code,section,label,fragment} requires the literal source destination to navigate to the visible, focused section heading in that entry.');
   console.log('A sourceBodyFragment:{heading,code,section,kind,fragment,text} checks one addressed direct definition or paragraph against its source and visible focus target.');
@@ -38,6 +39,9 @@ function option(name, takesValue = false) {
   if (takesValue) assert(removed[1], `Missing value for ${name}`);
   return takesValue ? removed[1] : true;
 }
+const partitionFile = option('--source-partitions',true);
+const partitionCases = partitionFile ? JSON.parse(await readFile(partitionFile,'utf8')) : null;
+if (partitionFile) assert.ok(Array.isArray(partitionCases) && partitionCases.length,'Expected source partition reviews');
 const scrollFile = option('--scroll-review',true);
 const scrollCases = scrollFile ? JSON.parse(await readFile(scrollFile,'utf8')) : null;
 const compareTransport=option('--compare-transport');
@@ -148,6 +152,15 @@ async function bindReview(edition, sha, names) {
 }
 const sourceChecks = [['sourceSense',verifySourceSense],['sourceLookup',verifySourceLookup],['sourceHeadingFragment',verifySourceHeadingFragment],['sourceBodyFragment',verifySourceBodyFragment]];
 const hasSourceCheck = row => sourceChecks.some(([key])=>Object.hasOwn(row,key));
+const partitionsByEdition=new Map();
+for (const {edition,completeHash,sourceInventorySha256,titles} of partitionCases ?? []) {
+  assert.ok(editions.includes(edition) && !partitionsByEdition.has(edition),
+    'Source partitions require one review for a fully selected edition');
+  assert.equal(completeHash,selections.get(edition)[3],'Source partition publication differs from selection');
+  assert.match(sourceInventorySha256 ?? '',/^[0-9a-f]{64}$/,'Source partitions require a discovery digest');
+  assert.equal(sourceInventorySha256,selectedSourceHash(edition),'Source partition inventory differs from discovery');
+  partitionsByEdition.set(edition,sourcePartitionReview(titles));
+}
 for (const group of scrollCases ?? []) {
   if (Object.values(group.members).some(items=>items.some(hasSourceCheck))) {
     assert.match(group.sourceInventorySha256 ?? '', /^[0-9a-f]{64}$/, 'Source-bound review requires its discovery digest');
@@ -331,7 +344,7 @@ try {
   const inputPaths = ['check-edition-layout.mjs','check-edition-batch.js','check-edition-viewport.mjs','check-edition-publication.mjs','check-edition-fallback.mjs','check-edition-record-owners.mjs','../../compiler/tools/reviewed_source_page_counts.json','blob.js','library.js','validate.js','xz.js','package.json','pnpm-lock.yaml'];
   const sources = {};
   for (const file of inputPaths) sources[file] = await fileDigest(path.join(web,file));
-  const binding = {version:1, ...selectionBinding, requireSourcePages, sources,
+  const binding = {version:1, ...selectionBinding, ...(partitionCases && {sourcePartitionsSha256:digest(JSON.stringify(partitionCases))}), requireSourcePages, sources,
     bundle:digest(js), css:digest(css), font:digest(font), browser:browser.version(),
     executable:await fileDigest(process.env.CHROMIUM || '/opt/brave-bin/brave'), node:process.version, widths, checkpointRows, verifyViewport, compareTransport:!!compareTransport, scrollCasesSha256:scrollCases ? digest(JSON.stringify(scrollCases)) : null, figureWitness:figureWitness ?? null};
   let parityDigest = saved?.parityDigest ?? null;
@@ -553,6 +566,11 @@ try {
     const root = path.resolve(repo, relative);
     const {members,manifest:{date}} = publicationInventory(await readPublicationManifest(root),edition,selectedStatus,completeHash);
     const checkBanner = reviewedBannerCheck(edition,date);
+    const partitions = partitionsByEdition.get(edition);
+    if (partitions) {
+      if (previous?.stat) partitions.validate(stat.partitionRows,stat.decoded);
+      else stat.partitionRows=partitions.start();
+    }
     if (checkBanner) stat.reviewedLanguageBanners ??= {checked:0,conflicts:0};
     stat.members = members.length;
     const sourceHash = selectedSourceHash(edition);
@@ -729,6 +747,7 @@ try {
             // A raw alias presentation and its destination have distinct stored bodies.
             entry.source_edition = edition;
             entry.source_title = alias ? alias.alias.source_title : ['language','supplemental'].includes(index.metadata.kind) ? row.title : null;
+            partitions?.observe(stat.partitionRows,entry,member);
             const banners = checkBanner?.(entry);
             if (banners) {
               stat.reviewedLanguageBanners.checked += banners.checked;
@@ -768,6 +787,16 @@ try {
     Object.assign(stat, await finishPublication(edition));
     if (sourceHash !== undefined) stat.sourceInventorySha256 = sourceHash;
     Object.assign(stat, editionCoverage(stat, scan, members, reviewed ? mainSources : undefined));
+    if (partitions) {
+      const result=partitions.finish(stat.partitionRows,stat.enumerated && stat.indexed===stat.decoded);
+      delete stat.partitionRows;
+      const {issues,...counts}=result;
+      stat.sourcePartitions={casesSha256:partitions.casesSha256,...counts};
+      if (result.status!=='matched') {
+        stat.readerReviewPending=true;
+        await issue({completeHash,sourceInventorySha256:sourceHash},{sourcePartitions:result});
+      }
+    }
     if (reviewed) {
       delete stat.mainSourceMask;
       stat.reviewedLanguageRecords = reviewedRecordCoverage(reviewed, stat.reviewedMembers, stat.enumerated);
@@ -850,7 +879,7 @@ try {
     // Earlier editions (including fully resumed ones) and separate review
     // witnesses may have changed while later editions were being rendered.
     for (const edition of memberStamps.keys()) await finishPublication(edition);
-    await writeFile(path.join(out,'run.json'),JSON.stringify({editions,widths,requireSourcePages,inventorySha256:digest(inventoryBytes),readerTableSha256:digest(readerTable),productBundleSha256:digest(js),cssSha256:digest(css),fontSha256:digest(font),browser:browser.version(),issues:issueCount,incompleteEditions})+'\n');
+    await writeFile(path.join(out,'run.json'),JSON.stringify({editions,widths,requireSourcePages,...(partitionCases && {sourcePartitionsSha256:binding.sourcePartitionsSha256}),inventorySha256:digest(inventoryBytes),readerTableSha256:digest(readerTable),productBundleSha256:digest(js),cssSha256:digest(css),fontSha256:digest(font),browser:browser.version(),issues:issueCount,incompleteEditions})+'\n');
   }
   if (process.exitCode !== 75 && incompleteEditions) process.exitCode = 2;
 } finally {await browser.close(); await summary.close(); await failures.close(); await progress.close(); await directory.close();}

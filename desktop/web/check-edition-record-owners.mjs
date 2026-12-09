@@ -513,3 +513,75 @@ export async function verifySourceBodyFragment(page,entry,witness) {
   assert.equal(normalizeVisibleText(seen.text),normalizeVisibleText(text),'Source body text differs: '+fragment);
   return seen;
 }
+
+// Evaluate a reviewer's source-derived partitions during ordinary decoding.
+// A word being present somewhere, or its headings being scattered between
+// members, is not evidence of one intact direct record per source owner.
+export function sourcePartitionReview(cases) {
+  assert.ok(Array.isArray(cases) && cases.length,'Empty source partition review');
+  const byTitle=new Map(), nonblank=s=>typeof s==='string' && s.trim().length>0;
+  for (const [index,{title,owners,exhaustive=false}] of cases.entries()) {
+    assert.ok(nonblank(title) && !byTitle.has(title) && typeof exhaustive==='boolean' &&
+      Array.isArray(owners) && owners.length,'Invalid source partition case');
+    const codes=new Map(), labels=new Map();
+    for (const [i,{code,section}] of owners.entries()) {
+      assert.ok(nonblank(code) && nonblank(section) && !codes.has(code) && !labels.has(section),'Ambiguous source partition');
+      codes.set(code,i);labels.set(section,i);
+    }
+    byTitle.set(title,{index,codes,labels,exhaustive});
+  }
+  return {
+    casesSha256:createHash('sha256').update(JSON.stringify(cases)).digest('hex'),
+    start:()=>cases.map(({owners})=>({owners:owners.map(()=>({rows:0,intact:0})),unexpected:0,examples:[]})),
+    validate(state,decoded) {
+      const count=n=>Number.isSafeInteger(n) && n>=0;
+      assert.ok(Array.isArray(state) && state.length===cases.length,'Missing source partition checkpoint');
+      let total=0;
+      for (const [i,row] of state.entries()) {
+        assert.ok(row && Array.isArray(row.owners) && row.owners.length===cases[i].owners.length &&
+          count(row.unexpected) && Array.isArray(row.examples) && row.examples.length<=4,'Invalid source partition checkpoint');
+        total+=row.unexpected;
+        for (const o of row.owners) {
+          assert.ok(o && count(o.rows) && count(o.intact) && o.intact<=o.rows,'Invalid source partition counts');
+          total+=o.rows;
+        }
+      }
+      assert.ok(count(decoded) && total<=decoded,'Source partition counts exceed decoded records');
+    },
+    observe(state,entry,member) {
+      const review=byTitle.get(entry.title);
+      if (!review || entry.kind!=='language') return;
+      const {index,codes,labels,exhaustive}=review, row=state[index], own=codes.get(entry.language_code);
+      let matching=0, foreign=0;
+      for (const section of entry.sections) if (section.level===2 && labels.has(section.title)) {
+        if (labels.get(section.title)===own) ++matching; else ++foreign;
+      }
+      let reason;
+      if (own===undefined) {
+        if (!foreign && !exhaustive) return;
+        ++row.unexpected;reason='unexpected-owner';
+      } else {
+        const stats=row.owners[own];++stats.rows;
+        if (matching===1 && foreign===0) ++stats.intact;
+        if (stats.rows>1) reason='duplicate-owner';
+        else if (foreign) reason='foreign-section';
+        else if (matching!==1) reason=matching?'duplicate-section':'missing-section';
+      }
+      if (reason && row.examples.length<4)
+        row.examples.push({member,code:entry.language_code,matching,foreign,reason});
+    },
+    finish(state,complete) {
+      const issues=[];let expected=0,matched=0;
+      for (const [i,{title,owners}] of cases.entries()) {
+        const row=state[i], unresolved=[];
+        for (const [j,owner] of owners.entries()) {
+          const {rows,intact}=row.owners[j];++expected;
+          if (rows===1 && intact===1) ++matched;else unresolved.push({...owner,rows,intact});
+        }
+        if (unresolved.length || row.unexpected)
+          issues.push({title,unresolved,unexpected:row.unexpected,examples:row.examples});
+      }
+      return {titles:cases.length,expected,matched,status:!complete?'incomplete-scan':issues.length?'different':'matched',issues};
+    }
+  };
+}
