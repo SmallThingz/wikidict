@@ -10,6 +10,7 @@ import {buildIndex} from './blob.js';
 import {findRecord, publicationMemberStem, validPublicationDate} from './library.js';
 import {openSource, storageIsXz} from './xz.js';
 import {mainSourceCoverage, reviewedLanguageRecords} from './check-edition-record-owners.mjs';
+import {datedEmptyArchive,datedEmptyComparison,reviewedEmptyRevisions} from './check-edition-empty-source.mjs';
 import {verifyFallbackReport} from './check-edition-fallback.mjs';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -640,6 +641,10 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
       const xml = manifest.build_inputs.files.filter(([, , filename]) => filename.startsWith(prefix) &&
         /^pages-meta-current[0-9]*\.xml(?:-p[0-9]+p[0-9]+)?\.bz2$/.test(filename.slice(prefix.length)));
       if (xml.length) evidence.pageCounts.xmlMemberSha1 = Object.fromEntries(xml.map(row=>[row[2],row[4]]));
+      if(status==='empty' && xml.length===1){
+        const [,,name,bytes,sha1]=xml[0];
+        evidence.pageCounts.singleEmptyXml={name,bytes,sha1};
+      }
     }
   }
   let namespaces, excludedTitles, coverageIndexSha;
@@ -697,6 +702,8 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
           'Review metadata differs from publication', 8 * 1024 * 1024);
         const execution = publicationJson(raw, reviewFile);
         excludedTitles = checkExecutionReview(execution, report, manifest);
+        const archived=datedEmptyArchive(evidence.pageCounts?.singleEmptyXml);
+        if(archived)evidence.pageCounts.emptyRevisionsMatch=reviewedEmptyRevisions(archived,execution.rows);
         if (coverageIndexSha !== undefined)
           assert.equal(execution.page_index_sha256, coverageIndexSha, 'Reviewed page index differs from whole-edition coverage');
         if (includeExcludedTitles) evidence.excludedTitles = excludedTitles;
@@ -1133,6 +1140,11 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     const rows = census.namespace_rows;
     checkCensusRows(rows, census.input_pages, 'XML');
     const index = report.producer_page_index;
+    if(Object.hasOwn(census,'single_empty_xml')){
+      const a=census.single_empty_xml,s=pageCounts.singleEmptyXml;
+      assert.ok(a && s && a.name===s.name && a.bytes===s.bytes && a.sha1===s.sha1 && validDigest(a.sha256),
+        'Native empty XML archive differs from selected source');
+    }
     if (Object.hasOwn(census, 'matched_page_ids_index_sha256')) {
       const pin = census.matched_page_ids_index_sha256;
       assert.ok(validDigest(pin) && pin === scan.nativeProducerIndexSha256,
@@ -1438,6 +1450,12 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
   if (Object.hasOwn(report,'redirect_edges_sha256')) {
     assert.ok(validDigest(report.redirect_edges_sha256),'Invalid native redirect edge fingerprint');
     scan.nativeRedirectEdgesSha256 = report.redirect_edges_sha256;
+  }
+  const empty=pageCounts?.singleEmptyXml,archived=datedEmptyArchive(empty);
+  if(sourceHash!==undefined && archived){
+    const census=report.source_xml_page_coverage;
+    scan.datedEmptySource=datedEmptyComparison(archived,empty,census?.single_empty_xml,census?.namespace_rows,
+      pageCounts.dispositions,pageCounts.emptyRevisionsMatch,scan.nativeXmlStoredExclusions);
   }
   return scan;
 }
@@ -1896,6 +1914,8 @@ export function editionCoverage(stat, scan, members, mainSources) {
     coverage.mainRedirectTargetComparison = verdict;
     if (verdict !== 'matched' && verdict !== 'no-emitted-main-redirects') coverage.readerReviewPending = true;
   }
+  if(['different-namespace-census','different-main-dispositions','different-reviewed-revisions'].includes(scan.datedEmptySource?.comparison))
+    coverage.readerReviewPending=true;
   // The scan can attest to the right generation and still contradict it.
   // No redirect or ordinary record can come from a publication with no members.
   if (coverage.emptyCatalog && scan.nativeComparison === 'matched' && scan.nativeDistinctDestinations > 0) {

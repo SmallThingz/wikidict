@@ -392,7 +392,7 @@ async function sample(page, payload, filename, keyboard) {
 
 let issueCount = 0, incompleteEditions = 0;
 try {
-  const inputPaths = ['check-edition-layout.mjs','check-edition-batch.js','check-edition-viewport.mjs','check-edition-publication.mjs','check-edition-fallback.mjs','check-edition-record-owners.mjs','../../compiler/tools/reviewed_source_page_counts.json','blob.js','library.js','entry-body.js','validate.js','xz.js','package.json','pnpm-lock.yaml'];
+  const inputPaths = ['check-edition-layout.mjs','check-edition-batch.js','check-edition-viewport.mjs','check-edition-publication.mjs','check-edition-fallback.mjs','check-edition-empty-source.mjs','../../compiler/docs/empty-source-audit-2026-11-26.json','check-edition-record-owners.mjs','../../compiler/tools/reviewed_source_page_counts.json','blob.js','library.js','entry-body.js','validate.js','xz.js','package.json','pnpm-lock.yaml'];
   const sources = {};
   for (const file of inputPaths) sources[file] = await fileDigest(path.join(web,file));
   const binding = {version:1, ...selectionBinding, ...(partitionCases && {sourcePartitionsSha256:digest(JSON.stringify(partitionCases))}), requireSourcePages, sources,
@@ -1066,6 +1066,10 @@ try {
     if (stat.namespaceAliasMismatches?.length)
       await issue({completeHash}, {namespaceAliasCounts:stat.namespaceAliasMismatches});
     const missingSourcePages = requireSourcePages && stat.sourcePageIdentities !== 'matched';
+    if(stat.datedEmptySource && stat.datedEmptySource.comparison!=='matched'){
+      if(requireSourcePages)stat.readerReviewPending=true;
+      await issue({completeHash,sourceInventorySha256:sourceHash},{datedEmptySource:stat.datedEmptySource});
+    }
     if (missingSourcePages) await issue({completeHash},{sourcePageIdentities:stat.sourcePageIdentities});
     if (missingSourcePages || !(stat.fullLayoutAtBothWidths || stat.emptyCatalog) || stat.nativeScanEvidenceMissing || stat.readerReviewPending || stat.categories.missingHeading ||
         stat.namespaceRecordMismatches?.length || stat.namespaceAliasMismatches?.length || stat.reviewedLanguageRecords?.status === 'missing' ||
