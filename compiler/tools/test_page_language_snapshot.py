@@ -23,7 +23,8 @@ def fixture(root, with_prefix=True):
     root.mkdir(parents=True, exist_ok=True)
     ns = root.parent / 'namespace-registry.tsv'
     ns.write_bytes(b'# wikidict-namespace-registry-v1\n# wiki\ttestwiktionary\n# dump-date\t20261001\n# content-language\ten\n')
-    response = encode({'query': {'pages': [
+    response = encode({'batchcomplete': True, 'curtimestamp': '2026-11-09T05:20:03Z',
+                       'query': {'general': {'wikiid': 'testwiktionary'}, 'pages': [
         {'pageid': i, 'ns': 0, 'title': f'controlled-{i}', 'contentmodel': 'wikitext',
          'lastrevid': i + 101, 'revisions': [{'revid': i + 100}]} for i in (10, 20)]}})
     (root / p.RAW).write_bytes(response)
@@ -179,6 +180,31 @@ class PageLanguageStagingTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Duplicate selected revision'):
                 p.validated_capture(main)
 
+    def test_complete_api_batch_must_identify_the_selected_wiki_and_observation(self):
+        data = Path(__file__).with_name('testdata')/'hu-wmf5-source'
+        original = (data/p.RAW).read_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            index = json.loads((data/p.SNAPSHOT).read_bytes())
+            info = index['responses'][0]
+            for scope,key,value in (
+                ('general','wikiid','ruwiktionary'), ('query','general',None),
+                ('response','curtimestamp','2026-11-19T00:00:00Z'),
+                ('response','batchcomplete',1), ('response','batchcomplete',False),
+                *(( 'response', k, {}) for k in ('error','errors','warnings','continue')),
+                *(( 'query', k, []) for k in ('normalized','redirects','interwiki','converted','badrevids')),
+            ):
+                with self.subTest(scope=scope,key=key,value=value):
+                    batch = json.loads(original)
+                    scope_dict = {'response':batch, 'query':batch['query'], 'general':batch['query']['general']}[scope]
+                    scope_dict[key] = value
+                    raw = encode(batch)
+                    (root/p.RAW).write_bytes(raw)
+                    info.update(bytes=len(raw),sha256=digest(raw))
+                    rewrite(root,index)
+                    with self.assertRaisesRegex(ValueError,'response batch'):
+                        p.validated_capture(root/p.SNAPSHOT)
+
     def test_optional_capture_digest_never_weakens_required_identity_or_range_checks(self):
         for field, value in (('expanded_sha256', 1), ('expanded_sha256', False),
                              ('expanded_sha256', ''), ('expanded_sha256', 'bad'),
@@ -308,7 +334,12 @@ class PageLanguageStagingTests(unittest.TestCase):
             with patch.object(b, 'source_fingerprint', return_value='controlled-source'), patch.object(b.shutil, 'which', return_value=str(compiler)):
                 first = b.build_input_identity([], 'controlled-compiler', None, None, None, snapshots, validate_auxiliary=True)
                 index = json.loads(main.read_text())
-                index['responses'][0]['observed_utc'] = '2026-11-09T05:21:03Z'
+                timestamp = '2026-11-09T05:21:03Z'
+                response = json.loads(main.with_name(p.RAW).read_bytes())
+                response['curtimestamp'] = timestamp
+                raw = encode(response)
+                main.with_name(p.RAW).write_bytes(raw)
+                index['responses'][0].update(observed_utc=timestamp, bytes=len(raw), sha256=digest(raw))
                 rewrite(main.parent, index)
                 second = b.build_input_identity([], 'controlled-compiler', None, None, None, snapshots, validate_auxiliary=True)
             self.assertNotEqual(first['auxiliary_snapshot_sha256'], second['auxiliary_snapshot_sha256'])

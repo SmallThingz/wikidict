@@ -1,6 +1,6 @@
 """Validate and stage indexed page-language inputs; no acquisition or CLI.
 
-This layer binds complete files, ranges and selected namespace identity. The
+This layer binds complete files, ranges, observed batches and page identities. The
 native provider validates API/source-profile semantics and parses each prefix.
 Current observations never assert the historical dump's language policy.
 """
@@ -127,7 +127,16 @@ def _ranges(index, raw, html):
             _fail('response range differs from store')
         _utc(item['observed_utc'])
         response = _json(raw[offset:end])
-        pages = response.get('query', {}).get('pages') if isinstance(response, dict) and isinstance(response.get('query'), dict) else None
+        if (not isinstance(response, dict) or response.get('batchcomplete') is not True or
+                response.get('curtimestamp') != item['observed_utc'] or
+                any(k in response for k in ('error', 'errors', 'warnings', 'continue'))):
+            _fail('incomplete or mistimed response batch')
+        query = response.get('query')
+        if (not isinstance(query, dict) or not isinstance(query.get('general'), dict) or
+                query['general'].get('wikiid') != index['wiki'] or
+                any(k in query for k in ('normalized', 'redirects', 'interwiki', 'converted', 'badrevids'))):
+            _fail('response batch wiki or exact selection differs')
+        pages = query.get('pages')
         if not isinstance(pages, list) or not 1 <= len(pages) <= MAX_RECORDS - remaining:
             _fail('invalid response page inventory')
         rows.append([_response_page_identity(p) for p in pages])
