@@ -962,6 +962,45 @@ class PublicationPageCoverageTests(unittest.TestCase):
             '10\tTemplate\tTemplate\tfirst-letter\t0\t0\t0\t\tcompile_only\tstandard_build_input\n'
             '14\tCategory\tCategory\tfirst-letter\t0\t0\t0\t\tcompile_only\tstandard_build_input\n')
 
+    def test_ordered_writer_redirect_verification_inflates_sql_once_without_a_sorted_copy(self):
+        from types import SimpleNamespace
+        import prepare_page_redirects as redirects
+        from verify_source_index import verify_source_redirect_sql
+        with tempfile.TemporaryDirectory() as work:
+            base = Path(work)
+            wiki, date = 'gvwiktionary', '20261001'
+            sql = base / f'{wiki}-{date}-redirect.sql.gz'
+            wire = base / 'wire.tsv'
+            schema = (b"CREATE TABLE `redirect` (\n  `rd_from` int,\n  `rd_namespace` int,\n"
+                      b"  `rd_title` varbinary(255),\n  `rd_interwiki` varbinary(255),\n  `rd_fragment` varbinary(255)\n);\n")
+            registry = SimpleNamespace(routes={0: ('', 'language')}, sha256='1'*64)
+            for order, passes in (([],1),([3,7],1),([7,3],2)):
+                with self.subTest(order=order):
+                    values = ','.join(f"({n},0,'T{n}',NULL,'Section_{n}')" for n in order)
+                    sql.write_bytes(gzip.compress(schema + (('INSERT INTO `redirect` VALUES '+values+';\n').encode() if order else b'')))
+                    source = sql.read_bytes()
+                    files = [(wiki,date,sql.name,len(source),hashlib.sha1(source).hexdigest())]
+                    ids = SimpleNamespace(index_sha256='2'*64,registry=registry,track_redirect_targets=True,
+                        redirects={n:(None,f'T{n}'.encode()) for n in order})
+                    identity = dict(source=dict(wiki=wiki,date=date),sql_sha256=hashlib.sha256(source).hexdigest())
+                    canonical = (redirects.header(identity) +
+                        b''.join(redirects.wire_row((n,0,f'T{n}'.encode(),None,f'Section_{n}'.encode())) for n in sorted(order)) +
+                        f'# end\t{len(order)}\n'.encode())
+                    wire.write_bytes(canonical)
+                    files_before = set(base.iterdir())
+                    def check():
+                        return verify_source_redirect_sql(sql,wiki,date,files,ids,writer_wire=wire)['writer_provider']
+                    with mock.patch.object(redirects,'source_records',wraps=redirects.source_records) as parsed:
+                        self.assertEqual(check(), dict(row_count=len(order),output_bytes=len(canonical),
+                                                      output_sha256=hashlib.sha256(canonical).hexdigest()))
+                        self.assertEqual(parsed.call_count,passes)
+                    if passes == 1:
+                        for damaged in [canonical + b'x',canonical[:-1],canonical.replace(b'# end',b'# fin')] + (
+                                [canonical.replace(b'Section_3'.hex().encode(),b'Section_7'.hex().encode())] if order else []):
+                            wire.write_bytes(damaged)
+                            with self.assertRaises(ValueError): check()
+                    self.assertEqual(set(base.iterdir()),files_before)
+
     def test_all_redirect_sql_targets_and_writer_fragment_provider_before_encoding(self):
         import argparse
         import download_wiktionaries as discovery
