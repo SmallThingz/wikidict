@@ -188,15 +188,47 @@ def verify_source_redirect_sql(path, edition, date, files, page_ids, *, writer_w
     wire_proof = None
     with selected_sql_input(path, edition, date, files, 'redirect', wire_digest=True,
                             size_limit=redirects.MAX_SQL_BYTES) as (source, sha1, digest):
+        expected = None
+        if writer_wire is not None:
+            binding = file_binding(writer_wire)
+            wire = writer_wire.resolve(strict=True)
+            initial = redirects.stamp(wire)
+            if initial[2] > redirects.MAX_OUTPUT_BYTES:
+                raise ValueError('Oversized derived redirect snapshot')
+            identity = dict(schema=redirects.SCHEMA, source=dict(wiki=edition, date=date), sql_sha256=digest)
+            header = redirects.header(identity)
+            expected, length, previous = hashlib.sha256(header), len(header), 0
         for record in redirects.source_records(source):
             compare(record)
+            if expected is not None:
+                if record[0] > previous:
+                    line = redirects.encode_checked(record)
+                    expected.update(line)
+                    length += len(line)
+                    previous = record[0]
+                else:
+                    expected = None  # Valid SQL need not be ordered; use the maintained unordered join.
         if writer_wire is not None:
-            # Compare using the maintained generator's canonical wire contract,
-            # including unordered SQL and exact fragments; no snapshot recreation.
-            binding = file_binding(writer_wire)
-            identity = dict(schema=redirects.SCHEMA, source=dict(wiki=edition, date=date), sql_sha256=digest)
-            source.seek(0)
-            wire_proof = redirects.validate_wire(writer_wire.resolve(strict=True), identity, sql=source)
+            if expected is None:
+                source.seek(0)
+                wire_proof = redirects.validate_wire(wire, identity, sql=source)
+            else:
+                # Sorted source rows define the exact provider stream. Hash the existing
+                # file, not a regenerated sidecar; do not inflate and parse SQL a second time.
+                footer = f'# end\t{count}\n'.encode()
+                expected.update(footer)
+                length += len(footer)
+                if length != initial[2]:
+                    raise ValueError('Derived redirect size differs from selected SQL')
+                with os.fdopen(os.open(wire, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+                    st = os.fstat(stream.fileno())
+                    if (not stat.S_ISREG(st.st_mode) or
+                            (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns) != initial):
+                        raise ValueError('Selected Writer redirect provider changed before hashing')
+                    measured = hashlib.file_digest(stream, 'sha256').hexdigest()
+                if measured != expected.hexdigest():
+                    raise ValueError('Derived redirect differs from selected SQL')
+                wire_proof = dict(row_count=count, output_bytes=length, output_sha256=measured)
             if file_binding(writer_wire) != binding:
                 raise ValueError('Selected Writer redirect provider changed during validation')
     if count != len(page_ids.redirects):
