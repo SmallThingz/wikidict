@@ -7,8 +7,8 @@ import {mediaView,trimMedia,loadInlineImage,inlineImageActionURL} from '../../me
 import {__WIKIDICT_SETTINGS_API__ as settingsAPI} from '../settings.mjs';
 import {buildIndex, decode, RawSource} from '../../blob.js';
 import {openSource} from '../../xz.js';
-import {collections, search, readingLink, readEntry} from '../../library.js';
-import {entryClue as clue, hitKey as key, refreshSavedClue} from '../../preview.js';
+import {collections, exact, search, readingLink, readEntry} from '../../library.js';
+import {entryClue as clue, hitKey as key, refreshSavedClue,sameListedWord} from '../../preview.js';
 import {linkTargetParts, sourceSpecialPageURL, isSourceSpecialPageTitle, safeURL} from '../../validate.js';
 import {renderEntry, revealFragment, revealReadingAncestors, validateInlineDestinationLayout} from '../../renderer.js';
 import {declensionRows, checkCrepansRows} from '../../table-float-body-cases.mjs';
@@ -204,7 +204,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     clearMedia:()=>{assert.ok(clearCachedMedia,'Unexpected cache mutation');return clearCachedMedia();},
     trimMedia:mb=>{assert.ok(trimCachedMedia,'Unexpected cache trim');return trimCachedMedia(mb);},
     setTimeout(fn) {const id=++timerId;timers.set(id,fn);return id;},clearTimeout(id) {timers.delete(id);},
-    clue, key, refreshSavedClue,
+    clue, key, refreshSavedClue,sameListedWord,
     linkTargetParts, sourceSpecialPageURL, isSourceSpecialPageTitle, safeURL, revealFragment, revealReadingAncestors,
     validateInlineDestinationLayout, speechSynthesis: {cancel() {}},
     renderEntry(...args) {
@@ -2997,4 +2997,29 @@ bounded('a second pager event inside a native page borrow does not report a fail
   assert.deepEqual(events,[4]);
   assert.equal(h.entry.dataset.nativeArticle,'native');
   assert.equal(feedback.textContent,'Rows 5–8 of 10.');
+});
+
+bounded('native word-list adapter removes only the contradictory German selection, not its valid raw key',async()=>{
+ const spec=originalGermanFigures.find(s=>s.page===519864),bytes=await readFile(new URL('../../testdata/de-tiff/p519864.wikblb',import.meta.url));
+ assert.equal(createHash('sha256').update(bytes).digest('hex'),spec.sha);
+ const raw=new RawSource(new Blob([bytes])),index=await buildIndex(raw),loads=[];
+ const member={id:'retained-de',name:'dewiktionary-20261001-'+createHash('sha256').update(index.metadata.language).digest('hex')+'.wikblb',
+  ...index,source:{read(offset,n){loads.push([offset,n]);return raw.read(offset,n);}}};
+ const hit=exact(collections([member]),{context:member.id,title:spec.title});
+ // Valid lookup key, inconsistent source labels; no mutation of either blob or user store.
+ const bad={...hit,source_edition:'svwiktionary'}, entries=[bad,hit];
+ const lists=savedListPort(undefined,true),h=harness({wordLists:lists.api,dictionaryInputs:[member],
+  storedState:{saved:entries,history:[],settings:{},sources:[],scores:{}}});
+ await h.ready;await h.requestRoute('saved');
+ const act=async leaf=>{h.panel.dispatchEvent(Object.assign(new Event('click'),{leaf}));await lists.actions.at(-1);};
+ const first=lists.mounted.at(-1);
+ await act(first.rows[0]);assert.match(h.status.textContent,/Selected word differs/);assert.deepEqual(loads,[]);
+ await act(first.removals[0]);
+ const next=lists.mounted.at(-1);assert.notEqual(next,first);
+ assert.deepEqual(Array.from(next.hits,v=>[v.title,v.source_edition]),[[spec.title,'dewiktionary']]);
+ await act(next.rows[0]);
+ assert.deepEqual(loads,[[spec.offset,spec.length]]);assert.equal(h.replies.at(-1).title,spec.title);
+ const saved=h.requests.filter(r=>r.type==='saveState').at(-1).args;
+ assert.deepEqual(Array.from(saved.saved,v=>v.source_edition),['dewiktionary']);
+ assert.deepEqual(Array.from(saved.history,v=>v.title),[spec.title]);
 });

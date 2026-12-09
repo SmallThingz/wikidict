@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
 import {readFile} from 'node:fs/promises';
-import {entryClue,hitKey,refreshSavedClue} from './preview.js';
+import {entryClue,hitKey,refreshSavedClue,sameListedWord} from './preview.js';
 
 const source=await readFile(new URL('app.js',import.meta.url),'utf8');
 const openStart=source.indexOf('async function open('),openEnd=source.indexOf('async function openLink(',openStart);
@@ -15,7 +15,7 @@ function fixture({saved=[],enabled=true}={}){
  const previous={title:'previous excerpt'},previousHit={dictionary:'control',title:previous.title};
  const context={renderVersion:0,readingTrail:[],current:previous,currentHit:previousHit,
   status:(...args)=>calls.push(['status',...args]),readForView:async()=>entry,
-  clue:entryClue,key:hitKey,refreshSavedClue,
+  clue:entryClue,key:hitKey,refreshSavedClue,sameListedWord,
   state:{settings:{historyLimit:enabled?100:0},saved,history:[]},
   flushSave:()=>{calls.push(['save']);entered.resolve();return save.promise;},
   navigate:route=>calls.push(['navigate',route]),revealFragment:()=>true,entryView:{firstElementChild:null}};

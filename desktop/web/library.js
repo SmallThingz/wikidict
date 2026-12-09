@@ -242,6 +242,11 @@ export async function readEntry(dictionaries,hit,load) {
   if(overlay&&(!edition||group(context)!==edition||
       (row.source_kind!=null&&row.source_kind!==context.metadata.kind)))
     throw Error('Alias selection belongs to a different dictionary');
+  // The packed key selects the bytes. A retained display title or source wiki
+  // must not describe a different word. Older hits may omit either field.
+  if ((hit.raw_key!=null && hit.title!=null && hit.title!==row.title) ||
+      (hit.source_edition!=null && hit.source_edition!==edition?.split('/')[0]))
+    throw Error('Selected word differs from its dictionary index');
   const read=async(d,r)=>{
     const bytes=await load(d,r);
     const value=d.metadata.kind==='alias'?decodeAlias(bytes,rawKey(r)): {entry:decode(bytes,{...d.metadata,title:r.title})};

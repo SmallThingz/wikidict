@@ -117,11 +117,18 @@ export function entryClue(entry) {
 
 export const hitKey = hit => JSON.stringify([hit.dictionary, hit.context || hit.dictionary, hit.raw_key ?? hit.title]);
 
+// Keep hitKey stable for persisted scores and legacy rows. Only coalesce
+// list entries whose displayed identities do not contradict one another.
+export function sameListedWord(item, hit, identity=hitKey(hit)) {
+  return item.title===hit.title && (item.source_edition==null || hit.source_edition==null ||
+    item.source_edition===hit.source_edition) && hitKey(item)===identity;
+}
+
 export function refreshSavedClue(saved, hit, clue) {
   const identity = hitKey(hit);
   let changed = false;
   const refreshed = saved.map(item => {
-    if (hitKey(item) !== identity || item.clue === clue) return item;
+    if (item.clue === clue || !sameListedWord(item, hit, identity)) return item;
     changed = true;
     return {...item, clue};
   });

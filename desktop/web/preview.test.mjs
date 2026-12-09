@@ -150,3 +150,14 @@ test('learn clues skip the heading actually used as the section summary, not a d
   assert.equal(card([section(heading,block('paragraph',span('Etymology')),block('definition',span('Exact meaning')))]),'Exact meaning');
   assert.equal(card([section(block('paragraph',span('a'.repeat(419)+'😀tail')))]),'a'.repeat(419));
 });
+
+test('refreshing a German-edition Swedish clue preserves contradictory labels and legacy score keys',()=>{
+  const hit={dictionary:'retained-de',context:'retained-de',title:'vit som ett lakan',raw_key:'vit som ett lakan',source_edition:'dewiktionary'};
+  const {source_edition,...legacy}=hit;
+  const saved=[hit,legacy,{...hit,title:'kakophonisch'},{...hit,source_edition:'svwiktionary'}];
+  assert.equal(new Set(saved.map(hitKey)).size,1);
+  const after=refreshSavedClue(saved,hit,'Updated sense');
+  assert.deepEqual(after.slice(0,2),[hit,legacy].map(x=>({...x,clue:'Updated sense'})));
+  assert.equal(after[2],saved[2]);assert.equal(after[3],saved[3]);
+  assert.deepEqual(after.map(hitKey),saved.map(hitKey));
+});
