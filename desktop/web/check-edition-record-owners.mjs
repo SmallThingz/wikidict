@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {collections,findRecord,readingLink,readEntry} from './library.js';
-import {isSourceSpecialPageTitle,readingLinkParts,validate} from './validate.js';
+import {isSourceSpecialPageTitle,linkTargetParts,readingLinkParts,validate} from './validate.js';
 import {normalizeVisibleText} from './check-edition-text.js';
 import {activateLink} from './check-edition-viewport.mjs';
 import pageCounts from '../../compiler/tools/reviewed_source_page_counts.json' with {type:'json'};
@@ -333,15 +333,20 @@ export function nativeOwnerReviewIssue(records, native) {
     ...(unchecked && {singleOwnersNotChecked:true})};
 }
 
-function flatSourceRuns(spans) {
+function flatSourceRuns(spans, linkParts=false) {
   let text='', at=0;
   const links=[], styles=[];
   for (const span of spans) {
     if (!['text','link'].includes(span.kind) || span.image || span.ruby || span.inline_action_group ||
-        span.inline_box_group || span.inline_padding_group || span.clipped_absolute || span.target_fragment != null ||
+        span.inline_box_group || span.inline_padding_group || span.clipped_absolute || (!linkParts && span.target_fragment != null) ||
         span.trail || span.font_scale === 0) return null;
     const run=span.text, end=at+[...run].length;
-    if (span.kind==='link') links.push([at,end,span.target]);
+    if (span.kind==='link') {
+      if (linkParts) {
+        const {title,fragment}=linkTargetParts(span.target,span.target_fragment);
+        links.push([at,end,title,fragment??null]);
+      } else links.push([at,end,span.target]);
+    }
     if (end!==at && (span.bold || span.italic)) {
       const style=span.bold ? span.italic ? 'bold-italic' : 'bold' : 'italic';
       const last=styles.at(-1);
@@ -778,7 +783,7 @@ const partitionInputs = new Map([
   ['zawiktionary', ['2b3bf6d319e35153067500c4c9cd48ee49aa71fb036f142cadb74ff86d392a24',
     'za-prefix-owner/source-partitions.json','57e54088353c841f42e4361feb75f77368b9c538a753a5c74c3a462660e8bea0']],
   ['bewwiktionary', ['e96fd1781c6126ab043c91754024db525b315da986abe9de2c1c06258ab279eb',
-    'bew-language-banners/source-partitions.json','59e2d95df0757da9c0b0c2e4050afec2d46e0c820f225355a5e74dec435f2337']],
+    'bew-language-banners/source-partitions.json','a45510e6d246830e71815d418290a596c11e19384110989f1167b3c0f5a66969']],
 ]);
 const cherokeeSenses='chr-terminal-doc/source-senses.json';
 export function datedPartitionInput(edition){
@@ -832,8 +837,8 @@ export async function datedSourcePartitions(edition,date,inventory,xmlCensus) {
     const doc=JSON.parse(await reviewedInput(input[1],input[2]));
     assert.ok(doc.edition===edition && doc.date===date && (!xmlCensus ||
       doc.xml_size===xmlCensus.size && doc.xml_sha1===xmlCensus.sha1));
-    return sourcePartitionReview(doc.pages.map(([, ,title,code,target,marker])=>({title,owners:[{
-      ...doc.providers[code],...(target===undefined?{}:{definitions:{kind:'lexical-sense-link',count:1,target,part:doc.pos_markers[marker].kind}})
+    return sourcePartitionReview(doc.pages.map(([, ,title,code,sense,marker])=>({title,owners:[{
+      ...doc.providers[code],...(sense===undefined?{}:{definitions:{kind:'lexical-sense',count:1,sense,part:doc.pos_markers[marker].kind}})
     }]})));
   }
   if(!input || inventory!==input[0])return null;
@@ -1001,11 +1006,14 @@ function betawiDefinitionProblem(section, proof, entry) {
     if(!inside)continue;
     for(const [j,b] of current.blocks.entries()){
       if(b.kind!=='definition')continue;
-      if(si!==-1 || b.depth!==1 || (b.path??b.list_path)!=='#' || b.spans.length!==1)return 'different-definitions';
-      const [s]=b.spans;
-      if(s.kind!=='link' || s.text!==proof.target || s.target!==proof.target || s.trail ||
-          s.target_fragment!=null || s.font_scale===0 || s.image || s.ruby || s.inline_action_group ||
-          s.inline_box_group || s.inline_padding_group || s.clipped_absolute)return 'different-definitions';
+      if(si!==-1 || b.depth!==1 || (b.path??b.list_path)!=='#')return 'different-definitions';
+      if(typeof proof.sense==='string'){
+        if(b.spans.length!==1)return 'different-definitions';
+        const [s]=b.spans;
+        if(s.kind!=='link' || s.text!==proof.sense || s.target!==proof.sense || s.trail ||
+            s.target_fragment!=null || s.font_scale===0 || s.image || s.ruby || s.inline_action_group ||
+            s.inline_box_group || s.inline_padding_group || s.clipped_absolute)return 'different-definitions';
+      }else if(JSON.stringify(flatSourceRuns(b.spans,true))!==JSON.stringify(proof.sense.runs))return 'different-definitions';
       si=i;bi=j;
     }
   }
@@ -1014,7 +1022,7 @@ function betawiDefinitionProblem(section, proof, entry) {
   if(lex && !org.other_sections.includes(si) && lex.kind===proof.part && lex.language===entry.language &&
       lex.section===si && !lex.introduction.includes(bi) && !lex.other_blocks.includes(bi) && lex.definitions.length===1){
     const ref=lex.definitions[0];
-    if(ref.block===bi && !ref.block_path?.length && ref.parent==null && ref.form==null &&
+    if(ref.block===bi && !ref.block_path?.length && ref.parent==null && (typeof proof.sense!=='string' || ref.form==null) &&
         !ref.examples.length && !ref.quotations.length && !ref.notes.length)return null;
   }
   return 'different-lexical-owner';
@@ -1022,7 +1030,7 @@ function betawiDefinitionProblem(section, proof, entry) {
 
 function sectionDefinitionProblem(section, proof, entry) {
   if (!proof) return null;
-  if (proof.kind==='lexical-sense-link') return betawiDefinitionProblem(section,proof,entry);
+  if (proof.kind==='lexical-sense') return betawiDefinitionProblem(section,proof,entry);
   // The Cherokee witness is the literal [1] line, not every piece of
   // indented prose a template may also contribute to the section.
   const indented=proof.kind==='first-sense-indent';
@@ -1050,7 +1058,9 @@ export function sourcePartitionReview(cases) {
         assert.ok(nonblank(heading) && !headings.has(heading),'Invalid or repeated source partition heading');
         headings.add(heading);
       }
-      if (definitions?.kind==='lexical-sense-link') assert.ok(nonblank(definitions.target) && nonblank(definitions.part) && definitions.count===1, 'Invalid literal sense link');
+      if (definitions?.kind==='lexical-sense') assert.ok((nonblank(definitions.sense) ||
+        (Array.isArray(definitions.sense?.runs) && definitions.sense.runs.length===3)) && nonblank(definitions.part) &&
+        definitions.count===1, 'Invalid lexical sense proof');
       else if (definitions!==undefined) assert.ok(definitions && (definitions.kind===undefined || definitions.kind==='first-sense-indent') && Number.isSafeInteger(definitions.count) && definitions.count>0 &&
         typeof definitions.sha256==='string' && /^[0-9a-f]{64}$/.test(definitions.sha256),'Invalid source definition proof');
       codes.set(code,i);labels.set(section,{index:i,level});

@@ -4682,11 +4682,10 @@ test('dated Betawi source banner aliases preserve literal language ownership', a
     return review.finish(state,false);
   };
   const result=check(entries);
-  assert.deepEqual([result.titles,result.expected,result.matched,result.status],[2352,2352,1,'incomplete-scan']);
-  assert.equal(result.issues.find(i=>i.title==='pisany'),undefined);
-  for(const e of entries.slice(1))
+  assert.deepEqual([result.titles,result.expected,result.matched,result.status],[2352,2352,0,'incomplete-scan']);
+  for(const e of entries)
     assert.equal(result.issues.find(i=>i.title===e.title).examples[0].reason,'different-lexical-owner');
-  assert.deepEqual(result.directDefinitions,{expected:2029,matched:0});
+  assert.deepEqual(result.directDefinitions,{expected:2030,matched:0});
   // Controlled organization only: the original two Amis exports have none.
   const joined=structuredClone(entries[1]);
   joined.organization={lexemes:[{language:'Amis',kind:'Adjective',section:1,introduction:[0,1],other_blocks:[],
@@ -4707,6 +4706,24 @@ test('dated Betawi source banner aliases preserve literal language ownership', a
     assert.equal(got.issues.find(i=>i.title===altered.title).examples[0].reason,reason);
   }
   assert.equal(check([{...joined,redirect:{followed:true}}]).directDefinitions.matched,0);
+  // pisany is an actual packed member, with a source-qualified participle
+  // before a separate inflection table. Project only the controlled owner.
+  const polish=structuredClone(entries[0]);
+  polish.organization={lexemes:[{kind:'Participle',language:'Pol',section:1,introduction:[0,1,2],other_blocks:[4,5],
+    definitions:[{block:3,parent:null,examples:[],quotations:[],notes:[]}]}],other_sections:[0]};
+  assert.equal(check([polish]).matched,1);
+  for(const [expected,alter] of [
+    [1,(s,l)=>Object.assign(l,{target:'pisać',target_fragment:'Basa Pol'})],
+    [0,(s,l)=>Object.assign(l,{target:'pisać#Basa Pol',target_fragment:'Basa Pol'})],
+    [0,(s,l)=>l.target='pisać#Basa Amis'],
+    [0,(s,l)=>l.target='pisac#Basa Pol'],
+    [0,(s,l)=>l.bold=false],
+    [0,s=>s[2].text='dumanan penyipat deri'],
+    [0,(s,l,e)=>e.organization.lexemes[0].definitions[0].block=5],
+  ]){
+    const e=structuredClone(polish),spans=e.sections[1].blocks[3].spans;alter(spans,spans.at(-1),e);
+    assert.equal(check([e]).directDefinitions.matched,expected);
+  }
   const xml={size:985638,sha1:'620644544efed6404de42ceae1b9ddec594edc99'};
   assert.equal((await datedSourcePartitions('bewwiktionary','20261001',sha('changed SQL sidecar'),xml)).casesSha256,review.casesSha256);
   assert.equal(await datedSourcePartitions('bewwiktionary','20261001',inventory,{...xml,size:1}),null);
