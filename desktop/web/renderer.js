@@ -1715,6 +1715,9 @@ function blockView(block, onLink, explanations, legacy = '', context = {}) {
   if(block.figure!=null)body.append(figureView(block.figure,onLink,explanations,context));
   else if(block.flow!=null)body.append(flowView(block.flow,onLink,explanations,context));
   else {
+    // Match the retained Reader's content-directed body text, without moving
+    // list markers or overriding an authored table, container or caption scope.
+    if(kind!=='heading'&&!context.tableDepth&&!context.container&&!context.caption)body.dir='auto';
     // Only plain definitions on the Reader surface have a known theme backdrop.
     const darkSurface=kind==='definition'&&!context.background&&!context.container&&!context.tableDepth&&!context.caption?explanations?.darkReadingSurface:null;
     body.append(spans(block.spans,onLink,false,explanations,false,context.background,null,darkSurface));
