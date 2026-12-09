@@ -648,10 +648,17 @@ This checks page IDs, numeric namespaces, local titles, latest revisions and
 redirect flags. Model and byte-length counts are limited to explicit SQL models
 and proved single-slot index rows, respectively. An optional
 `--page-index-sha256` pins the index itself. This is not a compile or render pass.
+To check the Writer's namespace routing, also supply `--namespace-registry`
+and its independent `--namespace-registry-sha256`. With `--source-xml PATH`
+repeated for **every** selected compressed XML member, the checker hashes the
+original files in place and reads only their site headers. Every namespace ID,
+localized name and case rule must match, even for namespaces with no pages.
+Aliases and canonical names are not declared by these headers.
 For a scheduled full validation, supply the same `--source-page-sql`,
 `--dumpstatus` and `--source-inventory-sha256` to `validate_corpus.py`. It uses
 the Writer's namespace registry to select the edition and checks the table in
-its existing index pass, before starting the Writer. With `--verify-zstd-frames`
+its existing index pass, before starting the Writer. The same optional
+`--source-xml` inputs also check each original header against that registry. With `--verify-zstd-frames`
 and a retained staging marker, validation also checks that the marker names the
 same XML parts and ordering recipe as the pinned inventory. This compares the
 marker to discovery metadata; it does not reread or rebuild the original archive.

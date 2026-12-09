@@ -1839,6 +1839,9 @@ def run_audit(args, report_files):
                             registry_before = file_binding(registry_path)
                             registry = read_pinned_namespace_routes(registry_path, namespace_report['registry_sha256'],
                                                                     publication['edition'], publication['date'])
+                            for route in namespace_report['namespaces']:
+                                require(registry.routes.get(route['id']) == (route['name'], route['kind']),
+                                        f"Published namespace {route['id']} routing differs from selected registry")
                         producer_ids = page_index_audit.PageIdMembership(retain_xml=bool(args.definition_dump),
                             track_sql_titles=sql_path is not None, namespace_registry=registry)
                         if pending and args.definition_dump:
@@ -1893,6 +1896,9 @@ def run_audit(args, report_files):
                 if registry_path is not None:
                     import build_wiktionaries
                     tooling.append(Path(build_wiktionaries.__file__))
+                    if args.definition_dump:
+                        import verify_source_index
+                        tooling.append(Path(verify_source_index.__file__))
                 inputs = [*(args.definition_dump or []), *([args.definition_registry] if args.definition_registry else []), *tooling]
                 if index_path is not None:
                     inputs.append(index_path)
@@ -2038,6 +2044,8 @@ def run_audit(args, report_files):
                                                          source_availability=review.source_availability,
                                                          matched_main_text_sha1_rows=review.matched_main_text_sha1_rows,
                                                          matched_revision_sha1_rows=review.matched_revision_sha1_rows)
+                if review.namespace_headers is not None:
+                    result['source_xml_page_coverage']['namespace_headers'] = review.namespace_headers
                 if review.xml_page_ids_index_sha256 is not None:
                     result['source_xml_page_coverage'].update(matched_page_ids_index_sha256=review.xml_page_ids_index_sha256,
                                                              matched_revision_id_rows=review.xml_indexed_revision_rows,

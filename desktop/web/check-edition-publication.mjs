@@ -311,6 +311,10 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
       const name = `${edition}-${manifest.date}-page.sql.gz`;
       const selected = manifest.build_inputs.files.find(row => row[2] === name);
       if (selected) evidence.pageCounts.pageSqlSha1 = selected[4];
+      const prefix = edition+'-'+manifest.date+'-';
+      const xml = manifest.build_inputs.files.filter(([, , filename]) => filename.startsWith(prefix) &&
+        /^pages-meta-current[0-9]*\.xml(?:-p[0-9]+p[0-9]+)?\.bz2$/.test(filename.slice(prefix.length)));
+      if (xml.length) evidence.pageCounts.xmlMemberSha1 = Object.fromEntries(xml.map(row=>[row[2],row[4]]));
     }
   }
   let namespaces, excludedTitles, coverageIndexSha;
@@ -758,6 +762,18 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
       assert.ok(validDigest(pin) && pin === scan.nativeProducerIndexSha256,
         'Native XML page IDs not matched to the sealed producer index');
       scan.nativeXmlPageIdsIndexSha256 = pin;
+    }
+    if (Object.hasOwn(census,'namespace_headers')) {
+      const h = census.namespace_headers, selected = pageCounts.xmlMemberSha1;
+      assert.ok(scan.nativeXmlPageIdsIndexSha256 && selected && Object.keys(selected).length &&
+        scan.nativeProducerPageSql?.namespacePrefixes && h?.registry_sha256 === pageCounts.namespaceRegistrySha256 &&
+        Number.isSafeInteger(h.namespaces_per_member) && h.namespaces_per_member >= Math.max(3,Object.keys(pageCounts.namespaceRows).length),
+        'Native XML namespace headers differ from selected registry or coverage');
+      assert.deepEqual(h.member_sha1,selected,'Native XML namespace header members differ from selected generation');
+      // The native path compared the XML declarations; the Web path binds its
+      // evidence to the input selection, without claiming a second XML parse.
+      scan.nativeXmlNamespaceHeaders = {members:Object.keys(selected).length,namespacesPerMember:h.namespaces_per_member,
+        registrySha256:h.registry_sha256};
     }
     if (Object.hasOwn(census,'distinct_page_id_rows')) {
       const n = census.distinct_page_id_rows;

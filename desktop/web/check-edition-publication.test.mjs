@@ -3319,12 +3319,14 @@ test('complete layout counts cannot clear a visible unresolved positional parame
   assert.equal(flagged.readerReviewPending,true);
 });
 
-test('native namespace-prefix evidence belongs to this sealed registry and non-main population', async t => {
+async function namespaceReportFixture(t, multipart=false) {
   const root = await mkdtemp(path.join(tmpdir(),'edition-prefixes-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
   const registry = sha(await readFile(new URL('../../compiler/tools/testdata/gv-current-figure/namespace-registry.tsv',import.meta.url)));
   const wiki='gvwiktionary', date='20261001', idx=sha('controlled producer index'), sqlSha='8'.repeat(40);
-  const files=[[wiki,date,wiki+'-'+date+'-page.sql.gz',80,sqlSha],[wiki,date,wiki+'-'+date+'-pages-meta-current.xml.bz2',90,'9'.repeat(40)]];
+  const files=[[wiki,date,wiki+'-'+date+'-page.sql.gz',80,sqlSha],
+    ...(multipart ? [1,2].map(i=>[wiki,date,wiki+'-'+date+'-pages-meta-current'+i+'.xml.bz2',90,String(i).repeat(40)]) :
+      [[wiki,date,wiki+'-'+date+'-pages-meta-current.xml.bz2',90,'9'.repeat(40)]])];
   const pin=sha(JSON.stringify(files));
   const counts=(n,compiled)=>({input_rows:n,compile_only_rows:compiled,source_unavailable_rows:n-compiled,
     dispatched_rows:0,expanded_pages:0,fallback_pages:0,duplicate_rows:0});
@@ -3343,16 +3345,24 @@ test('native namespace-prefix evidence belongs to this sealed registry and non-m
   await writeFile(path.join(root,'complete.json'),body);
   const {pageCounts}=await verifyPublicationEvidence(root,wiki,'empty',seal,pin,true);
   assert.equal(pageCounts.namespaceRegistrySha256,registry);
-  async function compare(prefixes,extra={}){
+  async function compare(prefixes,extra={},headers){
     const sql={page_sql_sha1:sqlSha,page_index_sha256:idx,matched_pages:7,matched_local_titles:7,
       matched_explicit_models:0,matched_single_slot_sizes:0,namespace_prefixes:prefixes,...extra};
     const report=JSON.stringify({status:'passed',scan_complete:true,records:0,publication_manifest_sha256:seal,source_inventory_sha256:pin,
+      source_xml_page_coverage:headers===undefined?undefined:{input_pages:7,namespaces_checked:true,
+        namespace_rows:{0:3,10:4},matched_page_ids_index_sha256:idx,namespace_headers:headers},
       producer_page_index:{input_pages:7,page_index_sha256:idx,namespaces_checked:true,namespace_rows:{0:3,10:4},
         redirect_rows:{},rows_without_source:{0:3},revision_size_proof_rows:0,source_page_sql:sql}});
     await writeFile(path.join(root,'summary.json'),report);
     const scan=await nativeScan({sha:seal,count:'0',summary:'summary.json',summarySha:sha(report)},seal,root,pin,undefined,pageCounts);
-    return scan.nativeProducerPageSql.namespacePrefixes;
+    return scan;
   }
+  return {compare,registry,pin,xml:Object.fromEntries(files.slice(1).map(r=>[r[2],r[4]]))};
+}
+
+test('native namespace-prefix evidence belongs to this sealed registry and non-main population', async t => {
+  const {compare:run,registry,pin}=await namespaceReportFixture(t);
+  const compare=async (...args)=>(await run(...args)).nativeProducerPageSql.namespacePrefixes;
   const p={registry_sha256:registry,exact:3,other:1};
   const measured=await compare(p);
   assert.deepEqual(measured,{registrySha256:registry,exact:3,other:1});
@@ -3362,4 +3372,19 @@ test('native namespace-prefix evidence belongs to this sealed registry and non-m
   for(const patch of [{registry_sha256:sha('another registry')},{exact:7,other:0},{other:0},{exact:2.5,other:1.5}])
     await assert.rejects(compare({...p,...patch}),/prefix comparison differs/);
   await assert.rejects(compare(p,{matched_local_titles:undefined}),/prefix comparison differs/);
+});
+
+test('native namespace declarations require every selected XML member and the Writer routing digest',async t=>{
+  const {compare,registry,xml}=await namespaceReportFixture(t,true);
+  const prefixes={exact:4,other:0,registry_sha256:registry};
+  const proof={registry_sha256:registry,namespaces_per_member:24,member_sha1:xml};
+  const result=await compare(prefixes,{},proof);
+  assert.deepEqual(result.nativeXmlNamespaceHeaders,{registrySha256:registry,namespacesPerMember:24,members:2});
+  assert.equal((await compare(prefixes)).nativeXmlNamespaceHeaders,undefined);
+  const [first,second]=Object.keys(xml);
+  for(const member_sha1 of [{[first]:xml[first]}, {...xml,[second]:xml[first]}, {...xml,unselected:xml[first]}])
+    await assert.rejects(compare(prefixes,{},{...proof,member_sha1}),/header members differ/);
+  for(const patch of [{registry_sha256:sha('wrong registry')},{namespaces_per_member:1},{namespaces_per_member:3.5}])
+    await assert.rejects(compare(prefixes,{},{...proof,...patch}),/headers differ/);
+  await assert.rejects(compare(undefined,{},proof),/headers differ/);
 });

@@ -11002,7 +11002,7 @@ def verify_publication_dispositions(root, fallback_path, identity, pages, namesp
 
 # The Writer loads a bounded UTF-8 registry. Derive the report digest and
 # effective routes from the same bytes, including namespaces with no pages.
-NamespaceRoutes = namedtuple('NamespaceRoutes','wiki date language sha256 routes prefix_ids')
+NamespaceRoutes = namedtuple('NamespaceRoutes','wiki date language sha256 routes prefix_ids case_by_id')
 _NAMESPACE_KINDS = {'main':'language','compile_only':None,'supplemental':'supplemental',
                     'rhymes':'rhymes','thesaurus':'thesaurus','citations':'citations',
                     'sign_gloss':'sign_gloss','reconstruction':'reconstruction'}
@@ -11018,6 +11018,7 @@ def read_namespace_routes(path):
     header = _namespace_header(lines)
     routes = {}
     prefix_ids = {}
+    case_by_id = {}
     previous = -(1 << 31) - 1
     for line in lines:
         columns = line.split('\t')
@@ -11025,18 +11026,20 @@ def read_namespace_routes(path):
             raise ValueError('Invalid namespace registry row')
         ns = int(columns[0])
         name, canonical = columns[1:3]
+        case = columns[3]
         role = columns[8]
-        if (not previous < ns < 1 << 31 or role not in _NAMESPACE_KINDS or (ns == 0) != (role == 'main')
+        if (case not in ('first-letter', 'case-sensitive') or not previous < ns < 1 << 31 or role not in _NAMESPACE_KINDS or (ns == 0) != (role == 'main')
                 or (ns == 0) != (name == '') or (ns == 0) != (canonical == '')):
             raise ValueError('Invalid namespace registry routing')
         for spelling in (name, canonical, *columns[10:]):
             if spelling and prefix_ids.setdefault(spelling.encode(), ns) != ns:
                 raise ValueError('Conflicting exact namespace registry spelling')
+        case_by_id[ns] = case
         routes[ns] = (name, _NAMESPACE_KINDS[role])
         previous = ns
     if not {0,10,14} <= routes.keys():
         raise ValueError('Missing required namespace registry routes')
-    return NamespaceRoutes(*header, hashlib.sha256(raw).hexdigest(), routes, prefix_ids)
+    return NamespaceRoutes(*header, hashlib.sha256(raw).hexdigest(), routes, prefix_ids, case_by_id)
 
 
 def read_pinned_namespace_routes(path, sha256, edition, date):

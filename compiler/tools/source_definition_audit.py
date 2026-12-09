@@ -632,6 +632,7 @@ class SourceDefinitions:
         # misses. Collisions still go through the exact title/owner query.
         self._source_title_buckets = bytearray(65536)
         self._producer_page_ids = producer_page_ids
+        self.namespace_authority = producer_page_ids.registry if producer_page_ids is not None else None
         self.xml_page_ids_index_sha256 = None
         self.xml_redirect_edges = None
         self.xml_indexed_revision_rows = None
@@ -693,7 +694,13 @@ class SourceDefinitions:
             self.manx_noun_source = (manifest['edition'] == 'gvwiktionary' and manifest['date'] == '20261001' and
                 len(members) == 1 and members.get('gvwiktionary-20261001-pages-meta-current.xml.bz2', (0,None))[1] == MANX_NOUN_XML_SHA1)
             ranges = selected_page_ranges(members)
+            self.namespace_headers = None
+            if self.namespace_authority is not None:
+                self.namespace_headers = dict(registry_sha256=self.namespace_authority.sha256,
+                    namespaces_per_member=len(self.namespace_authority.routes), member_sha1={k:v[1] for k,v in members.items()})
             if checkpoint is not None and checkpoint.get('source_index'):
+                if checkpoint.get('source_xml_namespace_headers') != self.namespace_headers:
+                    raise ValueError('Source checkpoint XML namespace declarations differ')
                 if manifest['edition'] == 'huwiktionary':
                     saved = self.db.execute('SELECT pairs FROM heading_case').fetchone()
                     self.heading_pairs = json.loads(saved[0]) if saved else ()
@@ -843,6 +850,7 @@ class SourceDefinitions:
             self.db.execute('CREATE INDEX by_owner ON sense (title, owner, line)')
             if checkpoint is not None:
                 checkpoint.guard()
+                checkpoint.put('source_xml_namespace_headers', self.namespace_headers)
                 checkpoint.put('source_namespace_rows', self.namespace_rows)
                 checkpoint.put('source_redirect_rows', self.redirect_rows)
                 checkpoint.put('track_main_redirects', track_main_redirects)
@@ -881,6 +889,8 @@ class SourceDefinitions:
         rev_tag, model_tag, format_tag, text_tag = (prefix + name for name in ('revision', 'model', 'format', 'text'))
         complete_export = (root.tag == '{http://www.mediawiki.org/xml/export-0.11/}mediawiki'
                            and root.get('version') == '0.11')
+        if self.namespace_authority is not None and not complete_export:
+            raise ValueError('Namespace declaration comparison requires a complete 0.11 export')
         timestamp_tag = prefix + 'timestamp'
         content_tag, page_tag, id_tag = (prefix + name for name in ('content','page','id'))
         # A complete 0.11 export gives these identity fields a specific owner.
@@ -908,6 +918,10 @@ class SourceDefinitions:
                 if saw_siteinfo or ((complete_export or names) and
                         (len(names) != 1 or len(names[0]) or names[0].text != edition)):
                     raise ValueError(f'XML site database differs from selected edition {edition!r}')
+                if self.namespace_authority is not None:
+                    from verify_source_index import check_site_namespaces
+                    check_site_namespaces(page, self.namespace_authority)
+                    case_sensitive_titles = self.namespace_authority.case_by_id[0] == 'case-sensitive'
                 saw_siteinfo = True
                 continue
             if event != 'end' or page.tag.rsplit('}', 1)[-1] != 'page':
