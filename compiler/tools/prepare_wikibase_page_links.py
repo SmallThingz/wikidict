@@ -28,7 +28,8 @@ SOURCE_FIELDS = ('wiki', 'date', 'name', 'url', 'size', 'sha1')
 ENTITY = re.compile(r'Q[1-9][0-9]*')
 PRODUCER_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 # Prior producer, same wire format: require a full replay under current rules.
-PRIOR_PRODUCER_SHA256 = 'c74fe36e075a0070472d4340055e1b24712cde7395f95f80495904cf1c29fc14'
+PRIOR_PRODUCERS = ('c74fe36e075a0070472d4340055e1b24712cde7395f95f80495904cf1c29fc14',
+                   'a5cb053389194a3dc7c3b9805814577af47e98246875eb2a001e09579b0a31a6')
 
 
 def digest(raw):
@@ -171,7 +172,7 @@ def validate_snapshot(path, wiki=None, date=None):
 
 def _validate_manifest(root, manifest, wiki, date):
     if (manifest.get('schema') != SCHEMA or manifest.get('profile') != 'repository-sitelink-supplement-v1'
-            or manifest.get('generator_sha256') not in (PRODUCER_SHA256, PRIOR_PRODUCER_SHA256)
+            or manifest.get('generator_sha256') not in (PRODUCER_SHA256, *PRIOR_PRODUCERS)
             or manifest.get('observation_kind') != 'current-repository-sitelink'
             or manifest.get('historical_dump_sitelink_claim') is not False
             or (wiki is not None and manifest.get('wiki') != wiki)
@@ -265,6 +266,31 @@ def namespace_names(path, wiki, date):
     return result, digest(raw)
 
 
+def cached_projection_matches(proof, raw, identity, supplement):
+    """Check measured counts and repository coverage, without a second SQL pass."""
+    if not isinstance(proof, dict) or proof.get('input_identity') != identity or proof.get('output_sha256') != digest(raw):
+        return False
+    result = read_wire(raw)
+    shadowed = proof.get('repository_rows_shadowed_by_sql')
+    if (not isinstance(shadowed, list) or len(shadowed) > len(supplement)
+            or any(type(k) is not int or k not in supplement or result.get(k) is None for k in shadowed)
+            or any(left >= right for left, right in zip(shadowed, shadowed[1:]))):
+        return False
+    overrides = set(shadowed)
+    if any(k not in result or k not in overrides and result[k] != value for k, value in supplement.items()):
+        return False
+    # SQL supplies positives only. Every explicit negative must belong to an
+    # observed negative for this exact page, not merely fit the footer count.
+    negatives = sum(value is None for value in result.values())
+    if negatives != sum(value is None and k not in overrides for k, value in supplement.items()):
+        return False
+    sql_rows = len(result) - len(supplement) + len(overrides)
+    counts = dict(output_bytes=len(raw), row_count=len(result), sql_positive_rows=sql_rows,
+                  repository_rows=len(supplement), explicit_negative_rows=negatives)
+    return (all(type(proof.get(key)) is int and proof[key] == value for key, value in counts.items())
+            and type(proof.get('source_rows')) is int and proof['source_rows'] >= sql_rows)
+
+
 def prepare_from_dumps(items, downloads, namespace, workspace, supplement=None):
     """One derived native input, reused only for identical verified source bytes.
 
@@ -275,6 +301,8 @@ def prepare_from_dumps(items, downloads, namespace, workspace, supplement=None):
     if not items:
         raise ValueError('No page-link dump inputs')
     wiki, date = items[0]['wiki'], items[0]['date']
+    if any(i['wiki'] != wiki or i['date'] != date for i in items):
+        raise ValueError('Mixed page-link source edition/date')
     selected = [i for i in items if i['name'] == wiki + '-' + date + '-page_props.sql.gz']
     if not selected and supplement is None:
         return None
@@ -343,14 +371,13 @@ def prepare_from_dumps(items, downloads, namespace, workspace, supplement=None):
         try:
             cached = parse(regular(proof))
             raw = regular(output, MAX_OUTPUT_BYTES)
-            if cached['input_identity'] == identity and cached['output_sha256'] == digest(raw):
-                read_wire(raw)
+            if cached_projection_matches(cached, raw, identity, extra):
                 require_sql_unchanged()
                 return output
         except (ValueError, KeyError, OSError):
             pass
     records, source_rows = {}, 0
-    for key, prop, value in rows(source, ('pp_page', 'pp_propname', 'pp_value')):
+    for key, prop, value in rows(source, ('pp_page', 'pp_propname', 'pp_value'), table=b'page_props'):
         source_rows += 1
         if prop != b'wikibase_item':
             continue
@@ -364,7 +391,7 @@ def prepare_from_dumps(items, downloads, namespace, workspace, supplement=None):
     if targets:
         found = set()
         page_path = Path(downloads) / wiki / date / (wiki + '-' + date + '-page.sql.gz')
-        for key, ns, title in rows(page_path, ('page_id', 'page_namespace', 'page_title')):
+        for key, ns, title in rows(page_path, ('page_id', 'page_namespace', 'page_title'), table=b'page'):
             if key not in targets:
                 continue
             if key in found or ns not in names or not isinstance(title, bytes):
