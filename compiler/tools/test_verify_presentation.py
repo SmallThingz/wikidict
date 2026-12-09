@@ -671,6 +671,88 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'page identities differ'):
                     check()
 
+    def test_manx_source_text_not_exchangeable_between_two_valid_dictionary_entries(self):
+        import build_wiktionaries as builder
+        from page_index_audit import producer_census, TextFrameMap, ZSTD_HEADER
+        data = Path(__file__).with_name('testdata')/'gv-regional-proper-nouns/dated-page-index.tsv'
+        census = json.loads(audit.edition_publication.REVIEWED_SOURCE_PAGE_COUNTS.read_bytes())[
+            'single_xml_members']['gvwiktionary-20261001-pages-meta-current.xml.bz2']
+        rows = [line.split(b'\t') for line in data.read_bytes().splitlines()]
+        a,b = (next(row for row in rows if row[2] == title.encode()) for title in ('An Dún','Glaschú'))
+        self.assertEqual(a[1],b'49'); self.assertEqual(b[1],a[1])
+        text = census['original_text_ranges']
+        with tempfile.TemporaryDirectory() as tmp:
+            index = Path(tmp)/'page-index.tsv'
+            def check(*, streamed=False, swapped=False):
+                # Split at the beginning of An Dún's body in this coordinate-map
+                # test. No new Writer generation or historical repack is implied.
+                split = 618580
+                frames = TextFrameMap(text['xml_bytes'])
+                frames.append(0,split); frames.append(split,text['xml_bytes']-split)
+                buffer = bytearray(ZSTD_HEADER+b'\n' if streamed else b'')
+                for row in rows:
+                    offset = int(row[0])
+                    if swapped and row is a: offset = int(b[0])
+                    if swapped and row is b: offset = int(a[0])
+                    if streamed:
+                        buffer.extend(b'1\t' if offset >= split else b'0\t')
+                        if offset >= split: offset -= split
+                    buffer.extend(b'\t'.join([str(offset).encode(),*row[1:]])+b'\n')
+                index.write_bytes(buffer)
+                seal=dict(pages_seen=1560,page_index_identity={'size':len(buffer)},
+                          page_index_sha256=hashlib.sha256(buffer).hexdigest())
+                if streamed or not swapped:
+                    report = producer_census(index,seal,reviewed_xml=census)
+                    key = 'shape_sum256' if streamed else 'absolute_sum256'
+                    self.assertEqual(report['reviewed_text_ranges'],{key:text[key]})
+                else:
+                    with self.assertRaisesRegex(ValueError,'text ranges differ'):
+                        producer_census(index,seal,reviewed_xml=census)
+                def before_shards():
+                    return builder.inspect_page_index(index,reviewed_xml=census,text_frame_map=frames.finish,
+                                                      expected_layout='zstd' if streamed else 'raw')
+                with self.assertRaisesRegex(ValueError,'index layout differs'):
+                    builder.inspect_page_index(index,reviewed_xml=census,text_frame_map=frames.finish,
+                                               expected_layout='raw' if streamed else 'zstd')
+                if swapped:
+                    with self.assertRaisesRegex(ValueError,'text ranges differ'):
+                        before_shards()
+                else:
+                    self.assertEqual(before_shards()['rows'],1560)
+            for streamed in (False,True):
+                for swapped in (False,True):
+                    with self.subTest(streamed=streamed,swapped=swapped):
+                        check(streamed=streamed,swapped=swapped)
+            # The unpaired stream index cannot prove which offset was read.
+            # It can still detect truncation with all identifiers intact.
+            a[1]=b'48'; del a[12:]
+            with self.assertRaisesRegex(ValueError,'text ranges differ'):
+                check(streamed=True)
+
+    def test_selected_zstd_and_original_bridge_translate_only_within_each_xml_frame(self):
+        from compression import zstd
+        from page_index_audit import staged_text_frame_map
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); dump=root/'pages.xml.zst'; table=root/'dump-streams.tsv'
+            parts=[b'first',b'next frame',b'']
+            frames=list(map(zstd.compress,parts)); dump.write_bytes(b''.join(frames))
+            table.write_text('# dict-dump-streams-v1\n'+''.join(
+                f'{i}\t{sum(map(len,frames[:i]))}\t{len(f)}\n' for i,f in enumerate(frames)))
+            bridge=root/'bridge.json'
+            bridge.write_text(json.dumps({'zstd_frame_bridge':{'frames':[[0,5],[5,10],[15,0]]}}))
+            for source,bridged in [(dump,False),(bridge,True)]:
+                mapped=staged_text_frame_map(source,table,15,original_archive=bridged)
+                self.assertEqual(mapped.absolute(1,3,7),8)
+                self.assertEqual(mapped.absolute(2,0,0),15)
+                for args in [(1,3,8),(2,0,1),(3,0,0)]:
+                    with self.assertRaisesRegex(ValueError,'reviewed XML frame'):
+                        mapped.absolute(*args)
+                with self.assertRaisesRegex(ValueError,'cover the complete reviewed XML'):
+                    staged_text_frame_map(source,table,16,original_archive=bridged)
+            bridge.write_text(json.dumps({'zstd_frame_bridge':{'frames':[[0,5],[6,9]]}}))
+            with self.assertRaisesRegex(ValueError,'Invalid reviewed XML frame'):
+                staged_text_frame_map(bridge,table,15,original_archive=True)
+
     def test_exchanged_manx_models_do_not_cancel_out_within_one_namespace(self):
         from page_index_audit import PageIdMembership, producer_census
         data=Path(__file__).with_name('testdata')/'gv-regional-proper-nouns/dated-page-index.tsv'
@@ -1142,6 +1224,15 @@ class PublicationPageCoverageTests(unittest.TestCase):
             census = out['original_xml_revisions']
             self.assertEqual((census['distinct_current_revisions'],census['measured_main_bytes']),(1,4))
             self.assertEqual(census['member_sha1'],{out['original_archive']['name']:hashlib.sha1(file.read_bytes()).hexdigest()})
+            reviewed = invoke(pin, '--review-text-ranges')
+            self.assertEqual(reviewed.returncode,0,reviewed.stderr)
+            import struct
+            body = xml.encode()
+            span = 'ᐃ&amp;'.encode()
+            def digest_at(start):
+                return hashlib.sha256(struct.pack('>QQQQBB',3,4,start,len(span),1,1)).hexdigest()
+            self.assertEqual(json.loads(reviewed.stdout)['original_text_ranges'],dict(xml_bytes=len(body),
+                shape_sum256=digest_at(0),absolute_sum256=digest_at(body.index(span))))
             for bad, reason in [
                 (invoke(pin[:2]), 'byte count'), (invoke([pin[0],'0'*64,*pin[2:]]), 'digest differs'),
                 (invoke([*pin[:3],str(int(pin[3])+1)]),'size or type differs'),
@@ -1157,7 +1248,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 bad = invoke(select(other))
                 self.assertNotEqual(bad.returncode,0)
                 self.assertEqual(bad.stdout,'')
-            mismatch = invoke(select(xml.replace('bytes="4"','bytes="3"')))
+            mismatch = invoke(select(xml.replace('bytes="4"','bytes="3"')), '--review-text-ranges')
             self.assertEqual(mismatch.returncode,2,mismatch.stderr)
             self.assertEqual(json.loads(mismatch.stdout)['revision_differences']['mismatched_pages'],1)
 
@@ -1772,6 +1863,40 @@ class PublicationPageCoverageTests(unittest.TestCase):
                                          dict(proof,matched_writer_dump_bytes=len(xml)))
                     else:
                         with self.assertRaisesRegex(ValueError,'Writer dump differs'): corpus.validate(args)
+                        writer.assert_not_called()
+
+            # Same original input and identities, read through two physical
+            # Writer frames. Bind the selected relative range *and* decoded bytes.
+            from compression import zstd
+            from page_index_audit import ZSTD_HEADER
+            split = xml.index(opening('Other',4))
+            frame_table = base/'dump-streams.tsv'
+            for name,staged in [('zstd-altered',xml.replace(b'&#65;',b'&#66;',1)),
+                                ('zstd-shift',xml),('zstd-correct',xml)]:
+                first_frame = zstd.compress(staged[:split]); last_frame = zstd.compress(staged[split:])
+                dump.write_bytes(first_frame+last_frame)
+                frame_table.write_text(f'# dict-dump-streams-v1\n0\t0\t{len(first_frame)}\n1\t{len(first_frame)}\t{len(last_frame)}\n')
+                relative = rows(b=second-split+int(name=='zstd-shift')).splitlines(keepends=True)
+                index.write_bytes(ZSTD_HEADER+b'\n'+b'0\t'+relative[0]+b'1\t'+relative[1]+b'1\t'+relative[2])
+                def strict():
+                    return check.verify(wiki,date,pin,status,sql,index,namespace_registry=registry,
+                        registry_sha256=audit.file_sha256(registry),source_xml=[member],verify_original_offsets=True,
+                        writer_zstd=dump,writer_frame_table=frame_table)
+                args=argparse.Namespace(builder='writer',verifier='verifier',dump=dump,expander_root=base,
+                    output=base/('out-'+name), report=base/('report-'+name), workers=1,source_page_sql=sql,
+                    dumpstatus=status,source_inventory_sha256=pin,source_xml=[member],
+                    verify_original_offsets=True,verify_zstd_frames=True)
+                with self.subTest(name=name), mock.patch.object(corpus.subprocess,'run',side_effect=WriterBoundary) as writer:
+                    if name=='zstd-correct':
+                        expected=dict(proof,matched_writer_dump_bytes=len(xml),decoded_xml_sha256=hashlib.sha256(xml).hexdigest())
+                        self.assertEqual(strict()['source_xml_text_slices'],expected)
+                        with self.assertRaises(WriterBoundary): corpus.validate(args)
+                        self.assertEqual(json.loads((args.report/'status.json').read_bytes())['source_xml_text_slices'],expected)
+                        writer.assert_called_once()
+                    else:
+                        reason = 'Decoded Writer frames differ' if name=='zstd-altered' else 'text coordinates'
+                        for call in [strict,lambda:corpus.validate(args)]:
+                            with self.assertRaisesRegex(ValueError,reason): call()
                         writer.assert_not_called()
 
     def test_whole_xml_source_before_compilation_and_shared_reader_senses(self):

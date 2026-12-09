@@ -2206,6 +2206,13 @@ test('whole-page and namespace claims agree with the independent Manx index even
   assert.equal((await compareXml(rows,{},producer)).nativeProducerPageIdentitiesSha256,undefined);
   await assert.rejects(compareXml(rows,{}, {...fullKeys,reviewed_page_identities_sha256:sha('other titles')}),/page identities differ/);
   await assert.rejects(compareXml(rows,{}, {...fullKeys,reviewed_xml_main_redirects:3}),/redirect count differs/);
+  for (const [mode,proof] of Object.entries({
+    absolute_sum256:'b3e3227c5d5360428b9717ca2999cf1d6082746f7b6ca671a5b420d2e07d9aac',
+    shape_sum256:'92d46d597654f2d12f54d61fea674136538219e83d1e95a5187b81f99ee3863a'})) {
+    assert.deepEqual((await compareXml(rows,{}, {...fullKeys,reviewed_text_ranges:{[mode]:proof}})).nativeProducerTextRanges,{[mode]:proof});
+    for (const key of [mode==='shape_sum256'?'absolute_sum256':'shape_sum256','other'])
+      await assert.rejects(compareXml(rows,{}, {...fullKeys,reviewed_text_ranges:{[key]:proof}}),/text ranges differ/);
+  }
   const result = await compareXml(rows,{redirect_rows:redirectRows},producer);
   assert.equal(result.nativeProducerPageComparison,'matched-by-namespace');
   assert.equal(result.nativeProducerIndexSha256,sha(dated));
