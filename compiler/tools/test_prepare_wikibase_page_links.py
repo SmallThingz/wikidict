@@ -150,6 +150,71 @@ class PageLinksTests(unittest.TestCase):
             self.assertEqual(self.prepare(), output)
         self.assertEqual(output.stat().st_mtime_ns, before)
 
+    def test_resumed_projection_cannot_move_an_observed_negative_to_another_page(self):
+        self.properties([(2, 'wikibase_item', 'Q1')])
+        self.pages()
+        supplement = self.observe()
+        output = self.prepare(supplement)
+        original = output.read_bytes()
+        # Retain the counts and a matching digest but move the missing result to
+        # an unobserved page. Syntax, length and local file hashes all still fit.
+        other = p.wire({2:'Q1', 8:None})
+        self.assertEqual(len(other), len(original))
+        output.write_bytes(other)
+        proof = output.parent/'complete.json'
+        receipt = p.parse(proof.read_bytes())
+        receipt['output_sha256'] = p.digest(other)
+        proof.write_bytes(p.document(receipt))
+        self.assertEqual(self.prepare(supplement).read_bytes(), original)
+
+    def test_local_only_cache_cannot_gain_negative_coverage_or_lie_about_its_counts(self):
+        self.properties([(2,'wikibase_item','Q1')])
+        output = self.prepare()
+        proof = output.parent/'complete.json'
+        original = output.read_bytes(), proof.read_bytes()
+        invalid = p.wire({2:None})
+        for data, edits in [(invalid, dict(explicit_negative_rows=1, sql_positive_rows=0)),
+                            (original[0], dict(row_count=True)), (original[0], dict(source_rows=0))]:
+            with self.subTest(edits=edits):
+                receipt = p.parse(original[1])
+                receipt.update(output_sha256=p.digest(data), output_bytes=len(data), **edits)
+                output.write_bytes(data)
+                proof.write_bytes(p.document(receipt))
+                self.prepare()
+                self.assertEqual((output.read_bytes(), proof.read_bytes()), original)
+
+    def test_selected_page_properties_cannot_borrow_another_edition_or_date(self):
+        self.properties([(2, 'wikibase_item', 'Q1')])
+        item = self.items[0]
+        for wrong in [dict(wiki='otherwiktionary'), dict(date='20260901')]:
+            self.items = [dict(item, name='dump.xml'), {**item, **wrong}]
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, 'edition/date'):
+                self.prepare()
+
+    def test_matching_checksum_does_not_qualify_the_wrong_sql_table(self):
+        path = self.properties([(2, 'wikibase_item', 'Q1')])
+        raw = gzip.decompress(path.read_bytes())
+        for token in (b'CREATE TABLE', b'INSERT INTO'):
+            with self.subTest(token=token):
+                other = gzip.compress(raw.replace(token+b' `page_props`', token+b' `other`'), mtime=0)
+                path.write_bytes(other)
+                self.items[0].update(size=len(other), sha1=hashlib.sha1(other).hexdigest())
+                with self.assertRaisesRegex(ValueError, 'Unexpected SQL'):
+                    self.prepare()
+
+    def test_repository_lookup_checks_the_selected_page_table_before_using_its_titles(self):
+        self.properties()
+        path = self.pages()
+        altered = gzip.compress(gzip.decompress(path.read_bytes()).replace(b'INSERT INTO `page`',
+                                                                           b'INSERT INTO `other`'), mtime=0)
+        path.write_bytes(altered)
+        item = next(i for i in self.items if i['name'] == path.name)
+        item.update(size=len(altered), sha1=hashlib.sha1(altered).hexdigest())
+        supplement = self.observe()
+        with self.assertRaisesRegex(ValueError, 'Unexpected SQL insert table'):
+            self.prepare(supplement)
+        self.assertFalse((self.workspace/'derived-page-links'/'complete.json').exists())
+
     def test_changed_sql_is_rejected_before_derived_cache_reuse(self):
         path = self.properties([(2, 'wikibase_item', 'Q1')])
         self.prepare()
@@ -235,9 +300,10 @@ class PageLinksTests(unittest.TestCase):
         record = p.parse(manifest.read_bytes())
         # The exact prior generator is still replayable; this is not a bypass
         # for changed artifacts, invalid negatives or unknown producer identities.
-        record['generator_sha256'] = 'c74fe36e075a0070472d4340055e1b24712cde7395f95f80495904cf1c29fc14'
-        manifest.write_bytes(p.document(record))
-        self.assertEqual(b.validated_auxiliary_capture(p.NAME, tsv, self.wiki, self.date)[0], record)
+        for prior in p.PRIOR_PRODUCERS:
+            record['generator_sha256'] = prior
+            manifest.write_bytes(p.document(record))
+            self.assertEqual(b.validated_auxiliary_capture(p.NAME, tsv, self.wiki, self.date)[0], record)
         record['generator_sha256'] = '0' * 64
         manifest.write_bytes(p.document(record))
         with self.assertRaisesRegex(ValueError, 'provenance'):
