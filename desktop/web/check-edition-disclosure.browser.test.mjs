@@ -5868,6 +5868,57 @@ test('Arabic entry bodies keep punctuation with the source phrase and the IPA ru
   }
 });
 
+test('native loading and error headers paint the retained Arabic title without reversing its punctuation',async t=>{
+  const name='arabic-visual.wikblb', root=fileURLToPath(new URL('../../android/app/src/androidTest/assets/',import.meta.url));
+  const {source,index}=await openPublicationIndex(root,name,{size:4442,
+    sha256:'e88272c938178f2a74a9c5ab0f96608bb6cb56d3524f27ae98d25c16545a016e'});
+  const member={source,...index,id:name,name},views=collections([member]);
+  const page=await readerPage(t);
+  for(const file of ['article-route.mjs','entry.mjs','bindings.mjs'])
+    await page.route('https://reader.test/native-ui/'+file,route=>readFile(new URL('./native-ui/'+file,import.meta.url))
+      .then(body=>route.fulfill({contentType:'text/javascript',body})));
+  for(const width of [320,390]){
+    await page.setViewportSize({width,height:780});
+    for(const title of ['-هُم','آ']){
+      const entry=await readEntry([member],exact(views,{context:name,title}),(m,r)=>m.source.read(r.offset,r.length));
+      await page.evaluate(async entry=>{
+        const {renderEntry}=await import('/renderer.js');
+        document.querySelector('main').replaceChildren(renderEntry(entry,()=>{}));
+        await document.fonts.ready;
+      },entry);
+      const heading=page.getByRole('heading',{level:1,name:title,exact:true});
+      const ink=await heading.evaluate(el=>{
+        const range=document.createRange();range.selectNodeContents(el);const r=range.getBoundingClientRect();
+        return r.width>0 && r.height>0 && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      });
+      assert.ok(ink);
+      const reference=await heading.screenshot({animations:'disabled'});
+      await page.evaluate(async entry=>{
+        const {createArticleRoute}=await import('/native-ui/article-route.mjs');
+        const main=document.querySelector('main');main.replaceChildren();
+        let rejectLoad;
+        const route=createArticleRoute(()=>new Promise((_,reject)=>{rejectLoad=reject;}));
+        const back=document.createElement('button');back.textContent='Back';
+        const mounted=route.mount({entryView:main,entry,actions:back});
+        const header=main.querySelector('header h1');
+        window.finishTitleLoad=async()=>{
+          rejectLoad(Error('controlled binding failure'));await mounted;
+          return main.querySelector('header h1')===header && document.activeElement===back;
+        };
+      },entry);
+      const main=page.locator('main');
+      assert.equal(await main.getAttribute('data-native-article'),'pending');
+      assert.ok((await heading.screenshot({animations:'disabled'})).equals(reference),'Pending title pixels: '+title+' at '+width);
+      await page.getByRole('button',{name:'Back',exact:true}).focus();
+      assert.ok(await page.evaluate(()=>window.finishTitleLoad()),'Failure replaced the title or stole focus');
+      assert.equal(await main.getAttribute('data-native-article'),'error');
+      assert.match(await page.getByRole('status').innerText(),/controlled binding failure/);
+      assert.ok((await heading.screenshot({animations:'disabled'})).equals(reference),'Error title pixels: '+title+' at '+width);
+      t.diagnostic(width+'px '+title+' retained title crop: '+createHash('sha256').update(reference).digest('hex'));
+    }
+  }
+});
+
 test('all thirteen unfragmented links between installed English development entries round-trip by keyboard',async t=>{
   const {page,article,member:{name},reads,lookups,openWord}=await installedEnglishPage(t);
   const matrix={January:['month','December'],April:['month'],June:['month','July'],July:['month','June'],
