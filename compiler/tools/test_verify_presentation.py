@@ -4825,9 +4825,10 @@ class RedirectAuditTests(unittest.TestCase):
         pin = 'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0'
         manifest = dict(edition='gvwiktionary',date='20261001',build_inputs=dict(files=rows))
         self.assertEqual(pub.verify_source_inventory(manifest,pin),review)
-        wrong = dict(review,source_marker_cohort=dict(review['source_marker_cohort'],xml_sha1='0'*40))
-        with mock.patch.object(pub,'reviewed_page_index',return_value=wrong), self.assertRaisesRegex(ValueError,'differs from selected XML'):
-            pub.verify_source_inventory(manifest,pin)
+        for key in ('source_marker_cohort','word_class_senses'):
+            wrong = dict(review,**{key:dict(review[key],xml_sha1='0'*40)})
+            with mock.patch.object(pub,'reviewed_page_index',return_value=wrong), self.assertRaisesRegex(ValueError,'differs from selected XML'):
+                pub.verify_source_inventory(manifest,pin)
         cohort = review['source_marker_cohort']
         for ids in ([2486,2486],[False],[2486,0],[10**9],[17]):  # 17 is a real template, not a main article
             with self.subTest(ids=ids), self.assertRaisesRegex(ValueError,'source marker cohort'):

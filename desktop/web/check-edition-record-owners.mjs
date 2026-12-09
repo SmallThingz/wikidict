@@ -74,7 +74,7 @@ export async function verifyFallbackSources(review, pending) {
 }
 
 // The verified discovery digest includes the edition and date in every row.
-export async function reviewedLanguageRecords(edition, sourceHash, {includeSingleOwner=true,includeSourceCohort=false,mainSources,directNouns}={}) {
+export async function reviewedLanguageRecords(edition, sourceHash, {includeSingleOwner=true,includeSourceCohort=false,mainSources,directNouns,wordParts}={}) {
   if (edition !== review.edition || sourceHash !== sourceInventory) return null;
   const groups = [review];
   if (includeSingleOwner && review.single_owner_cases) groups.push(review.single_owner_cases);
@@ -116,6 +116,20 @@ export async function reviewedLanguageRecords(edition, sourceHash, {includeSingl
     }
     assert.equal(directNouns.size,scope.pages);
     assert.equal(definitions,scope.definitions);
+  }
+  if (wordParts && review.word_class_senses) {
+    const scope=review.word_class_senses;
+    const table=await reviewedInput(scope.table,scope.table_sha256);
+    let definitions=0;
+    for (const line of table.trimEnd().split('\n')) {
+      const [page,revision,title,code,kind,senses]=JSON.parse(line), row=pages.get(title);
+      assert.ok(row && page===+row[4] && revision===+row[5] && !wordParts.has(title) &&
+        Object.hasOwn(manxLanguages,code) && Object.hasOwn(manxParts,kind) && senses.length,
+        'Invalid source word class witness: '+title);
+      wordParts.set(title,{page,revision,code,kind,senses});
+      definitions+=senses.length;
+    }
+    assert.equal(wordParts.size,scope.pages);assert.equal(definitions,scope.definitions);
   }
   const records = [];
   const seen = new Set();
@@ -274,7 +288,7 @@ export function nativeOwnerReviewIssue(records, native) {
     ...(unchecked && {singleOwnersNotChecked:true})};
 }
 
-function directNounRuns(spans) {
+function flatSourceRuns(spans) {
   let text='', at=0;
   const links=[], styles=[];
   for (const span of spans) {
@@ -294,6 +308,56 @@ function directNounRuns(spans) {
   return [text,links,styles];
 }
 
+// Dated source markers and their expanded labels. Only these independently
+// reviewed sections are compared. In particular, numbered synonyms below a
+// different heading are not numbered senses of the preceding adjective.
+const manxLanguages={cy:['Welsh','Bretnish'],vi:['Vietnamese','Vietnamish']};
+const manxParts={Noun:'Ennymockle',Verb:'Breear','Proper noun':'Ennym Cair',Adjective:'Marennym'};
+
+export function observeWordPart(required,seen,e) {
+  const w=required.get(e.title);
+  if (!w || e.kind!=='language') return;
+  const [language,heading]=manxLanguages[w.code];
+  const roots=e.sections.filter(s=>s.level===2 && s.title===heading);
+  // A title may legitimately occur in another language collection.
+  if (e.language_code!==w.code && e.language!==language && !roots.length) return;
+  const record=reason=>{seen[w.page]=reason;};
+  if (Object.hasOwn(seen,w.page)) return record('duplicate-record');
+  if (e.language!==language || e.language_code!==w.code) return record('language-member');
+  if (roots.length!==1) return record('language-section');
+  const lex=e.organization?.lexemes;
+  if (lex?.length!==1 || lex[0].language!==language || lex[0].kind!==w.kind) return record('lexical-owner');
+  const owner=lex[0], section=e.sections[owner.section];
+  if (section?.level!==3 || section.title!==manxParts[w.kind] || e.organization.other_sections.includes(owner.section))
+    return record('part-of-speech-section');
+  let root=owner.section-1;
+  while(root>=0 && e.sections[root].level>2) --root;
+  if(e.sections[root]!==roots[0]) return record('language-section');
+  const refs=owner.definitions;
+  const blocks=section.blocks.flatMap((b,i)=>b.kind==='definition'?[i]:[]);
+  if (refs.length!==w.senses.length || refs.length!==blocks.length) return record('sense-count');
+  for (const [i,ref] of refs.entries()) {
+    if (ref.block!==blocks[i] || ref.block_path?.length || ref.parent!=null || ref.examples.length ||
+        ref.notes.length || ref.quotations.length || owner.other_blocks.includes(ref.block) || owner.introduction.includes(ref.block))
+      return record('sense-owner');
+    const block=section.blocks[ref.block];
+    if (block.path!=='#' || JSON.stringify(flatSourceRuns(block.spans))!==JSON.stringify(w.senses[i]))
+      return record('sense-content');
+  }
+  record('matched');
+}
+
+export function wordPartCoverage(required,seen) {
+  let definitions=0, matchedDefinitions=0;
+  const missing=[];
+  for (const [title,{page,revision,code,kind,senses}] of required) {
+    definitions+=senses.length;
+    if (seen[page]==='matched') matchedDefinitions+=senses.length;
+    else missing.push({title,page,revision,code,kind,reason:seen[page]??'no-language-record'});
+  }
+  return {expected:required.size, matched:required.size-missing.length,definitions,matchedDefinitions,missing};
+}
+
 // Compare meaning from the Web decoder, not copied native JSON or rendered labels.
 // The reviewed list hashes bind page, revision, title, code, ordered list paths,
 // literal text, link targets/ranges and contiguous emphasis in Unicode code points.
@@ -308,7 +372,7 @@ export function observeDirectNoun(required, seen, entry) {
   for (const section of entry.sections) for (const block of section.blocks) {
     if (block.kind !== 'definition') continue;
     if (senses.length >= count) { seen[page]='definition-count'; return; }
-    const runs=directNounRuns(block.spans);
+    const runs=flatSourceRuns(block.spans);
     if (!runs) { seen[page]='definition-run'; return; }
     senses.push([block.path,...runs]);
   }
@@ -331,7 +395,7 @@ export function observeDirectNoun(required, seen, entry) {
   const ownsHead=lex.introduction?.length===1 && lex.introduction[0]===0 && blocks[0]>0 &&
     Array.isArray(paths) && (paths.length===0 || (paths.length===1 && Array.isArray(paths[0]) && !paths[0].length)) &&
     !lex.other_blocks.includes(0) && head.kind==='paragraph';
-  const runs=ownsHead && directNounRuns(head.spans);
+  const runs=ownsHead && flatSourceRuns(head.spans);
   seen[page]=runs && createHash('sha256').update(JSON.stringify(runs)).digest('hex')===headSha ? 'matched' : 'noun-headword';
 }
 

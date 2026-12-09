@@ -282,7 +282,7 @@ function verifySourceInventory(manifest, expected) {
   if (review) {
     assert.ok(review.edition === manifest.edition && review.date === manifest.date,
       'Reviewed page index belongs to a different source generation');
-    for (const [scope,name] of [[review.source_marker_cohort,'source marker cohort'],[review.direct_noun_lists,'direct noun lists']]) {
+    for (const [scope,name] of [[review.source_marker_cohort,'source marker cohort'],[review.direct_noun_lists,'direct noun lists'],[review.word_class_senses,'word class senses']]) {
       if (!scope) continue;
       const current = manifest.edition+'-'+manifest.date+'-pages-meta-current.xml.bz2';
       assert.ok(rows.some(row=>row[2]===current && row[4]===scope.xml_sha1),
