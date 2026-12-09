@@ -14,7 +14,7 @@ import {emptyLanguageBody} from './entry-body.js';
 import {decode, decodeAlias} from './blob.js';
 import {activateLink,parityObservation} from './check-edition-viewport.mjs';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
-import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifyMemberLookup, verifySourceSense, reviewedBannerCheck, reviewedNativeLookup, sourcePartitionReview, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
+import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifySourceTableCell, verifyMemberLookup, verifySourceSense, reviewedBannerCheck, reviewedNativeLookup, sourcePartitionReview, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
 import {isAliasMember, isReaderMember, aliasDestinationJoin, aliasOverlayKeys, aliasOverlayCollisions, extendMainTitleUnion, resolveMainTitleOverflow, recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationInventory, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, extendDirectTables, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
@@ -26,6 +26,7 @@ if (process.argv.slice(2).join(' ') === '--help') {
   console.log('--require-source-pages requires source-bound selections and a distinct page and revision ID for every selected XML page, matched to the sealed producer index by page and counted by namespace. This does not attest content fidelity.');
   console.log('A --scroll-review row may specify sourceSense:{heading,code,section,text} for one directly owned visible definition. Add etymology (a compiled section anchor or explicit null for no origin) to require its recorded lexical owner. Its group must also match sourceInventorySha256 in the inventory.');
   console.log('An optional sourceLookup:{heading,code,section,name,target} checks one visible and keyboard-accessible lookup against the same source selection. Add fragment to require the exact dispatched section or sense; this does not attest that the destination exists. Optional tableCell:[table,row,cell] uses one-based direct section table, physical row and cell positions (not expanded spans).');
+  console.log('A sourceTableCell:{heading,code,section,tableCell:[table,row,cell],text,header,rowspan,colspan} checks the drawn text and shape of one physical cell, including unlinked forms. Indices are one-based; nested tables and neighboring cells cannot supply the text.');
   console.log('--source-partitions reads [{edition,completeHash,sourceInventorySha256,titles:[{title,owners:[{code,section}],exhaustive:false}]}]. Each code needs one direct record with its own literal level-2 section and no other reviewed owner’s section. Set exhaustive only if all source owners are known. Results are in editions.jsonl and issues.jsonl; not source derivation or layout evidence. An optional owner.heading also requires the exact Reader language name, which can differ from the authored H2. Reviewed Lithuanian and Tswana cases are in desktop/web/testdata/{lt,tn}-20261001-source-partitions.json; supply a matching private selection, not a guessed digest.');
   console.log('A standalone scroll-review row nativeLookup:{file,sha256,memberSha256} compares a pinned native exact-lookup JSON with the selected ordinary record at width. The group must bind sourceInventorySha256. file is relative to the review file (or absolute). Checks initial Web disclosures, accessibility and viewport pixels, then expanded text, inherited reading languages, paint, ordered links and visible internal keyboard actions; not a new native run or native UI parity.');
   console.log('A memberLookup uses the sourceLookup fields with a required fragment and destination:{ordinal,offset,length,focusedId}. It follows the keyboard dispatch to that exact direct record in the same selected language member, and verifies visible focus. This compiled-route check does not compare source pages or search sibling members.');
@@ -169,7 +170,7 @@ async function bindReview(edition, sha, names) {
   const publication = reviewPublications.get(edition);
   for (const name of names) assert.ok(publication.members.has(name), `Review member missing from ${edition}: ${name}`);
 }
-const sourceChecks = [['sourceSense',verifySourceSense],['sourceLookup',verifySourceLookup],['sourceHeadingFragment',verifySourceHeadingFragment],['sourceBodyFragment',verifySourceBodyFragment]];
+const sourceChecks = [['sourceSense',verifySourceSense],['sourceLookup',verifySourceLookup],['sourceTableCell',verifySourceTableCell],['sourceHeadingFragment',verifySourceHeadingFragment],['sourceBodyFragment',verifySourceBodyFragment]];
 const hasSourceCheck = row => sourceChecks.some(([key])=>Object.hasOwn(row,key));
 const partitionsByEdition=new Map();
 for (const {edition,completeHash,sourceInventorySha256,titles} of partitionCases ?? []) {
@@ -322,7 +323,7 @@ if (saved) {
   }
   assert.equal(creditedNames.size, 0, 'Progress names an uncommitted edition');
 }
-const productBundle = await build({stdin: {contents: "export {linkNameCandidate} from './check-edition-link-name.js'; export {mountAuditEntry,drawsDefinitionExample,observeSourceBodyFragment,observeSourceHeadingFragment,observeSourceLookup,observeSourceSense,articleGeometryText,measureOutsideRange,hasRenderedHeading,entryTextProblems,expandArticleForInspection,normalizeVisibleText,unnamedLinksForInspection} from './check-edition-text.js'; export {renderEntry,revealFragment,unresolvedLocalFragments,validateInlineDestinationLayout} from './renderer.js'; export {mediaView,loadInlineImage,inlineImageActionURL} from './media.js';", resolveDir: web}, bundle: true, format: 'iife', globalName: 'Product', write: false});
+const productBundle = await build({stdin: {contents: "export {linkNameCandidate} from './check-edition-link-name.js'; export {mountAuditEntry,drawsDefinitionExample,observeSourceBodyFragment,observeSourceHeadingFragment,observeSourceLookup,observeSourceTableCell,observeSourceSense,articleGeometryText,measureOutsideRange,hasRenderedHeading,entryTextProblems,expandArticleForInspection,normalizeVisibleText,unnamedLinksForInspection} from './check-edition-text.js'; export {renderEntry,revealFragment,unresolvedLocalFragments,validateInlineDestinationLayout} from './renderer.js'; export {mediaView,loadInlineImage,inlineImageActionURL} from './media.js';", resolveDir: web}, bundle: true, format: 'iife', globalName: 'Product', write: false});
 const js = productBundle.outputFiles[0].text;
 const css = await readFile(path.join(web, 'style.css'), 'utf8');
 const font = await readFile(path.join(web, 'reader.ttf'));
@@ -477,7 +478,8 @@ try {
               if (!Object.hasOwn(j,key)) continue;
               const seen=await verify(page,entry,j[key]);
               await reviewed.writeFile(JSON.stringify({edition:group.edition,member,ordinal:j.ordinal,title:row.title,
-                width:j.width,completeHash:group.completeHash,sourceInventorySha256:group.sourceInventorySha256,[key]:j[key],seen})+'\n');
+                width:j.width,completeHash:group.completeHash,sourceInventorySha256:group.sourceInventorySha256,
+                memberSha256:members.get(member).sha256,offset:row.offset,length:row.length,[key]:j[key],seen})+'\n');
             }
             // An existing geometry/action review on the same row must still run.
             if (!('expected' in j || j.namedActions || j.fileAction || j.unnamedLinks || Object.hasOwn(j,'memberLookup'))) continue;
