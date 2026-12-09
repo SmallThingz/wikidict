@@ -33,7 +33,9 @@ def fixture(root, with_prefix=True):
     for row, page_id in enumerate((10, 20)):
         prefix = None
         if with_prefix:
+            oldid = f'https://test.wiktionary.org/w/index.php?oldid={page_id + 100}'
             prefix = {'offset': offset, 'slice_bytes': len(parts[row]), 'sha256': digest(parts[row]),
+                      'request_url': oldid, 'final_url': oldid,
                       'observed_utc': '2026-11-09T05:34:38Z'}
             offset += len(parts[row])
         records.append({'page': {'id': page_id, 'revision': page_id + 100, 'namespace': 0,
@@ -138,6 +140,44 @@ class PageLanguageStagingTests(unittest.TestCase):
                     rewrite(root, index)
                     with self.assertRaisesRegex(ValueError, 'response page identity'):
                         p.validated_capture(main)
+
+    def test_observed_prefix_belongs_to_the_selected_wiki_and_revision(self):
+        data = Path(__file__).with_name('testdata')/'ru-root-language93'
+        index = json.loads((data/p.SNAPSHOT).read_bytes())
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in (p.RAW, p.HTML):
+                (root/name).write_bytes((data/name).read_bytes())
+            rewrite(root, index)
+            main = root/p.SNAPSHOT
+            self.assertEqual(10, p.validate_snapshot(main)['record_count'])
+            a, b_ = [r['prefix'] for r in index['records'] if r['prefix'] is not None][:2]
+            for key in ('request_url', 'final_url'):
+                old = a[key]
+                self.assertNotEqual(old,b_[key])
+                for wrong in (b_[key], old.replace('//ru.', '//hu.'), old+'#other'):
+                    with self.subTest(key=key, wrong=wrong):
+                        a[key] = wrong
+                        rewrite(root, index)
+                        with self.assertRaisesRegex(ValueError,'prefix URL'):
+                            p.validated_capture(main)
+                a[key] = old
+
+    def test_two_response_pages_cannot_own_one_selected_revision(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            main, _ = fixture(root,with_prefix=False)
+            index = json.loads(main.read_bytes())
+            response=json.loads((root/p.RAW).read_bytes())
+            revision=index['records'][0]['page']['revision']
+            index['records'][1]['page']['revision']=revision
+            response['query']['pages'][1]['revisions'][0]['revid']=revision
+            raw=encode(response)
+            (root/p.RAW).write_bytes(raw)
+            index['responses'][0].update(bytes=len(raw),sha256=digest(raw))
+            rewrite(root,index)
+            with self.assertRaisesRegex(ValueError,'Duplicate selected revision'):
+                p.validated_capture(main)
 
     def test_optional_capture_digest_never_weakens_required_identity_or_range_checks(self):
         for field, value in (('expanded_sha256', 1), ('expanded_sha256', False),

@@ -136,6 +136,8 @@ def _ranges(index, raw, html):
     if offset != len(raw):
         _fail('unclaimed response bytes')
     previous_page = 0
+    revisions = set()
+    host = index['wiki'].removesuffix('wiktionary').replace('_', '-')
     prefix_offset = 0
     prefix_count = 0
     for item in records:
@@ -153,6 +155,9 @@ def _ranges(index, raw, html):
                 (page.get('expanded_sha256') is not None and not _hash_string(page['expanded_sha256']))):
             _fail('invalid or nonascending exact page identity')
         previous_page = page['id']
+        if page['revision'] in revisions:
+            _fail('Duplicate selected revision on different response pages')
+        revisions.add(page['revision'])
         if not _integer(item['response_index']) or not _integer(item['response_page_index']):
             _fail('invalid response row index')
         batch, row = item['response_index'], item['response_page_index']
@@ -168,6 +173,9 @@ def _ranges(index, raw, html):
                     not _integer(prefix.get('slice_bytes'), 1) or prefix['slice_bytes'] > MAX_PREFIX or
                     not _hash_string(prefix.get('sha256'))):
                 _fail('invalid contiguous prefix range')
+            url = f"https://{host}.wiktionary.org/w/index.php?oldid={page['revision']}"
+            if prefix.get('request_url') != url or prefix.get('final_url') != url:
+                _fail('prefix URL differs from selected wiki or revision')
             end = prefix_offset + prefix['slice_bytes']
             if html is None or end > len(html) or _hash(html[prefix_offset:end]) != prefix['sha256']:
                 _fail('prefix range differs from store')
