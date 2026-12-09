@@ -417,15 +417,62 @@ def extend_section_destinations(previous, entry):
     return hashlib.sha256(previous + literal.encode()).digest()
 
 
+def span_fields(s):
+    return [s['kind'], s.get('text', ''), s.get('trail', ''), s.get('target', ''), s.get('target_fragment')]
+
+
 def run_fields(block):
-    return [[s['kind'], s.get('text', ''), s.get('trail', ''), s.get('target', ''), s.get('target_fragment')]
-            for s in block.get('spans', [])]
+    return [span_fields(s) for s in block.get('spans', [])]
+
+
+def table_runs(spans):
+    # A ruby carrier commonly has *empty* text and target. Bind its actual
+    # base, associated readings, fallback and links in this very cell.
+    result = []
+    for span in spans:
+        fields = span_fields(span)
+        ruby = span.get('ruby')
+        if ruby is not None:
+            fields.append([[table_runs(seg['gap_before']),
+                [[table_runs(b['gap_before']), table_runs(b['spans'])] for b in seg['bases']],
+                [[a['base_start'], a['base_count'], a['level'], a['explicit_fallback'],
+                  table_runs(a['gap_before']), table_runs(a['spans']), table_runs(a['fallback_before']),
+                  table_runs(a['fallback_after'])] for a in seg['annotations']]] for seg in ruby['segments']])
+        result.append(fields)
+    return result
 
 
 def extend_frame(previous, frame):
     digest = hashlib.sha256(previous)
     digest.update(json.dumps(frame, ensure_ascii=False, separators=(',', ':')).encode())
     return digest.digest()
+
+
+def extend_direct_tables(previous, entry):
+    """Hash section-root table grids without materializing a second grid.
+    Each compact JSON array is self-delimiting. Row/cell order is significant.
+    """
+    count = 0
+    for sec, section in enumerate(entry.get('sections', [])):
+        for pos, block in enumerate(section.get('blocks', [])):
+            table = block.get('table')
+            if block.get('kind') != 'table' or table is None:
+                continue
+            digest = hashlib.sha256(previous)
+            def frame(row):
+                digest.update(json.dumps(row, ensure_ascii=False, separators=(',', ':')).encode())
+            frame(['table', entry['title'], sec, section['title'], pos, len(table['rows']),
+                   table_runs(table.get('caption', []))])
+            for row in table['rows']:
+                frame(['row', len(row['cells'])])
+                for cell in row['cells']:
+                    children = cell.get('blocks') or []
+                    frame(['cell', cell['header'], cell['colspan'], cell['rowspan'], table_runs(cell.get('spans', [])), len(children)])
+                    for child in children:
+                        frame(['block', child['kind'], table_runs(child.get('spans', []))])
+            previous = digest.digest()
+            count += 1
+    return previous, count
 
 
 def sense_block(section, root, path):
@@ -574,6 +621,7 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                              inventory='native language accounting and emitted fixed-kind files',
                              aliases='selected CLI export view, including one-hop follows; not raw DAL1 coverage',
                              section_destinations='Ordered explicit section IDs (primary, fallback, heading content) at ordinary keys; not block/inline IDs or proof against source markup.',
+                             direct_tables='Section-root tables at ordinary record keys: owner, caption runs, ordered rows/cells, header and spans, direct runs and immediate child block kinds/runs including associated ruby bases/readings. Not nested tables, style or source/DOM agreement.',
                              sense_owners='Ordinary records only: compiled sense locations, form, parent, and ordered example/quotation/note paths and direct run fields; not rich layout or independent source agreement.',
                              direct_body_destinations='Literal IDs, locations and direct run fields of addressed definition/paragraph blocks at ordinary section roots. Not nested IDs, source agreement or navigation.',
                              direct_definition_runs='Ordinary direct section definitions: section owner, list path/number and ordered run kind, text, trail, target and explicit fragment. Not nested content, style or a source comparison.',
@@ -642,6 +690,7 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
             definition_runs = bytes.fromhex(summary['definition_runs_sha256'])
             sense_owners = bytes.fromhex(summary['sense_owners_sha256'])
             sense_count = summary['owned_senses']
+            tables, table_count = bytes.fromhex(summary['tables_sha256']), summary['direct_table_count']
             definition_count = summary['direct_definitions']
             body_ids = bytes.fromhex(summary['body_destinations_sha256'])
             body_count = summary['direct_body_ids']
@@ -649,6 +698,7 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
             summary = dict(view, matches=0, unique_records=0, duplicate_destinations=0, empty_language_records=0)
             result['views'].append(summary)
             ordinary_keys = redirect_keys = redirect_edges = section_destinations = definition_runs = bytes(32)
+            tables, table_count = bytes(32), 0
             sense_owners, sense_count = bytes(32), 0
             definition_count = 0
             body_ids, body_count = bytes(32), 0
@@ -778,6 +828,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                     body_count += nids
                     sense_owners, added = extend_sense_owners(sense_owners, entry)
                     sense_count += added
+                    tables, added = extend_direct_tables(tables, entry)
+                    table_count += added
                     if (expected_records and title in expected_records or
                             sole_owners and actual_kind == 'language' and title in sole_owners):
                         summary.setdefault('reviewed_record_codes', {})[title] = entry.get('language_code')
@@ -928,6 +980,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                 summary['direct_body_ids'] = body_count
                 summary['sense_owners_sha256'] = sense_owners.hex()
                 summary['owned_senses'] = sense_count
+                summary['tables_sha256'] = tables.hex()
+                summary['direct_table_count'] = table_count
                 if index == xml_view:
                     summary['xml_main_targets_sha256'] = xml_chain.hex()
             if checkpoint is not None:
@@ -957,6 +1011,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
     result['search_keys_sha256'] = view_fingerprint(result['views'], 'ordinary_keys_sha256', 'redirect_keys_sha256')
     result['redirect_edges_sha256'] = view_fingerprint(result['views'], 'redirect_edges_sha256')
     result['section_destinations_sha256'] = view_fingerprint(result['views'], 'section_destinations_sha256')
+    result['direct_tables'] = dict(count=sum(v['direct_table_count'] for v in result['views']),
+                                   sha256=view_fingerprint(result['views'], 'tables_sha256'))
     result['sense_owners'] = dict(count=sum(v['owned_senses'] for v in result['views']),
                                   sha256=view_fingerprint(result['views'], 'sense_owners_sha256'))
     result['direct_body_destinations'] = dict(count=sum(v['direct_body_ids'] for v in result['views']),
@@ -2009,7 +2065,7 @@ def run_audit(args, report_files):
             cleanup_failed = True
     if args.summary_json:
         summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'error', 'records', 'empty_language_records',
-                                          'search_keys_sha256', 'redirect_edges_sha256', 'section_destinations_sha256', 'direct_body_destinations', 'direct_definition_runs', 'sense_owners', 'direct_noun_lists', 'language_catalog_sha256', 'shared_redirect_edge_variants',
+                                          'search_keys_sha256', 'redirect_edges_sha256', 'section_destinations_sha256', 'direct_body_destinations', 'direct_definition_runs', 'direct_tables', 'sense_owners', 'direct_noun_lists', 'language_catalog_sha256', 'shared_redirect_edge_variants',
                                           'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
                                           'fixed_source_count_mismatches', 'language_record_count_mismatches', 'language_destination_mismatches',
                                           'publication_manifest_sha256',

@@ -12,7 +12,7 @@ import {promisify} from 'node:util';
 import {dictionaryBlob, presentation} from './alias-fixtures.mjs';
 import {RawSource, buildIndex, decode, decodeAlias} from './blob.js';
 import {collections, exact, publicationGroup, readEntry, search} from './library.js';
-import {recordLanguageMember, openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendDefinitionRuns, extendSenseOwners, recordRedirectEdge, extendXmlMainTargets, editionCoverage, validViewportCounts} from './check-edition-publication.mjs';
+import {recordLanguageMember, openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendDefinitionRuns, extendSenseOwners, extendDirectTables, recordRedirectEdge, extendXmlMainTargets, editionCoverage, validViewportCounts} from './check-edition-publication.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const edition = 'testwiktionary';
@@ -3161,4 +3161,63 @@ test('generation-bound native text extents must fit the selected index and decod
     {...proof,largest_end:245227},{...proof,text_bytes:3.5},{...proof,largest_end:-1},{...empty,text_bytes:1},
     {...empty,largest_end:1}])await assert.rejects(examine(bad),/compressed text ranges/);
   await assert.rejects(examine(proof,{0:11}),/compressed text ranges/);
+});
+
+test('edition intake binds Serbian 日 table contents to their original cells, not a bag of links', async t=>{
+  const root=fileURLToPath(new URL('../../android/app/src/androidTest/assets/sr-empty/',import.meta.url));
+  const member={size:9988,sha256:'87f98c982729ab8d8b58e563ec2dd1895984119bacb740eca721e4084865a617'};
+  const {index,source}=await openPublicationIndex(root,'original-ja.wikblb.xz',member);
+  const [row]=index.rows;
+  assert.deepEqual([index.rows.length,row.title,index.metadata.language],[1,'日','Јапански']);
+  const entry=decode(await source.read(row.offset,row.length),{...index.metadata,title:row.title});
+  // Cross-implementation golden from the saved native Reader, not a whole-edition receipt.
+  const proof={count:7,sha256:'c6a66f0764cb3fe0503473f48d729e32b25e095b1845bdeb404bf86864a96a0d'};
+  const tmp=await mkdtemp(path.join(tmpdir(),'table-cell-'));t.after(()=>rm(tmp,{recursive:true,force:true}));
+  const selected=sha('single-member table control'), name='languages/'+sha(index.metadata.language)+'.wikblb.xz';
+  async function reader(direct_tables) {
+    const body=JSON.stringify({status:'passed',scan_complete:true,records:1,publication_manifest_sha256:selected,direct_tables});
+    await writeFile(path.join(tmp,'scan.json'),body);
+    return nativeScan({sha:selected,count:'1',summary:'scan.json',summarySha:sha(body)},selected,tmp);
+  }
+  const report=await reader(proof);
+  const stat={members:1,completedMembers:1,indexFailures:0,indexed:1,decoded:1,views:[0,0]};
+  function compare(e,r=report,extra={}) {
+    const inventory={ordinary:[],redirects:{}};
+    recordIndexSearchKeys(inventory,index,false,false,false,false,true);
+    const view=inventory.ordinary[0];
+    assert.deepEqual(view.slice(3,7),[null,null,null,null]);
+    view[7]=extendDirectTables(view[7],e);
+    return editionCoverage({...stat,searchKeyIndexes:inventory,...extra},r,[[name,member]]);
+  }
+  const actual=compare(entry);
+  assert.deepEqual(actual.webDirectTables,proof);
+  assert.equal(actual.nativeDirectTableComparison,'matched');
+  assert.equal(actual.fullLayoutAtBothWidths,false);
+  for (const change of [
+    cells=>cells.reverse(), cells=>{cells[0].header=!cells[0].header;},
+    cells=>++cells[0].colspan, cells=>++cells[0].rowspan,
+    cells=>{cells.find(c=>c.spans.some(s=>s.kind==='link')).spans.find(s=>s.kind==='link').target+='x';},
+  ]) {
+    const e=structuredClone(entry);
+    const grid=e.sections.find(s=>s.title==='See also').blocks[0].table;
+    const r=grid.rows.find(r=>r.cells.length>1 && r.cells.some(c=>c.spans.some(s=>s.kind==='link')));
+    change(r.cells);
+    const bad=compare(e);
+    assert.equal(bad.webDirectTables.count,proof.count);
+    assert.equal(bad.nativeDirectTableComparison,'different');
+    assert.equal(bad.readerReviewPending,true);
+  }
+  // These real linked ruby carriers have empty plain text. Altering their
+  // readings, fallback or link must still invalidate the table proof.
+  for (const change of [a=>a.spans[0].text='か',a=>a.spans[0].target='日',a=>a.fallback_after=[]]) {
+    const e=structuredClone(entry), cell=e.sections.find(s=>s.title==='See also').blocks[0].table.rows[2].cells[2];
+    const carrier=cell.spans[0], annotation=carrier.ruby.segments[0].annotations[0];
+    assert.deepEqual([carrier.text,annotation.spans[0].text],['','ふつ']);
+    change(annotation);
+    assert.equal(compare(e).nativeDirectTableComparison,'different');
+  }
+  assert.equal(compare(entry,report,{decoded:0}).nativeDirectTableComparison,'incomplete-web-decode');
+  assert.equal(compare(entry,report,{completedMembers:0}).nativeDirectTableComparison,'incomplete-web-index');
+  assert.equal(compare(entry,await reader(undefined)).nativeDirectTableComparison,'unreported');
+  await assert.rejects(reader({count:7,sha256:null}),/Invalid native table grid comparison/);
 });

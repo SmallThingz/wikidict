@@ -13,7 +13,7 @@ import {build} from 'esbuild';
 import {decode, decodeAlias} from './blob.js';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
 import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifySourceSense, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
-import {recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
+import {recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, extendDirectTables, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(web, '../..');
@@ -584,7 +584,7 @@ try {
     const scan = scans.get(edition);
     const nativeReview = scan.nativeReviewedLanguageRecords;
     if (scan.nativeLanguageCatalogSha256) stat.languageCatalog ??= [];
-    if (scan.nativeSearchKeysSha256 || scan.nativeRedirectEdgesSha256 || scan.nativeSectionDestinationsSha256 || scan.nativeDefinitionRuns || scan.nativeSenseOwners || scan.nativeBodyDestinations) stat.searchKeyIndexes ??= {ordinary:[],redirects:{}};
+    if (scan.nativeSearchKeysSha256 || scan.nativeRedirectEdgesSha256 || scan.nativeSectionDestinationsSha256 || scan.nativeDefinitionRuns || scan.nativeSenseOwners || scan.nativeDirectTables || scan.nativeBodyDestinations) stat.searchKeyIndexes ??= {ordinary:[],redirects:{}};
     if (scan.nativeRedirectEdgesSha256) stat.redirectEdges ??= {};
     if (scan.nativeXmlMainRedirectTargets) {
       stat.xmlMainTargetsSha256 ??= '00'.repeat(32);
@@ -628,11 +628,11 @@ try {
             if (evidence) stat.reviewedMembers.push(evidence);
           }
           if (stat.languageCatalog) recordLanguageMember(stat.languageCatalog,index);
-          if (stat.searchKeyIndexes) recordIndexSearchKeys(stat.searchKeyIndexes,index,!!scan.nativeSectionDestinationsSha256,!!scan.nativeDefinitionRuns,!!scan.nativeSenseOwners,!!scan.nativeBodyDestinations);
+          if (stat.searchKeyIndexes) recordIndexSearchKeys(stat.searchKeyIndexes,index,!!scan.nativeSectionDestinationsSha256,!!scan.nativeDefinitionRuns,!!scan.nativeSenseOwners,!!scan.nativeBodyDestinations,!!scan.nativeDirectTables);
         }
         // The current ordinary member is the last indexed view, including on
         // resume. Checkpoint section/body IDs, definitions and sense owners at the same cursor.
-        const decodedView = (scan.nativeSectionDestinationsSha256 || scan.nativeDefinitionRuns || scan.nativeSenseOwners || scan.nativeBodyDestinations) && kind !== 'alias' ? stat.searchKeyIndexes.ordinary.at(-1) : null;
+        const decodedView = (scan.nativeSectionDestinationsSha256 || scan.nativeDefinitionRuns || scan.nativeSenseOwners || scan.nativeDirectTables || scan.nativeBodyDestinations) && kind !== 'alias' ? stat.searchKeyIndexes.ordinary.at(-1) : null;
         let batch = [], batchBytes = 0, checkpoint = firstOrdinal;
         async function checkpointThrough(ordinal) {
           await progress.writeFile(JSON.stringify({edition, member, ordinal, completeHash, indexed:stat.indexed,
@@ -736,6 +736,7 @@ try {
               if (scan.nativeDefinitionRuns) decodedView[4] = defs;
               if (scan.nativeBodyDestinations) decodedView[6] = ids;
             }
+            if (decodedView && scan.nativeDirectTables) decodedView[7] = extendDirectTables(decodedView[7],entry);
             if (decodedView && scan.nativeSenseOwners) decodedView[5] = extendSenseOwners(decodedView[5],entry);
             // A raw alias presentation and its destination have distinct stored bodies.
             entry.source_edition = edition;
@@ -815,6 +816,8 @@ try {
       await issue({completeHash},{nativeBodyDestinations:stat.nativeBodyDestinationComparison});
     if (scan.nativeDefinitionRuns && !['matched','no-direct-definitions'].includes(stat.nativeDefinitionRunComparison))
       await issue({completeHash},{nativeDefinitionRuns:stat.nativeDefinitionRunComparison});
+    if (scan.nativeDirectTables && !['matched','no-direct-tables'].includes(stat.nativeDirectTableComparison))
+      await issue({completeHash},{nativeDirectTables:stat.nativeDirectTableComparison});
     if (scan.nativeSenseOwners && !['matched','no-organized-senses'].includes(stat.nativeSenseOwnerComparison))
       await issue({completeHash},{nativeSenseOwners:stat.nativeSenseOwnerComparison});
     if (stat.nativeLanguageCatalogIssue)
