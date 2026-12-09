@@ -1818,6 +1818,42 @@ class ContentReviewTests(unittest.TestCase):
         items = [dict(wiki=wiki, date=date, name=name, size=size, sha1=sha1)]
         return row, root, complete, cfg, items
 
+    def test_accept_requires_the_same_stored_compiler_identity_before_any_receipt(self):
+        row, root, complete, cfg, items = self.acceptance_inputs()
+        stored = root/'.build-inputs.json'
+        selected = complete['build_inputs']
+        selected['tool_options'] = {'record_versions':[1,2], 'keep_index':True}
+        def attempt(label, identity):
+            write_json(stored,identity)
+            raw = stored.read_bytes()
+            complete['publication_files'][stored.name] = dict(size=len(raw),sha256=hashlib.sha256(raw).hexdigest())
+            write_json(root/'complete.json',complete)
+            folder = self.top/label
+            folder.mkdir()
+            return controller.accept(cfg,row['edition'],folder,{'status':'success'},None)
+        with mock.patch('build_wiktionaries.select_manifest_files', return_value=items):
+            for label, changes in [('timeout',{'expansion_timeout_ms':60001}),
+                                   ('type',{'tool_options':{'record_versions':[True,2], 'keep_index':1}})]:
+                with self.subTest(label=label):
+                    with self.assertRaisesRegex(ValueError, 'stored build envelope'):
+                        attempt(label,{**selected,**changes})
+                    self.assertEqual(list((self.top/label).iterdir()),[])
+            self.assertEqual(attempt('matching',dict(reversed(list(selected.items()))))['build_inputs'],selected)
+            check_sizes = controller.require_publication_sizes
+            def replace_after_size_check(*args, **kwargs):
+                check_sizes(*args, **kwargs)
+                before = stored.read_bytes()
+                after = before.replace(b'keep_index',b'kept_index')
+                self.assertNotEqual(before, after)
+                self.assertEqual(len(before),len(after))
+                replacement = stored.with_suffix('.changed')
+                replacement.write_bytes(after)
+                replacement.replace(stored)
+            with mock.patch.object(controller,'require_publication_sizes',side_effect=replace_after_size_check):
+                with self.assertRaisesRegex(ValueError, 'stored build envelope changed'):
+                    attempt('mid-accept',selected)
+            self.assertEqual(list((self.top/'mid-accept').iterdir()),[])
+
     def test_accept_requires_sealed_whole_page_coverage_before_snapshot(self):
         row, root, complete, cfg, items = self.acceptance_inputs()
         report = root / 'page-coverage.json'
