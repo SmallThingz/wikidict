@@ -565,7 +565,7 @@ def emitted_views(root, catalog, query, rows):
 
 def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=None, audit_references=False, row_factory=list,
          catalog_page_size=None, audit_alias_references=False, checkpoint=None, checkpoint_guard=None, browse_page=None,
-         source_namespace_rows=None, source_redirect_rows=None, source_availability=None, reviewed_records=None, sole_owners=None, validated_coverage=None, main_sources=None, xml_redirect_target=None):
+         source_namespace_rows=None, source_redirect_rows=None, source_availability=None, reviewed_records=None, sole_owners=None, validated_coverage=None, main_sources=None, xml_redirect_target=None, publication=False):
     require(root.is_dir(), 'root does not exist')
     result = dict(records=0, issues=row_factory(), annotations=row_factory(), views=[], search_matches=0,
                   duplicate_destinations=0, alias_views=0, commands=0, image_alternatives=0,
@@ -599,17 +599,27 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                                                        redirect_rows=source_redirect_rows, availability=source_availability)
     cursor = [0, 0, None, None]
     views = None if checkpoint is None else checkpoint.get('inventory')
-    if views is None:
+    new_inventory = views is None
+    if new_inventory:
         views = list(emitted_views(root, language_catalog(ask, catalog_page_size), ask, rows))
-        if checkpoint is not None:
+    if publication:
+        # Check the named file's ordinary count, not search hits contributed
+        # by the shared alias store. Recheck restored inventories as well.
+        for view in views:
+            if view['kind'] == 'language' and view['language'] is not None:
+                require(view['minimum_records'] > 0, 'empty publication heading: ' + view['language'])
+                if view.get('code') == '':  # legacy inventories may not report a code
+                    require(view['language'] == 'Unclassified', 'unverified publication heading: ' + view['language'])
+    if checkpoint is not None:
+        if new_inventory:
             checkpoint_guard()
             checkpoint.put('inventory', views)
             checkpoint.put('counts', {'commands': result['commands']})
             checkpoint.db.commit()
-    elif checkpoint is not None:
-        result.update(checkpoint.get('counts'))
-        result['views'] = checkpoint.view_summaries()
-        cursor = checkpoint.get('cursor', cursor)
+        else:
+            result.update(checkpoint.get('counts'))
+            result['views'] = checkpoint.view_summaries()
+            cursor = checkpoint.get('cursor', cursor)
     main_rows = [row for row in rows or [] if row['kind'] == 'language']
     count_source_keys = any('alias_pages' not in row for row in main_rows)
     # Titles are already unique inside each view. Only a legacy multi-owner
@@ -1892,6 +1902,7 @@ def run_audit(args, report_files):
                                                                     main_sources=main_sources, include_source_cohort=True)
             result = scan(args.root, query, exports, observe_record=review.observe if review and (review.has_definitions or review.heading_pairs) else None,
                           reviewed_records=records, sole_owners=sole_owners, validated_coverage=validated_coverage, main_sources=main_sources,
+                          publication=verify_publication,
                           source_namespace_rows=review.namespace_rows if xml_pages is not None and dispositions is not None else None,
                           source_redirect_rows=review.redirect_rows if xml_pages is not None else None,
                           source_availability=review.source_availability if xml_pages is not None else None,

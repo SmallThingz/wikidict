@@ -166,6 +166,7 @@ def compare_verified_counts(log_path, start, written, root, files, *, minimum_re
     reserved_path = str(root / 'languages' / (hashlib.sha256(b'Unclassified').hexdigest() + '.wikblb'))
     has_reserved = reserved_path in pending
     reserved_records = None
+    reserved_uncoded = None
     unresolved = None
     unresolved_prefix = b'unverified language data: '
     envelope = b'BLOB_READER_ENVELOPE '
@@ -198,6 +199,13 @@ def compare_verified_counts(log_path, start, written, root, files, *, minimum_re
                     xz_measurements.append((physical, metrics['logical_bytes']))
                 if name == reserved_path:
                     reserved_records = records
+                    if 'header_bytes' in metrics:
+                        # Exact known heading. In WIKBLB08 the only remaining
+                        # header field is the NUL-terminated language code.
+                        code_bytes = metrics['header_bytes'] - len(b'WIKBLB08\x01\0Unclassified\0')
+                        if code_bytes < 0:
+                            raise ValueError('Invalid reserved language header length')
+                        reserved_uncoded = code_bytes == 0
                 if kind == 'language':
                     # A header alone is a valid blob-format observation, but
                     # both the native installer and Web reader refuse it.
@@ -258,6 +266,8 @@ def compare_verified_counts(log_path, start, written, root, files, *, minimum_re
         # the reserved subset cannot be empty or use another heading's last row.
         if records < blobs or summary['language_records'] - records < summary['language_blobs'] - blobs:
             raise ValueError('Unresolved-language split implies an empty named language member')
+        if reserved_uncoded is not None and blobs != int(reserved_uncoded):
+            raise ValueError('Unresolved-language count differs from the reserved language header')
         if blobs and reserved_records is not None and records != reserved_records:
             raise ValueError('Unresolved-language count differs from the reserved member envelope')
     compare_namespace_records(by_kind, summary, member_counts)
