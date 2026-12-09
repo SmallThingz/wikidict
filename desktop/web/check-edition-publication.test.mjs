@@ -32,6 +32,31 @@ test('selection binds the exact generation, edition, status and declared member 
   assert.deepEqual(members({...manifest, status:'empty', blobs:0, publication_files:{}}, 'empty'), []);
 });
 
+test('Web intake rejects mixed or incomplete Wikibase capture pins before reading members', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'reader-wikibase-'));
+  t.after(() => rm(root,{recursive:true,force:true}));
+  const full='wikibase-entities', terms='wikibase-entity-terms';
+  const rows = [[edition,'20261001','dump.xml.bz2',10,'a'.repeat(40)]];
+  const pair = (a,b) => ({[full]:sha(a),[terms]:sha(b)});
+  const pins = {auxiliary_snapshot_sha256:pair('entities','terms'), auxiliary_capture_sha256:pair('first','second'),
+    auxiliary_capture_artifact_sha256:pair('inventory','inventory')};
+  async function verify(tables, withSource=false, published={}) {
+    const bytes=JSON.stringify({edition,date:'20261001',status:'empty',blobs:0,publication_files:{},
+      ...published,build_inputs:{files:rows,...tables}});
+    await writeFile(path.join(root,'complete.json'),bytes);
+    return verifyPublicationMetadata(root,edition,'empty',sha(bytes),withSource ? sha(JSON.stringify(rows)) : undefined);
+  }
+  assert.deepEqual(await verify(pins,true,{auxiliary_snapshot_sha256:pins.auxiliary_snapshot_sha256}),[]);
+  await assert.rejects(verify(pins,true,{auxiliary_snapshot_sha256:pair('entities','other terms')}),/Published Wikibase output differs/);
+  assert.deepEqual(await verify(Object.fromEntries(Object.entries(pins).map(([k,v])=>[k,{[terms]:v[terms]}]))),[]);
+  assert.deepEqual(await verify({auxiliary_snapshot_sha256:pins.auxiliary_snapshot_sha256}),[]);
+  for (const changes of [{auxiliary_capture_artifact_sha256:pair('old','new')},
+    {auxiliary_capture_sha256:{[terms]:sha('second')}}, {auxiliary_snapshot_sha256:{[full]:sha('entities')}},
+    {auxiliary_capture_artifact_sha256:{[full]:null,[terms]:null}}]) {
+    for (const withSource of [false,true]) await assert.rejects(verify({...pins,...changes},withSource),/Wikibase/);
+  }
+});
+
 test('Web source intake rejects overlapping and reversed declared XML page ranges', async t => {
   const file = new URL('../../compiler/tools/testdata/category-tree-siteinfo-element/capture.complete.json', import.meta.url);
   const {source_xml:s} = JSON.parse(await readFile(file));

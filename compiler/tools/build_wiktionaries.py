@@ -732,7 +732,7 @@ from compress_blobs import SHARD_BATCH_BYTES, SHARD_BATCH_FILES, compress, compr
 from build_disk_limits import FEATURE_MEMBER_KINDS, BUILD_DISK_RESERVE_BYTES, XZ_LIST_BATCH, require_merge_disk_space, compressed_blob_sizes
 from build_artifact_root import configure_artifact_root, artifact_path, remove_artifact_tree, unlink_artifact, execution_paths, refuse_execution_destinations, PRODUCER_SOURCE_FILES, PRODUCER_SOURCE_DIRECTORIES, producer_source_inputs, producer_source_path, producer_relative_path, source_inventory_key
 from download_wiktionaries import digest, language_registry_snapshot, validate_item, write_language_registry, select_manifest_files, derived_registry_paths, load_input_manifest
-from edition_publication import (FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, MISSING_EXPANSION_INPUT_ERRORS,
+from edition_publication import (WIKIBASE_PROVIDER_ROLES, require_matching_wikibase_captures, FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, MISSING_EXPANSION_INPUT_ERRORS,
                                  fallback_record_counts, published_fallback_report, MAX_NAMESPACE_COVERAGE_BYTES, MAX_PAGE_COVERAGE_BYTES, check_language_members,
                                  language_headings, namespace_totals, read_language_registry, registry_content_language, validate_page_coverage_record)
 import reviewed_nonlexical as nonlexical
@@ -1569,16 +1569,6 @@ def validated_auxiliary_capture(name, path, edition=None, date=None):
 
 def auxiliary_artifact_digest(artifacts):
     return hashlib.sha256(json.dumps(artifacts,sort_keys=True,separators=(',',':')).encode()).hexdigest()
-
-
-WIKIBASE_PROVIDER_ROLES = frozenset(('wikibase-entities', 'wikibase-entity-terms'))
-
-
-def require_matching_wikibase_captures(by_role):
-    # Both manifests cover the complete logical capture. Compare inventories
-    # (or their digests), never storage paths or the two distinct TSV hashes.
-    if WIKIBASE_PROVIDER_ROLES <= by_role.keys() and by_role['wikibase-entities'] != by_role['wikibase-entity-terms']:
-        raise ValueError('Selected entity and term roles belong to different Wikibase captures')
 
 
 def auxiliary_capture_identities(snapshots, edition=None, date=None):
