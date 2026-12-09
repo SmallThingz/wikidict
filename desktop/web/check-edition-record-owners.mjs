@@ -789,6 +789,56 @@ export async function datedSourcePartitions(edition,date,inventory,xmlCensus) {
   })})));
 }
 
+// This revision has only unescaped occurrences of these three destinations.
+// A matching action on another page (or another revision) has no such proof.
+export const zaInterlanguageInput='za-prefix-owner/interlanguage-body-actions.json';
+const zaInterlanguageHash='504154272997b61a8e636bd9a6d2e973d175ff60bec3e0c2c7fb9415d0f33aa0';
+export async function datedInterlanguageBodyActions(edition,date,xmlCensus) {
+  if(edition!=='zawiktionary' || date!=='20261001' || !xmlCensus)return null;
+  const proof=JSON.parse(await reviewedInput(zaInterlanguageInput,zaInterlanguageHash));
+  assert.ok(proof.edition===edition && proof.date===date);
+  if(proof.xml_size!==xmlCensus.size || proof.xml_sha1!==xmlCensus.sha1)return null;
+  const {page,revision,title,code,actions}=proof;
+
+  function *leaks(value,path) {
+    if(!value || typeof value!=='object')return;
+    const {kind,target,text}=value;
+    if((kind==='link' || kind==='external_link') && typeof text==='string' &&
+        actions.some(dest=>dest[kind]===target))yield {path:path+'.target',kind,target};
+    if(Array.isArray(value)){
+      for(const [i,child] of value.entries())yield *leaks(child,path+'['+i+']');
+    }else{
+      for(const [key,child] of Object.entries(value))yield *leaks(child,path+'.'+key);
+    }
+  }
+  return {
+    casesSha256:zaInterlanguageHash,
+    start:()=>({checked:0,leaked:0,examples:[]}),
+    validate(state,decoded) {
+      assert.ok(state && Number.isSafeInteger(state.checked) && state.checked>=0 &&
+        state.checked<=decoded && Number.isSafeInteger(state.leaked) && state.leaked>=0 &&
+        Array.isArray(state.examples) && state.examples.length===Math.min(state.leaked,8),
+        'Invalid interlanguage body action checkpoint');
+    },
+    observe(state,entry) {
+      if(entry.kind!=='language' || entry.redirect || entry.alias || entry.title!==title ||
+          entry.language_code!==code)return;
+      ++state.checked;
+      for(const [i,section] of entry.sections.entries()){
+        for(const action of leaks(section.blocks,'entry.sections['+i+'].blocks')){
+          ++state.leaked;
+          if(state.examples.length<8)state.examples.push(action);
+        }
+      }
+    },
+    finish({checked,leaked,examples},complete) {
+      const issues=leaked ? [{title,page,revision,leaked,examples}] :
+        complete && !checked ? [{title,page,revision,reason:'missing-direct-record'}] : [];
+      return {checked,leaked,status:!complete?'incomplete-scan':!checked?'missing':leaked?'different':'matched',issues};
+    }
+  };
+}
+
 // Body illustrations are source obligations, not a count of catalog files or
 // navigation-table images. This witness covers the file, requested width and
 // default File action; it does not certify float geometry, alt text or pixels.

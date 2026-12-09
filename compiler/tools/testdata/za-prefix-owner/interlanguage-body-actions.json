@@ -1,0 +1,34 @@
+{
+  "edition": "zawiktionary",
+  "date": "20261001",
+  "source_inventory_sha256": "2b3bf6d319e35153067500c4c9cd48ee49aa71fb036f142cadb74ff86d392a24",
+  "xml_size": 124384,
+  "xml_sha1": "b6d3890d017732aa64121a18884e3abe6da0bf0c",
+  "title": "Audaihleihya",
+  "source_section": "Vahcuengh (za)",
+  "code": "za",
+  "page": 8795,
+  "revision": 12221,
+  "wikitext_sha256": "e60ea4cd87c5bbc12fba2ed5192729470fcb6384fc449526af0a696a3c416c5f",
+  "wikitext": "{{-za-}}\n'''Audaihleihya'''\n\n#...\n \n*{{zh}}: [[澳洲]] ([[Àozhōu]]), [[澳大利亚]] ([[澳大利亞]], [[Aòdàlìyà]]) \n*{{de}}: [[Australien]]  \n*{{fr}}: [[Australie]] \n*{{es}}: [[Australia]]\n*{{th}}: [[ออสเตรเลีย]] (ààwtdraelia)\n*{{en}}: [[Australia]]\n\n[[ko:Audaihleihya]]\n[[lb:Audaihleihya]]\n[[sv:Audaihleihya]]",
+  "interwiki_map_sha256": "f6af437fccfd9096825da0d944600b2a1c715065dd817e186fb8447afada2a9d",
+  "interwiki_rows": [
+    "ko\t1\t0\t0\t0\thttps://ko.wiktionary.org/wiki/$1\t1",
+    "lb\t1\t0\t0\t0\thttps://lb.wiktionary.org/wiki/$1\t1",
+    "sv\t1\t0\t0\t0\thttps://sv.wiktionary.org/wiki/$1\t1"
+  ],
+  "actions": [
+    {
+      "link": "ko:Audaihleihya",
+      "external_link": "https://ko.wiktionary.org/wiki/Audaihleihya"
+    },
+    {
+      "link": "lb:Audaihleihya",
+      "external_link": "https://lb.wiktionary.org/wiki/Audaihleihya"
+    },
+    {
+      "link": "sv:Audaihleihya",
+      "external_link": "https://sv.wiktionary.org/wiki/Audaihleihya"
+    }
+  ]
+}

@@ -4413,6 +4413,77 @@ test('compact alias count fingerprints include fixed, neutral and empty views, n
   const old=await check(undefined);assert.equal(old.nativeAliasSelectionComparison,'matched');assert.equal(old.nativeAliasViewCountComparison,undefined);
 });
 
+test('dated Zhuang body-action audit rejects actual Audaihleihya leakage, not translation or escaped links', async () => {
+  const {datedInterlanguageBodyActions}=await import('./check-edition-record-owners.mjs');
+  const {reviewedXmlMember}=await import('./check-edition-publication.mjs');
+  const {validate}=await import('./validate.js');
+  const edition='zawiktionary',date='20261001';
+  const manifest={edition,date,build_inputs:{files:[
+    [edition,date,edition+'-'+date+'-pages-meta-current.xml.bz2',124384,'b6d3890d017732aa64121a18884e3abe6da0bf0c'],
+  ]}};
+  const census=reviewedXmlMember(manifest);
+  const plan=await datedInterlanguageBodyActions(edition,date,census);
+  for(const args of [[edition,date,null],[edition,'20260901',census],['ikwiktionary',date,census],
+    [edition,date,{...census,sha1:'0'.repeat(40)}]])
+    assert.equal(await datedInterlanguageBodyActions(...args),null);
+  const sample=JSON.parse(await readFile(new URL('./testdata/za-heading-destinations.json',import.meta.url)));
+  const a=sample.records.find(x=>x.title==='Audaihleihya');
+  const raw=Buffer.from(a.payload_b64,'base64');
+  assert.equal(sha(raw),'73e3cfe1528bb5f4325bf52554e7d379853dbd2a1861901ac60fe58aef498f16');
+  const audai=decode(raw,{kind:'language',title:a.title,language:a.language,language_code:a.code});
+  const rawCung=await readFile(new URL('../../android/app/src/test/resources/za-cungzcoj.dpra',import.meta.url));
+  assert.equal(sha(rawCung),'22b6d17adefbdb2f10d9720fc37605eff4fe7d016834daa15046c3c51e5e6cde');
+  const cung=decode(rawCung,{kind:'language',title:'Cungzcoj',language:'Vahcuengh',language_code:a.code});
+  validate({schema:'dict.results.v1',entries:[audai,cung]});
+  const state=plan.start();
+  plan.observe(state,audai);
+  plan.observe(state,cung);
+  plan.validate(state,2);
+  const red=plan.finish(state,true);
+  assert.deepEqual([red.status,red.checked,red.leaked],['different',1,3]);
+  const [issue]=red.issues;
+  assert.deepEqual([issue.title,issue.page,issue.revision],['Audaihleihya',8795,12221]);
+  assert.deepEqual(issue.examples.map(x=>[x.path,x.target]),['ko','lb','sv'].map((p,i)=>
+    [`entry.sections[1].blocks[9].spans[${i*2}].target`,p+':Audaihleihya']));
+
+  // A control, not a fresh Writer export: remove just the leaked paragraph.
+  // All actual translation actions remain, including language and term targets.
+  const green=structuredClone(audai);
+  green.sections[1].blocks.splice(9,1);
+  const countActions=entry=>entry.sections.flatMap(s=>s.blocks.filter(b=>b.kind==='list_item'))
+    .flatMap(b=>b.spans.filter(span=>span.kind==='link')).length;
+  assert.deepEqual([countActions(green),countActions(cung)],[16,6]);
+  const passed=plan.start();
+  plan.observe(passed,cung);
+  plan.observe(passed,green);
+  assert.deepEqual(plan.finish(passed,true),{status:'matched',checked:1,leaked:0,issues:[]});
+
+  // An explicitly visible link could have exactly these decoded bytes on a
+  // different source page; do not generalize from the spelling of a prefix.
+  const scoped=plan.start();
+  for(const entry of [{...audai,title:'Unreviewed source'}, {...audai,language_code:'en'},
+    {...audai,alias:{source_title:'Alias'}},{...audai,redirect:{followed:true}}])plan.observe(scoped,entry);
+  plan.observe(scoped,cung);
+  assert.equal(scoped.checked,0);
+  assert.equal(plan.finish(scoped,false).status,'incomplete-scan');
+  assert.deepEqual(plan.finish(scoped,false).issues,[]);
+  assert.equal(plan.finish(passed,false).status,'incomplete-scan');
+  const missing=plan.finish(scoped,true);
+  assert.equal(missing.status,'missing');
+  assert.deepEqual(missing.issues,[{title:'Audaihleihya',page:8795,revision:12221,reason:'missing-direct-record'}]);
+  const escaped=structuredClone(green);
+  escaped.sections[1].blocks.push({kind:'paragraph',spans:[
+    {kind:'external_link',text:'Visible escaped link',target:'https://ko.wiktionary.org/wiki/Other'},
+    {kind:'text',text:'ko:Audaihleihya'},
+  ]});
+  plan.observe(scoped,escaped);
+  assert.equal(plan.finish(scoped,true).status,'matched');
+  escaped.sections[1].blocks.at(-1).spans[0].target='https://ko.wiktionary.org/wiki/Audaihleihya';
+  const external=plan.start();
+  plan.observe(external,escaped);
+  assert.equal(plan.finish(external,true).issues[0].examples[0].kind,'external_link');
+});
+
 test('dated Zhuang source owners keep the authored levels, including every part of Canton', async () => {
   const {datedSourcePartitions,sourcePartitionReview}=await import('./check-edition-record-owners.mjs');
   const {decode}=await import('./blob.js');
