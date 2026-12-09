@@ -14,7 +14,7 @@ import {emptyLanguageBody} from './entry-body.js';
 import {decode, decodeAlias} from './blob.js';
 import {activateLink,parityObservation} from './check-edition-viewport.mjs';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
-import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifySourceTableCell, verifyMemberLookup, verifySiblingLookup, siblingCatalogFor, verifyMemberFragments, verifySourceSense, reviewedBannerCheck, reviewedNativeLookup, bodyImageInput, datedBodyImages, datedPartitionInput, datedSourcePartitions, sourcePartitionReview, reviewedLanguageRecords, creditMainSources, checkReviewedMainEdge, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage, observeWordPart, wordPartCoverage} from './check-edition-record-owners.mjs';
+import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifySourceTableCell, verifyMemberLookup, verifySiblingLookup, siblingCatalogFor, verifyMemberFragments, verifySourceSense, reviewedBannerCheck, reviewedNativeLookup, bodyImageInput, datedBodyImages, datedPartitionInput, datedSourcePartitions, zaInterlanguageInput, datedInterlanguageBodyActions, sourcePartitionReview, reviewedLanguageRecords, creditMainSources, checkReviewedMainEdge, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage, observeWordPart, wordPartCoverage} from './check-edition-record-owners.mjs';
 import {isAliasMember, isReaderMember, directLanguageFollows, aliasDestinationJoin, aliasOverlayKeys, aliasOverlayCollisions, extendMainTitleUnion, resolveMainTitleOverflow, recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationInventory, reviewedXmlMember, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, extendDirectTables, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
@@ -394,6 +394,7 @@ let issueCount = 0, incompleteEditions = 0;
 try {
   const inputPaths = ['check-edition-layout.mjs','check-edition-batch.js','check-edition-viewport.mjs','check-edition-publication.mjs','check-edition-fallback.mjs','check-edition-empty-source.mjs','../../compiler/docs/empty-source-audit-2026-11-26.json','check-edition-record-owners.mjs','../../compiler/tools/reviewed_source_page_counts.json','blob.js','library.js','entry-body.js','validate.js','xz.js','package.json','pnpm-lock.yaml'];
   for(const edition of editions){
+    if(edition==='zawiktionary')inputPaths.push('../../compiler/tools/testdata/'+zaInterlanguageInput);
     if(edition==='chrwiktionary')inputPaths.push('../../compiler/tools/testdata/'+bodyImageInput);
     const source=datedPartitionInput(edition);
     if(source && selections.has(edition))inputPaths.push('../../compiler/tools/testdata/'+source);
@@ -698,6 +699,7 @@ try {
     for (const [plan,rows,report] of [
       [partitionsByEdition.get(edition),'partitionRows','sourcePartitions'],
       [await datedSourcePartitions(edition,date,sourceHash,xmlCensus),'datedPartitionRows','datedSourcePartitions'],
+      [await datedInterlanguageBodyActions(edition,date,xmlCensus),'interlanguageBodyActionRows','datedInterlanguageBodyActions'],
       [await datedBodyImages(edition,date,sourceHash,xmlCensus),'bodyImageRows','datedBodyImages'],
     ]) if (plan) {
       if (previous?.stat) plan.validate(stat[rows],stat.decoded);

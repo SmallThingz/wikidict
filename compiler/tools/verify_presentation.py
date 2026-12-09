@@ -668,9 +668,44 @@ def emitted_views(root, catalog, query, rows):
     return views
 
 
+ZA_INTERLANGUAGE_PROOF = Path(__file__).with_name('testdata') / 'za-prefix-owner/interlanguage-body-actions.json'
+ZA_INTERLANGUAGE_SHA256 = '504154272997b61a8e636bd9a6d2e973d175ff60bec3e0c2c7fb9415d0f33aa0'
+
+
+def dated_interlanguage_body_actions(publication):
+    if (publication.get('edition'), publication.get('date')) != ('zawiktionary', '20261001'):
+        return None
+    census = edition_publication.reviewed_xml_member(publication)
+    if census is None:
+        return None
+    raw = ZA_INTERLANGUAGE_PROOF.read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == ZA_INTERLANGUAGE_SHA256, 'Changed interlanguage body action proof')
+    proof = json.loads(raw)
+    require((proof['edition'], proof['date']) == (publication['edition'], publication['date']),
+            'Interlanguage body action proof selection differs')
+    return proof if (proof['xml_size'], proof['xml_sha1']) == (census['size'], census['sha1']) else None
+
+
+def interlanguage_body_action_leaks(entry, proof):
+    def walk(value, path):
+        if isinstance(value, dict):
+            kind, target = value.get('kind'), value.get('target')
+            if (kind in ('link', 'external_link') and isinstance(target, str) and
+                    isinstance(value.get('text'), str) and any(dest[kind] == target for dest in proof['actions'])):
+                yield path + '.target', target
+            for key, child in value.items():
+                yield from walk(child, path + '.' + key)
+        elif isinstance(value, list):
+            for i, child in enumerate(value):
+                yield from walk(child, f'{path}[{i}]')
+
+    for i, section in enumerate(entry.get('sections', [])):
+        yield from walk(section['blocks'], f'entry.sections[{i}].blocks')
+
+
 def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=None, audit_references=False, row_factory=list,
          catalog_page_size=None, audit_alias_references=False, checkpoint=None, checkpoint_guard=None, browse_page=None,
-         source_namespace_rows=None, source_redirect_rows=None, source_availability=None, reviewed_records=None, sole_owners=None, validated_coverage=None, main_sources=None, main_fragments=None, xml_redirect_target=None, publication=False, source_redirects=None, reviewed_main_redirects=None):
+         source_namespace_rows=None, source_redirect_rows=None, source_availability=None, reviewed_records=None, sole_owners=None, validated_coverage=None, main_sources=None, main_fragments=None, xml_redirect_target=None, publication=False, source_redirects=None, reviewed_main_redirects=None, interlanguage_proof=None):
     require(root.is_dir(), 'root does not exist')
     result = dict(records=0, issues=row_factory(), annotations=row_factory(), views=[], search_matches=0,
                   duplicate_destinations=0, alias_views=0, commands=0, image_alternatives=0,
@@ -962,6 +997,21 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                     is_witness = redirect is None if actual_kind == 'language' else prior_digest is None
                     if is_witness:
                         observe_record(entry)
+                # A redirect may already have populated destinations. Check
+                # this obligation only on the direct source key, before dedup.
+                if (interlanguage_proof is not None and redirect is None and actual_kind == 'language'
+                        and not entry.get('alias') and actual_title == interlanguage_proof['title']
+                        and entry.get('language_code') == interlanguage_proof['code']):
+                    # Search keys are unique in this view. Store the direct
+                    # witness with the page checkpoint, not the destination set.
+                    summary['interlanguage_body_action_leaks'] = 0
+                    for path, target in interlanguage_body_action_leaks(entry, interlanguage_proof):
+                        summary['interlanguage_body_action_leaks'] += 1
+                        result['issues'].append(dict(kind=actual_kind, language=owner, title=actual_title,
+                            view_kind=view['kind'], view_language=view['language'], query_title=title,
+                            source_title=title, redirect=None, path=path, text=target,
+                            source_page=interlanguage_proof['page'], source_revision=interlanguage_proof['revision'],
+                            categories=['source-interlanguage-body-action'], nonwaivable=True))
                 if prior_digest is not None:
                     summary['duplicate_destinations'] += 1
                     result['duplicate_destinations'] += 1
@@ -1140,6 +1190,15 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
     result['direct_definition_runs'] = dict(count=sum(v['direct_definitions'] for v in result['views']),
                                             sha256=view_fingerprint(result['views'], 'definition_runs_sha256'))
     result['scan_complete'] = True
+    if interlanguage_proof is not None:
+        checked = [view['interlanguage_body_action_leaks'] for view in result['views']
+                   if 'interlanguage_body_action_leaks' in view]
+        result['dated_interlanguage_body_actions'] = dict(
+            checked=len(checked), status='missing' if not checked else 'different' if any(checked) else 'matched')
+        if not checked:
+            result['issues'].append(dict(kind='language', title=interlanguage_proof['title'],
+                source_page=interlanguage_proof['page'], source_revision=interlanguage_proof['revision'],
+                categories=['missing-source-interlanguage-record'], nonwaivable=True))
     # The catalog counts physical language records. Search additionally exposes
     # the shared main redirects in each heading, including unresolved redirects.
     mismatches = []
@@ -1916,6 +1975,7 @@ def run_audit(args, report_files):
         fallback_titles = None
         source_review = None
         reviewed_xml = None
+        interlanguage_proof = None
         producer_index = producer_ids = validated_coverage = None
         index_path = getattr(args, 'producer_page_index', None)
         sql_path = getattr(args, 'source_page_sql', None)
@@ -1944,6 +2004,7 @@ def run_audit(args, report_files):
                     reviewed_xml = edition_publication.reviewed_xml_member(publication)
                 edition_publication.validate_publication_inventory(
                     args.root, publication, require_count=bound_publication)
+                interlanguage_proof = dated_interlanguage_body_actions(publication)
                 coverage = edition_publication.verify_whole_page_coverage(args.root, publication)
                 if (index_path is not None or args.definition_dump) and 'fallback_report' in publication:
                     fallback_titles = {}
@@ -2024,9 +2085,11 @@ def run_audit(args, report_files):
                 tooling = [Path(__file__), Path(audit_checkpoint.__file__), Path(source_definition_audit.__file__),
                            Path(nonlexical.__file__), Path(edition_publication.__file__), Path(raw_export_extents.__file__),
                            Path(missing_snapshot.__file__)]
+                if interlanguage_proof is not None:
+                    tooling.append(ZA_INTERLANGUAGE_PROOF)
                 if args.definition_dump and source_definition_audit.chr_body_image_member(publication):
                     tooling.append(source_definition_audit.CHR_BODY_IMAGE_ORACLE)
-                if args.source_inventory_sha256 or args.definition_dump:
+                if args.source_inventory_sha256 or args.definition_dump or interlanguage_proof is not None:
                     tooling.append(edition_publication.REVIEWED_SOURCE_PAGE_COUNTS)
                 if index_path is not None or args.definition_dump:
                     tooling.append(Path(page_index_audit.__file__))
@@ -2185,6 +2248,7 @@ def run_audit(args, report_files):
             result = scan(args.root, query, exports, observe_record=review.observe if review and (review.has_definitions or review.heading_pairs or review.chr_body_images) else None,
                           reviewed_records=records, sole_owners=sole_owners, validated_coverage=validated_coverage, main_sources=main_sources, main_fragments=main_fragments,
                           publication=verify_publication, source_redirects=source_redirects,
+                          interlanguage_proof=interlanguage_proof,
                           reviewed_main_redirects=reviewed_xml.get('main_redirect_targets') if reviewed_xml else None,
                           source_namespace_rows=review.namespace_rows if xml_pages is not None and dispositions is not None else None,
                           source_redirect_rows=review.redirect_rows if xml_pages is not None else None,
@@ -2306,7 +2370,7 @@ def run_audit(args, report_files):
             print(f'AUDIT_INDEX_CLEANUP error {type(error).__name__}: {error}', file=sys.stderr)
             cleanup_failed = True
     if args.summary_json:
-        summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'error', 'attempted_xml_revision', 'records', 'empty_language_records',
+        summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'dated_interlanguage_body_actions', 'error', 'attempted_xml_revision', 'records', 'empty_language_records',
                                           'search_keys_sha256', 'redirect_edges_sha256', 'alias_view_counts_sha256', 'direct_language_redirects',
                                           'section_destinations_sha256', 'direct_body_destinations', 'direct_definition_runs', 'direct_tables', 'sense_owners', 'direct_noun_lists', 'reviewed_body_images', 'language_catalog_sha256', 'shared_redirect_edge_variants',
                                           'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',

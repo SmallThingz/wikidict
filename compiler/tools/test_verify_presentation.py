@@ -6118,6 +6118,95 @@ class Fixture:
         assert '--case-sensitive' in parts and parts[-2:] == ('--', '')
 
 
+class ZhuangInterlanguageAuditTests(unittest.TestCase):
+    def audit_export(self, entries, *, date='20261001', xml_sha1='b6d3890d017732aa64121a18884e3abe6da0bf0c', resume=False):
+        with Fixture() as f, tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            for heading in sorted({entry['language'] for entry in entries}):
+                f.language(heading, [entry for entry in entries if entry['language'] == heading])
+            members = {p.relative_to(f.root).as_posix(): dict(size=p.stat().st_size, sha256=audit.file_sha256(p))
+                       for p in f.root.rglob('*') if p.is_file()}
+            edition = 'zawiktionary'
+            manifest = f.root / 'complete.json'
+            inputs = [[edition, date, f'{edition}-{date}-pages-meta-current.xml.bz2', 124384, xml_sha1]]
+            manifest.write_text(json.dumps(dict(edition=edition, date=date, status='built',
+                blobs=len(f.owners), publication_files=members, build_inputs=dict(files=inputs))))
+            binary = out / 'dict'
+            binary.touch()
+            report = out / 'report.json'
+            args = ['verify_presentation.py', '--root', str(f.root), '--binary', str(binary), '--report', str(report),
+                    '--publication-sha256', audit.file_sha256(manifest),
+                    '--source-inventory-sha256', audit.edition_publication._inventory_digest(inputs)]
+            if resume:
+                args += ['--checkpoint', str(out / 'checkpoint.sqlite')]
+            with mock.patch('sys.argv', args), mock.patch('builtins.print'):
+                with mock.patch.object(audit, 'cli_query', side_effect=lambda _, __, *parts: f.query(*parts)):
+                    code = audit.main()
+                if resume:
+                    before = json.loads(report.read_bytes())
+                    with mock.patch.object(audit, 'cli_query', side_effect=AssertionError('repeated Reader query')):
+                        self.assertEqual(audit.main(), code)
+                    after = json.loads(report.read_bytes())
+                    for key in ('dated_interlanguage_body_actions', 'issues'):
+                        self.assertEqual(after[key], before[key])
+            return code, json.loads(report.read_bytes())
+
+    def test_dated_ordinary_export_rejects_exact_body_actions_only(self):
+        title = 'Audaihleihya'
+        record = dict(Fixture.entry(title, '', language='Zhuang'), language_code='za')
+        spans = [
+            dict(kind='link', text='Australien', target='Australien'),
+            dict(kind='external_link', text='Other visible link', target='https://ko.wiktionary.org/wiki/Other'),
+            dict(kind='text', text='ko:Audaihleihya'),
+            dict(kind='link', text=title, target='ko:' + title),
+            dict(kind='external_link', text=title, target='https://lb.wiktionary.org/wiki/' + title),
+        ]
+        record['sections'] = [dict(blocks=[dict(kind='paragraph', spans=spans)])]
+        status, report = self.audit_export([record])
+        self.assertEqual(status, 1, report.get('error'))
+        self.assertTrue(report['scan_complete'])
+        self.assertEqual(report['status'], 'failed')
+        self.assertEqual([(x['text'], x['source_page'], x['source_revision']) for x in report['issues']],
+                         [('ko:Audaihleihya', 8795, 12221), ('https://lb.wiktionary.org/wiki/Audaihleihya', 8795, 12221)])
+        self.assertTrue(all(x['categories'] == ['source-interlanguage-body-action'] and x['nonwaivable']
+                            for x in report['issues']))
+        for records, selection in [
+            ([record], dict(date='20260901')), ([record], dict(xml_sha1='0' * 40)),
+        ]:
+            status, report = self.audit_export(records, **selection)
+            self.assertEqual((status, report.get('status')), (0, 'passed'), report.get('error'))
+        del spans[-2:]
+        status, report = self.audit_export([record])
+        self.assertEqual((status, report.get('status')), (0, 'passed'), report.get('error'))
+
+    def test_completed_exact_source_scan_requires_direct_audaihleihya(self):
+        audai, cung = (dict(Fixture.entry(title, 'Body', language='Zhuang'), language_code='za')
+                      for title in ('Audaihleihya', 'Cungzcoj'))
+        for entries in ([cung], [cung, dict(audai, language_code='en')]):
+            status, report = self.audit_export(entries, resume=True)
+            self.assertEqual((status, report.get('status'), report['scan_complete']), (1, 'failed', True))
+            issue, = report['issues']
+            self.assertEqual((issue['title'], issue['source_page'], issue['source_revision'], issue['categories']),
+                             ('Audaihleihya', 8795, 12221, ['missing-source-interlanguage-record']))
+        status, report = self.audit_export([cung, audai], resume=True)
+        self.assertEqual((status, report.get('status'), report['scan_complete']), (0, 'passed', True))
+        self.assertEqual(report['dated_interlanguage_body_actions'], dict(checked=1, status='matched'))
+
+    def test_followed_alias_is_not_a_direct_witness(self):
+        proof = json.loads(audit.ZA_INTERLANGUAGE_PROOF.read_bytes())
+        audai, cung = (dict(Fixture.entry(title, 'Body', language='Zhuang'), language_code='za')
+                      for title in ('Audaihleihya', 'Cungzcoj'))
+        alias = dict(audai, redirect=dict(source_title='A', target_title='Audaihleihya', fragment='', followed=True))
+        with Fixture() as f:
+            f.language('Zhuang', [cung], aliases={'A': alias})
+            missing = audit.scan(f.root, f.query, interlanguage_proof=proof)
+            self.assertEqual(missing['dated_interlanguage_body_actions'], dict(checked=0, status='missing'))
+            f.language('Zhuang', [audai, cung], aliases={'A': alias})
+            matched = audit.scan(f.root, f.query, interlanguage_proof=proof)
+            self.assertEqual(matched['duplicate_destinations'], 1)
+            self.assertEqual(matched['dated_interlanguage_body_actions'], dict(checked=1, status='matched'))
+
+
 class CherokeeBodyImageAuditTests(unittest.TestCase):
     def test_cli_fails_for_link_only_and_resumes_without_recounting(self):
         from xml.sax.saxutils import escape
