@@ -91,7 +91,55 @@ class MatchedWriterStream:
         return data
 
 
-def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_slices=None, writer_dump=None):
+class RedirectDestinations:
+    """Join local redirect destinations, not every source title, to the visited XML/index pages."""
+    def __init__(self):
+        self.local = {}
+        self.interwiki = 0
+
+    def mention(self, title, ns, interwiki):
+        if interwiki:
+            self.interwiki += 1
+            return
+        # Distinct source pages can point to the same literal. Count rows, but
+        # store one target. Namespace disagreement matters if this page exists.
+        target = self.local.get(title)
+        if target is None:
+            self.local[title] = [ns, 1, None]
+        else:
+            if target[0] != ns:
+                target[0] = None
+            target[1] += 1
+
+    def page(self, title, ns, has_source):
+        target = self.local.get(title)
+        if target is None:
+            return
+        if ns != target[0]:
+            raise ValueError(f'Redirect SQL namespace differs from local target page: {title!r} (page namespace {ns})')
+        if target[2] is None:
+            target[2] = has_source
+        elif target[2] != has_source:
+            # XML visitation order need not be the Writer's first ordinal.
+            target[2] = 'ambiguous'
+
+    def summary(self, registry):
+        counts = dict(reader_kind_rows=0, compile_only_rows=0, unavailable_source_rows=0,
+                      missing_local_rows=0, ambiguous_availability_rows=0, interwiki_rows=self.interwiki)
+        for ns, n, present in self.local.values():
+            if present is None:
+                key = 'missing_local_rows'
+            elif present == 'ambiguous':
+                key = 'ambiguous_availability_rows'
+            elif not present:
+                key = 'unavailable_source_rows'
+            else:
+                key = 'reader_kind_rows' if registry.routes[ns][1] is not None else 'compile_only_rows'
+            counts[key] += n
+        return dict(distinct_local_titles=len(self.local), **counts)
+
+
+def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_slices=None, writer_dump=None, redirect_destinations=None):
     # Discovery has already validated every member name and role: only
     # metacurrentdump may end in .bz2. Do not infer completeness from a glob.
     selected = {name:(size, sha1) for _, _, name, size, sha1 in source_files if name.endswith('.bz2')}
@@ -105,6 +153,8 @@ def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_
         raise ValueError('Absolute source coordinates require one entire original XML member')
     if writer_dump is not None and original_slices is None:
         raise ValueError('A raw Writer dump comparison requires absolute original coordinates')
+    if redirect_destinations is not None and page_ids is None:
+        raise ValueError('Redirect destination comparison requires all XML/index pages')
     measured = OriginalTextSlices() if original_slices is not None else None
     pages = SourcePageAudit(page_ids) if page_ids is not None else None
     ranges = selected_page_ranges(selected)
@@ -128,7 +178,8 @@ def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_
                     reader = CompressedDigestReader(stream)
                     with bz2.BZ2File(reader) as xml, (writer_dump.open('rb') if writer_dump is not None else nullcontext()) as staged:
                         source = MatchedWriterStream(xml, staged) if staged is not None else xml
-                        pages.read_member(source, registry.wiki, ranges.get(path.name), original_slices=measured)
+                        pages.read_member(source, registry.wiki, ranges.get(path.name), original_slices=measured,
+                                          indexed_page=redirect_destinations.page if redirect_destinations is not None else None)
                         if measured is not None:
                             coordinates = measured.compare(original_slices, xml.tell())
                             if staged is not None:
@@ -150,10 +201,12 @@ def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_
             matched_contributors=page_ids.matched_contributors, matched_single_slot_sizes=page_ids.matched_sizes,
             wikitext_availability=pages.source_availability, matched_other_model_availability=pages.xml_other_model_source_rows,
             matched_main_text_sha1=pages.matched_main_text_sha1_rows, matched_revision_sha1=pages.matched_revision_sha1_rows)
+    if redirect_destinations is not None:
+        result['source_xml_redirect_destinations'] = redirect_destinations.summary(registry)
     return result
 
 
-def verify_source_redirect_sql(path, edition, date, files, page_ids, *, writer_wire=None, observe_target=None):
+def verify_source_redirect_sql(path, edition, date, files, page_ids, *, writer_wire=None, observe_target=None, destinations=None):
     """Compare the exact Snapshot.lookup target, retaining SQL-only fragments as separate evidence."""
     if (page_ids.index_sha256 is None or page_ids.registry is None or
             not (page_ids.track_redirect_targets or page_ids.retain_xml)):
@@ -176,6 +229,8 @@ def verify_source_redirect_sql(path, edition, date, files, page_ids, *, writer_w
         target = (interwiki + b':' if interwiki else b'') + (names[ns] + b':' if ns else b'') + local.replace(b'_', b' ')
         if target != indexed[1]:
             raise ValueError(f'Redirect SQL target differs from producer index at page ID {key}')
+        if destinations is not None:
+            destinations.mention(indexed[1], ns, interwiki)
         if observe_target is not None:
             bit = 1 << (key & 1023)
             source_ns = next(ns for ns, mask in page_ids.bands[key >> 10].owners.items() if mask & bit)
@@ -271,10 +326,11 @@ def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_s
     if index_sha256 is not None and census['page_index_sha256'] != index_sha256:
         raise ValueError('Producer index differs from selected digest')
     proof = verify_source_page_sql(page_sql, edition, date, rows, membership)
-    redirects_proof = (verify_source_redirect_sql(redirect_sql, edition, date, rows, membership, writer_wire=writer_redirects)
+    destinations = RedirectDestinations() if verify_xml_pages and redirect_sql is not None else None
+    redirects_proof = (verify_source_redirect_sql(redirect_sql, edition, date, rows, membership, writer_wire=writer_redirects, destinations=destinations)
                        if redirect_sql is not None else None)
     if verify_xml_pages:
-        xml = verify_source_xml(source_xml, rows, registry, membership, original_slices=original_slices)
+        xml = verify_source_xml(source_xml, rows, registry, membership, original_slices=original_slices, redirect_destinations=destinations)
     if file_binding(index) != before:
         raise ValueError('Producer index changed during source comparison')
     result = dict(scope='source-index-vs-page-sql', edition=edition, date=date,
