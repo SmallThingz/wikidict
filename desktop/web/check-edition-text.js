@@ -78,6 +78,52 @@ export function* articleGeometryText(main) {
   }
 }
 
+// Measure only ranges already flagged outside the viewport. An authored
+// horizontal scroller is not text loss; both rendered edges must be reachable.
+export function measureOutsideRange(range,before) {
+  const clips=[], scrollers=[];
+  for (let el=range.startContainer.parentElement; el && el!==document.body; el=el.parentElement) {
+    const overflow=getComputedStyle(el).overflowX;
+    if (overflow!=='visible') clips.push(el);
+    if ((overflow==='auto' || overflow==='scroll') && el.scrollWidth>el.clientWidth+1) scrollers.push(el);
+  }
+  const current=(i,edge)=>[...range.getClientRects()].filter(r=>r.width && r.height)[i]?.[edge];
+  const visible=x=>Number.isFinite(x) && x>=-.5 && x<=innerWidth+.5 && clips.every(el=>{
+    const left=el.getBoundingClientRect().left+el.clientLeft;
+    return x>=left-1 && x<=left+el.clientWidth+1;
+  });
+  const positions=scrollers.map(el=>el.scrollLeft);
+  const containers=scrollers.map(el=>el.tagName.toLowerCase()).join('/') || '(none)';
+  for (const [i,r] of before.entries()) for (const edge of ['left','right']) {
+    if (visible(r[edge])) continue;
+    try {
+      // An outer clip or the viewport may expose only part of a scrollport.
+      // If nested ports start entirely offscreen, align locally first; moving
+      // their parent can expose an interval on the second pass.
+      let reached=false;
+      for (let pass=0; pass<(scrollers.length>1?2:1) && !reached; ++pass) {
+        for (const el of scrollers) {
+          const left=el.getBoundingClientRect().left+el.clientLeft, right=left+el.clientWidth;
+          let lo=Math.max(0,left), hi=Math.min(innerWidth,right);
+          for (let j=clips.indexOf(el)+1; j<clips.length; ++j) {
+            const parent=clips[j], start=parent.getBoundingClientRect().left+parent.clientLeft;
+            lo=Math.max(lo,start);hi=Math.min(hi,start+parent.clientWidth);
+          }
+          if (hi<=lo) {lo=left;hi=right;}
+          const x=current(i,edge), inset=Math.min(1,(hi-lo)/2);
+          if (!Number.isFinite(x)) break;
+          el.scrollTo({left:el.scrollLeft+x-Math.min(Math.max(x,lo+inset),hi-inset),behavior:'instant'});
+        }
+        reached=visible(current(i,edge));
+      }
+      if (!reached) return {reachable:false,containers};
+    } finally {
+      scrollers.forEach((el,j)=>el.scrollTo({left:positions[j],behavior:'instant'}));
+    }
+  }
+  return {reachable:true,containers};
+}
+
 export function expectedTextFragments(...roots) {
   return collectTextFragments(roots, 3);
 }
