@@ -247,7 +247,7 @@ export function createArticleRoute(load = loadBindings) {
     function mountDirect() {
       // The three-argument document binding owns only direct definitions;
       // do not offer a redirect, a restored page cursor, or another ABI.
-      if (!hit || restore !== undefined || fragment || entry.kind !== 'language' ||
+      if (!hit || restore !== undefined || entry.kind !== 'language' ||
           entry.presentation_version !== 'DPRA' || entry.alias != null || entry.redirect != null ||
           typeof wasm.mountDirectLexical !== 'function' || wasm.mountDirectLexical.length !== 3) return false;
       const owns = () => attached() && head.parentNode === root && actions.parentNode === head;
@@ -270,6 +270,9 @@ export function createArticleRoute(load = loadBindings) {
           return false;
         }
         if (mounted.status === 'unsupported') {
+          // A named lookup previously used the paged receiver. Keep that
+          // route if the optional document binding cannot present this body.
+          if (fragment && !host.firstChild) return false;
           stop('unsupported', 'Native article unsupported: ' + mounted.reason);
           return true;
         }
@@ -323,6 +326,35 @@ export function createArticleRoute(load = loadBindings) {
     const route = current = {
       snapshot: () => live() ? first : undefined,
       hasDirectDocument: () => directDocument && !!live(),
+      revealFragment(fragment, moveFocus) {
+        if (!directDocument || !live() || !fragment) return false;
+        // Only the section IDs carried by this decoded record and mounted
+        // by its own binding are destinations. Never match heading text.
+        const fields = entry.sections;
+        const ownsId = (s,id) => s.anchor === id || s.anchor_fallback === id;
+        let id = fragment;
+        if (!fields.some(s=>ownsId(s,id))) id=id.replaceAll(' ','_');
+        const owners=fields.filter(s=>ownsId(s,id));
+        if (owners.length!==1) return false;
+        const section=owners[0], matches=[...host.querySelectorAll('[id]')].filter(el=>el.id===id);
+        if (matches.length!==1) return false;
+        const marker=matches[0], details=marker.closest('details');
+        if (!details || !host.contains(details) || details.id!==section.anchor) return false;
+        const summary=details.firstElementChild;
+        if (summary?.localName!=='summary') return false;
+        const primary=id===section.anchor;
+        if (primary ? marker!==details : marker!==summary &&
+            !(marker.parentElement===summary && marker.classList.contains('compiled-fragment-alias'))) return false;
+        details.open=true;
+        if (moveFocus) {
+          // Stock focuses the disclosure for its primary ID, and its keyboard
+          // summary for the alternate spelling. Do not focus an empty marker.
+          if (primary) details.tabIndex=-1;
+          summary.scrollIntoView({block:'center'});
+          (primary?details:summary).focus({preventScroll:true});
+        }
+        return true;
+      },
       dispose() {
         delete entryView.dataset.nativeArticle;
         try { release(); } finally { root.remove(); }
@@ -344,7 +376,8 @@ export function createArticleRoute(load = loadBindings) {
   }
 
   return {mount, dispose, snapshot: () => current?.snapshot(),
-    hasDirectDocument: () => current?.hasDirectDocument() === true};
+    hasDirectDocument: () => current?.hasDirectDocument() === true,
+    revealFragment: (id,moveFocus=true) => current?.revealFragment(id,moveFocus) === true};
 }
 
 export const __WIKIDICT_NATIVE_ARTICLE__ = /* @__PURE__ */ createArticleRoute();
