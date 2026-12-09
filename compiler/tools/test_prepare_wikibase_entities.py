@@ -524,6 +524,62 @@ class WikibaseCaptureTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Conflicting revisions'):
                 self.capture(Path(tmp) / 'capture', ('L1', 'L2'), self.fetcher(data))
 
+    def test_nonclosure_claim_rows_must_be_consumable_by_the_native_provider(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for i, statements in enumerate([{'statement':'not a list'}, [False], [{'rank':'normal'}, 1]]):
+                data = self.data()
+                # Not a seed or one of the properties walked for dependency closure.
+                data['Q3']['claims']['P31'] = statements
+                root = base / str(i)
+                with self.subTest(statements=statements):
+                    with self.assertRaisesRegex(ValueError, 'Q3.*P31'):
+                        self.capture(root, fetcher=self.fetcher(data))
+                    self.assertFalse((root / entities.DIRECTORY / (entities.NAMES[0]+'.manifest.json')).exists())
+            data = self.data()
+            data['Q3']['claims'] = {'P31':[claim('Q1')], 'P279':[]}
+            self.capture(base / 'good', fetcher=self.fetcher(data))
+            rows = (base / 'good' / entities.DIRECTORY / 'wikibase-entities.tsv').read_text().splitlines()
+            payload = json.loads(next(row for row in rows if row.startswith('Q3\tE\t')).split('\t')[3])
+            self.assertEqual(payload['claims'], data['Q3']['claims'])
+
+    def test_projected_entity_container_shapes_match_the_native_row_contract(self):
+        def read(fields):
+            raw = entities.document({'success':1, 'entities':{'Q3':entity('Q3', **fields)}})
+            return entities.derived_entity(entities.response_records(raw, ['Q3'], 'full')['Q3'])
+        for field, wrong in [('lemmas', ['word']), ('representations', 'form'), ('glosses', True),
+                             ('grammaticalFeatures', {'id':'Q3'}), ('senses', 'sense'), ('forms', None)]:
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(ValueError, field):
+                    read({field:wrong})
+                # Empty API containers are elided by the maintained projection.
+                self.assertNotIn(field, read({field:[]}))
+                self.assertNotIn(field, read({field:{}}))
+
+    def test_resolved_term_language_tags_fit_native_provider_without_changing_values(self):
+        full = self.data()['Q3']
+        for field in ('language', 'source-language'):
+            for code in ('pt_BR', 'en ', 'é'):
+                with self.subTest(field=field, code=code):
+                    term = dict(value='unmodified é', language='en')
+                    term[field] = code
+                    response = {'labels':{'ar':term}}
+                    with self.assertRaisesRegex(ValueError, 'Invalid resolved.*language'):
+                        entities.resolved_terms(full, response, 'ar')
+        term = {'value':'原文\u0301', 'language':'zh-Hant','source-language':'zh-Hans'}
+        result = entities.resolved_terms(full, {'labels':{'ar':term}}, 'ar')
+        self.assertEqual(result, {'label':term, 'description':None})
+
+        def wrong_source(result, mode, ids):
+            if mode == 'terms' and 'Q3' in ids:
+                result['entities']['Q3']['labels']['ar']['source-language'] = 'en_US'
+            return result
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'source'
+            with self.assertRaisesRegex(ValueError, 'Invalid resolved term source-language'):
+                self.capture(root, fetcher=self.fetcher(transform=wrong_source))
+            self.assertFalse((root / entities.DIRECTORY / (entities.NAMES[1]+'.manifest.json')).exists())
+
     def test_full_entity_sitelink_cannot_supply_another_sites_title(self):
         def full(links):
             raw=entities.document(dict(success=1, entities={'Q1':entity('Q1',sitelinks=links)}))
