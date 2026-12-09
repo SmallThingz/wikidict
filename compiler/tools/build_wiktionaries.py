@@ -732,7 +732,8 @@ from compress_blobs import SHARD_BATCH_BYTES, SHARD_BATCH_FILES, compress, compr
 from build_disk_limits import FEATURE_MEMBER_KINDS, BUILD_DISK_RESERVE_BYTES, XZ_LIST_BATCH, require_merge_disk_space, compressed_blob_sizes
 from build_artifact_root import configure_artifact_root, artifact_path, remove_artifact_tree, unlink_artifact, execution_paths, refuse_execution_destinations, PRODUCER_SOURCE_FILES, PRODUCER_SOURCE_DIRECTORIES, producer_source_inputs, producer_source_path, producer_relative_path, source_inventory_key
 from download_wiktionaries import digest, language_registry_snapshot, validate_item, write_language_registry, select_manifest_files, derived_registry_paths, load_input_manifest
-from edition_publication import (NOW_UNIX_NAME, validate_now_unix, verify_publication_build_time, verify_publication_routing_inputs,
+from edition_publication import (BUILD_ENVELOPE_MAX_BYTES, NATIVE_ROLE_DETAILS_NAME, NATIVE_ROLE_DETAILS_KEY,
+                                 _native_role_summary, restore_publication_build_identity, NOW_UNIX_NAME, validate_now_unix, verify_publication_build_time, verify_publication_routing_inputs,
                                  read_matching_build_inputs, same_build_value, WIKIBASE_PROVIDER_ROLES, require_matching_wikibase_captures, FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, MISSING_EXPANSION_INPUT_ERRORS,
                                  fallback_record_counts, published_fallback_report, MAX_NAMESPACE_COVERAGE_BYTES, MAX_PAGE_COVERAGE_BYTES, check_language_members,
                                  language_headings, namespace_totals, read_language_registry, registry_content_language, validate_page_coverage_record)
@@ -1017,68 +1018,7 @@ def read_small_json(path, max_bytes=64*1024):
     return json.loads(raw)
 
 
-# State and build identities retain full native role/source authority. Use the
-# existing prepared-seal metadata ceiling, not the small snapshot bound.
-BUILD_ENVELOPE_MAX_BYTES = 64 * 1024 * 1024
-NATIVE_ROLE_DETAILS_NAME = '.native-tool-roles.json.gz'
-NATIVE_ROLE_DETAILS_KEY = 'native_tool_roles_details'
 NATIVE_ROLE_DETAILS_MIN_BYTES = 64 * 1024
-
-
-def _native_role_summary(roles):
-    if not isinstance(roles, dict) or not all(isinstance(row, dict) for row in roles.values()):
-        raise ValueError('Invalid native role provenance')
-    return {name: {key: value for key, value in row.items()
-                   if key not in ('source_paths', 'source_payload_files')}
-            for name, row in roles.items()}
-
-
-def _read_native_role_details(root, reference, max_bytes):
-    import io
-    keys = {'version', 'member', 'size', 'sha256', 'decoded_size', 'decoded_sha256'}
-    if (not isinstance(reference, dict) or set(reference) != keys
-            or type(reference['version']) is not int or reference['version'] != 1
-            or reference['member'] != NATIVE_ROLE_DETAILS_NAME
-            or any(type(reference[key]) is not int or not 0 < reference[key] <= BUILD_ENVELOPE_MAX_BYTES
-                   for key in ('size', 'decoded_size'))
-            or reference['decoded_size'] > max_bytes or reference['size'] > max_bytes
-            or any(not isinstance(reference[key], str) or not re.fullmatch('[0-9a-f]{64}', reference[key])
-                   for key in ('sha256', 'decoded_sha256'))):
-        raise ValueError('Invalid native role detail reference')
-    path = Path(root) / NATIVE_ROLE_DETAILS_NAME
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd, 'rb') as source:
-        before = os.fstat(source.fileno())
-        if not stat.S_ISREG(before.st_mode) or before.st_size != reference['size']:
-            raise ValueError('Invalid native role detail member')
-        encoded = source.read(reference['size'] + 1)
-        after = os.fstat(source.fileno())
-    fields = ('st_dev', 'st_ino', 'st_mode', 'st_size', 'st_mtime_ns', 'st_ctime_ns')
-    linked = path.lstat()
-    if (any(getattr(before, key) != getattr(after, key) or getattr(after, key) != getattr(linked, key)
-            for key in fields) or len(encoded) != reference['size']
-            or hashlib.sha256(encoded).hexdigest() != reference['sha256']):
-        raise ValueError('Native role detail member changed')
-    with gzip.GzipFile(fileobj=io.BytesIO(encoded), mode='rb') as source:
-        decoded = source.read(reference['decoded_size'] + 1)
-    if (len(decoded) != reference['decoded_size']
-            or hashlib.sha256(decoded).hexdigest() != reference['decoded_sha256']):
-        raise ValueError('Native role detail decoded identity differs')
-    roles = json.loads(decoded)
-    _native_role_summary(roles)
-    return roles
-
-
-def restore_publication_build_identity(root, identity, *, max_bytes=BUILD_ENVELOPE_MAX_BYTES):
-    """Recover full producing authority; runtime and state identities stay full."""
-    if not isinstance(identity, dict) or NATIVE_ROLE_DETAILS_KEY not in identity:
-        return identity
-    roles = _read_native_role_details(root, identity[NATIVE_ROLE_DETAILS_KEY], max_bytes)
-    if identity.get('native_tool_roles') != _native_role_summary(roles):
-        raise ValueError('Native role detail summary differs')
-    restored = dict(identity, native_tool_roles=roles)
-    del restored[NATIVE_ROLE_DETAILS_KEY]
-    return restored
 
 
 def restore_publication_metadata(root, metadata, *, max_bytes=8*1024*1024):

@@ -171,6 +171,54 @@ class EditionTerminalTests(unittest.TestCase):
                     self.assertFalse((base/'omitted').exists())
                     sidecar.unlink()
 
+    def test_source_bound_reader_requires_matching_compact_role_details(self):
+        from edition_publication import _inventory_digest
+        envelope, detail = '.build-inputs.json', '.native-tool-roles.json.gz'
+        rows = [['testwiktionary', '20261001', 'source.xml.bz2', 10, 'a'*40]]
+        pin = _inventory_digest(rows)
+        # A controlled compact envelope with a real, locally retained source.
+        lua = Path(__file__).parent/'testdata/hsb-figure242/modules/5847.lua'
+        source = dict(size=lua.stat().st_size, sha256=hashlib.sha256(lua.read_bytes()).hexdigest())
+        role = dict(source=source, source_paths=[lua.name], source_payload_files={lua.name: source})
+        decoded = json.dumps({'compiler':role}).encode()
+        encoded = gzip.compress(decoded, mtime=0)
+        def descriptor(data):
+            return dict(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+        ref = dict(version=1, member=detail, **descriptor(encoded), decoded_size=len(decoded),
+                   decoded_sha256=hashlib.sha256(decoded).hexdigest())
+        summary = {'compiler':dict(source=source)}
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp); root = base/'edition'
+            write_intake_control(root,rows)
+            doc = json.loads((root/'complete.json').read_bytes())
+            def stage(label, reference=ref, compact=summary, *, member=True, saved=True, content=encoded):
+                files = doc['publication_files']
+                inputs = doc['build_inputs'] = dict(files=rows, native_tool_roles=compact)
+                if reference is not None:
+                    inputs['native_tool_roles_details'] = reference
+                for name, data in ((envelope,json.dumps(inputs).encode() if saved else None),
+                                   (detail,content if member else None)):
+                    if data is None:
+                        files.pop(name,None); (root/name).unlink(missing_ok=True)
+                    else:
+                        files[name] = descriptor(data); (root/name).write_bytes(data)
+                raw = json.dumps(doc).encode()
+                (root/'complete.json').write_bytes(raw)
+                copy_publication(root,base/label,descriptor(raw)['sha256'],source_inventory_sha256=pin)
+            for label, kwargs in [
+                    ('wrong-summary',dict(compact={'compiler':dict(source={**source,'size':True})})),
+                    ('no-reference',dict(reference=None)), ('no-detail',dict(member=False)),
+                    ('no-envelope',dict(saved=False)), ('crossed',dict(content=gzip.compress(b'{}',mtime=0))),
+                    ('wrong-decoded',dict(reference={**ref,'decoded_sha256':'0'*64})),
+                    ('wrong-length',dict(reference={**ref,'decoded_size':len(decoded)-1})),
+                    ('wrong-version',dict(reference={**ref,'version':True}))]:
+                with self.subTest(label=label):
+                    with self.assertRaisesRegex(CheckFailure,'[Nn]ative role detail'):
+                        stage(label,**kwargs)
+                    self.assertFalse((base/label).exists())
+            stage('compact')
+            stage('inline',reference=None,member=False,compact={'compiler':role})
+
     def test_source_bound_reader_rejects_a_different_execution_recipe(self):
         from download_wiktionaries import JOBS
         data=Path(__file__).parent/'testdata'

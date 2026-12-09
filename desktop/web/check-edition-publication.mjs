@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {constants, openAsBlob} from 'node:fs';
 import {lstat, open, readdir, readFile, realpath} from 'node:fs/promises';
 import path from 'node:path';
+import {gunzipSync} from 'node:zlib';
 import {buildIndex} from './blob.js';
 import {publicationMemberStem, validPublicationDate} from './library.js';
 import {openSource, storageIsXz} from './xz.js';
@@ -221,8 +222,9 @@ export function publicationMembers(bytes, edition, status, sha) {
   return publicationInventory(bytes, edition, status, sha).members;
 }
 
+const roleDetails = '.native-tool-roles.json.gz';
 const writerIdentityFiles = new Set(['.build-inputs.json', '.build-now-unix.json',
-  '.interwiki-map.sha256', '.auxiliary-snapshots.sha256.json', '.native-tool-roles.json.gz']);
+  '.interwiki-map.sha256', '.auxiliary-snapshots.sha256.json', roleDetails]);
 
 async function checkReaderDirectory(directory, prefix, files, status) {
   const entries = await readdir(directory, {withFileTypes:true});
@@ -362,6 +364,35 @@ export async function openPublicationIndex(root, name, expected, stamps, exclude
   });
 }
 
+// Bind the compact role record to the same bounded encoded and decoded bytes
+// as the Writer. Paths inside the record are identity data, not files to open.
+async function verifyCompactRoles(root, recipe, files) {
+  const ref = recipe.native_tool_roles_details, pin = files[roleDetails];
+  assert.ok(Object.hasOwn(files,'.build-inputs.json') && pin && ref && typeof ref === 'object' && !Array.isArray(ref),
+    'Unbound native role detail publication member');
+  const limit = 64*1024*1024, kinds = recipeNumberKinds.get(ref);
+  assert.ok(Object.keys(ref).length === 6 && ref.member === roleDetails && ref.version === 1 &&
+    !kinds?.has('version') && ['size','decoded_size'].every(k=>Number.isSafeInteger(ref[k]) && !kinds?.has(k) &&
+    ref[k] > 0 && ref[k] <= limit) && validDigest(ref.sha256) && validDigest(ref.decoded_sha256),
+    'Invalid native role detail reference');
+  assert.ok(pin.size === ref.size && pin.sha256 === ref.sha256 && Object.keys(pin).length === 2 &&
+    !recipeNumberKinds.get(pin)?.has('size'), 'Unbound native role detail publication member');
+  const encoded = await verifyPublishedFile(path.join(root,roleDetails),pin,'Native role detail member differs',limit);
+  let decoded;
+  try { decoded = gunzipSync(encoded,{maxOutputLength:ref.decoded_size}); }
+  catch (cause) { throw Error('Invalid native role detail encoding or length',{cause}); }
+  assert.ok(decoded.length === ref.decoded_size && digest(decoded) === ref.decoded_sha256,'Native role detail decoded identity differs');
+  const roles = publicationJson(decoded,roleDetails,reviveAuthority);
+  const object = row=>row !== null && typeof row === 'object' && !Array.isArray(row);
+  assert.ok(object(roles),'Invalid native role detail record');
+  for (const row of Object.values(roles)) {
+    assert.ok(object(row),'Invalid native role detail record');
+    delete row.source_paths;
+    delete row.source_payload_files;
+  }
+  assert.ok(sameRecipe(roles,recipe.native_tool_roles),'Native role detail summary differs');
+}
+
 // Older layout selections may inventory only blobs. Authenticate each declared
 // catalogue and coverage report alongside the independently checked payloads.
 export async function verifyPublicationMetadata(root, edition, status, sha, sourceHash, options) {
@@ -428,6 +459,11 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
     }
     assert.ok(sameRecipe(identity,manifest.build_inputs,true),'Saved execution recipe differs from publication');
     evidence.verifiedMetadata.push(envelope);
+  }
+  if (sourceHash !== undefined && (Object.hasOwn(manifest.build_inputs,'native_tool_roles_details') ||
+      Object.hasOwn(files,roleDetails))) {
+    await verifyCompactRoles(root,manifest.build_inputs,files);
+    evidence.verifiedMetadata.push(roleDetails);
   }
   if (includePageCounts && claimsPageCount) {
     evidence.pageCounts = {inputPages:manifest.input_pages};

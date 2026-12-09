@@ -126,6 +126,37 @@ test('source-bound Web intake cannot ignore a present unlisted Writer identity f
   }
 });
 
+test('source-bound Web intake authenticates the compact role member and its decoded summary',async t=>{
+  const {edition,date,inputs,pin}=await manxSelection(new URL('../../compiler/tools/testdata/',import.meta.url));
+  const root=await mkdtemp(path.join(tmpdir(),'compact-role-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const envelope='.build-inputs.json',detail='.native-tool-roles.json.gz';
+  const descriptor=data=>({size:Buffer.byteLength(data),sha256:sha(data)});
+  const source=descriptor(await readFile(new URL('../../compiler/tools/testdata/hsb-figure242/modules/5847.lua',import.meta.url)));
+  const summary={compiler:{source,mtime_ns:JSON.rawJSON('9007199254740992')}};
+  const role={...summary.compiler,source_paths:['5847.lua'],source_payload_files:{'5847.lua':source}};
+  const decoded=JSON.stringify({compiler:role}),encoded=gzipSync(decoded);
+  const ref={version:1,member:detail,...descriptor(encoded),decoded_size:Buffer.byteLength(decoded),decoded_sha256:sha(decoded)};
+  async function check({reference=ref,compact=summary,member=true,saved=true,content=encoded}={}){
+    const files={},recipe={files:inputs,native_tool_roles:compact};
+    if(reference!==null)recipe.native_tool_roles_details=reference;
+    for(const [name,data] of [[envelope,saved?JSON.stringify(recipe):null],[detail,member?content:null]]){
+      const p=path.join(root,name);
+      if(data===null){await rm(p,{force:true});continue;}
+      files[name]=descriptor(data);await writeFile(p,data);
+    }
+    const raw=JSON.stringify({edition,date,status:'empty',blobs:0,publication_files:files,build_inputs:recipe});
+    await writeFile(path.join(root,'complete.json'),raw);
+    return verifyPublicationMetadata(root,edition,'empty',sha(raw),pin);
+  }
+  for(const opts of [{compact:{compiler:{...summary.compiler,mtime_ns:JSON.rawJSON('9007199254740993')}}},
+      {reference:null},{member:false},{saved:false},{content:gzipSync('{}')},
+      {reference:{...ref,decoded_sha256:'0'.repeat(64)}},{reference:{...ref,decoded_size:ref.decoded_size+1}},
+      {reference:{...ref,version:JSON.rawJSON('1.0')}}])
+    await assert.rejects(check(opts),/native role detail/i);
+  assert.deepEqual(await check(),[envelope,detail]);
+  assert.deepEqual(await check({reference:null,member:false,compact:{compiler:role}}),[envelope]);
+});
+
 test('source-bound Reader intake compares the whole saved execution recipe, including precise native stamps',async t=>{
   const {edition,date,inputs,pin}=await manxSelection(new URL('../../compiler/tools/testdata/',import.meta.url));
   const root=await mkdtemp(path.join(tmpdir(),'source-recipe-'));t.after(()=>rm(root,{recursive:true,force:true}));
