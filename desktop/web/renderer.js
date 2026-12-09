@@ -1820,7 +1820,15 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
   // Keep the compiled language destination on its visible label, without an empty disclosure.
   if(emptyOwner)destination(language,emptyOwner,legacy.get(emptyOwner)||'');
   root.append(language);
-  const title = node('h1'); title.append(entry.display_title?.length?spans(entry.display_title,followLink,false,explanations):document.createTextNode(entry.title)); root.append(title);
+  const title = node('h1');
+  if(entry.display_title?.length)title.append(spans(entry.display_title,followLink,false,explanations));
+  else {
+    // The lookup key can start with neutral punctuation. Use the title's
+    // first strong character, not the app chrome or the member's language.
+    title.dir='auto';
+    title.textContent=entry.title;
+  }
+  root.append(title);
   appendRedirectNotices(root,entry);
   function fold(title, open=false, rich=null, depth=0, level=0, normalizedEmphasis=false, destinations=[],contentDestination=null) {
     const el=node('details'),summary=node('summary',rich?null:title);el.open=open;
