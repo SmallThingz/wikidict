@@ -582,6 +582,10 @@ try {
     if (reviewed) stat.reviewedMembers ??= [];
     if (directNouns.size) stat.directNounRows ??= {};
     const scan = scans.get(edition);
+    for (const s of mainSources.values()) if (Object.hasOwn(s,'sqlPageId')) {
+      stat.sqlMainRedirectIds ??= [];
+      break;
+    }
     const nativeReview = scan.nativeReviewedLanguageRecords;
     if (scan.nativeLanguageCatalogSha256) stat.languageCatalog ??= [];
     if (scan.nativeSearchKeysSha256 || scan.nativeRedirectEdgesSha256 || scan.nativeSectionDestinationsSha256 || scan.nativeDefinitionRuns || scan.nativeSenseOwners || scan.nativeDirectTables || scan.nativeBodyDestinations) stat.searchKeyIndexes ??= {ordinary:[],redirects:{}};
@@ -723,7 +727,10 @@ try {
             const payload = await source.read(row.offset,row.length);
             const alias = index.metadata.kind === 'alias' ? decodeAlias(payload, row.raw_key ?? row.title) : null;
             if (alias) {
-              if (reviewed) checkMainRedirect(mainSources,alias.alias);
+              if (reviewed) {
+                const id=checkMainRedirect(mainSources,alias.alias);
+                if (id!==undefined) stat.sqlMainRedirectIds.push(id);
+              }
               if (scan.nativeXmlMainRedirectTargets) recordXmlMainTarget(stat,alias.alias);
               countAliasSource(stat.decodedAliasSources, alias.alias.source_namespace, alias.alias.source_kind);
               if (stat.redirectEdges) recordRedirectEdge(stat.redirectEdges, alias.alias);

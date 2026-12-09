@@ -88,6 +88,11 @@ function verifySourceInventory(manifest, expected) {
       assert.ok(rows.some(row=>row[2]===current && row[4]===scope.xml_sha1),
         'Reviewed '+name+' differs from selected XML');
     }
+    if (review.main_redirect_fragments) {
+      const name=prefix+'redirect.sql.gz';
+      assert.ok(rows.some(r=>r[2]===name && r[4]===review.main_redirect_fragments.redirect_sql_sha1),
+        'Reviewed redirect fragments differ from selected SQL');
+    }
     if (Object.hasOwn(manifest,'input_pages'))
       assert.equal(manifest.input_pages,Object.values(review.namespace_rows).reduce((sum,n)=>sum+n,0),
         'Publication input pages differ from reviewed source index');
@@ -856,6 +861,13 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
       scan.nativeXmlStoredExclusions = proof.pages;
     }
   }
+  if (sourceHash !== undefined && Object.hasOwn(report,'source_sql_main_redirect_ids')) {
+    const ids=report.source_sql_main_redirect_ids, reviewed=reviewedPageCounts[sourceHash]?.main_redirect_fragments?.by_page_id;
+    assert.ok(reviewed && Array.isArray(ids) && ids.length<=Object.keys(reviewed).length &&
+      ids.every((id,i)=>Number.isSafeInteger(id) && Object.hasOwn(reviewed,id) && (!i || ids[i-1]<id)),
+      'Invalid native reviewed SQL redirect IDs');
+    scan.nativeSqlMainRedirectIds=ids;
+  }
   if (sourceHash !== undefined && Object.hasOwn(report,'source_xml_main_redirect_targets')) {
     const proof=report.source_xml_main_redirect_targets, rows=report.source_xml_page_coverage?.redirect_rows;
     assert.ok(scan.nativeXmlPageComparison && rows && proof && Number.isSafeInteger(proof.selected) &&
@@ -1319,6 +1331,12 @@ export function editionCoverage(stat, scan, members, mainSources) {
   if (mainSources) {
     const proof = mainSourceCoverage(mainSources, stat.mainSourceMask, stat, enumerated);
     coverage.reviewedMainSources = proof;
+    if (scan.nativeSqlMainRedirectIds) {
+      coverage.nativeSqlRedirectComparison = !proof.sqlMainRedirectIds ? 'incomplete-web-decode' :
+        JSON.stringify(scan.nativeSqlMainRedirectIds)!==JSON.stringify(proof.sqlMainRedirectIds) ? 'different' :
+          proof.sqlMainRedirectIds.length ? 'matched-emitted' : 'no-emitted-main-redirects';
+      if (['different','incomplete-web-decode'].includes(coverage.nativeSqlRedirectComparison)) coverage.readerReviewPending=true;
+    } else if (proof.sqlMainRedirectIds) coverage.nativeSqlRedirectComparison='unreported';
     if (proof.status === 'count-mismatch')
       (coverage.namespaceRecordMismatches ??= []).push({kind:'language',relation:'exact',
         expected:proof.expectedCompleted,distinctMainSourceKeys:proof.indexed});

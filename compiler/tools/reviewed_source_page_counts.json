@@ -32,6 +32,10 @@
     "page_index": "gv-regional-proper-nouns/dated-page-index.tsv",
     "language_cases": "gv-regional-plurals/cases.json",
     "language_cases_sha256": "9b66f30cdd0496be3b30097ae32976e9ae9928d3554513ef53b3fcc56cbbdb27",
+    "main_redirect_fragments": {
+      "redirect_sql_sha1": "d0455cafc688d9f23847e57ffa1cb75564811664",
+      "by_page_id": {"1700": "", "2211": "", "2373": "", "2468": ""}
+    },
     "direct_noun_lists": {
       "table": "gv-noun-senses/direct-list-digests.tsv",
       "table_sha256": "718026542fac1c6f6f89e29059c13b59b114119fcb8723483ffe53f3348b29f4",

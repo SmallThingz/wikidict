@@ -156,6 +156,10 @@ def verify_source_inventory(manifest, expected):
             current = f"{manifest['edition']}-{manifest['date']}-pages-meta-current.xml.bz2"
             if not any(name == current and sha1 == scope['xml_sha1'] for _, _, name, _, sha1 in rows):
                 raise ValueError(f'Reviewed {label} differs from selected XML')
+    if review and (scope := review.get('main_redirect_fragments')):
+        name = f"{manifest['edition']}-{manifest['date']}-redirect.sql.gz"
+        if not any(r[2] == name and r[4] == scope['redirect_sql_sha1'] for r in rows):
+            raise ValueError('Reviewed redirect fragments differ from selected SQL')
     return review
 
 
@@ -217,12 +221,14 @@ def verify_fallback_sources(review, pending):
             match_fallback_index(stream, pending, 'reviewed source')
 
 
-def reviewed_language_records(review, *, sole_owners=None, main_sources=None, include_source_cohort=False):
+def reviewed_language_records(review, *, sole_owners=None, main_sources=None, main_fragments=None, include_source_cohort=False):
     """Named owners in the reviewed compiler cases for this exact source."""
     if not review or 'language_cases' not in review:
         return None
 
     pages = {}
+    fragments = review.get('main_redirect_fragments', {}).get('by_page_id')
+    matched_ids = set()
     for line in read_reviewed_input(review, 'page_index').decode('utf-8').split('\n'):
         if line:
             row = line.split('\t')
@@ -231,8 +237,17 @@ def reviewed_language_records(review, *, sole_owners=None, main_sources=None, in
                     if row[2] in main_sources:
                         raise ValueError(f'Ambiguous reviewed main source: {row[2]!r}')
                     main_sources[row[2]] = row[3]
+                if main_fragments is not None and fragments is not None and row[3]:
+                    page_id = row[4]
+                    if (page_id in matched_ids or not isinstance(fragments.get(page_id), str)
+                            or row[2] in main_fragments):
+                        raise ValueError('Dated main redirect differs from reviewed SQL page IDs')
+                    main_fragments[row[2]] = (int(page_id), fragments[page_id])
+                    matched_ids.add(page_id)
                 if not row[3]:
                     pages[row[2]] = row
+    if main_fragments is not None and fragments is not None and matched_ids != fragments.keys():
+        raise ValueError('Reviewed SQL redirect absent from dated main pages')
     records = {}
     # Some compiler cases share one reviewed owner across all their pages.
     # Keep their original source files intact and still require each literal declaration.
