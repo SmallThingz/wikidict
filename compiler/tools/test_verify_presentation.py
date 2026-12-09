@@ -6768,7 +6768,10 @@ class DisposableIndexTests(unittest.TestCase):
     def test_public_or_redirected_stage_is_rejected(self):
         with tempfile.TemporaryDirectory() as d, ExitStack() as resources:
             root = Path(d) / 'stage'
-            root.mkdir(mode=0o755)
+            root.mkdir()
+            # The outer TemporaryDirectory remains private. Model this test
+            # case explicitly even when the runner inherits umask 077.
+            root.chmod(0o755)
             with self.assertRaisesRegex(audit.ScanError, 'private real stage'):
                 audit.DisposableIndexes(root, resources)
             root.chmod(0o700)
