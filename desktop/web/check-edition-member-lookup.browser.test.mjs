@@ -236,3 +236,50 @@ test('a private Web scan survives an absent native reader table without granting
   assert.deepEqual([row.indexed,row.decoded,row.views,row.fullLayoutAtBothWidths],[2,2,[2,2],true]);
   assert.equal(row.nativeComparison,'no-reader-table');assert.equal(row.nativeScanEvidenceMissing,true);
 });
+
+test('edition intake detects a Reader alias collision that standalone record renders miss',async t=>{
+  const {buildIndex,RawSource}=await import('./blob.js'),{collections}=await import('./library.js');
+  const base=path.join(repo,'desktop/tests/fixtures'),tmp=await mkdtemp(path.join(repo,'.tmp','overlay-'));
+  t.after(()=>rm(tmp,{recursive:true,force:true}));
+  const aliases='aliases.wikblb',ordinary='supplemental.wikblb',edition='testwiktionary';
+  const a=await readFile(path.join(base,'alias-cases',aliases)),s=await readFile(path.join(base,ordinary));
+  assert.equal(hash(a),'6a612c395d676f87e66a3f7bfe1f71156f081cef4440607e9add1a875a9af6f6');
+  assert.equal(hash(s),'65b85eeaa867d0f2f6a55be2350ea1d0cbc8d8cbe58a11ef192a8bbf06dc2b9c');
+  const index=bytes=>buildIndex(new RawSource(new Blob([bytes])),{publication:true});
+  const aliasIndex=await index(a),unchanged=await index(s),title='Annexe:École';
+  assert.deepEqual([aliasIndex.rows[5].title,unchanged.rows[0].title],[title,'Annexe:école']);
+  const model=(index,name)=>({...index,id:name,name:edition+'-20000101-'+name});
+  const aliasModel=model(aliasIndex,aliases),changed=Buffer.from(s);
+  assert.equal(changed.indexOf('Annexe:école'),9);changed.write(title,9,'utf8');
+  assert.deepEqual(changed.subarray(24),s.subarray(24),'both original presentations unchanged');
+  assert.doesNotThrow(()=>collections([aliasModel,model(unchanged,ordinary)]));
+  const collision=await index(changed);
+  assert.throws(()=>collections([aliasModel,model(collision,ordinary)]),/alias collides with a definition/);
+  for(const [name,body] of [['collision',changed],['distinct',s]]){
+    const root=path.join(tmp,name);await mkdir(root);
+    await link(path.join(base,'alias-cases',aliases),path.join(root,aliases));
+    await writeFile(path.join(root,ordinary),body);
+    const files={[ordinary]:{size:body.length,sha256:hash(body)},[aliases]:{size:a.length,sha256:hash(a)}};
+    const manifest=JSON.stringify({edition,date:'20000101',status:'built',blobs:2,publication_files:files});
+    const list=path.join(tmp,name+'.tsv'),out=path.join(tmp,name+'-report');
+    await writeFile(path.join(root,'complete.json'),manifest);
+    await writeFile(list,'edition\tstatus\toutput_directory\tcomplete_sha256\n'+[edition,'built',root,hash(manifest)].join('\t')+'\n');
+    const run=(...args)=>promisify(execFile)(process.execPath,[path.join(web,'check-edition-layout.mjs'),list,out,edition,...args],
+      {env:{...process.env,TMPDIR:tmp,XDG_CONFIG_HOME:path.join(tmp,'c'),XDG_CACHE_HOME:path.join(tmp,'k'),XDG_DATA_HOME:path.join(tmp,'d')}})
+      .then(()=>({code:0}),e=>({code:e.code,stderr:e.stderr}));
+    const pause=await run('--pause-after-members','1');assert.equal(pause.code,75,pause.stderr);
+    const done=await run('--resume');assert.equal(done.code,2,done.stderr); // no native results table
+    const result=JSON.parse(await readFile(path.join(out,'editions.jsonl')));
+    assert.equal(result.fullLayoutAtBothWidths,true);assert.deepEqual(result.views,[8,8]);
+    const conflicted=name==='collision';
+    assert.deepEqual(result.aliasOverlay,{member:aliases,sha256:hash(a),checked:2,collisions:Number(conflicted)});
+    const issues=(await readFile(path.join(out,'issues.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+    const errors=issues.filter(v=>v.problems.aliasOverlayCollision);
+    assert.equal(errors.length,Number(conflicted));
+    if(conflicted){
+      assert.equal(result.readerReviewPending,true);
+      const [row]=errors;assert.deepEqual([row.completeHash,row.member,row.memberSha256,row.problems.aliasOverlayCollision],
+        [hash(manifest),ordinary,hash(body),{count:1,examples:[{title,kind:'supplemental',ordinal:0,aliasOrdinal:5}]}]);
+    }
+  }
+});

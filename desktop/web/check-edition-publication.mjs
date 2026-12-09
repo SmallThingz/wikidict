@@ -17,6 +17,37 @@ const validDigest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(
 const reviewFile = 'reviewed-nonlexical.json';
 const fixedMember = /^(aliases|supplemental|thesaurus|citations|reconstruction|rhymes|sign-gloss)\.wikblb$/;
 
+export const isAliasMember=name=>/^aliases\.wikblb(?:\.xz)?$/.test(name);
+export function isReaderMember(name) {
+  const logical=name.replace(/\.xz$/,'');
+  return fixedMember.test(logical) || /^languages\/[0-9a-f]{64}\.wikblb$/.test(logical);
+}
+
+// The installed Reader overlays DAL1 source keys by exact spelling and kind.
+// Keep only the shared alias titles and their original row ordinals, not a
+// second copy of the ordinary indexes or an edition-sized set of definitions.
+export function aliasOverlayKeys(index) {
+  assert.equal(index.metadata.kind,'alias');
+  const keys=new Map();
+  for(const [ordinal,row] of index.rows.entries()){
+    let group=keys.get(row.source_kind);
+    if(!group)keys.set(row.source_kind,group=new Map());
+    group.set(row.title,ordinal);
+  }
+  return keys;
+}
+export function aliasOverlayCollisions(keys,index) {
+  const kind=index.metadata.kind, group=keys.get(kind),examples=[];
+  let count=0;
+  if(group)for(const [ordinal,row] of index.rows.entries()){
+    const aliasOrdinal=group.get(row.title);
+    if(aliasOrdinal===undefined)continue;
+    ++count;
+    if(examples.length<8)examples.push({title:row.title,kind,ordinal,aliasOrdinal});
+  }
+  return {count,examples};
+}
+
 // A matching hash authenticates bytes, not their text encoding. Do not turn
 // a malformed headword or path into the distinct literal U+FFFD.
 function publicationJson(bytes, name, reviver) {
@@ -1537,7 +1568,7 @@ export function editionCoverage(stat, scan, members, mainSources) {
   // Visible Writer diagnostics need disposition even without a script-error
   // span; a literal quotation remains a review candidate, not a proven loss.
   // Failed paint/keyboard samples do not erase successful mounts or qualify delivery.
-  if (stat.categories?.sample > 0 || stat.categories?.reviewedLanguageBannerConflicts > 0 || stat.compilerFallbackErrors || scan.nativeScanStatus === 'failed' || stat.categories?.missingHeading > 0 ||
+  if (stat.aliasOverlay?.collisions > 0 || stat.categories?.sample > 0 || stat.categories?.reviewedLanguageBannerConflicts > 0 || stat.compilerFallbackErrors || scan.nativeScanStatus === 'failed' || stat.categories?.missingHeading > 0 ||
       stat.categories?.unreachableTextNodes > 0 || stat.categories?.missingTextCandidates > 0 || stat.categories?.unresolvedLocalFragments > 0 ||
       stat.categories?.decodedScriptErrorFields > 0 || stat.categories?.visibleCompilerDiagnosticCandidates > 0 ||
       stat.categories?.visiblePropertyInvocationCandidates > 0 || stat.categories?.visiblePositionalParameterCandidates > 0 ||
@@ -1629,9 +1660,8 @@ export function editionCoverage(stat, scan, members, mainSources) {
       let hasAliases = false;
       // Older native summaries could finish without visiting a nonstandard member.
       for (const [name] of members) {
-        const logical = name.replace(/\.xz$/, '');
-        if (logical === 'aliases.wikblb') hasAliases = true;
-        if (!fixedMember.test(logical) && !/^languages\/[0-9a-f]{64}\.wikblb$/.test(logical)) {
+        if (isAliasMember(name)) hasAliases = true;
+        if (!isReaderMember(name)) {
           coverage.nativeComparison = 'unselectable-native-member';
           coverage.nativeUnselectableMember = name;
           if (scan.nativeSearchKeysSha256) coverage.nativeSearchKeyComparison = 'unselectable-native-member';
