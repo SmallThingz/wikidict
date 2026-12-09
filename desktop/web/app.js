@@ -445,13 +445,13 @@ function legacySearch(){title('Find a word');const input=node('input');input.id=
 }
 function sourceLabel(item){const edition=item.source_edition||libraries.find(d=>d.id===(item.context||item.dictionary))?.source_edition;return edition?' · '+edition.slice(0,-10).replaceAll('_','-')+'.wiktionary.org':'';}
 function wordDetail(hit){return (hit.language||hit.kind)+sourceLabel(hit);}
-function wordButton(hit,owns,detail=wordDetail(hit)){
- const b=button(undefined,'Open '+hit.title,()=>{if(!owns||owns())return open(hit);},'word');
+function wordButton(hit,owns,detail=wordDetail(hit),openHit=open){
+ const b=button(undefined,'Open '+hit.title,()=>{if(!owns||owns())return openHit(hit);},'word');
  b.setAttribute('aria-description',hit.clue?detail+'. '+hit.clue:detail);
  b.append(node('bdi',hit.title),node('small',detail));if(hit.clue)b.append(node('p',hit.clue));return b;
 }
 const removingRows={saved:new Set(),history:new Set()};
-let pendingListRemoval=Promise.resolve();
+let pendingListRemoval=Promise.resolve(),openingListRow;
 function listedWordAction(which,hit,remove){
  const locate=rows=>{
   const index=rows.indexOf(hit);
@@ -460,10 +460,18 @@ function listedWordAction(which,hit,remove){
  };
  const rows=state[which],selected=rows[locate(rows)];
  if(!selected)return;
- if(!remove)return open(selected);
+ if(!remove){
+  const opening=open(selected),owner={which,selected,version:renderVersion};
+  openingListRow=owner;
+  return opening.finally(()=>{if(openingListRow===owner)openingListRow=undefined;});
+ }
  const queued=removingRows[which];
  if(queued.has(hit)||queued.has(selected))return;
  queued.add(selected);
+ // Retire only the in-flight read of this exact list selection. A different
+ // row (including the same spelling in another language) still owns its reply.
+ if(openingListRow?.which===which && openingListRow.version===renderVersion &&
+    sameListedWord(openingListRow.selected,selected))++renderVersion;
  // Serialize admitted removals. A second failed write must not restore a
  // snapshot which already incorporates another uncommitted deletion.
  const edit=pendingListRemoval.then(async()=>{
@@ -531,7 +539,7 @@ function wordList(which){title(which==='history'?'History':'Saved');
     return listedWordAction(which,hit,true);
    });
    remove.setAttribute('aria-description',detail);removals.push(remove);
-   row.append(wordButton(hit,owns,detail),remove);list.append(row);
+   row.append(wordButton(hit,owns,detail,item=>listedWordAction(which,item,false)),remove);list.append(row);
   }
   panel.append(list);if(!state[which].length)panel.append(node('p',which==='history'?'Words you open will appear here.':'Bookmark a word to keep it here.'));
   return {focusAfterRemoval(index){
