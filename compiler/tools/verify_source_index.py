@@ -149,10 +149,16 @@ class RedirectDestinations:
         return dict(distinct_local_titles=len(self.local), **counts)
 
 
-def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_slices=None, writer_dump=None, redirect_destinations=None, collect_sql_rows=None, xml_only=False, redirect_graph=None, disputed_lengths=None):
-    # Discovery has already validated every member name and role: only
-    # metacurrentdump may end in .bz2. Do not infer completeness from a glob.
+def verify_source_xml(paths, source_files, registry, page_ids=None, **checks):
+    # Discovery selected these files, not a filename glob.
     selected = {name:(size, sha1) for _, _, name, size, sha1 in source_files if name.endswith('.bz2')}
+    edition, = {wiki for wiki, _, _, _, _ in source_files}
+    return _verify_xml_members(paths, edition, selected, registry, page_ids, **checks)
+
+
+def _verify_xml_members(paths, edition, selected, registry, page_ids=None, *, original_slices=None, writer_dump=None,
+                        redirect_destinations=None, collect_sql_rows=None, xml_only=False, redirect_graph=None,
+                        disputed_lengths=None, archive_sha256=False):
     # The original HTTP capture can retain its transport suffix. Read that
     # same file in place; the selected name, range, size and digest still bind it.
     members = {p.name.removesuffix('.response') if xml_only else p.name:p for p in paths}
@@ -186,10 +192,10 @@ def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_
     revision_bands = {} if measure_original else None
     if measure_original:
         pages.namespace_authority = registry
-    edition, = {wiki for wiki, _, _, _, _ in source_files}
     if registry is not None and registry.wiki != edition:
         raise ValueError('XML inventory and namespace registry select different editions')
     ranges = selected_page_ranges(selected)
+    member_sha1 = {}
     for name, path in members.items():
         size, digest = selected[name]
         before = file_binding(path)
@@ -201,13 +207,14 @@ def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_
                 if pages is None:
                     if hashlib.file_digest(stream, 'sha1').hexdigest() != digest:
                         raise ValueError('XML member digest differs')
+                    member_sha1[name] = digest
                     stream.seek(0)
                     with bz2.BZ2File(stream) as xml:
                         read_site_namespaces(xml, registry)
                 else:
                     # The complete scan reads every compressed byte anyway.
                     # Only return evidence after checking all digests and membership.
-                    reader = CompressedDigestReader(stream)
+                    reader = CompressedDigestReader(stream, sha256=archive_sha256)
                     with bz2.BZ2File(reader) as xml, (writer_dump.open('rb') if writer_dump is not None else nullcontext()) as staged:
                         source = MatchedWriterStream(xml, staged) if staged is not None else xml
                         try:
@@ -224,13 +231,13 @@ def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_
                             coordinates = measured.compare(original_slices, xml.tell())
                             if staged is not None:
                                 coordinates['matched_writer_dump_bytes'] = xml.tell()
-                    if reader.digest.hexdigest() != digest:
+                    member_sha1[name] = reader.digest.hexdigest()
+                    if (reader.strong.hexdigest() if archive_sha256 else member_sha1[name]) != digest:
                         raise ValueError('XML member digest differs')
             except (OSError, EOFError, ET.ParseError, ValueError) as error:
                 raise ValueError(f'{path.name}: {error}') from error
             if file_binding(path) != before:
                 raise ValueError(f'XML member changed during comparison: {path.name}')
-    member_sha1 = {name:digest for name, (_, digest) in selected.items()}
     result = {}
     if registry is not None:
         result['source_xml_namespace_headers'] = dict(registry_sha256=registry.sha256,
@@ -390,7 +397,27 @@ def explain_page_lengths(path, edition, date, files, wanted):
 
 def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_sha256=None,
            *, namespace_registry=None, registry_sha256=None, source_xml=(), verify_xml_pages=False, verify_original_offsets=False,
-           redirect_sql=None, writer_redirects=None, source_only=False, xml_only=False, explain_lengths=None):
+           redirect_sql=None, writer_redirects=None, source_only=False, xml_only=False, explain_lengths=None,
+           original_xml_sha256=None, original_xml_bytes=None):
+    if original_xml_sha256 is not None or original_xml_bytes is not None:
+        # One independently identified complete archive is enough to examine its
+        # revisions. It cannot speak for a publisher inventory, multipart source,
+        # SQL table, compiled generation or index.
+        if (not xml_only or source_only or verify_xml_pages or verify_original_offsets or
+                any(value is not None for value in (inventory_sha256, dumpstatus, page_sql, index, index_sha256,
+                    namespace_registry, registry_sha256, redirect_sql, writer_redirects, explain_lengths))):
+            raise ValueError('An original XML pin supports only a standalone --xml-only check')
+        if (not re.fullmatch(r'[a-z0-9_]+wiktionary', edition) or not re.fullmatch(r'[0-9]{8}', date)
+                or not re.fullmatch(r'[a-f0-9]{64}', original_xml_sha256 or '')
+                or type(original_xml_bytes) is not int or original_xml_bytes <= 0):
+            raise ValueError('Expected dated edition, original XML SHA-256 and positive archive byte count')
+        name = f'{edition}-{date}-pages-meta-current.xml.bz2'
+        xml = _verify_xml_members(source_xml, edition, {name:(original_xml_bytes, original_xml_sha256)},
+                                  None, xml_only=True, archive_sha256=True)
+        return dict(scope='pinned-monolithic-xml-only', edition=edition, date=date,
+                    original_archive=dict(name=name, bytes=original_xml_bytes, sha256=original_xml_sha256), **xml)
+    if inventory_sha256 is None or dumpstatus is None:
+        raise ValueError('Select the discovery inventory pin and its saved dump status')
     if index_sha256 is not None and not re.fullmatch(r'[a-f0-9]{64}', index_sha256):
         raise ValueError('Expected a lowercase SHA-256 pin')
     rows = selected_source_files(edition, date, inventory_sha256, dumpstatus)
@@ -480,8 +507,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--edition', required=True)
     parser.add_argument('--date', required=True)
-    parser.add_argument('--source-inventory-sha256', required=True, help='Original discovery inventory pin, not a hash of the index')
-    parser.add_argument('--dumpstatus', type=Path, required=True, help='Saved dumpstatus.json or dumpstatus.json.gz')
+    authority = parser.add_mutually_exclusive_group(required=True)
+    authority.add_argument('--original-xml-sha256', help='Independent pin for one complete dated monolithic archive; --xml-only with --original-xml-bytes, no dumpstatus or SQL')
+    parser.add_argument('--original-xml-bytes', type=int, help='Independently recorded compressed length with --original-xml-sha256')
+    authority.add_argument('--source-inventory-sha256', help='Original discovery inventory pin, not a hash of the index')
+    parser.add_argument('--dumpstatus', type=Path, help='Saved dumpstatus.json or dumpstatus.json.gz; required with the discovery inventory pin')
     parser.add_argument('--source-page-sql', type=Path, help='Required for producer and source-only table comparisons')
     selection = parser.add_mutually_exclusive_group(required=True)
     selection.add_argument('--producer-page-index', type=Path)
@@ -507,7 +537,8 @@ def main(argv=None):
                         namespace_registry=args.namespace_registry, registry_sha256=args.namespace_registry_sha256,
                         source_xml=args.source_xml, verify_xml_pages=args.verify_xml_pages, verify_original_offsets=args.verify_original_offsets,
                         redirect_sql=args.source_redirect_sql, writer_redirects=args.writer_redirects, source_only=args.source_only, xml_only=args.xml_only,
-                        explain_lengths=args.explain_page_lengths)
+                        explain_lengths=args.explain_page_lengths, original_xml_sha256=args.original_xml_sha256,
+                        original_xml_bytes=args.original_xml_bytes)
     except (ValueError, OSError, EOFError, zlib.error, KeyError, TypeError) as error:
         parser.exit(1, f'Source comparison failed: {error}\n')
     print(json.dumps(result, sort_keys=True))

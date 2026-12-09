@@ -960,6 +960,53 @@ class PublicationPageCoverageTests(unittest.TestCase):
             pin = discovery.source_inventory_sha256(items)
             yield base, wiki, date, pin, status, sql, index
 
+    def test_pinned_monolithic_xml_checks_revisions_without_inventing_a_discovery_inventory(self):
+        import verify_source_index as check
+        from raw_export_extents import EXPORT
+        with tempfile.TemporaryDirectory() as directory:
+            wiki, date = 'iuwiktionary', '20261001'
+            file = Path(directory)/f'{wiki}-{date}-pages-meta-current.xml.bz2.response'
+            xml = (f'<mediawiki xmlns="{EXPORT}" version="0.11"><siteinfo><dbname>{wiki}</dbname></siteinfo>'
+                   '<page><title>ᐃ</title><ns>0</ns><id>3</id><revision><id>4</id><model>wikitext</model>'
+                   '<format>text/x-wiki</format><text bytes="4">ᐃ&amp;</text></revision></page></mediawiki>')
+            def select(body):
+                data = bz2.compress(body.encode())
+                file.write_bytes(data)
+                return ['--original-xml-sha256',hashlib.sha256(data).hexdigest(),'--original-xml-bytes',str(len(data))]
+            def invoke(pin, *flags, path=file):
+                return subprocess.run([sys.executable,check.__file__,'--xml-only','--edition',wiki,'--date',date,
+                                       '--source-xml',str(path),*pin,*flags],capture_output=True,text=True)
+            pin = select(xml)
+            ok = invoke(pin)
+            self.assertEqual(ok.returncode,0,ok.stderr)
+            out = json.loads(ok.stdout)
+            self.assertEqual(out['scope'],'pinned-monolithic-xml-only')
+            self.assertNotIn('source_inventory_sha256',out)
+            self.assertNotIn('producer_page_index',out)
+            self.assertEqual(out['original_archive'],dict(name=file.name.removesuffix('.response'),
+                                                          sha256=pin[1],bytes=int(pin[3])))
+            census = out['original_xml_revisions']
+            self.assertEqual((census['distinct_current_revisions'],census['measured_main_bytes']),(1,4))
+            self.assertEqual(census['member_sha1'],{out['original_archive']['name']:hashlib.sha1(file.read_bytes()).hexdigest()})
+            for bad, reason in [
+                (invoke(pin[:2]), 'byte count'), (invoke([pin[0],'0'*64,*pin[2:]]), 'digest differs'),
+                (invoke([*pin[:3],str(int(pin[3])+1)]),'size or type differs'),
+                (invoke(pin,'--dumpstatus',str(file)), 'standalone'),
+                (invoke(pin,'--source-redirect-sql',str(file)), 'standalone'),
+                (invoke(pin,'--source-xml',str(file)), 'every selected XML member'),
+                (invoke(pin,path=file.with_name(f'{wiki}-{date}-pages-meta-current1.xml-p1p3.bz2')), 'every selected XML member'),
+            ]:
+                self.assertNotEqual(bad.returncode,0)
+                self.assertIn(reason,bad.stderr)
+                self.assertEqual(bad.stdout,'')
+            for other in [xml.replace(wiki,'zawiktionary'),xml[:-12]]:
+                bad = invoke(select(other))
+                self.assertNotEqual(bad.returncode,0)
+                self.assertEqual(bad.stdout,'')
+            mismatch = invoke(select(xml.replace('bytes="4"','bytes="3"')))
+            self.assertEqual(mismatch.returncode,2,mismatch.stderr)
+            self.assertEqual(json.loads(mismatch.stdout)['revision_differences']['mismatched_pages'],1)
+
     def test_xml_only_qualifies_all_dated_members_without_a_local_page_table(self):
         import download_wiktionaries as discovery
         import verify_source_index as check
