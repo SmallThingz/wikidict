@@ -4739,8 +4739,29 @@ class ResumeAuditTests(unittest.TestCase):
                         result = audit.scan(f.root,query,checkpoint=cp,checkpoint_guard=lambda:None)
             self.assertEqual(offsets,[0,1,2,2])
             self.assertEqual(result['direct_tables'],dict(count=7,
-                sha256='c6a66f0764cb3fe0503473f48d729e32b25e095b1845bdeb404bf86864a96a0d'))
+                sha256='c6a66f0764cb3fe0503473f48d729e32b25e095b1845bdeb404bf86864a96a0d',
+                link_languages=dict(count=337,sha256='934ee866825709d9eb2224f8085bc11d329d740b542bc9622bf593364c8240f1')))
             self.assertEqual(result['views'][0]['tables_sha256'],'12eda0163307b935239575de05d18ac6e2d8e1618b865f8dd703fbbf42e08f3f')
+
+    def test_romanian_duplicate_translation_words_keep_their_own_language(self):
+        raw = (Path(__file__).resolve().parents[1]/'src/encoder/testdata/ro-casa-etymology83/reader.json').read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),'d7086f12204989b8d122111342b81d86c398dfedc8cd9ba1ab101cab03ad8a0e')
+        entry, = json.loads(raw)['entries']
+        with Fixture() as f:
+            f.language(entry['language'],[entry])
+            before = audit.scan(f.root,f.query)['direct_tables']
+            self.assertEqual(before,dict(count=4,sha256='a8f3398d1f76d3e73c94190217d24b70ec0d0b0877d8282455de2903dd90aee8',
+                link_languages=dict(count=18,sha256='7a0c5def15beef87b337c0395e54bc41b1aa068af3b711399ec7177dd90e670c')))
+            words = [s for sec in entry['sections'] if sec['title']=='Traduceri'
+                     for b in sec['blocks'] if b.get('table') for row in b['table']['rows']
+                     for c in row['cells'] for s in c['spans'] if s['kind']=='link' and s['text']=='casa']
+            self.assertEqual([(s['target'],s['language']) for s in words],[('casa#italiană','it'),('casa#spaniolă','es')])
+            it, es = words
+            it['language'], es['language'] = es['language'], it['language']
+            after = audit.scan(f.root,f.query)['direct_tables']
+            self.assertEqual((after['count'],after['sha256']),(4,before['sha256']))
+            self.assertEqual(after['link_languages']['count'],18)
+            self.assertNotEqual(after['link_languages']['sha256'],before['link_languages']['sha256'])
 
     def test_italian_sense_owner_native_reference_and_nested_control(self):
         raw = (Path(__file__).resolve().parents[2]/'desktop/tests/fixtures/it-cediglia-disclosure/entry.json').read_bytes()

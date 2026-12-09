@@ -591,3 +591,37 @@ test('source table review binds a plain inflection to its physical cell, not a r
     }
   }
 });
+
+test('edition CLI resumes a real Japanese table member and reports wrong native link languages despite matching grids',async t=>{
+  // One retained Serbian member in a private selection, not a built edition.
+  const dir=await mkdtemp(path.join(repo,'.tmp','table-lang-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const root=path.join(dir,'generation');await mkdir(path.join(root,'languages'),{recursive:true});
+  const heading='Јапански', ed='srwiktionary', member='languages/'+hash(heading)+'.wikblb.xz';
+  const pin={size:9988,sha256:'87f98c982729ab8d8b58e563ec2dd1895984119bacb740eca721e4084865a617'};
+  await link(path.join(repo,'android/app/src/androidTest/assets/sr-empty/original-ja.wikblb.xz'),path.join(root,member));
+  const catalog='heading\n'+heading+'\n';await writeFile(path.join(root,'languages.tsv'),catalog);
+  const manifest=JSON.stringify({edition:ed,date:'20000101',status:'built',blobs:1,
+    publication_files:{[member]:pin,'languages.tsv':{size:Buffer.byteLength(catalog),sha256:hash(catalog)}}}),seal=hash(manifest);
+  await writeFile(path.join(root,'complete.json'),manifest);
+  const list=path.join(dir,'editions.tsv'),out=path.join(dir,'result');
+  await writeFile(list,'edition\tstatus\toutput_directory\tcomplete_sha256\n'+[ed,'built',root,seal].join('\t')+'\n');
+  const expected={count:337,sha256:'934ee866825709d9eb2224f8085bc11d329d740b542bc9622bf593364c8240f1'};
+  // Only the language digest is deliberately wrong; text, targets, grid and count match.
+  const direct_tables={count:7,sha256:'c6a66f0764cb3fe0503473f48d729e32b25e095b1845bdeb404bf86864a96a0d',
+    link_languages:{...expected,sha256:hash('different tags')}};
+  const receipt=JSON.stringify({status:'passed',scan_complete:true,records:1,publication_manifest_sha256:seal,direct_tables});
+  await writeFile(path.join(dir,'scan.json'),receipt);
+  await writeFile(path.join(dir,'local-edition-reader-checks.tsv'),'edition\tselected_complete_sha256\trecords\tscan_summary\tscan_summary_sha256\n'+
+    [ed,seal,1,'scan.json',hash(receipt)].join('\t')+'\n');
+  const run=(...flags)=>promisify(execFile)(process.execPath,[path.join(web,'check-edition-layout.mjs'),list,out,ed,...flags],
+    {env:{...process.env,TMPDIR:dir,XDG_CONFIG_HOME:path.join(dir,'c'),XDG_DATA_HOME:path.join(dir,'d'),XDG_CACHE_HOME:path.join(dir,'k')}})
+    .then(()=>({code:0}),e=>e);
+  const paused=await run('--pause-after-members','1');assert.equal(paused.code,75,paused.stderr);
+  const done=await run('--resume');assert.equal(done.code,2,done.stderr);
+  const stats=JSON.parse(await readFile(path.join(out,'editions.jsonl')));
+  assert.deepEqual(stats.views,[1,1]);assert.equal(stats.nativeDirectTableComparison,'matched');
+  assert.deepEqual(stats.webTableLinkLanguages,expected);
+  assert.equal(stats.nativeTableLinkLanguageComparison,'different');assert.equal(stats.readerReviewPending,true);
+  const issues=(await readFile(path.join(out,'issues.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+  assert.ok(issues.some(i=>i.completeHash===seal && i.problems.nativeTableLinkLanguages==='different'));
+});

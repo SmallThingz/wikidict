@@ -3419,6 +3419,7 @@ test('edition intake binds Serbian 日 table contents to their original cells, n
   const entry=decode(await source.read(row.offset,row.length),{...index.metadata,title:row.title});
   // Cross-implementation golden from the saved native Reader, not a whole-edition receipt.
   const proof={count:7,sha256:'c6a66f0764cb3fe0503473f48d729e32b25e095b1845bdeb404bf86864a96a0d'};
+  const link_languages={count:337,sha256:'934ee866825709d9eb2224f8085bc11d329d740b542bc9622bf593364c8240f1'};
   const tmp=await mkdtemp(path.join(tmpdir(),'table-cell-'));t.after(()=>rm(tmp,{recursive:true,force:true}));
   const selected=sha('single-member table control'), name='languages/'+sha(index.metadata.language)+'.wikblb.xz';
   async function reader(direct_tables) {
@@ -3426,11 +3427,11 @@ test('edition intake binds Serbian 日 table contents to their original cells, n
     await writeFile(path.join(tmp,'scan.json'),body);
     return nativeScan({sha:selected,count:'1',summary:'scan.json',summarySha:sha(body)},selected,tmp);
   }
-  const report=await reader(proof);
+  const report=await reader({...proof,link_languages});
   const stat={members:1,completedMembers:1,indexFailures:0,indexed:1,decoded:1,views:[0,0]};
   function compare(e,r=report,extra={}) {
     const inventory={ordinary:[],redirects:{}};
-    recordIndexSearchKeys(inventory,index,false,false,false,false,true);
+    recordIndexSearchKeys(inventory,index,false,false,false,false,r.nativeDirectTables ?? true);
     const view=inventory.ordinary[0];
     assert.deepEqual(view.slice(3,7),[null,null,null,null]);
     view[7]=extendDirectTables(view[7],e);
@@ -3439,6 +3440,33 @@ test('edition intake binds Serbian 日 table contents to their original cells, n
   const actual=compare(entry);
   assert.deepEqual(actual.webDirectTables,proof);
   assert.equal(actual.nativeDirectTableComparison,'matched');
+  assert.deepEqual(actual.webTableLinkLanguages,link_languages);
+  assert.equal(actual.nativeTableLinkLanguageComparison,'matched');
+  // The retained ruby reading is itself a link. A wrong language is invisible
+  // to the legacy grid, even when every written label and target is correct.
+  const shifted=structuredClone(entry);
+  const reading=shifted.sections.find(s=>s.title==='See also').blocks[0].table.rows[2].cells[2]
+    .spans[0].ruby.segments[0].annotations[0].spans[0];
+  assert.deepEqual([reading.kind,reading.text,reading.language],['link','ふつ','ja']);
+  reading.language='sr';
+  const wrong=compare(shifted);
+  assert.equal(wrong.nativeDirectTableComparison,'matched');
+  assert.equal(wrong.nativeTableLinkLanguageComparison,'different');
+  assert.equal(wrong.webTableLinkLanguages.count,337);
+  assert.equal(wrong.readerReviewPending,true);
+  const emptyHash=createHash('sha256').update('language\0Јапански\0').update(Buffer.alloc(32)).digest('hex');
+  const zero={count:0,sha256:emptyHash};
+  const noGrids=compare({...entry,sections:[]},await reader({...zero,link_languages:zero}));
+  assert.equal(noGrids.nativeDirectTableComparison,'no-direct-tables');
+  assert.equal(noGrids.nativeTableLinkLanguageComparison,'no-tagged-table-links');
+  const old=compare(entry,await reader(proof));
+  assert.equal(old.nativeDirectTableComparison,'matched');
+  assert.equal(old.nativeTableLinkLanguageComparison,'unreported');
+  assert.equal(compare(entry,report,{decoded:0}).nativeTableLinkLanguageComparison,'incomplete-web-decode');
+  assert.equal(compare(entry,report,{completedMembers:0}).nativeTableLinkLanguageComparison,'incomplete-web-index');
+  for (const tags of [null,{...link_languages,count:-1},{...link_languages,count:1.5},{...link_languages,sha256:'bad'}])
+    await assert.rejects(reader({...proof,link_languages:tags}),/Invalid native table link language/);
+  await assert.rejects(reader({...proof,count:0,link_languages}),/Invalid native table link language/);
   assert.equal(actual.fullLayoutAtBothWidths,false);
   for (const change of [
     cells=>cells.reverse(), cells=>{cells[0].header=!cells[0].header;},
