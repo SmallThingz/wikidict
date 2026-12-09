@@ -521,6 +521,7 @@ def validate(args):
                 status['selected_namespace_input'] = dict(wiki=authority.wiki, date=authority.date,
                                                           sha256=authority.sha256)
             if 'highest_stream_id' in census:
+                status['compressed_text_ranges'] = census['compressed_text_ranges']
                 stream_binding = optional_binding(stream_table)
                 if stream_binding is None:
                     raise ValueError('Missing selected dump stream table')

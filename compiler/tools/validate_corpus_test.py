@@ -756,6 +756,70 @@ class CorpusPublicationTest(unittest.TestCase):
                             writer.assert_not_called()
                             self.assertFalse(args.output.exists())
 
+    def test_compressed_text_spans_are_disjoint_per_member_and_fit_the_writer(self):
+        from page_index_audit import selected_index_census, producer_census
+        data = Path(__file__).with_name('testdata')
+        for path, pin, expected in [
+            ('hsb-figure242/page-index.tsv','bd4d46438ae01d1d97392d0b4026f66b0a735bca2f5fbdaed3720c87ad9ab0ce',
+             (7006,109,1132920,26729754)),
+            ('ru-current5573/source-anchor-page-index.tsv','697587d8f5c84d854e14fdb599741daf5c01b2b7e900adeda2ecf106effc5a3c',
+             (80,21,263776,51758)),
+        ]:
+            result = selected_index_census(data/path)
+            self.assertEqual(result['page_index_sha256'],pin)
+            facts = result['compressed_text_ranges']
+            self.assertEqual((facts['nonempty_rows'],facts['members_with_text'],facts['largest_end'],facts['text_bytes']),expected)
+        # Use the original Russian rows with their original lengths, titles and
+        # revisions. Only change stream coordinates in a private index. This
+        # does not create or open a dictionary or decompress a frame.
+        rows = (data/'ru-current5573/source-anchor-page-index.tsv').read_bytes().splitlines()
+        a,b,c = [line.split(b'\t') for line in rows[1:4]]
+        self.assertEqual([r[3].decode() for r in (a,b,c)],['あ','い','う'])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'page-index.tsv'
+            def inspect(layout, fmt):
+                content = [fmt, *(b'\t'.join([str(sid).encode(),str(offset).encode(),*r[2:]])
+                                  for r,(sid,offset) in zip((a,b,c),layout,strict=True))]
+                raw = b'\n'.join(content)+b'\n'
+                path.write_bytes(raw)
+                evidence = dict(page_index_sha256=hashlib.sha256(raw).hexdigest(),
+                                pages_seen=3,page_index_identity=dict(size=len(raw)))
+                return (lambda:selected_index_census(path), lambda:producer_census(path,evidence))
+            limit = 128 * 1024 * 1024
+            for fmt in (rows[0],b'# dict-page-index-v2\tmultistream-bz2'):
+                # Out of order and adjacent, or identical offset in a distinct member.
+                for layout in [[(0,1000),(0,560),(1,560)],[(0,limit-400),(1,10),(0,0)]]:
+                    for census in inspect(layout,fmt):
+                        self.assertEqual(census()['compressed_text_ranges']['nonempty_rows'],3)
+                for layout,reason in [
+                    ([(0,1000),(1,0),(0,1399)],'overlapping'),
+                    ([(0,1000),(0,2000),(0,900)],'overlapping'),
+                    ([(0,1000),(1,0),(0,1000)],'overlapping'),
+                    ([(0,limit-399),(1,0),(0,0)],'decoded member limit'),
+                ]:
+                    for census in inspect(layout,fmt):
+                        with self.subTest(fmt=fmt,layout=layout), self.assertRaisesRegex(ValueError,reason):
+                            census()
+
+    def test_overlapping_source_text_stops_the_selected_edition_before_the_encoder(self):
+        data = Path(__file__).with_name('testdata')/'ru-current5573/source-anchor-page-index.tsv'
+        head,a,b,*_ = data.read_bytes().splitlines()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = argparse.Namespace(builder='unused',verifier='unused',dump=root/'dump',expander_root=root,
+                                      output=root/'edition',report=root/'report',workers=1)
+            args.dump.write_bytes(b'unread')
+            # Preserve both distinct page/revision IDs and lengths; change
+            # only the second page's address to that of the first.
+            address = a.split(b'\t',2)[:2]
+            (root/'page-index.tsv').write_bytes(b'\n'.join([head,a,b'\t'.join([*address,b.split(b'\t',2)[2]])])+b'\n')
+            with patch('validate_corpus.subprocess.run',side_effect=AssertionError('encoder reached')) as run:
+                with self.assertRaisesRegex(ValueError,'overlapping text ranges'):
+                    validate(args)
+                run.assert_not_called()
+            self.assertEqual(json.loads((args.report/'status.json').read_text())['state'],'failed')
+            self.assertFalse(args.output.exists())
+
     def test_streamed_pages_require_their_selected_physical_stream_table_through_verification(self):
         from page_index_audit import selected_index_census
         from validate_corpus import index_identity

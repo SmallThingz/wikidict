@@ -329,6 +329,68 @@ def selected_index_census(path, *, dump_size=None, raw_dump=None, whole_raw_expo
     return result
 
 
+class CompressedTextRanges:
+    # wikimedia_dump's bzip2/Zstd member decoders both cap the decoded XML
+    # at 128 MiB. InputPages.next takes each page's own text_raw slice.
+    LIMIT = 128 * 1024 * 1024
+
+    def __init__(self):
+        self.ends = {}
+        self.unordered = {}
+        self.nonempty = self.text_bytes = 0
+
+    def observe(self, member, start, length, ordinal):
+        end = start + length
+        if end > self.LIMIT:
+            raise ValueError(f'Page text exceeds decoded member limit in stream {member} at ordinal {ordinal}')
+        if not length:
+            return  # Empty/missing text does not own any bytes.
+        self.nonempty += 1
+        self.text_bytes += length
+        last = self.ends.get(member, 0)
+        if start < last:
+            # Some genuine source slices are not in physical order. Falling
+            # below a watermark is not itself proof that two extents overlap.
+            if member not in self.unordered:
+                self.unordered[member] = array('Q')
+        if end > last:
+            self.ends[member] = end
+
+    def finish(self, stream, size):
+        if self.unordered:
+            # Normal Writer order needs no reread or per-page storage. Only
+            # retain 8 bytes/range for ambiguous members in a reordered index.
+            stream.seek(0)
+            remaining = size
+            shift = self.LIMIT.bit_length()
+            while remaining:
+                line = stream.readline(min(remaining, MAX_LINE_BYTES) + 1)
+                if not line or len(line) > min(remaining, MAX_LINE_BYTES):
+                    raise ValueError('Producer page index changed during range inspection')
+                remaining -= len(line)
+                raw = line.removesuffix(b'\n')
+                if not raw or raw.startswith(b'#'):
+                    continue
+                sid, lo, count, _ = raw.split(b'\t', 3)
+                ranges = self.unordered.get(index_uint(sid, 32, size-remaining))
+                if ranges is not None:
+                    length = index_uint(count, 64, size-remaining)
+                    if length:
+                        start = index_uint(lo, 64, size-remaining)
+                        if start + length > self.LIMIT:
+                            raise ValueError('Page text exceeds decoded member limit during range inspection')
+                        ranges.append((start << shift) | (start + length))
+            mask = (1 << shift) - 1
+            for member, ranges in self.unordered.items():
+                last = 0
+                for span in sorted(ranges):
+                    if span >> shift < last:
+                        raise ValueError(f'Pages have overlapping text ranges in compressed stream {member}')
+                    last = span & mask
+        return dict(nonempty_rows=self.nonempty, members_with_text=len(self.ends), text_bytes=self.text_bytes,
+                    largest_end=max(self.ends.values(), default=0))
+
+
 def check_stream_table(path, dump_size, highest_id):
     """Check the Writer's physical member map without opening any compressed frame."""
     limit = 64 * 1024 * 1024  # wikimedia_dump.loadStreamTable
@@ -436,6 +498,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
     module_count = module_proofs = module_raw_rows = 0
     streamed = False
     highest_stream_id = -1
+    compressed_ranges = None
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
         info = os.fstat(stream.fileno())
         size = info.st_size
@@ -451,6 +514,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
             if not raw or raw.startswith(b'#'):
                 if stream_declaration(raw, offset_in_index):
                     streamed = True
+                    compressed_ranges = CompressedTextRanges()
                     # Compressed coordinates have no raw XML join at preflight.
                     # A complete stream table cannot disambiguate two pages
                     # claiming the same positive current revision.
@@ -467,6 +531,8 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                 if stream_id > highest_stream_id:
                     highest_stream_id = stream_id
             offset, length, page_id, revision, ns = page_fields(fields, ordinal, None if streamed else dump_size)
+            if streamed:
+                compressed_ranges.observe(stream_id, offset, length, ordinal)
             if review_by_id:
                 owner = review_by_title.get(fields[2])
                 if owner is not None or page_id in review_by_id:
@@ -516,6 +582,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                 if fields[3]:
                     absent_redirects[ns] = absent_redirects.get(ns, 0) + 1
             ordinal += 1
+        range_counts = compressed_ranges.finish(stream, size) if streamed else None
         current = path.lstat()
         if not os.path.samestat(info, current) or (info.st_size, info.st_ctime_ns, info.st_mtime_ns) != (
                 current.st_size, current.st_ctime_ns, current.st_mtime_ns):
@@ -539,6 +606,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                                         raw_dump_digests_checked=module_raw_rows)} if modules is not None else {}),
                 **({'module_redirects':module_redirects.finish()} if module_redirects is not None else {}),
                 **({'template_source':templates.finish(size, digest.digest())} if templates is not None else {}),
+                **({'compressed_text_ranges':range_counts} if streamed else {}),
                 **({'highest_stream_id':highest_stream_id} if streamed and coverage is None else {}),
                 **({'raw_source_extents_checked':checked_extents, 'raw_escaped_extents_checked':escaped_extents,
                     'raw_revision_sizes_checked':checked_sizes}
