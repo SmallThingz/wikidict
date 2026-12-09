@@ -149,6 +149,38 @@ class EditionTerminalTests(unittest.TestCase):
                 verify('foreign','commonswiki-20261001-image.sql.gz')
             self.assertFalse((base/'foreign').exists())
 
+    def test_source_bound_reader_rejects_a_different_execution_recipe(self):
+        from download_wiktionaries import JOBS
+        data=Path(__file__).parent/'testdata'
+        jobs=json.loads(gzip.decompress((data/'ig-selected-figure-png/dumpstatus.json.gz').read_bytes()))['jobs']
+        rows=[['igwiktionary','20261001',name,info['size'],info['sha1']]
+              for job in JOBS for name,info in jobs[job]['files'].items()]
+        pin='1603effcd13949f409166e15220dc3c472797a9d24eb2fadb97407def7c11020'
+        recipe=dict(expansion_timeout_ms=1000,shard_pages=64,python_tooling={'mtime_ns':2**53,'ordered':['a','b']})
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp);root=base/'edition';name='.build-inputs.json'
+            write_intake_control(root,rows)
+            manifest=json.loads((root/'complete.json').read_bytes())
+            manifest['build_inputs'].update(recipe)
+            def stage(label,options):
+                raw=json.dumps({'files':rows[::-1],**options}).encode()
+                (root/name).write_bytes(raw)
+                manifest['publication_files'][name]=dict(size=len(raw),sha256=hashlib.sha256(raw).hexdigest())
+                body=json.dumps(manifest).encode()
+                (root/'complete.json').write_bytes(body)
+                copy_publication(root,base/label,hashlib.sha256(body).hexdigest(),source_inventory_sha256=pin)
+            stage('valid',recipe)
+            for label,options in [('timeout',dict(recipe,expansion_timeout_ms=2000)),
+                    ('omitted',{k:v for k,v in recipe.items() if k!='shard_pages'}),
+                    ('extra',dict(recipe,retained_runtime_source=None)),
+                    ('role-order',dict(recipe,python_tooling={'mtime_ns':2**53,'ordered':['b','a']})),
+                    ('stamp',dict(recipe,python_tooling={'mtime_ns':2**53+1,'ordered':['a','b']})),
+                    ('float',dict(recipe,shard_pages=64.0)),
+                    ('boolean',dict(recipe,shard_pages=True))]:
+                with self.subTest(label=label),self.assertRaisesRegex(CheckFailure,'execution recipe'):
+                    stage(label,options)
+                self.assertFalse((base/label).exists())
+
     def test_saved_routing_envelope_cannot_swap_the_manx_namespace_registry_or_interwiki_map(self):
         from download_wiktionaries import JOBS
         data = Path(__file__).parent/'testdata'
