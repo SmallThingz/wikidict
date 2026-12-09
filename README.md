@@ -658,7 +658,10 @@ was produced.
 
 If only the dated XML files are on hand, use `--xml-only` instead of
 `--source-only` and omit `--source-page-sql`. Keep the same inventory pin,
-dump status and complete XML selection. This checks distinct page and current
+dump status and complete XML selection. For this mode an original captured
+member may still have its `.response` suffix; no copy or rename is needed.
+The selected archive name, page-ID range, compressed size and SHA-1 must
+still match. This checks distinct page and current
 revision IDs across all parts, stored bodies and their declared byte lengths
 and hashes. It reports discrepancies only after every compressed member has
 matched its original digest. Exit 2 means metadata disagreed or some main
