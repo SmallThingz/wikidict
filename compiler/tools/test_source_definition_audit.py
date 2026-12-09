@@ -357,9 +357,9 @@ class SourceDefinitionTests(unittest.TestCase):
         self.assertEqual((title,page_id,revision_id), ('kanakan','1500005','9816799'))
         low, high = 3000001, 3541108
         self.assertTrue(member['name'].endswith(f'.xml-p{low}p{high}.bz2'))
-        def page(ids):
+        def page(ids, rev=revision_id):
             return (f'<page><ns>0</ns><title>{title}</title>{ids}<revision>'
-                    f'<id>{revision_id}</id><text/></revision></page>').encode()
+                    f'<id>{rev}</id><text/></revision></page>').encode()
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             (root/'languages.tsv').write_text('heading\n')
@@ -380,7 +380,9 @@ class SourceDefinitionTests(unittest.TestCase):
                     return selected.namespace_rows
             real_id = page(f'<id>{page_id}</id>')
             self.assertEqual(select(real_id,b''),{'0':1})
-            self.assertEqual(select(b'',page(f'<id>{low}</id>')+page(f'<id>{high}</id>')),{'0':2})
+            self.assertEqual(select(b'',page(f'<id>{low}</id>')+page(f'<id>{high}</id>',int(revision_id)+1)),{'0':2})
+            with self.assertRaisesRegex(ValueError,'Duplicate XML current revision ID'):
+                select(b'',page(f'<id>{low}</id>')+page(f'<id>{high}</id>'))
             for ids in [f'<id>{page_id}</id>', '', f'<id>{high+1}</id>', f'<id>{low-1}</id>',
                         f'<id>{low}</id><id>{high}</id>', f'<id xmlns="urn:other">{low}</id>',
                         f'<id>{low}<extra/></id>', f'<id xmlns="urn:other">{high}</id><id>{low}</id>',
