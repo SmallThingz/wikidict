@@ -100,7 +100,7 @@ test('an authored section fragment selects the same-publication language that ow
   const read = async hit => {
     requests.push(hit.dictionary);
     return {sections: hit.dictionary === 'origin'
-      ? [{anchor: 'Amharic', blocks: [{anchor: 'sense-1'}]}]
+      ? [{anchor: 'Amharic', blocks: [{kind: 'heading', anchor: 'sense-1'}]}]
       : [{anchor: 'Tigrinya_(ti)'}, {anchor: 'sense-1'}]};
   };
   const args = {context: 'origin', title: 'shared'};
@@ -179,10 +179,10 @@ test('fragment lookup falls back to the first nested owner without displacing an
   const reads = [];
   const entries = {
     local:{sections:[]},
-    body:{sections:[],references:[{blocks:[{anchor:'both'}, {anchor:'body_only'},
+    body:{sections:[],references:[{blocks:[{kind:'heading',anchor:'both'}, {kind:'heading',anchor:'body_only'},
       {kind:'heading', inline_destinations:[{id:'inline_only'}]}]}]},
     section:{sections:[{anchor:'both'}]},
-    last:{sections:[{blocks:[{anchor:'body_only'}]}]}
+    last:{sections:[{blocks:[{kind:'heading',anchor:'body_only'}]}]}
   };
   const follow = fragment => readingLink(views,{...args,fragment},hit => {
     reads.push(hit.dictionary); return entries[hit.dictionary];
@@ -200,7 +200,7 @@ test('fragment lookup falls back to the first nested owner without displacing an
 test('a first sibling body match is not a local hit when the origin lacks the headword',async()=>{
   const [origin,body,section,last]=['origin','body','section','last'].map(language=>
     member(language,[{title:language==='origin'?'another word':'shared'}],{language}));
-  const reads=[],entries={body:{sections:[{blocks:[{anchor:'shared_id'}]}]},
+  const reads=[],entries={body:{sections:[{blocks:[{kind:'heading',anchor:'shared_id'}]}]},
     section:{sections:[{anchor:'shared_id'}]},last:{sections:[]}};
   const follow=async(context,order,fragment)=>{
     reads.length=0;

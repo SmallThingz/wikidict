@@ -7470,3 +7470,49 @@ test('bulk review distinguishes same-spelling translation languages, lookup frag
       assert.deepEqual(await page.evaluate(f=>probe(f),fault),[{section:'Traduceri',row:1,cell:3,reason,line:2}],fault);
   }
 });
+
+test('dated Greek siblings open the addressed language, not a same-headword record with inert body metadata',async t=>{
+  const page=await readerPage(t),sha=b=>createHash('sha256').update(b).digest('hex');
+  const root=fileURLToPath(new URL('../../android/app/src/test/resources/el-p855/',import.meta.url));
+  const members=[];
+  for(const [heading,hash,size] of [
+    ['Γερμανικά','9fb88cc9a50ab5e9ef3de92e861222a8e8cecf24d0108ae5df05e816811e4bb2',2616],
+    ['Αγγλικά','def554892d541c98b58f51e6c64de548a0da00ff49b70649d7849311e708f266',3041],
+    ['Ολλανδικά','919e1c01698ceadf0e74eb930c22c0d997dfb568ed39dc73c89b42707e390736',3371],
+  ]){
+    const file=sha(heading)+'.wikblb',{index,source}=await openPublicationIndex(root,file,{size,sha256:hash});
+    assert.equal(index.metadata.language,heading);assert.deepEqual(index.rows.map(r=>r.title),['Wiktionary']);
+    members.push({...index,source,id:heading,name:'elwiktionary-20261001-'+file});
+  }
+  const views=collections(members),read=hit=>readEntry(members,hit,(m,r)=>m.source.read(r.offset,r.length));
+  const follow=(context,fragment,fetch=read)=>readingLink(views,{context,fragment,title:'Wiktionary'},fetch);
+  const mount=entry=>page.evaluate(async entry=>{
+    const {renderEntry}=await import('/renderer.js');
+    window.jumps=[];document.querySelector('main').replaceChildren(renderEntry(entry,(...args)=>window.jumps.push(args)));
+  },entry);
+  const reveal=fragment=>page.evaluate(async fragment=>{
+    const {revealFragment}=await import('/renderer.js'),main=document.querySelector('main');
+    const reached=revealFragment(main,fragment),focus=document.activeElement;
+    const box=(focus.querySelector(':scope > summary')??focus).getBoundingClientRect();
+    return {reached,id:focus.id,visible:main.contains(focus)&&box.height>0&&box.bottom>0&&box.top<innerHeight};
+  },fragment);
+  const german=await read(exact(views,{context:'Γερμανικά',title:'Wiktionary'}));await mount(german);
+  const link=page.locator('a[href="#'+encodeURIComponent('Wiktionary#Αγγλικά (en)')+'"]');
+  assert.equal(await link.count(),1);await link.focus();
+  assert.ok(await link.evaluate(a=>a===document.activeElement));assert.deepEqual(await page.evaluate(()=>window.jumps),[]);
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await page.evaluate(()=>window.jumps),[['Wiktionary#Αγγλικά (en)']]);
+  const englishHit=await follow('Γερμανικά','Αγγλικά (en)');assert.equal(englishHit.context,'Αγγλικά');
+  const english=await read(englishHit);await mount(english);
+  assert.deepEqual(await reveal('Αγγλικά (en)'),{reached:true,id:'Αγγλικά_(en)',visible:true});
+
+  // Controlled change to the decoded older record only. DPRH can store an ID
+  // on a paragraph, but does not expose it as a destination in the Reader.
+  assert.equal(english.presentation_version,'DPRH');
+  const paragraph=english.sections.flatMap(s=>s.blocks).find(b=>b.kind==='paragraph');
+  assert.ok(paragraph);paragraph.anchor='Γερμανικά_(de)';
+  await mount(english);assert.equal((await reveal('Γερμανικά (de)')).reached,false);
+  const back=await follow('Αγγλικά','Γερμανικά (de)',h=>h.context==='Αγγλικά'?english:read(h));
+  assert.equal(back.context,'Γερμανικά');await mount(await read(back));
+  assert.deepEqual(await reveal('Γερμανικά (de)'),{reached:true,id:'Γερμανικά_(de)',visible:true});
+});
