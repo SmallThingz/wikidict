@@ -33,8 +33,29 @@ export async function activateLink(page,link) {
     return {href,before,after,expectedParts,...(fragment!==null&&{localFragment:fragment}),confirmedBy,unconfirmed:!confirmedBy};
 }
 
+const sha256=data=>createHash('sha256').update(data).digest('hex');
 export async function parityObservation(page, edition, entry, {reviewAllLinks=false}={}) {
-  const [observed] = await page.evaluate(inspectBatch,{edition,entries:[entry],measureFigure:true});
+  let opening,observed;
+  const payload={edition,entries:[entry],measureFigure:true};
+  if(reviewAllLinks){
+    // The ordinary geometry pass opens disclosures. First capture the actual
+    // default view, including nested controls initially behind a closed fold.
+    // Reuse the transferred record, not a second serialized article.
+    const model=await page.evaluateHandle(v=>v,payload);
+    try{
+      const state=await page.evaluate(async({entries,edition})=>{
+        const main=document.querySelector('main');Product.mountAuditEntry(main,entries[0],edition);
+        await document.fonts.ready;
+        return {text:main.innerText,disclosures:[...main.querySelectorAll('details,button[aria-expanded]')].map(el=>[
+          el.localName,el.id,el.getAttribute('aria-controls'),el.localName==='details'?el.open:el.getAttribute('aria-expanded'),
+          (el.localName==='details'?el.querySelector(':scope > summary'):el)?.textContent,el.getClientRects().length>0])};
+      },model);
+      opening={textSha256:sha256(state.text),disclosures:state.disclosures.length,
+        disclosuresSha256:sha256(JSON.stringify(state.disclosures)),accessibilitySha256:sha256(await page.locator('main').ariaSnapshot()),
+        viewportPngSha256:sha256(await page.screenshot({animations:'disabled',caret:'hide'}))};
+      [observed]=await page.evaluate(inspectBatch,model);
+    }finally{await model.dispose();}
+  }else [observed]=await page.evaluate(inspectBatch,payload);
   assert(observed?.problems && !observed.error && !observed.problems.missingHeading && !observed.problems.emptyVisibleBody,
     `Viewport parity requires a rendered entry: ${edition}/${entry.title}: ${observed?.error || 'missing heading or expected article body'}`);
   const {batchExecutionMs,...metrics}=observed;
@@ -67,7 +88,7 @@ export async function parityObservation(page, edition, entry, {reviewAllLinks=fa
       }
       hash.update(JSON.stringify([descriptor,action])+'\n');
     }
-    return {viewportPngSha256,visibleTextSha256:createHash('sha256').update(geometry.text).digest('hex'),
+    return {opening,viewportPngSha256,visibleTextSha256:sha256(geometry.text),
       geometry:{font:geometry.font,rect:geometry.rect,width:geometry.width},metrics,
       links:links.length,keyboardLinks,linksSha256:hash.digest('hex')};
   }
