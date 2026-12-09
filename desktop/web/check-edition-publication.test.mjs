@@ -3335,6 +3335,10 @@ test('Reader noun organization is distinct from a matching gloss count and canno
   assert.equal((await read({...scope,other_language_pages:0})).nativeDirectNounLists.exclusive_sense_roles,undefined);
   await assert.rejects(read({...scope,exclusive_sense_roles:true}),/exclusive noun sense/);
   await assert.rejects(read({...exclusive,exclusive_sense_roles:1}),/exclusive noun sense/);
+  const rooted={...exclusive,language_section_roots:true};
+  assert.deepEqual((await read(rooted)).nativeDirectNounLists,rooted);
+  await assert.rejects(read({...scope,language_section_roots:true}),/noun language section/);
+  await assert.rejects(read({...exclusive,language_section_roots:1}),/noun language section/);
   const conflict={...partial,other_language_pages:1};
   assert.deepEqual((await read(conflict,'failed')).nativeDirectNounLists,conflict);
   await assert.rejects(read({...partial,organized_pages:1,other_language_pages:1},'failed',source,undefined,1),/single-owner noun/);
@@ -3367,6 +3371,17 @@ test('noun intake rejects a lost inflection even with the right headword, defini
       const e=decode(Buffer.from(c.expected_hex,'hex'),{kind:'language',language:'German',language_code:'de',title:c.title});
       const id=required.get(c.title).page;
       observeDirectNoun(required,accepted,e); assert.equal(accepted[id],'matched',c.title);
+      // Keep all lexical runs, references and member metadata intact.
+      // A noun under a foreign, duplicated or detached H2 is not a match.
+      for(const prefix of [[],[{...e.sections[0],title:'Bascish'}],[e.sections[0],e.sections[0]],
+        [e.sections[0],{...e.sections[0],level:1}]]) {
+        const wrong=structuredClone(e),noun=wrong.organization.lexemes[0];
+        const section=wrong.sections[noun.section];wrong.sections=[...prefix,section];noun.section=prefix.length;
+        wrong.organization.other_sections=prefix.map((_,i)=>i);
+        const seen={};observeDirectNoun(required,seen,wrong);
+        assert.equal(seen[id],'noun-language-section',c.title);
+        assert.equal(directNounCoverage(required,seen).matchedDefinitions,1);
+      }
       for(const change of [
         n=>n.introduction=[],
         n=>n.introduction=[1],

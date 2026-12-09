@@ -11,7 +11,7 @@ import unicodedata
 import xml.etree.ElementTree as ET
 from xml.parsers import expat
 
-from edition_publication import language_headings, read_language_catalog, selected_page_ranges, validate_publication_inventory
+from edition_publication import REVIEWED_SOURCE_PAGE_COUNTS, language_headings, read_language_catalog, selected_page_ranges, validate_publication_inventory
 from page_index_audit import mark_page_id
 from raw_export_extents import EXPORT, canonical_slot_size, observe_current_revision, writer_newline
 
@@ -334,6 +334,7 @@ def source_actions_match(expected, actual):
 
 # Reviewed Clowan:=code=, -noun-, pn and headword markers in this exact
 # pages-meta-current member. These calls are not a cross-wiki grammar.
+MANX_NOUN_MEMBER = 'gvwiktionary-20261001-pages-meta-current.xml.bz2'
 MANX_NOUN_XML_SHA1 = 'f624470195b8747f3bd499deed8eb619bafc277c'
 _MANX_NOUN_START = re.compile(
     r"\{\{=(be|br|ca|cy|de|en|eo|es|eu|ga|gd|gl|it|ku|kw|pl|pt|sv|ta|tr|vi|zza)=\}\}\n"
@@ -1101,7 +1102,10 @@ class SourceDefinitions(SourcePageAudit):
             # Do not infer provider behavior from a date or template spelling.
             # Every compressed byte must still pass the existing digest check.
             self.manx_noun_source = (manifest['edition'] == 'gvwiktionary' and manifest['date'] == '20261001' and
-                len(members) == 1 and members.get('gvwiktionary-20261001-pages-meta-current.xml.bz2', (0,None))[1] == MANX_NOUN_XML_SHA1)
+                len(members) == 1 and members.get(MANX_NOUN_MEMBER, (0,None))[1] == MANX_NOUN_XML_SHA1)
+            if self.manx_noun_source:
+                reviewed = json.loads(REVIEWED_SOURCE_PAGE_COUNTS.read_bytes())
+                self.noun_headings = reviewed['single_xml_members'][MANX_NOUN_MEMBER]['direct_noun_headings']
             empty_xml = manifest.get('status') == 'empty' and len(members) == 1
             self.single_empty_xml = None
             ranges = selected_page_ranges(members)
@@ -1369,8 +1373,7 @@ class SourceDefinitions(SourcePageAudit):
             raise ValueError(f'Reader main redirect absent from selected XML or lacks a stored main revision: {title!r}')
         return row[0]  # None means the source itself provides competing targets.
 
-    @staticmethod
-    def _owned_noun(entry, count, head_sha):
+    def _owned_noun(self, entry, count, head_sha):
         org = entry.get('organization') or {}
         lexemes = org.get('lexemes', [])
         if len(lexemes) != 1:
@@ -1382,6 +1385,15 @@ class SourceDefinitions(SourcePageAudit):
             return False
         section = entry['sections'][i]
         if section.get('level') != 3 or section.get('title') != 'Ennymockle':
+            return False
+        # The reviewed zero-argument language banner owns this noun. The
+        # member label and the POS alone cannot prove which heading contains it.
+        roots = [n for n,s in enumerate(entry['sections']) if s.get('level') == 2]
+        if len(roots) != 1 or roots[0] >= i:
+            return False
+        root = roots[0]
+        if (entry['sections'][root].get('title') != self.noun_headings[entry['language_code']] or
+                any(s.get('level', 0) < 2 for s in entry['sections'][root+1:i])):
             return False
         blocks = [n for n,b in enumerate(section['blocks']) if b['kind'] == 'definition']
         intro = noun.get('introduction')
@@ -1531,7 +1543,8 @@ class SourceDefinitions(SourcePageAudit):
             organized += owned
             other_language_pages += foreign
         return dict(xml_sha1=MANX_NOUN_XML_SHA1, table_sha256=table.hexdigest(), pages=pages, definitions=definitions,
-                    organized_pages=organized, other_language_pages=other_language_pages, exclusive_sense_roles=True)
+                    organized_pages=organized, other_language_pages=other_language_pages, exclusive_sense_roles=True,
+                    language_section_roots=True)
 
     def unmatched_locations(self, *, after_examples):
         rows = self.db.execute('SELECT title,owner,page,revision,line FROM sense WHERE matched=0 '
