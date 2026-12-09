@@ -1083,8 +1083,8 @@ class PublicationPageCoverageTests(unittest.TestCase):
             # still has to join its own latest revision even though it is not printed.
             template=bz2.decompress(xml.read_bytes()).decode()
             first=template[template.index('<page>'):template.index('</page>')+7]
-            pages=[first.replace('A:B C',str(n)).replace('<id>3</id>',f'<id>{n}</id>')
-                   .replace('<id>7</id>',f'<id>{100+n}</id>') for n in range(1,22)]
+            pages=[first.replace('A:B C',str(n)).replace('<revision><id>7</id>',f'<revision><id>{100+n}</id>')
+                   .replace('<id>3</id><revision>',f'<id>{n}</id><revision>') for n in range(1,22)]
             xml.write_bytes(bz2.compress(template.replace(first,''.join(pages)).encode()))
             records=[f"('{n}',0,{100+n},NULL,{n},0,{2 if n<21 else 1})".encode() for n in range(1,22)]
             joined=run(b','.join(reversed(records)))
