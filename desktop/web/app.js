@@ -1,6 +1,6 @@
 import {linkTargetParts,sourceSpecialPageURL,isSourceSpecialPageTitle,safeURL} from './validate.js';
 import {renderEntry,revealFragment,revealReadingAncestors,validateInlineDestinationLayout} from './renderer.js';
-import {entryClue as clue,hitKey as key,refreshSavedClue} from './preview.js';
+import {entryClue as clue,hitKey as key,sameListedWord,refreshSavedClue} from './preview.js';
 import {mediaView,trimMedia,clearMedia,loadInlineImage,inlineImageActionURL} from './media.js';
 const $=id=>document.getElementById(id),panel=$('panel'),entryView=$('entry');
 const pending=new Map();let sequence=0,worker,workerError;
@@ -122,7 +122,7 @@ function navigate(next){return performAction(()=>{
 async function open(hit,fragment,{fromLink=false,restore=null,originPosition=null}={}){if(!hit)return;const previous=fromLink&&page==='reading'&&currentHit?(originPosition??readingPosition()):null;const version=++renderVersion;status('Opening…');const value=await readForView('read',hit,()=>version===renderVersion);if(version!==renderVersion)return;
  const preview=clue(value),saved=refreshSavedClue(state.saved,hit,preview),savedChanged=saved!==state.saved;state.saved=saved;
  const remember=!restore&&state.settings.historyLimit>0;
- if(remember){const item={...hit,clue:preview,at:Date.now()};state.history=[item,...state.history.filter(x=>key(x)!==key(hit))].slice(0,state.settings.historyLimit);}
+ if(remember){const item={...hit,clue:preview,at:Date.now()};state.history=[item,...state.history.filter(x=>!sameListedWord(x,hit))].slice(0,state.settings.historyLimit);}
  let historyError;
  if(savedChanged)await flushSave();
  else if(remember){
@@ -219,11 +219,11 @@ function speak(){
 }
 function renderWord(){
  if(!current){navigate('search');return;}
- const actions=node('div',undefined,'word-actions'),saved=state.saved.some(x=>key(x)===key(currentHit));
+ const actions=node('div',undefined,'word-actions'),saved=state.saved.some(x=>sameListedWord(x,currentHit));
  const bookmark=button(saved?'◆':'◇','Bookmark',async()=>{
   if(bookmark.getAttribute('aria-disabled')==='true')return;
-  const previous=state.saved,exists=state.saved.some(x=>key(x)===key(currentHit));
-  const updated=exists?state.saved.filter(x=>key(x)!==key(currentHit)):[{...currentHit,clue:clue(current)},...state.saved];
+  const previous=state.saved,exists=state.saved.some(x=>sameListedWord(x,currentHit));
+  const updated=exists?state.saved.filter(x=>!sameListedWord(x,currentHit)):[{...currentHit,clue:clue(current)},...state.saved];
   state.saved=updated;
   bookmark.setAttribute('aria-disabled','true');
   try{await flushSave();bookmark.textContent=exists?'◇':'◆';bookmark.setAttribute('aria-pressed',String(!exists));}
@@ -351,6 +351,17 @@ function wordButton(hit,owns,detail=wordDetail(hit)){
  b.setAttribute('aria-description',hit.clue?detail+'. '+hit.clue:detail);
  b.append(node('small',detail));if(hit.clue)b.append(node('p',hit.clue));return b;
 }
+function listedWordAction(which,hit,remove){
+ const live=state[which];
+ // Prefer the actual row. If a clue or timestamp changed since mounting,
+ // accept its replacement, never a different label for the same raw key.
+ let i=live.indexOf(hit);
+ if(i<0)i=live.findIndex(item=>sameListedWord(item,hit));
+ if(i<0)return;
+ if(!remove)return open(live[i]);
+ const next=live.slice();next.splice(i,1);state[which]=next;
+ save();return returnToWordList(which,i);
+}
 async function nativeWordList(which,heading){
  const owns=()=>page===which&&heading.parentElement===panel;
  let wasm;
@@ -360,14 +371,7 @@ async function nativeWordList(which,heading){
  wordListMount=__WIKIDICT_WORD_LIST_API__.bindWordList(wasm,panel,heading,which,hits,hits.map(sourceLabel),
   (hit,index,remove)=>performAction(()=>{
    if(!owns())return;
-   const live=state[which],identity=key(hit);
-   // A failed open may already have refreshed the clue or timestamp in memory.
-   // A replacement record for the same identity remains actionable on this mount.
-   if(live!==hits&&!live.some(item=>key(item)===identity))return;
-   if(!remove)return open(hit);
-   state[which]=live.filter(item=>key(item)!==identity);
-   save();
-   return returnToWordList(which,index);
+   return listedWordAction(which,hit,remove);
   }));
  return wordListMount;
 }
@@ -383,11 +387,11 @@ function wordList(which){title(which==='history'?'History':'Saved');
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)return nativeWordList(which,panel.lastElementChild);
  else{
   const heading=panel.lastElementChild,list=node('div',undefined,'word-list'),removals=[];
-  for(const [index,hit] of state[which].entries()){
+  for(const hit of state[which]){
    const row=node('div',undefined,'word-row'),owns=()=>page===which&&list.parentNode===panel&&row.parentNode===list;
    const detail=wordDetail(hit),remove=button('×','Remove '+hit.title,()=>{
     if(!owns())return;
-    state[which]=state[which].filter(x=>key(x)!==key(hit));save();return returnToWordList(which,index);
+    return listedWordAction(which,hit,true);
    });
    remove.setAttribute('aria-description',detail);removals.push(remove);
    row.append(wordButton(hit,owns,detail),remove);list.append(row);

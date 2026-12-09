@@ -5487,6 +5487,32 @@ test('Hungarian study card stops at the native limit while Read retains the whol
   assert.ok((await meaning.innerText()).includes(full),'Reading lost the tail present in the Writer record');
 });
 
+async function savedSelectionPage(t,members,saved,listed,reads){
+  return readerPage(t,{app:true,setup:async p=>{
+    await p.exposeFunction('readSelected',input=>readEntry(members,input,async(m,r)=>{
+      reads.push([m.id,r.raw_key??r.title]);
+      return m.source.read(r.offset,r.length);
+    }));
+    await p.addInitScript(({saved,listed})=>{
+      window.saves=[];
+      window.Worker=class {
+        async postMessage({id,type,args}){
+          let value,error;
+          try {
+            if(type==='list')value=listed;
+            else if(type==='state')value={saved,history:[]};
+            else if(type==='saveState'){window.saves.push(args);value=true;}
+            else if(type==='search')value=args.includeCollectionState?{hits:[],hasDictionaries:true}:[];
+            else if(type==='read')value=await window.readSelected(args);
+            else throw Error('Unexpected request '+type);
+          }catch(e){error=e.message;}
+          queueMicrotask(()=>this.onmessage({data:{id,value,error}}));
+        }
+      };
+    },{saved,listed});
+  }});
+}
+
 test('Saved refuses a stale dated alias without reading it, then opens the surviving Cherokee word by keyboard',async t=>{
   const root=fileURLToPath(new URL('./testdata/chr-redirect/',import.meta.url));
   const members=[];
@@ -5501,30 +5527,8 @@ test('Saved refuses a stale dated alias without reading it, then opens the survi
   assert.equal(hit.raw_key,'1\tAbandon');
   // Stale persisted metadata only: no bytes are claimed for the later date.
   members.push({id:'other-date',name:members[0].name.replace('20261001','20261002'),metadata:members[0].metadata});
-  const reads=[], page=await readerPage(t,{app:true,setup:async p=>{
-    await p.exposeFunction('readSelected',input=>readEntry(members,input,async(m,r)=>{
-      reads.push([m.id,r.raw_key??r.title]);
-      return m.source.read(r.offset,r.length);
-    }));
-    await p.addInitScript(hit=>{
-      const saved=[{...hit,context:'other-date'},hit];
-      window.saves=[];
-      window.Worker=class {
-        async postMessage({id,type,args}){
-          let value,error;
-          try {
-            if(type==='list')value=[{id:hit.context,count:69,language:hit.language}];
-            else if(type==='state')value={saved,history:[]};
-            else if(type==='saveState'){window.saves.push(args);value=true;}
-            else if(type==='search')value=args.includeCollectionState?{hits:[],hasDictionaries:true}:[];
-            else if(type==='read')value=await window.readSelected(args);
-            else throw Error('Unexpected request '+type);
-          }catch(e){error=e.message;}
-          queueMicrotask(()=>this.onmessage({data:{id,value,error}}));
-        }
-      };
-    },hit);
-  }});
+  const reads=[], page=await savedSelectionPage(t,members,[{...hit,context:'other-date'},hit],
+    [{id:hit.context,count:69,language:hit.language}],reads);
   await page.setViewportSize({width:360,height:700});
   await page.getByRole('button',{name:'Saved',exact:true}).click();
   const open=page.getByRole('button',{name:'Open Abandon',exact:true});
@@ -5687,4 +5691,37 @@ test('legacy language lookup stops at the visible owner in the retained English 
     const {nodes}=await cdp.send('Accessibility.getFullAXTree');
     assert.ok(nodes.some(n=>n.role?.value==='paragraph'&&!n.ignored&&n.properties?.some(p=>p.name==='focused'&&p.value.value)));
   }
+});
+
+test('Saved keeps the valid German member when stale labels share its exact lookup key',async t=>{
+  const root=fileURLToPath(new URL('testdata/de-tiff/',import.meta.url)),file='p519864.wikblb';
+  const {source,index}=await openPublicationIndex(root,file,{size:8982,sha256:'217f02b706024d06687f47cad03824ddfc474ea2a7f65688a4aac6a11fc013ec'});
+  const member={...index,source,id:'german-swedish',name:'dewiktionary-20261001-'+createHash('sha256').update(index.metadata.language).digest('hex')+'.wikblb'};
+  const title='vit som ett lakan',valid=exact(collections([member]),{context:member.id,title});
+  assert.equal(valid.source_edition,'dewiktionary');assert.equal(valid.raw_key,title);
+  const staleTitle={...valid,title:'kakophonisch'},staleEdition={...valid,source_edition:'svwiktionary'};
+  const reads=[], load=(m,r)=>{reads.push(r.title);return m.source.read(r.offset,r.length);};
+  for(const bad of [staleTitle,staleEdition])await assert.rejects(readEntry([member],bad,load),/Selected word differs/);
+  assert.deepEqual(reads,[]);
+  const page=await savedSelectionPage(t,[member],[staleTitle,staleEdition,valid],
+    [{id:member.id,language:valid.language,count:1}],reads);
+  await page.setViewportSize({width:360,height:680});
+  await page.getByRole('button',{name:'Saved',exact:true}).click();
+  for(const hit of [staleTitle,staleEdition]){
+    const open=page.getByRole('button',{name:'Open '+hit.title,exact:true}).first();
+    await open.press('Enter');
+    await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Selected word differs'));
+    assert.equal(await open.evaluate(b=>b===document.activeElement),true);
+    assert.deepEqual(reads,[]);
+    await page.keyboard.press('Tab');await page.keyboard.press('Enter');
+    const count=hit===staleTitle?2:1;
+    await page.waitForFunction(n=>document.querySelectorAll('.word-row').length===n && window.saves.at(-1)?.saved.length===n,count);
+    assert.deepEqual(await page.evaluate(()=>window.saves.at(-1).saved.map(h=>[h.title,h.source_edition])),
+      (hit===staleTitle?[staleEdition,valid]:[valid]).map(h=>[h.title,h.source_edition]));
+  }
+  await page.getByRole('button',{name:'Open '+title,exact:true}).press('Enter');
+  const article=page.getByRole('article',{name:'Dictionary entry'});
+  await article.getByRole('heading',{name:title,exact:true}).waitFor();
+  assert.deepEqual(reads,[[member.id,title]]);
+  assert.equal(await article.evaluate(a=>a===document.activeElement),true);
 });

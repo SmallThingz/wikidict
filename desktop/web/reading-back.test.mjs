@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
 import {readFile} from 'node:fs/promises';
-import {entryClue,hitKey,refreshSavedClue} from './preview.js';
+import {entryClue,hitKey,refreshSavedClue,sameListedWord} from './preview.js';
 
 const bounded=(name,fn)=>test(name,{timeout:1000},fn);
 const source=await readFile(new URL('app.js',import.meta.url),'utf8');
@@ -24,7 +24,7 @@ function fixture({historyLimit=0}={}){
  const originHit=hit('origin'),origin=entry('origin');
  const position={hit:{...originHit},details:[true,false],scroll:[0,237],link:{index:1,href:'#target'}};
  const context={page:'reading',renderVersion:10,current:origin,currentHit:originHit,readingTrail:[],
-  state:{history:[],saved:[],settings:{historyLimit}},clue:entryClue,key:hitKey,refreshSavedClue,
+  state:{history:[],saved:[],settings:{historyLimit}},clue:entryClue,key:hitKey,refreshSavedClue,sameListedWord,
   status:(...args)=>calls.push(['status',...args]),
   readingPosition:()=>position,
   restoreReadingPosition:previous=>calls.push(['restore',previous]),
