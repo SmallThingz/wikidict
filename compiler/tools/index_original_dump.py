@@ -254,14 +254,43 @@ def matches_archive_parts(items, parts, *, fresh, part_order=None):
     return actual == identities(manifest) or (fresh and actual == identities(page_range_order(manifest)))
 
 
-def check_reviewed_archive_coordinates(items, directory, source_pages):
-    """Bind a selected sidecar to the measured physical map, not just the archive name.
+def frame_sizes_digest(bridge, xml_bytes):
+    """Hash the ordered u64 lengths, after proving the starts are their prefix sums."""
+    from build_wiktionaries import STAGE_MAX_MEMBER_BYTES
 
-    A pair of shifted decoded block lengths can preserve every file hash in
-    the input inventory and the total XML size, yet break a later range read.
-    Fresh and bridged inputs share physical blocks; their frame indexes do not.
-    """
+    rows = bridge.get('frames')
+    if not isinstance(rows, list) or not rows or type(xml_bytes) is not int:
+        raise ValueError('Missing virtual frame map or XML size')
+    end = 0
+    digest = hashlib.sha256()
+    for row in rows:
+        if (not isinstance(row, list) or len(row) != 2 or type(row[0]) is not int or row[0] != end or
+                type(row[1]) is not int or not 0 <= row[1] <= STAGE_MAX_MEMBER_BYTES):
+            raise ValueError('Invalid virtual frame coordinates')
+        digest.update(row[1].to_bytes(8, 'big'))
+        end += row[1]
+    if end != xml_bytes:
+        raise ValueError('Virtual frames do not cover the original XML')
+    return digest.hexdigest()
+
+
+def check_reviewed_archive_coordinates(items, directory, source_pages, *, stage=None):
+    """Bind physical rows to the source, and virtual rows to the selected repack."""
     census = reviewed_archive_census(items)
+    bridge = directory.get('zstd_frame_bridge')
+    if isinstance(bridge, dict):
+        # Historical markers predate the length digest. Only apply a reviewed
+        # map to the exact packed stream: another valid recipe can split it differently.
+        known = (census or {}).get('reviewed_zstd_stage')
+        expected = []
+        if known and known['dump_sha256'] == bridge.get('dump_sha256'):
+            expected.append(known['frame_sizes_sha256'])
+        if stage is not None and 'frame_sizes_sha256' in stage:
+            expected.append(stage['frame_sizes_sha256'])
+        if expected:
+            measured = frame_sizes_digest(bridge, directory.get('xml_bytes'))
+            if any(pin != measured for pin in expected):
+                raise ValueError('Virtual frame coordinates differ from the selected Zstandard stage')
     if census is None:
         return
     part, = directory['parts']  # caller matched the selected parts in order
@@ -417,6 +446,8 @@ def verified_frame_bridge(items, downloads, stage, page_index, *, workers=1, spl
     bridge = dict(frames=frames, dump_bytes=packed_size, dump_sha256=dump_hash.hexdigest(),
                   offset_index_bytes=index_size, offset_index_sha256=index_hash.hexdigest(),
                   page_index_bytes=page_index['bytes'], page_index_sha256=page_index['sha256'])
+    if 'frame_sizes_sha256' in stage and frame_sizes_digest(bridge, xml_size) != stage['frame_sizes_sha256']:
+        raise ValueError('Original input does not reproduce staged frame_sizes_sha256')
     return dict(format='wikidict-bzip2-blocks-v1', xml_bytes=xml_size, parts=parts, zstd_frame_bridge=bridge)
 
 
@@ -494,7 +525,7 @@ def prepare_build_input(root, output, block_sha256, items, downloads, stage=None
         marker.update(version='wikidict-original-bzip2-fresh-input-v1', source_pages=pages)
     else:
         marker = bridged_build_marker(marker, blocks.get('zstd_frame_bridge'), stage, page_index, items=items)
-    check_reviewed_archive_coordinates(items, blocks, marker['source_pages'])
+    check_reviewed_archive_coordinates(items, blocks, marker['source_pages'], stage=marker)
     root.mkdir(mode=0o700)
     try:
         with tempfile.NamedTemporaryFile(mode='w', encoding='utf8', dir=root) as temporary:
@@ -533,6 +564,8 @@ def bridged_build_marker(base, bridge, stage, page_index, *, items=None):
             or bridge.get('page_index_sha256') != page_index['sha256']):
         raise ValueError('Original index and retained stage select different inputs')
     marker = dict(version='wikidict-original-bzip2-input-v1', source_pages=stage['source_pages'], **base)
+    if 'frame_sizes_sha256' in stage:
+        marker['frame_sizes_sha256'] = stage['frame_sizes_sha256']
     for role, byte_key, hash_key in [('dump', 'dump_bytes', 'dump_sha256'), ('index', 'offset_index_bytes', 'offset_index_sha256')]:
         size, digest = bridge[byte_key], bridge[hash_key]
         if (type(size) is not int or size <= 0 or not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest)

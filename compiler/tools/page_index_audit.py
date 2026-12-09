@@ -726,6 +726,7 @@ class ZstdFrameCheck:
         self.text_frames = text_frames
         self.xml_byte_limit = xml_byte_limit
         self.xml_hash = hashlib.sha256() if hash_xml else None
+        self.frame_sizes = hashlib.sha256() if hash_xml else None
         self.pages = 0 if count_pages else None
         self.root_tags = RootTagBoundary() if count_pages else None
         self.start = None
@@ -791,6 +792,8 @@ class ZstdFrameCheck:
                 raise ValueError(f'Zstd XML frame length differs at stream {sid}')
             if markers is not None:
                 self.pages += markers.finish(sid)
+        if self.frame_sizes is not None:
+            self.frame_sizes.update(size.to_bytes(8, 'big'))
         self.digest.update(frame)
         self.compressed += length
         self.declared += size
@@ -876,6 +879,8 @@ def check_source_repack(dump, index, record, census, xml_bytes, parts):
         if (checker.digest.hexdigest() != record.get('dump_sha256') or
                 index_hash.hexdigest() != record.get('index_sha256')):
             raise ValueError('Staged input identity or bytes differ')
+        if 'frame_sizes_sha256' in record and checker.frame_sizes.hexdigest() != record['frame_sizes_sha256']:
+            raise ValueError('Repack frame sizes differ from measured Zstandard frames')
         checker.verify_original(census)
 
 

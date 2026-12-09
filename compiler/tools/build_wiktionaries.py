@@ -4162,6 +4162,7 @@ def _stage_seekable_dump_serial(items, downloads, scratch, metadata=None, worker
     started=time.monotonic()
     members=0
     dump_hash=hashlib.sha256()
+    frame_sizes=hashlib.sha256()
     # Four ordinary members may compress concurrently. Large pages take the
     # original synchronous path after draining the queue, preserving order.
     max_parallel_bytes=STAGE_PARALLEL_MAX_BYTES
@@ -4179,6 +4180,7 @@ def _stage_seekable_dump_serial(items, downloads, scratch, metadata=None, worker
             offsets.write(f'{out.tell()}:{members+1}:member{members}\n'.encode())
             if out.write(member)!=len(member): raise OSError('Short staged dump write')
             dump_hash.update(member)
+            frame_sizes.update(raw_len.to_bytes(8, 'big'))
             members+=1
 
         def finish_oldest():
@@ -4211,7 +4213,7 @@ def _stage_seekable_dump_serial(items, downloads, scratch, metadata=None, worker
         if order is not None:metadata['part_order']=order
         else:metadata.pop('part_order',None)
         metadata.update({'source_pages':pages,'dump_codec':'zstd','dump_stream_kind':'multistream-zstd','dump_size':dump.stat().st_size,'dump_sha256':dump_hash.hexdigest(),
-                         'index_size':index.stat().st_size,'index_sha256':sha256_file(index)})
+                         'index_size':index.stat().st_size,'index_sha256':sha256_file(index),'frame_sizes_sha256':frame_sizes.hexdigest()})
     print(f'Staged Zstandard dump: pages={pages} members={members} xml_bytes={xml_bytes} compressed_bytes={dump.stat().st_size} seconds={time.monotonic()-started:.1f}',flush=True)
     return dump
 
@@ -4338,6 +4340,7 @@ def _stage_seekable_dump_parallel(items, downloads, scratch, metadata=None, work
               bz2.open(index,'wb',compresslevel=1) as offsets_out):
             members = 0
             dump_hash = hashlib.sha256()
+            frame_sizes = hashlib.sha256()
 
             def store(frame):
                 nonlocal members
@@ -4345,6 +4348,7 @@ def _stage_seekable_dump_parallel(items, downloads, scratch, metadata=None, work
                 if out.write(frame) != len(frame):
                     raise OSError('Short staged dump write')
                 dump_hash.update(frame)
+                frame_sizes.update(zstd.get_frame_info(frame).decompressed_size.to_bytes(8, 'big'))
                 members += 1
 
             totals = consume_ordered_part_frames(parts, workers, stage_part, store, queue_bytes=STAGE_PART_QUEUE_BYTES)
@@ -4361,7 +4365,7 @@ def _stage_seekable_dump_parallel(items, downloads, scratch, metadata=None, work
             else:metadata.pop('part_order',None)
             metadata.update({'source_pages':pages,'dump_codec':'zstd','dump_stream_kind':'multistream-zstd',
                              'dump_size':dump.stat().st_size,'dump_sha256':dump_hash.hexdigest(),
-                             'index_size':index.stat().st_size,'index_sha256':sha256_file(index)})
+                             'index_size':index.stat().st_size,'index_sha256':sha256_file(index),'frame_sizes_sha256':frame_sizes.hexdigest()})
         print(f'Staged parallel Zstandard dump: pages={pages} members={members} xml_bytes={xml_bytes} compressed_bytes={dump.stat().st_size} seconds={time.monotonic()-started:.1f}',flush=True)
         return dump
     except SplitXmlPage:
@@ -7492,6 +7496,7 @@ def validated_original_archive(items,root,record):
     if not fresh:
         fields.update(('dump_size','dump_sha256','index_size','index_sha256'))
         if 'part_order' in record:fields.add('part_order')
+        if 'frame_sizes_sha256' in record:fields.add('frame_sizes_sha256')
         stage_part_order(record)
     if (set(record)!=fields or record['input_sha256']!=dump_input_fingerprint(items)
             or type(record['source_pages']) is not int or record['source_pages']<0):
@@ -7523,7 +7528,7 @@ def validated_original_archive(items,root,record):
     from index_original_dump import check_reviewed_archive_coordinates, matches_archive_parts
     if not matches_archive_parts(items,directory.get('parts'),fresh=fresh,part_order=stage_part_order(record)):
         raise ValueError('Original block directory parts differ from manifest')
-    check_reviewed_archive_coordinates(items,directory,record['source_pages'])
+    check_reviewed_archive_coordinates(items,directory,record['source_pages'],stage=record)
     for item in items:
         name,size=item['name'],item['size']
         if not isinstance(name,str) or Path(name).name!=name or name in ('.','..'):
