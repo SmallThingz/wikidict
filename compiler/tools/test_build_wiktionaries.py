@@ -528,6 +528,7 @@ class ShardSourceIdentityTests(PreparedToolsFixture):
             'tools/test_native_qualification.py':b'qualification controls',
             'tools/verify_presentation.py':b'standalone finished-dictionary verifier',
             'tools/audit_checkpoint.py':b'resumable finished-dictionary audit',
+            'tools/missing_snapshot.py':b'production lookup evidence parser',
             'tools/test_verify_presentation.py':b'presentation verifier controls',
             'tools/source_definition_audit.py':b'compare source and decoded entries',
             'tools/test_source_definition_audit.py':b'source comparison controls',
@@ -541,6 +542,15 @@ class ShardSourceIdentityTests(PreparedToolsFixture):
         registry=root/'languages.tsv';registry.write_bytes(b'en\tEnglish\n')
         items=[dict(wiki='testwiktionary',date='20261001',name='dump.bz2',size=1,sha1='a'*40)]
         return sources,registry,items
+
+    def test_lookup_seed_parser_changes_production_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);self.fixture(root)
+            with patch.object(b,'PROJECT',root):
+                _,before=b._source_fingerprints(include_production=True)
+                (root/'tools/missing_snapshot.py').write_bytes(b'changed interpretation')
+                _,after=b._source_fingerprints(include_production=True)
+                self.assertNotEqual(before,after)
 
     def test_unselected_testdata_does_not_change_producer_identity(self):
         with tempfile.TemporaryDirectory() as tmp:

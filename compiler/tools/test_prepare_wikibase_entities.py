@@ -4,6 +4,7 @@ import gzip
 import io
 import json
 import shutil
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,6 +12,8 @@ from unittest.mock import Mock, patch
 import urllib.parse
 
 import prepare_wikibase_entities as entities
+
+MON_OST_SHA256 = 'dfb51645e2243adc2fd4171d0e8294403b935984d5767c3270460c029566dd5e'
 
 
 def entity(entity_id, **fields):
@@ -485,6 +488,193 @@ class WikibaseCaptureTests(unittest.TestCase):
             p.write_bytes(entities.document(record))
             with self.assertRaises(ValueError):
                 entities.validate_snapshot(root)
+
+    def test_mon_sitelink_seed_reaches_unfiltered_full_entity_request(self):
+        class StopBeforeFetch(Exception):
+            pass
+
+        wiki, date = 'mnwwiktionary', self.date
+        ids = ['Q2417210', 'Q35505', 'Q37178', 'Q669623']
+        proof = dict(schema='wikidict-wikibase-sitelink-seeds-v1', wiki=wiki, date=date,
+                     reason='Mon ost typed sitelink requests', requests=[
+                         dict(entity_id=value, site='mnwwiki') for value in ids])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw = entities.document({'query': {'general': {'wikiid': wiki, 'lang': 'mnw'}}})
+            (root / 'namespace-siteinfo.raw.json').write_bytes(raw)
+            (root / 'capture.complete.json').write_bytes(entities.document(dict(wiki=wiki, date=date,
+                artifacts={'namespace-siteinfo.raw.json': entities.digest(raw)})))
+            seeds = root / 'seeds.json'
+            seed_raw = entities.document(proof)
+            seeds.write_bytes(seed_raw)
+            fetch = Mock(side_effect=StopBeforeFetch)
+            with self.assertRaises(StopBeforeFetch):
+                entities.capture_snapshot(root, wiki, date, seeds, fetcher=fetch)
+            fetch.assert_called_once()
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(fetch.call_args.args[0]).query)
+            self.assertEqual(query['ids'], ['|'.join(ids)])
+            self.assertIn('sitelinks', query['props'][0].split('|'))
+            self.assertNotIn('sitefilter', query)
+            self.assertEqual((root / entities.DIRECTORY / 'wikibase-seeds.json').read_bytes(), seed_raw)
+            self.assertFalse(list((root / entities.DIRECTORY).glob('*.manifest.json')))
+
+    def test_typed_sitelink_seed_validation_and_replay(self):
+        proof = dict(schema='wikidict-wikibase-sitelink-seeds-v1', wiki=self.wiki, date=self.date,
+                     reason='Keep both exact sites in the seed evidence',
+                     requests=[dict(entity_id='Q3', site=site) for site in ('arwiki', 'arwiktionary')])
+        self.assertEqual(entities.seed_ids(proof, self.wiki, self.date), ['Q3'])
+        for requests in ([], [{'entity_id': 'Q3', 'site': 'mnw wiki'}],
+                         [{'entity_id': 'Q3', 'site': 'mnw?'}],
+                         [{'entity_id': 'Q3', 'site': 'x' * 65}],
+                         [{'entity_id': 'bad', 'site': 'mnwwiki'}],
+                         proof['requests'] * 2, proof['requests'][::-1]):
+            with self.subTest(requests=requests), self.assertRaisesRegex(ValueError, 'sitelink seed'):
+                entities.seed_ids(dict(proof, requests=requests), self.wiki, self.date)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'capture'
+            seeds = self.prepare(root)
+            raw = entities.document(proof)
+            seeds.write_bytes(raw)
+            fetch = self.fetcher()
+            with contextlib.redirect_stdout(io.StringIO()):
+                manifest, created = entities.capture_snapshot(root, self.wiki, self.date, seeds, fetcher=fetch)
+            self.assertTrue(created)
+            self.assertEqual(fetch.calls, [('full', ['Q3']), ('terms', ['Q3'])])
+            snapshot = root / entities.DIRECTORY
+            self.assertEqual(manifest['artifacts']['wikibase-seeds.json'], entities.digest(raw))
+            with patch.object(entities, '_VALIDATED_REPLAY_KEYS', set()):
+                self.assertEqual(entities.validate_snapshot(snapshot, self.wiki, self.date), manifest)
+
+    @staticmethod
+    def mon_lookup():
+        return Path(__file__).resolve().parents[1] / 'src/encoder/testdata/mnw-ost-pos/reader115.json'
+
+    def test_offline_seed_cli_uses_owned_mon_lookup_and_never_fetches(self):
+        lookup = self.mon_lookup()
+        evidence = lookup.read_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'seed.json'
+            args = ['prepare_wikibase_entities.py', '--lookup-json', str(lookup), '--lookup-sha256',
+                    MON_OST_SHA256, '--wiki', 'mnwwiktionary', '--date', self.date,
+                    '--output', str(output)]
+            with patch.object(sys, 'argv', args), patch.object(entities, 'fetch_response') as fetch, \
+                    patch.object(entities, 'capture_snapshot') as capture, contextlib.redirect_stdout(io.StringIO()):
+                entities.main()
+                with self.assertRaises(FileExistsError):
+                    entities.main()
+            fetch.assert_not_called()
+            capture.assert_not_called()
+            proof = entities.parse_json(output.read_bytes())
+            self.assertEqual(proof['source_lookup'], dict(sha256=entities.digest(evidence), bytes=len(evidence), query='ost'))
+            ids = ['Q2417210', 'Q35505', 'Q37178', 'Q669623']
+            self.assertEqual(proof['requests'], [dict(entity_id=value, site='mnwwiki') for value in ids])
+            self.assertEqual(entities.seed_ids(proof, 'mnwwiktionary', self.date), ids)
+
+    def test_lookup_seed_rederives_before_capture_and_on_sealed_replay(self):
+        wiki, date = 'mnwwiktionary', self.date
+        lookup = self.mon_lookup()
+        proof = entities.sitelink_seed_from_lookup(lookup, MON_OST_SHA256, wiki, date)
+        ids = entities.seed_ids(proof, wiki, date)
+        wrong_site = copy.deepcopy(proof)
+        wrong_site['requests'][0]['site'] = 'mnwwiktionary'
+        explicit = dict(schema='wikidict-wikibase-seeds-v1', wiki=wiki, date=date,
+                        reason='Independent explicit IDs', ids=ids)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw = entities.document({'query': {'general': {'wikiid': wiki, 'lang': 'mnw'}}})
+            (root / 'namespace-siteinfo.raw.json').write_bytes(raw)
+            (root / 'capture.complete.json').write_bytes(entities.document(dict(wiki=wiki, date=date,
+                artifacts={'namespace-siteinfo.raw.json': entities.digest(raw)})))
+            seeds = root / 'seed.json'
+            def capture(path=None, fetcher=None):
+                return entities.capture_snapshot(root, wiki, date, seeds, fetcher=fetcher, seed_lookup_path=path)
+            for seed, path, error in ((proof, None, 'requires its original'),
+                                      (wrong_site, lookup, 'differ from native lookup'),
+                                      (explicit, lookup, 'Unexpected native lookup')):
+                seeds.write_bytes(entities.document(seed))
+                fetch = Mock(side_effect=AssertionError('invalid seed reached fetch'))
+                with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                    capture(path, fetch)
+                fetch.assert_not_called()
+                self.assertFalse((root / entities.DIRECTORY).exists())
+
+            seeds.write_bytes(entities.document(proof))
+            # Transport fixtures exercise sealing/replay only, not Mon sitelink answers.
+            fetch = self.fetcher({entity_id: entity(entity_id) for entity_id in ids})
+            with contextlib.redirect_stdout(io.StringIO()):
+                manifest, created = capture(lookup, fetch)
+            self.assertTrue(created)
+            self.assertEqual(fetch.calls, [('full', ids)])
+            snapshot = root / entities.DIRECTORY
+            member = entities.SEED_LOOKUP_ARTIFACT
+            self.assertEqual(manifest['artifacts'][member], MON_OST_SHA256)
+            self.assertEqual((snapshot / member).read_bytes(), lookup.read_bytes())
+            self.assertEqual(entities.capture_artifacts(snapshot)[member], MON_OST_SHA256)
+            with patch.object(entities, '_VALIDATED_REPLAY_KEYS', set()):
+                self.assertEqual(capture(fetcher=Mock(side_effect=AssertionError('reuse fetched'))), (manifest, False))
+
+            for name, replacement, error in (
+                    ('site', wrong_site, 'differ from native lookup'),
+                    ('type', explicit, 'Unexpected native lookup'),
+                    ('query', dict(proof, source_lookup=dict(proof['source_lookup'], query='other')),
+                     'differ from native lookup'),
+                    ('missing', None, 'requires its original')):
+                bad = root / name
+                shutil.copytree(snapshot, bad)
+                if replacement is not None:
+                    self.rebind(bad, 'wikibase-seeds.json', entities.document(replacement))
+                else:
+                    (bad / member).unlink()
+                    for provider in entities.NAMES:
+                        manifest_path = bad / (provider + '.manifest.json')
+                        manifest_path.chmod(0o644)
+                        row = entities.parse_json(manifest_path.read_bytes())
+                        del row['artifacts'][member]
+                        manifest_path.write_bytes(entities.document(row))
+                with self.subTest(case=name), self.assertRaisesRegex(ValueError, error):
+                    entities.validate_snapshot(bad, wiki, date)
+
+            bad = root / 'lookup-changed'
+            shutil.copytree(snapshot, bad)
+            self.rebind(bad, member, lookup.read_bytes().replace(b'mnwwiki', b'badwiki'))
+            with self.assertRaisesRegex(ValueError, 'SHA-256 differs'):
+                entities.validate_snapshot(bad, wiki, date)
+
+    def test_offline_seed_refuses_bad_lookup_and_deduplicates_marked_spans(self):
+        evidence = self.mon_lookup().read_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            lookup = Path(tmp) / 'lookup.json'
+            def derive(raw, expected=None):
+                lookup.write_bytes(raw)
+                return entities.sitelink_seed_from_lookup(lookup, expected or entities.digest(raw),
+                                                          'mnwwiktionary', self.date)
+
+            with self.assertRaisesRegex(ValueError, 'SHA-256 differs'):
+                derive(evidence + b' ', entities.digest(evidence))
+            with self.assertRaisesRegex(ValueError, 'Duplicate JSON key'):
+                derive(evidence.replace(b'"operation": "lookup"', b'"operation": "lookup", "operation": "lookup"', 1))
+            for patch_fields in (dict(operation='search'), dict(schema='web.reader.v1'),
+                                 dict(total_matches=True), dict(query='other'), dict(has_more=True),
+                                 dict(audit_reused={}), dict(matches=[{}]), dict(entries=[{}, {}])):
+                invalid = dict(entities.parse_json(evidence), **patch_fields)
+                with self.subTest(fields=patch_fields), self.assertRaisesRegex(ValueError, 'native lookup|Native lookup'):
+                    derive(entities.document(invalid))
+            report = entities.parse_json(evidence)
+            spans = next(block['spans'] for section in report['entries'][0]['sections']
+                         for block in section['blocks'] if any('scribunto-error' in span['classes']
+                                                             for span in block.get('spans', [])))
+            diagnostic = next(span for span in spans if 'scribunto-error' in span['classes'])
+            spans.extend([diagnostic.copy(), dict(diagnostic, classes='error',
+                                                   text=diagnostic['text'].replace('mnwwiki', 'otherwiki'))])
+            self.assertEqual(derive(entities.document(report))['requests'], derive(evidence)['requests'])
+            for span in spans:
+                span['classes'] = 'error'
+            with self.assertRaisesRegex(ValueError, 'no marked sitelink'):
+                derive(entities.document(report))
+            diagnostic.update(classes='error scribunto-error',
+                              text='Lua error in Module:test: Wikibase entity snapshot missing entity=Q1')
+            with self.assertRaisesRegex(ValueError, 'no marked sitelink'):
+                derive(entities.document(report))
 
     def test_seed_schema_counts_and_closure_bound_are_enforced(self):
         with tempfile.TemporaryDirectory() as tmp:

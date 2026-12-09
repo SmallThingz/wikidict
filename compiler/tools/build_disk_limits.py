@@ -14,8 +14,9 @@ _COUNTERS = ('input_rows', 'compile_only_rows', 'source_unavailable_rows', 'site
              'dispatched_rows', 'expanded_pages', 'fallback_pages', 'duplicate_rows', 'alias_pages')
 FEATURE_MEMBER_KINDS = {name + '.wikblb': kind for kind, name in enumerate(
     ('thesaurus', 'citations', 'reconstruction', 'rhymes', 'sign-gloss', 'supplemental', 'aliases'), 2)}
-_KINDS = (None, 'language', 'thesaurus', 'citations', 'reconstruction',
-          'rhymes', 'sign_gloss', 'supplemental')
+PRESENTATION_KINDS = ('language', 'thesaurus', 'citations', 'reconstruction',
+                      'rhymes', 'sign_gloss', 'supplemental')
+_KINDS = (None, *PRESENTATION_KINDS)
 
 
 def _bytes(value):
