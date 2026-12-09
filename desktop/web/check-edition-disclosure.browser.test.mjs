@@ -1181,6 +1181,78 @@ test('expanded German and Swedish articles preserve signed layout and accessible
 });
 
 
+test('the German-edition TIFF caption stays in view while an oversized right-floated image can scroll', async t => {
+  const root = fileURLToPath(new URL('testdata/de-tiff/', import.meta.url));
+  const name = 'p519864.wikblb';
+  const {index, source} = await openPublicationIndex(root, name, {size:8982,
+    sha256:'217f02b706024d06687f47cad03824ddfc474ea2a7f65688a4aac6a11fc013ec'});
+  const id = `dewiktionary-20261001-${createHash('sha256').update(index.metadata.language).digest('hex')}.wikblb`;
+  const member = {...index, source, id, name:id};
+  const entry = await readEntry([member], exact(collections([member]), {context:id,title:'vit som ett lakan'}),
+    (owner,row) => owner.source.read(row.offset,row.length));
+  const page = await readerPage(t);
+  await page.setViewportSize({width:390,height:760});
+  await page.evaluate(async entry => {
+    const {renderEntry} = await import('/renderer.js');
+    const {loadInlineImage, inlineImageActionURL} = await import('/media.js');
+    const {expandArticleForInspection} = await import('/check-edition-text.js');
+    const main = document.querySelector('main'), edition = entry.source_edition;
+    function render(load) {
+      main.replaceChildren(renderEntry(entry, () => {}, {}, () => null, load,
+        (target,fragment) => inlineImageActionURL(target,edition,fragment)));
+      expandArticleForInspection(main);
+    }
+    // First use the production disabled-media path; then show a local 2:1
+    // raster-size control at the same declared width, without any acquisition.
+    render((el,img,occ) => loadInlineImage(el,img,{allowImages:false},edition,occ));
+    window.showLoadedFigure = () => render(img => {
+      img.src = 'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="500" height="250"><rect width="100%" height="100%" fill="steelblue"/></svg>');
+      img.addEventListener('load', () => img.dispatchEvent(new Event('wikidict-image-geometry')));
+    });
+    await document.fonts.ready;
+  }, entry);
+  const figure = page.locator('main figure');
+  const caption = figure.locator('figcaption');
+  assert.equal(await caption.innerText(),'[1] några vita lakan med broderi');
+  async function measure() {
+    return figure.evaluate(el => {
+      const css=getComputedStyle(el), box=el.getBoundingClientRect();
+      const c=el.querySelector('figcaption'), range=document.createRange();
+      range.selectNodeContents(c);
+      const image=el.querySelector('img').getBoundingClientRect();
+      return {width:box.width,left:box.left,right:box.right,placement:css.cssFloat,
+        image:[image.width,image.height], caption:[...range.getClientRects()]
+          .filter(r=>r.width>0).map(r=>[r.left,r.right]),
+        scrollWidth:document.documentElement.scrollWidth,viewport:document.documentElement.clientWidth};
+    });
+  }
+  for (const width of [390,320,280,390]) {
+    await page.setViewportSize({width,height:760});
+    const m=await measure();
+    assert.equal(m.placement,'right');
+    assert.ok(m.scrollWidth<=m.viewport,JSON.stringify(m));
+    assert.ok(m.left>=0 && m.right<=m.viewport,JSON.stringify(m));
+    assert.ok(m.caption.length && m.caption.every(([l,r])=>l>=m.left && r<=m.right),JSON.stringify(m));
+    if(width>=320)assert.equal(m.width,260);
+    else assert.ok(m.width<260);
+  }
+  await page.setViewportSize({width:280,height:760});
+  await page.evaluate(()=>window.showLoadedFigure());
+  await figure.locator('img').evaluate(img=>img.decode());
+  assert.deepEqual((await measure()).image,[250,125]);
+  await figure.locator('img').hover();
+  const left = await caption.evaluate(el=>el.getBoundingClientRect().left);
+  await page.mouse.wheel(500,0);
+  await page.waitForFunction(() => {
+    const el=document.querySelector('main figure');
+    return el.scrollLeft>0 && el.scrollLeft+el.clientWidth>=el.scrollWidth-1;
+  });
+  assert.equal(await caption.evaluate(el=>el.getBoundingClientRect().left),left);
+  await page.setViewportSize({width:390,height:760});
+  assert.deepEqual((await measure()).image,[250,125]);
+  assert.equal(await figure.evaluate(el=>el.scrollWidth-el.clientWidth),0);
+});
+
 test('every Afrikaans redirect in the retained sidecar renders its literal destination and keyboard action', async t => {
   const root = fileURLToPath(new URL('../../android/app/src/androidTest/assets/', import.meta.url));
   const {source,index} = await openPublicationIndex(root,'af-aliases.wikblb.xz', {size:3100,
