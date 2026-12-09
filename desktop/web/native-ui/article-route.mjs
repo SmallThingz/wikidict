@@ -12,7 +12,7 @@ export function createArticleRoute(load = loadBindings) {
     route?.dispose();
   }
 
-  async function mount({entryView, entry, actions, onInternal, onExternal, fragment, restore}) {
+  async function mount({entryView, entry, actions, onInternal, onExternal, onFindWord, fragment, restore}) {
     dispose();
     const doc = entryView.ownerDocument, win = doc.defaultView;
     const node = tag => doc.createElement(tag);
@@ -20,7 +20,7 @@ export function createArticleRoute(load = loadBindings) {
     title.lang = entry.language_code || ''; // Retain the selected dictionary's headword language.
     title.dir = 'auto'; // The lookup title, not the app shell, owns its punctuation.
     title.textContent = entry.title;
-    head.style.display = 'flow-root'; // contain the app's floated word-actions
+    head.className = 'native-article-heading';
     const language = node('p');
     language.className = 'entry-language';
     language.textContent = entry.language || entry.kind;
@@ -43,7 +43,18 @@ export function createArticleRoute(load = loadBindings) {
     pager.hidden = true;
     feedback.setAttribute('role', 'status');
     feedback.setAttribute('aria-atomic', 'true');
-    root.append(head, host, pager, feedback, articleCredit(doc, entry));
+    // Linked entries already have a Back action. A direct lookup that fails
+    // needs an article-local way out, just like the stock reading route.
+    const find = onFindWord ? node('button') : null;
+    root.append(head, host, pager, feedback);
+    if (find) {
+      find.type = 'button';
+      find.textContent = 'Find a word';
+      find.hidden = true;
+      find.onclick = () => { if (ownsRoot() && find.isConnected && !find.hidden) return onFindWord(); };
+      root.append(find);
+    }
+    root.append(articleCredit(doc, entry));
 
     let article, wasm, recovery, observer, frame, fontDirty = false, publication = 0;
     let width, height, first, end, count, step;
@@ -85,6 +96,7 @@ export function createArticleRoute(load = loadBindings) {
       host.hidden = pager.hidden = true;
       title.style.cssText = ''; // No visible native title on this route.
       if (!ownsRoot()) return;
+      if (find) find.hidden = false;
       report(state, message);
       if (returnFocus && attached() &&
           (doc.activeElement === focus || !doc.activeElement || doc.activeElement === doc.body))
@@ -145,7 +157,7 @@ export function createArticleRoute(load = loadBindings) {
       // page, including the focused widget. Never guess its replacement by
       // label or action attribute, or reclaim focus from a live control.
       const lostAction = formerAction && !formerAction.isConnected && (!focused || focused === doc.body);
-      const handoff = lostAction ? entryView : pager.hidden ? null
+      const handoff = lostAction || (find && focused === find) ? entryView : pager.hidden ? null
         : complete && pager.contains(focused) ? entryView
         : !complete && first === 0 && focused === previous ? next
         : !complete && end === count && focused === next ? previous : null;
@@ -157,6 +169,7 @@ export function createArticleRoute(load = loadBindings) {
         // range/error on the same controller, even with the same row bounds.
         if (!live() || article !== owner || publication !== revision) return;
       }
+      if (find) find.hidden = true;
       previous.disabled = first === 0;
       next.disabled = end === count;
       pager.hidden = complete;

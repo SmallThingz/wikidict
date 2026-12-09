@@ -41,3 +41,8 @@
    The retained native button renders its clue in a span rather than a p. */
 [data-native-word-list] button.word { direction: inherit; }
 [data-native-word-list] button.word > span { line-height: 1.5; unicode-bidi: isolate; }
+
+/* Clear the app's floating word actions before the native page, without a
+   new formatting context: the first language paragraph's margin should
+   position both it and the toolbar exactly as in the stock article. */
+.native-article-heading::after { content: ""; display: block; clear: both; }

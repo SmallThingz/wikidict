@@ -72,6 +72,10 @@ export async function checkPackagedArticle(page, indexURL, {somaliMember, onScen
     assert.ok(await host.locator(':scope > :only-child').isVisible());
     await host.getByText('Unclassified', {exact:true}).waitFor();
     await link.waitFor();
+    const toolbar = await entry.locator('.word-actions').boundingBox();
+    const language = await entry.locator('.entry-language').boundingBox();
+    assert.ok(toolbar && language && toolbar.y === language.y, 'stock toolbar and language share a top edge');
+    assert.equal(await entry.getByRole('button', named('Find a word')).count(), 0);
   };
 
   context.on('response', record);
@@ -90,6 +94,13 @@ export async function checkPackagedArticle(page, indexURL, {somaliMember, onScen
     await open(negative);
     await unsupported(negative, 'Organization');
     await onScene?.('unsupported-before');
+    const find = entry.getByRole('button', named('Find a word'));
+    await find.focus();
+    await find.press('Enter');
+    const query = page.getByRole('searchbox', named('Find a word'));
+    await query.waitFor();
+    assert.ok(await query.evaluate(el => el === document.activeElement));
+
 
     await open('ilmo');
     await source();
@@ -122,6 +133,7 @@ export async function checkPackagedArticle(page, indexURL, {somaliMember, onScen
     await link.click();
     await unsupported('cunug', 'Destination');
     await onScene?.('linked-target');
+    assert.equal(await entry.getByRole('button', named('Find a word')).count(), 0);
     await entry.getByRole('button', named('Back')).click();
     await source();
     await onScene?.('source-after-back');

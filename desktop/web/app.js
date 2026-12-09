@@ -299,6 +299,7 @@ function renderWord(){
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__){
   return __WIKIDICT_NATIVE_ARTICLE__.mount({
    entryView,entry,actions,settings:state.settings,fragment:arguments[0]?.fragment,restore:arguments[0]?.restore,
+   onFindWord:readingTrail.length?undefined:()=>owns()&&navigate('search'),
    onInternal:(target,fragment)=>owns()&&performAction(()=>openLink(target,fragment)),
    onExternal:target=>owns()&&performAction(()=>{
     const url=safeURL(target,entry.source_edition);
