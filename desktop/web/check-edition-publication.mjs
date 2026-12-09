@@ -939,6 +939,13 @@ function validRowSubset(counts, rows) {
     Object.hasOwn(rows,ns) && Number.isSafeInteger(n) && n > 0 && n <= rows[ns]);
 }
 
+function bothDeclaredHashesMatch(w) {
+  if(!w || typeof w.observed!=='string' || !/^[0-9a-f]{40}$/.test(w.observed))return false;
+  const measured=BigInt('0x'+w.observed).toString(36);
+  return [w.slot,w.revision].every(h=>typeof h==='string' && /^[0-9a-z]{1,31}$/.test(h) &&
+    h.replace(/^0+(?=.)/,'')===measured);
+}
+
 // The inventory selects a generation. Only the Reader itself can attest which
 // generation it scanned. Older tables may contain a count without that evidence.
 export async function nativeScan(row, selectedSha, directory, sourceHash, namespaceTotals, pageCounts) {
@@ -970,11 +977,14 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
       // A size rejection may also have measured this one body's SHA-1.
       // Both original base-36 declarations must equal the measured digest;
       // none of these fields certifies the unread tail or a completed scan.
-      if(p.field==='bytes' && BigInt(p.declared)<=0xffffffffffffffffn && w &&
-        typeof w.observed==='string' && /^[0-9a-f]{40}$/.test(w.observed) &&
-        [w.slot,w.revision].every(h=>typeof h==='string' && /^[0-9a-z]{1,31}$/.test(h) &&
-          h.replace(/^0+(?=.)/,'')===BigInt('0x'+w.observed).toString(36))){
+      if(p.field==='bytes' && BigInt(p.declared)<=0xffffffffffffffffn && bothDeclaredHashesMatch(w)){
         incomplete.attemptedXmlRevision.matchingBodySha1=w.observed;
+      }
+      const alt=p.without_final_lf_sha1;
+      if(p.field==='slot_sha1' && bothDeclaredHashesMatch(alt) && alt.slot===p.declared &&
+        alt.observed!==p.observed && Number.isSafeInteger(alt.delivered_bytes) && alt.delivered_bytes>0 &&
+        alt.declared_bytes===String(alt.delivered_bytes)){
+        incomplete.attemptedXmlRevision.withoutFinalLf={sha1:alt.observed,deliveredBytes:alt.delivered_bytes};
       }
     }
     return incomplete;

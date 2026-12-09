@@ -81,3 +81,23 @@ class EmptySourceRevisionTests(unittest.TestCase):
                 issue = error.exception.issue
                 self.assertEqual((issue['page_id'],issue['revision_id'],issue['field']),(589,4834,'bytes'))
                 self.assertEqual('matching_body_sha1' in issue,matched)
+
+    def test_hashes_of_redirect_without_final_lf_explain_but_never_approve_delivered_source(self):
+        # Exact text, size and digests from Bhojpuri page 807, revision 2992.
+        decl='54wsd0sb9zy3v8umrdocr0viysax7at'
+        xml=(f'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11"><siteinfo>'
+             '<dbname>bhwiktionary</dbname></siteinfo><page><title>मीडियाविकि:Accesskey-watchlist</title>'
+             '<ns>8</ns><id>807</id><revision><id>2992</id><model>wikitext</model><format>text/x-wiki</format>'
+             f'<text bytes="43" sha1="{decl}" xml:space="preserve">#REDIRECT [[Template:Accesskey-watchlist]]\n'
+             f'</text><sha1>{decl}</sha1></revision></page></mediawiki>')
+        for old,new,expected in [('', '', True),('bytes="43"','bytes="44"',False),
+                (f'<sha1>{decl}', '<sha1>0',False),('<sha1>','<sha1 deleted="deleted">',False),
+                ('watchlist]]\n','watchlist]] ',False),('<sha1>','<content><role>aux</role></content><sha1>',False)]:
+            with self.subTest(old=old), self.assertRaises(RevisionMetadataMismatch) as err:
+                SourcePageAudit().read_member(io.BytesIO(xml.replace(old,new,1).encode()),'bhwiktionary')
+            issue=err.exception.issue
+            self.assertEqual('without_final_lf_sha1' in issue,expected)
+            if expected:
+                self.assertEqual(issue['observed'],'c221893fa52d1a6802c208f0ab220a0d02a45a83')
+                self.assertEqual(issue['without_final_lf_sha1'],dict(slot=decl,revision=decl,
+                    observed='2bf8cf8638e36b32f0729459bbf9219589917d35',declared_bytes='43',delivered_bytes=43))

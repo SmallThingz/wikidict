@@ -52,6 +52,15 @@ test('source rejection receipts must name the selected XML and two genuinely dif
   }
   assert.equal((await read({...size,declared:'18446744073709551616'})).matchingBodySha1,undefined);
   assert.equal((await read({matching_body_sha1:verified})).matchingBodySha1,undefined);
+  const body='c221893fa52d1a6802c208f0ab220a0d02a45a83', shortened='2bf8cf8638e36b32f0729459bbf9219589917d35';
+  const claim='54wsd0sb9zy3v8umrdocr0viysax7at';
+  const alt={slot:claim,revision:claim,observed:shortened,declared_bytes:'43',delivered_bytes:43};
+  const lf={field:'slot_sha1',declared:claim,observed:body,without_final_lf_sha1:alt};
+  assert.deepEqual((await read(lf)).withoutFinalLf,{sha1:shortened,deliveredBytes:43});
+  for(const invalid of [{...alt,slot:'0'}, {...alt,revision:'0'}, {...alt,observed:body}, {...alt,declared_bytes:'44'}]){
+    assert.equal((await read({...lf,without_final_lf_sha1:invalid})).withoutFinalLf,undefined);
+  }
+
   for(const invalid of [{declared:actual.toString(36)},{selected_inventory_sha256:sha('other')},{member:'other.xml.bz2'},
     {selected_member_sha1:'b'.repeat(40)},{revision_id:0},{declared:'garbled!'}]){
     assert.equal(await read(invalid),undefined);
