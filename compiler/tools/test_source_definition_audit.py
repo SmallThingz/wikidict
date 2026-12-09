@@ -15,6 +15,54 @@ from source_definition_audit import (SourceDefinitions, compiled_emphasis, compi
 class SourceDefinitionTests(unittest.TestCase):
 
 
+    def test_empty_publication_audits_selected_xml_without_inventing_a_language_catalog(self):
+        from audit_checkpoint import AuditCheckpoint
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            root=Path(td)/'empty';root.mkdir()
+            name='piwiktionary-20261001-pages-meta-current.xml.bz2'
+            # Private test selection, not the archived Pali dump.
+            raw=bz2.compress(b'<mediawiki><page><title>Main Page</title><ns>0</ns><id>1</id>'
+                             b'<revision><id>7</id><text>Welcome.</text></revision></page></mediawiki>')
+            dump=Path(td)/name;dump.write_bytes(raw)
+            sha=hashlib.sha1(raw).hexdigest()
+            manifest=dict(edition='piwiktionary',date='20261001',status='empty',blobs=0,publication_files={},
+                          build_inputs=dict(files=[['piwiktionary','20261001',name,len(raw),sha]]))
+            (root/'complete.json').write_text(json.dumps(manifest))
+            cp=AuditCheckpoint(stack,Path(td)/'audit.sqlite',{'test':'catalogless'});cp.guard=lambda:None
+            expected=dict(name=name,bytes=len(raw),sha1=sha,sha256=hashlib.sha256(raw).hexdigest())
+            with closing(SourceDefinitions('',root,[dump],checkpoint=cp)) as audit:
+                self.assertEqual(audit.namespace_rows,{'0':1})
+                self.assertEqual(audit.single_empty_xml,expected)
+            with patch('source_definition_audit.bz2.BZ2File',side_effect=AssertionError('XML replayed')), \
+                 closing(SourceDefinitions('',root,[dump],checkpoint=cp)) as resumed:
+                self.assertEqual(resumed.single_empty_xml,expected)
+            self.assertFalse((root/'languages.tsv').exists())
+            (root/'aliases.wikblb').touch()
+            with self.assertRaisesRegex(ValueError,'Empty publication contains'):
+                SourceDefinitions('',root,[dump])
+            (root/'aliases.wikblb').unlink()
+            (root/'languages.tsv').write_text('heading\n')
+            with self.assertRaisesRegex(ValueError,'unlisted language catalog'):
+                SourceDefinitions('',root,[dump])
+            (root/'languages.tsv').unlink()
+            (root/'.incomplete').touch()
+            with self.assertRaisesRegex(ValueError,'Unfinished publication'):
+                SourceDefinitions('',root,[dump])
+            (root/'.incomplete').unlink()
+            for bad in (None,dict(expected,bytes=True),dict(expected,name='other.xml.bz2'),dict(expected,sha256='bad')):
+                cp.put('single_empty_xml',bad)
+                with self.assertRaisesRegex(ValueError,'Invalid source checkpoint empty XML archive'):
+                    SourceDefinitions('',root,[dump],checkpoint=cp)
+            manifest['publication_files']['languages.tsv']={}
+            (root/'complete.json').write_text(json.dumps(manifest))
+            with self.assertRaises(FileNotFoundError):
+                SourceDefinitions('',root,[dump])
+            manifest['publication_files'].clear()
+            manifest['status']='built'
+            (root/'complete.json').write_text(json.dumps(manifest))
+            with self.assertRaises(FileNotFoundError):
+                SourceDefinitions('',root,[dump])
+
     def test_manx_noun_source_compares_the_entire_owned_sense_list(self):
         # One original article and edited negative controls. This small test
         # member is not the original snapshot; simulate its pin only below.
