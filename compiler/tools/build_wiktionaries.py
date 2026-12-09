@@ -10673,7 +10673,7 @@ def publication_inventory(root, *, allow_raw=False, allow_fallback_pair=False, h
         raise ValueError('Multiple published fallback reports')
     return inventory
 
-def _check_member_owner(blocks, member, digest=None):
+def _check_member_owner(blocks, member, digest=None, empty_members=None):
     """Check the native header in the same pass that authenticates the file."""
     language = member.startswith('languages/')
     kind = 1 if language else FEATURE_MEMBER_KINDS.get(member)
@@ -10685,6 +10685,20 @@ def _check_member_owner(blocks, member, digest=None):
     heading = hashlib.sha256()
     heading_size = 0
     consumed = 0
+    blocks = iter(blocks)
+
+    def finish(at_block_end):
+        # A header may end exactly on a decoder boundary. Consume at most one
+        # more nonempty block, accounting for it in the caller's running hash.
+        if empty_members is not None and at_block_end:
+            for tail in blocks:
+                if tail:
+                    if digest is not None:
+                        digest.update(tail)
+                    return consumed + len(tail)
+            empty_members.add(member)
+        return consumed
+
     for block in blocks:
         if digest is not None:
             digest.update(block)
@@ -10699,7 +10713,7 @@ def _check_member_owner(blocks, member, digest=None):
             if prefix != expected:
                 raise ValueError('Publication member does not match its compiled kind: ' + member)
             if not language:
-                return consumed
+                return finish(start == len(block))
         # The native storage indexer includes the complete header and both NULs
         # in its 1 MiB metadata limit. The article body need never be retained.
         stop = min(len(block), 1024 * 1024 - offset)
@@ -10715,7 +10729,7 @@ def _check_member_owner(blocks, member, digest=None):
             if end >= 0:
                 if not heading_size or member != 'languages/' + heading.hexdigest() + '.wikblb':
                     raise ValueError('Publication member does not match its compiled language heading: ' + member)
-                return consumed
+                return finish(end + 1 == len(block))
         if consumed >= 1024 * 1024:
             raise ValueError('Publication language header exceeds native Reader limit: ' + member)
     raise ValueError('Incomplete publication member header: ' + member)
@@ -10817,27 +10831,27 @@ def _check_alias_source_blocks(blocks, expected, digest=None):
     return size
 
 
-def _hash_blob_blocks(blocks, member=None, alias_sources=None):
+def _hash_blob_blocks(blocks, member=None, alias_sources=None, empty_members=None):
     digest = hashlib.sha256()
     if member == 'aliases.wikblb' and alias_sources is not None:
         size = _check_alias_source_blocks(blocks, alias_sources, digest)
     else:
         blocks = iter(blocks)
-        size = _check_member_owner(blocks, member, digest) if member else 0
+        size = _check_member_owner(blocks, member, digest, empty_members) if member else 0
         for block in blocks:
             digest.update(block)
             size += len(block)
     return {'size': size, 'sha256': digest.hexdigest()}
 
 
-def _hash_raw_publication_member(name, path, alias_sources=None):
+def _hash_raw_publication_member(name, path, alias_sources=None, empty_members=None):
     if name.endswith('.wikblb'):
         with path.open('rb') as source:
-            return _hash_blob_blocks(iter(lambda: source.read(1024 * 1024), b''), name, alias_sources)['sha256']
+            return _hash_blob_blocks(iter(lambda: source.read(1024 * 1024), b''), name, alias_sources, empty_members)['sha256']
     return sha256_file(path)
 
 
-def _hash_existing_publication_member(name, path, alias_sources=None):
+def _hash_existing_publication_member(name, path, alias_sources=None, empty_members=None):
     if not name.endswith('.wikblb.xz'):
         return sha256_file(path)
     # Authenticate the compressed bytes exactly once. Only alias coverage needs
@@ -10849,7 +10863,7 @@ def _hash_existing_publication_member(name, path, alias_sources=None):
             return digest.hexdigest()
         blocks = _verified_xz_blocks(source, None, digest)
         try:
-            _check_member_owner(blocks, name[:-3])
+            _check_member_owner(blocks, name[:-3], empty_members=empty_members)
         finally:
             blocks.close()
         return hashlib.file_digest(source, lambda: digest).hexdigest()
@@ -10922,11 +10936,11 @@ def seal_verified_publication_inventory(staging, *, fresh_compressed=False):
     if fresh_compressed:sync_shard_directory(staging)
 
 
-def verified_xz_record(path, expected_size, *, compressed_digest=None, member=None, alias_sources=None):
+def verified_xz_record(path, expected_size, *, compressed_digest=None, member=None, alias_sources=None, empty_members=None):
     if type(expected_size) is not int or expected_size < 0:
         raise ValueError('Invalid verified decoded size')
     with open(path, 'rb') as source:
-        return _hash_blob_blocks(_verified_xz_blocks(source, expected_size, compressed_digest), member, alias_sources)
+        return _hash_blob_blocks(_verified_xz_blocks(source, expected_size, compressed_digest), member, alias_sources, empty_members)
 
 
 def _verified_xz_blocks(source, expected_size, compressed_digest, *, chunk_size=4096):
@@ -10976,12 +10990,12 @@ def _verified_xz_blocks(source, expected_size, compressed_digest, *, chunk_size=
             return
 
 
-def validate_verified_publication_inventory(staging, verified_compressed=None, *, alias_sources=None):
-    expected, checked, _ = _verified_publication_inventories(staging, verified_compressed, allow_raw=True, alias_sources=alias_sources)
+def validate_verified_publication_inventory(staging, verified_compressed=None, *, alias_sources=None, empty_members=None):
+    expected, checked, _ = _verified_publication_inventories(staging, verified_compressed, allow_raw=True, alias_sources=alias_sources, empty_members=empty_members)
     return expected, checked
 
 
-def _verified_publication_inventories(staging, verified_compressed, *, allow_raw, alias_sources=None):
+def _verified_publication_inventories(staging, verified_compressed, *, allow_raw, alias_sources=None, empty_members=None):
     """Return the logical seal, checked XZ members and the physical inventory checked against them."""
     path=artifact_path(staging/VERIFIED_INVENTORY_NAME)
     if not path.is_file() or path.is_symlink():
@@ -10991,10 +11005,16 @@ def _verified_publication_inventories(staging, verified_compressed, *, allow_raw
     if not isinstance(saved,dict) or set(saved)!={'version','files'} or type(saved['version']) is not int or saved['version']!=1 or not isinstance(saved['files'],dict):
         raise ValueError('Invalid verified publication inventory')
     expected=saved['files']
-    actual=publication_inventory(staging,allow_raw=allow_raw,allow_fallback_pair=True,
-        hash_member=lambda name,path:_hash_raw_publication_member(name,path,alias_sources))
-    allowed=set()
     verified_compressed=verified_compressed or {};checked={}
+    def hash_member(name, path):
+        # A cached XZ digest can avoid a full decoded rehash, but does not
+        # attest to a record after the header. Inspect its prefix in this pass.
+        if (empty_members is not None and name in verified_compressed and name.endswith('.wikblb.xz')
+                and (name != 'aliases.wikblb.xz' or alias_sources is None) and not (staging/name[:-3]).exists()):
+            return _hash_existing_publication_member(name, path, empty_members=empty_members)
+        return _hash_raw_publication_member(name, path, alias_sources, empty_members)
+    actual=publication_inventory(staging,allow_raw=allow_raw,allow_fallback_pair=True,hash_member=hash_member)
+    allowed=set()
     for name,record in expected.items():
         relative=Path(name)
         if (not isinstance(name,str) or relative.is_absolute() or '..' in relative.parts or
@@ -11021,7 +11041,8 @@ def _verified_publication_inventories(staging, verified_compressed, *, allow_raw
             count_compressed = name == 'aliases.wikblb' and name not in actual and alias_sources is not None
             if count_compressed or actual[compressed] != verified_compressed.get(compressed):
                 target=artifact_path(staging/compressed);before=index_identity(target.stat())
-                decoded=verified_xz_record(target,record['size'],member=name,alias_sources=alias_sources if count_compressed else None)
+                decoded=verified_xz_record(target,record['size'],member=name,alias_sources=alias_sources if count_compressed else None,
+                    empty_members=empty_members if name not in actual else None)
                 if index_identity(target.stat())!=before:raise ValueError('Verified compressed payload changed while reading')
                 if decoded!=record:
                     raise ValueError('Verified decoded payload changed: '+name)
@@ -11180,6 +11201,7 @@ def _publish_verified_staging(staging, target, edition, date, compression_worker
     fallback_gzip = staging / FALLBACK_GZIP_NAME
     namespace_report = read_namespace_coverage(staging)
     alias_sources = _expected_alias_sources(namespace_report)
+    empty_members = set()
     def checked_inventory():
         fallback_part = staging / (FALLBACK_GZIP_NAME + '.part')
         if os.path.lexists(fallback_part):
@@ -11189,7 +11211,7 @@ def _publish_verified_staging(staging, target, edition, date, compression_worker
             unlink_artifact(fallback_part)
         for part in staging.rglob('*.xz.part'):
             unlink_artifact(part)
-        return validate_verified_publication_inventory(staging, alias_sources=alias_sources)
+        return validate_verified_publication_inventory(staging, alias_sources=alias_sources, empty_members=empty_members)
     # On gzip-only resume, authenticate and bound decoded bytes before reading
     # report records. Plain staging keeps the original validation order.
     fallback_path = fallback_gzip if not fallback_raw.exists() and fallback_gzip.is_file() else fallback_raw
@@ -11198,7 +11220,7 @@ def _publish_verified_staging(staging, target, edition, date, compression_worker
         staging, fallback_path, build_identity, coverage['pages_seen'], namespace_snapshot, site_info_snapshot, report=namespace_report)
     if namespace_snapshot is not None and namespace_totals['fallback_pages']!=fallback_pages:raise ValueError('Namespace fallback totals differ from fallback report')
     sealed,checked_compressed=authenticated if authenticated is not None else checked_inventory()
-    require_completed_page_members(namespace_totals, sealed, namespace_report['namespaces'])
+    require_completed_page_members(namespace_totals, sealed, namespace_report['namespaces'], empty_members=empty_members)
     if _staged_input_guard is not None:_staged_input_guard()
     if build_identity is not None:
         # Only authenticated merged bytes may replace the owned shard recovery copies.
@@ -11442,12 +11464,13 @@ def _build_locked(items, downloads, output, zig, compression_workers=None, expan
                            ('namespace_coverage_report','namespace-coverage.json')):
             if metadata.get(field)!=name:raise ValueError('Existing output identifies a different coverage report')
         alias_sources = _expected_alias_sources(namespace_report)
-        inventory=publication_inventory(target,hash_member=lambda name,path:_hash_existing_publication_member(name,path,alias_sources), existing_manifest=stored_manifest)
+        empty_members = set()
+        inventory=publication_inventory(target,hash_member=lambda name,path:_hash_existing_publication_member(name,path,alias_sources,empty_members), existing_manifest=stored_manifest)
         if (any(not isinstance(value,dict) or type(value.get('size')) is not int for value in recorded_files.values())
                 or recorded_files!=inventory):
             raise ValueError('Existing output publication inventory is missing or changed')
         check_language_members(target, inventory)
-        require_completed_page_members(namespace_totals, inventory, namespace_report['namespaces'])
+        require_completed_page_members(namespace_totals, inventory, namespace_report['namespaces'], empty_members=empty_members)
         blobs=sum(name.endswith('.wikblb.xz') for name in inventory)
         if (type(metadata.get('blobs')) is not int or metadata['blobs']!=blobs or
                 metadata.get('status')!=('built' if blobs else 'empty')):
