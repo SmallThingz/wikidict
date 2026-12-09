@@ -598,11 +598,14 @@ def extend_direct_blocks(definitions, destinations, entry):
     return definitions, ndefs, destinations, nids
 
 
-def view_fingerprint(views, *fields):
-    # Kind and heading are NUL-terminated UTF-8; each digest is exactly 32 bytes.
+def view_fingerprint(views, *fields, count_field=None):
+    # NUL-terminated UTF-8 kind and heading, then an optional big-endian u64
+    # count and fixed 32-byte digests. Zero selections still name the view.
     digest = hashlib.sha256()
     for view in sorted(views, key=lambda v: (v['kind'].replace('-', '_'), v['language'] or '')):
         digest.update(view['kind'].replace('-', '_').encode() + b'\0' + (view['language'] or '').encode() + b'\0')
+        if count_field is not None:
+            digest.update(view.get(count_field, 0).to_bytes(8, 'big'))
         for field in fields:
             digest.update(bytes.fromhex(view[field]))
     return digest.hexdigest()
@@ -1123,6 +1126,7 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
     language_views = [v for v in result['views'] if v['kind'] == 'language' and not v['neutral']]
     result['direct_language_redirects'] = dict(count=sum(v['direct_language_follows'] for v in language_views),
                                                sha256=view_fingerprint(language_views, 'language_follows_sha256'))
+    result['alias_view_counts_sha256'] = view_fingerprint(result['views'], count_field='alias_matches')
     result['redirect_edges_sha256'] = view_fingerprint(result['views'], 'redirect_edges_sha256')
     result['section_destinations_sha256'] = view_fingerprint(result['views'], 'section_destinations_sha256')
     result['direct_tables'] = dict(count=sum(v['direct_table_count'] for v in result['views']),
@@ -2263,7 +2267,8 @@ def run_audit(args, report_files):
             cleanup_failed = True
     if args.summary_json:
         summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'error', 'records', 'empty_language_records',
-                                          'search_keys_sha256', 'redirect_edges_sha256', 'section_destinations_sha256', 'direct_body_destinations', 'direct_definition_runs', 'direct_tables', 'sense_owners', 'direct_noun_lists', 'language_catalog_sha256', 'shared_redirect_edge_variants',
+                                          'search_keys_sha256', 'redirect_edges_sha256', 'alias_view_counts_sha256', 'direct_language_redirects',
+                                          'section_destinations_sha256', 'direct_body_destinations', 'direct_definition_runs', 'direct_tables', 'sense_owners', 'direct_noun_lists', 'language_catalog_sha256', 'shared_redirect_edge_variants',
                                           'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
                                           'fixed_source_count_mismatches', 'language_record_count_mismatches', 'language_destination_mismatches',
                                           'publication_manifest_sha256',

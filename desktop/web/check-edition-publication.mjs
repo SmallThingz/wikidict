@@ -1391,23 +1391,49 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     assert.ok(proof && Number.isSafeInteger(proof.count) && proof.count>=0 &&
       proof.count<=scan.nativeAliasViews && validDigest(proof.sha256),'Invalid native direct language redirect comparison');
     scan.nativeDirectLanguageRedirects={count:proof.count,sha256:proof.sha256};
-    if(Object.hasOwn(report,'views')){
-      assert.ok(Array.isArray(report.views),'Invalid native redirect views');
-      const rows=[];
-      for(const v of report.views){
-        assert.ok(v && typeof v.kind==='string' && typeof v.neutral==='boolean','Invalid native redirect view');
-        if(v.kind==='language' && !v.neutral){
-          assert.ok(Number.isSafeInteger(v.alias_matches ?? 0) && v.direct_language_follows<=(v.alias_matches ?? 0),
-            'Invalid native redirect follows in language view');
-          rows.push([v.language,v.direct_language_follows,v.language_follows_sha256]);
-        }else{
-          assert.ok(v.direct_language_follows===0 && v.language_follows_sha256===emptyKeys.toString('hex'),
-            'Nonlanguage view claims a direct language redirect');
-        }
+  }
+  if (Object.hasOwn(report,'alias_view_counts_sha256')) {
+    assert.ok(validDigest(report.alias_view_counts_sha256) && scan.nativeAliasViews!==undefined,
+      'Invalid native per-view alias count fingerprint');
+    scan.nativeAliasViewCountsSha256=report.alias_view_counts_sha256;
+  }
+  // Older compact receipts have only a total. A full current receipt can
+  // still prove individual selections even if it predates the compact digest.
+  if ((scan.nativeAliasViewCountsSha256 || scan.nativeDirectLanguageRedirects) && Object.hasOwn(report,'views')) {
+    assert.ok(Array.isArray(report.views),'Invalid native alias count views');
+    const counts=new Map(), follows=[];let total=0,hasNamed=false,hasNeutral=false;
+    for(const v of report.views){
+      assert.ok(v && typeof v.kind==='string' && (v.kind==='language' || (fixedMember.test(v.kind+'.wikblb') && v.kind!=='aliases')) &&
+        typeof v.neutral==='boolean','Invalid native alias count view');
+      const named=v.kind==='language' && !v.neutral;
+      assert.ok(named ? (typeof v.language==='string' && v.language && v.language.isWellFormed() && !v.language.includes('\0')) :
+        (v.language===null && (v.kind==='language' || !v.neutral)),'Invalid native alias count owner');
+      hasNamed ||= named;hasNeutral ||= v.neutral;
+      const key=v.kind.replace('-','_')+'\0'+(v.language ?? '');
+      assert.ok(!counts.has(key),'Duplicate native alias count owner');
+      const n=Object.hasOwn(v,'alias_matches') ? v.alias_matches : 0;
+      assert.ok(Number.isSafeInteger(n) && n>=0 &&
+        (!Object.hasOwn(v,'matches') || (Number.isSafeInteger(v.matches) && v.matches>=n)),'Invalid native per-view alias count');
+      total+=n;counts.set(key,n);
+      if(scan.nativeDirectLanguageRedirects){
+        if(named){
+          assert.ok(v.direct_language_follows<=n,'Invalid native redirect follows in language view');
+          follows.push([v.language,v.direct_language_follows,v.language_follows_sha256]);
+        }else assert.ok(v.direct_language_follows===0 && v.language_follows_sha256===emptyKeys.toString('hex'),
+          'Nonlanguage view claims a direct language redirect');
       }
-      assert.deepEqual(languageFollowProof(rows),scan.nativeDirectLanguageRedirects,'Native redirect views disagree with the aggregate');
-      scan.nativeDirectLanguageRedirectViews=rows;
     }
+    assert.ok(!(hasNamed && hasNeutral),'Neutral alias view cannot coexist with named language views');
+    if(scan.nativeDirectLanguageRedirects){
+      assert.deepEqual(languageFollowProof(follows),scan.nativeDirectLanguageRedirects,'Native redirect views disagree with the aggregate');
+      scan.nativeDirectLanguageRedirectViews=follows;
+    }
+    assert.equal(total,scan.nativeAliasViews,'Native per-view alias counts disagree with total selections');
+    const hash=aliasViewFingerprint(counts);
+    if(scan.nativeAliasViewCountsSha256)assert.equal(hash,scan.nativeAliasViewCountsSha256,
+      'Native per-view alias counts disagree with fingerprint');
+    scan.nativeAliasViewCountsSha256=hash;
+    scan.nativeAliasViewCounts=counts;
   }
   if (Object.hasOwn(report,'redirect_edges_sha256')) {
     assert.ok(validDigest(report.redirect_edges_sha256),'Invalid native redirect edge fingerprint');
@@ -1651,18 +1677,54 @@ export function recordXmlMainTarget(stat, alias) {
 // view; an orphaned kind appears once in Web's neutral alias collection.
 function aliasSelections(sources, physical, kinds) {
   if (!sources || !Number.isSafeInteger(physical) || physical < 0) return;
-  const views=new Map(), sourceKinds=new Set();
+  const views=new Map(), byKind=new Map();
   for (const kind of kinds) views.set(kind,(views.get(kind) ?? 0)+1);
   let rows=0, selections=0, orphanFeature;
   for (const [key,n] of Object.entries(sources)) {
     const kind=key.split('/')[1];
     if (!kind || !Number.isSafeInteger(n) || n < 0) return;
     if (!n) continue;
-    sourceKinds.add(kind);
+    byKind.set(kind,(byKind.get(kind) ?? 0)+n);
     if (kind !== 'language' && !views.has(kind)) orphanFeature ??= kind;
     rows+=n; selections+=n*(views.get(kind) ?? 1);
   }
-  if (rows===physical && Number.isSafeInteger(selections)) return {selections,sourceKinds,orphanFeature};
+  if (rows===physical && Number.isSafeInteger(selections)) return {selections,byKind,orphanFeature};
+}
+
+// Same owner frame as the Reader view fingerprint; the final eight bytes
+// are an unsigned big-endian selection count. Zero-count views are present.
+function aliasViewFingerprint(counts){
+  const hash=createHash('sha256'), size=Buffer.alloc(8);
+  for(const [owner,n] of Array.from(counts,([k,n])=>[Buffer.from(k),n]).sort((a,b)=>Buffer.compare(a[0],b[0]))){
+    size.writeBigUInt64BE(BigInt(n));hash.update(owner).update('\0').update(size);
+  }
+  return hash.digest('hex');
+}
+
+function compareAliasViewCounts(stat,scan,members,counts,reason){
+  if(reason)return {nativeAliasViewCountComparison:reason};
+  const names=(stat.languageCatalog ?? []).map(([name])=>name);
+  if(names.length!==members.filter(([f])=>f.startsWith('languages/')).length || new Set(names).size!==names.length)
+    return {nativeAliasViewCountComparison:'incomplete-web-index'};
+  const web=new Map();
+  const add=(kind,heading='')=>web.set(kind+'\0'+heading,counts.byKind.get(kind) ?? 0);
+  for(const heading of names)add('language',heading);
+  if(!names.length && counts.byKind.has('language'))add('language'); // neutral alias view
+  for(const [f] of members)if(!isAliasMember(f) && !f.startsWith('languages/'))add(f.split('.')[0].replace('-','_'));
+  const sha256=aliasViewFingerprint(web);
+  const result={nativeAliasViewCountComparison:sha256===scan.nativeAliasViewCountsSha256?'matched':'different',
+    webAliasViewCountsSha256:sha256};
+  if(result.nativeAliasViewCountComparison==='different' && scan.nativeAliasViewCounts){
+    const native=scan.nativeAliasViewCounts,examples=[];let views=0;
+    const record=(key,w,n)=>{
+      ++views;
+      if(examples.length<8){const [kind,h]=key.split('\0');examples.push({kind,heading:h||null,web:w,native:n});}
+    };
+    for(const [key,n] of web)if(native.get(key)!==n)record(key,n,native.get(key) ?? null);
+    for(const [key,n] of native)if(!web.has(key))record(key,null,n);
+    result.aliasViewCountDifferences={views,examples};
+  }
+  return result;
 }
 
 function compareReaderViews(inventory, scan, edges, decoded, aliasSources, physicalAliasCount, routes) {
@@ -1736,9 +1798,9 @@ function compareReaderViews(inventory, scan, edges, decoded, aliasSources, physi
       // The same main alias appears once per language view. Compare selections,
       // not the smaller physical alias count or the distinct destination count.
       const counts=aliasSelections(aliasSources,physicalAliasCount,descriptors.map(v=>v.kind));
-      if (counts && [...counts.sourceKinds].every(kind=>descriptors.some(v=>v.kind===kind))) {
+      if (counts && [...counts.byKind.keys()].every(kind=>descriptors.some(v=>v.kind===kind))) {
         result.webSqlAliasViews=counts.selections;
-        if (routes && [...counts.sourceKinds].every(kind=>validDigest(routes[kind]))) {
+        if (routes && [...counts.byKind.keys()].every(kind=>validDigest(routes[kind]))) {
           const routing=createHash('sha256');
           for (const {kind,owner} of descriptors) routing.update(owner).update(routes[kind] ?? emptyKeys,'hex');
           result.webNamespaceRoutesSha256=routing.digest('hex');
@@ -2049,6 +2111,11 @@ export function editionCoverage(stat, scan, members, mainSources) {
           coverage.readerReviewPending=true;
         }
       }
+    }
+    if (scan.nativeAliasViewCountsSha256) {
+      Object.assign(coverage,compareAliasViewCounts(stat,scan,members,counts,reason));
+      delete coverage.nativeAliasViewCounts;
+      if(coverage.nativeAliasViewCountComparison!=='matched')coverage.readerReviewPending=true;
     }
     if (scan.nativeAliasViews !== undefined) {
       coverage.nativeAliasSelectionComparison=reason ?? (counts.selections===scan.nativeAliasViews ? 'matched' : 'different');

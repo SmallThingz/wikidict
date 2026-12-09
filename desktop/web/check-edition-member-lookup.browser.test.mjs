@@ -751,13 +751,13 @@ test('edition intake distinguishes equal-count Cherokee redirects followed in di
   }
   const heads=[],distinct=new Set();let aliasViews=0;
   for(const view of collections(models)){
-    let edges=Buffer.alloc(32),follows=Buffer.alloc(32),count=0;
+    let edges=Buffer.alloc(32),follows=Buffer.alloc(32),count=0,selections=0;
     const hits=[...view.hits].sort((a,b)=>Buffer.compare(Buffer.from(a.raw_key),Buffer.from(b.raw_key)));
     for(const hit of hits){
       const e=await readEntry(models,hit,(m,r)=>m.source.read(r.offset,r.length));
       distinct.add(JSON.stringify([e.kind,e.language,e.title]));
       if(!e.redirect)continue;
-      ++aliasViews;
+      ++aliasViews;++selections;
       const a=e.redirect,frame=[a.source_title,a.target_title,a.fragment].join('\0');
       edges=createHash('sha256').update(edges).update(frame).digest();
       if(e.kind==='language'&&a.followed){
@@ -765,7 +765,7 @@ test('edition intake distinguishes equal-count Cherokee redirects followed in di
         follows=createHash('sha256').update(follows).update(frame).digest();++count;
       }
     }
-    heads.push({heading:view.context.metadata.language,follows,edges,count});
+    heads.push({heading:view.context.metadata.language,follows,edges,count,selections});
   }
   heads.sort((a,b)=>Buffer.compare(Buffer.from(a.heading),Buffer.from(b.heading)));
   assert.equal(aliasViews,102);assert.equal(heads[0].heading,'Unclassified');assert.equal(heads[0].count,2);
@@ -779,38 +779,66 @@ test('edition intake distinguishes equal-count Cherokee redirects followed in di
   // Private test selection and compact receipts, not a new Writer generation
   // or native execution. Actual expected arrivals above came from readEntry.
   t.diagnostic('Observed direct arrivals: '+heads.map(v=>v.heading+'='+v.count).join(', ')+' of '+aliasViews+' alias selections');
-  const manifest=JSON.stringify({edition,date:'20261001',status:'built',blobs:3,publication_files:files}),seal=hash(manifest);
+  const date='20261001',input='<test-selection lang="chr"/>',inputs=[[edition,date,'selection.xml',Buffer.byteLength(input),
+    createHash('sha1').update(input).digest('hex')]],sourceHash=hash(JSON.stringify(inputs));
+  const manifest=JSON.stringify({edition,date,status:'built',blobs:3,publication_files:files,build_inputs:{files:inputs}}),seal=hash(manifest);
   const inventory=path.join(tmp,'inventory.tsv'),reader=path.join(tmp,'local-edition-reader-checks.tsv');
   await writeFile(path.join(root,'complete.json'),manifest);
-  await writeFile(inventory,'edition\tstatus\toutput_directory\tcomplete_sha256\n'+[edition,'built',root,seal].join('\t')+'\n');
-  const run=async(out,extra=[])=>promisify(execFile)(process.execPath,[path.join(web,'check-edition-layout.mjs'),inventory,out,edition,...extra],{
+  await writeFile(inventory,'edition\tstatus\toutput_directory\tcomplete_sha256\tsource_inventory_sha256\n'+[edition,'built',root,seal,sourceHash].join('\t')+'\n');
+  const run=async(out,extra=[])=>promisify(execFile)(process.execPath,[path.join(web,'check-edition-layout.mjs'),inventory,out,edition,'--require-source-pages',...extra],{
     env:{...process.env,TMPDIR:tmp,XDG_CONFIG_HOME:path.join(tmp,'c'),XDG_CACHE_HOME:path.join(tmp,'k'),XDG_DATA_HOME:path.join(tmp,'d')}})
     .then(()=>({code:0}),e=>({code:e.code,stderr:e.stderr}));
-  for(const swapped of [false,true]){
-    const comparison={...proof,sha256:fingerprint('follows',swapped)},out=path.join(tmp,'out-'+swapped);
+  for(const mode of ['bad-total','matched','swapped-follows','swapped-counts']){
+    const swapped=mode==='swapped-follows', skew=mode==='swapped-counts';
+    const comparison={...proof,sha256:fingerprint('follows',swapped)},out=path.join(tmp,'out-'+mode);
+    const views=heads.map((v,i)=>({kind:'language',language:v.heading,neutral:false,
+      alias_matches:v.selections+(skew ? (i===0?-1:1) : mode==='bad-total' && !i ? -1 : 0),
+      direct_language_follows:heads[swapped?1-i:i].count,language_follows_sha256:heads[swapped?1-i:i].follows.toString('hex')}));
+    const counts=createHash('sha256');
+    for(const v of views){
+      const n=Buffer.alloc(8);n.writeBigUInt64BE(BigInt(v.alias_matches));
+      counts.update('language\0'+v.language+'\0').update(n);
+    }
     const receipt=JSON.stringify({status:'passed',scan_complete:true,publication_manifest_sha256:seal,records:distinct.size,
-      alias_views:aliasViews,redirect_edges_sha256:fingerprint('edges'),direct_language_redirects:comparison,
-      ...(swapped && {views:heads.map((v,i)=>({kind:'language',language:v.heading,neutral:false,alias_matches:51,
-        direct_language_follows:heads[1-i].count,language_follows_sha256:heads[1-i].follows.toString('hex')}))})});
+      source_inventory_sha256:sourceHash,alias_views:aliasViews,alias_view_counts_sha256:counts.digest('hex'),
+      redirect_edges_sha256:fingerprint('edges'),direct_language_redirects:comparison,...(mode!=='matched' && {views})});
     await writeFile(path.join(tmp,'native.json'),receipt);
     await writeFile(reader,'edition\tselected_complete_sha256\trecords\tscan_summary\tscan_summary_sha256\n'+
       [edition,seal,distinct.size,'native.json',hash(receipt)].join('\t')+'\n');
-    if(!swapped){
+    if(mode==='bad-total'){
+      const bad=await run(out);assert.equal(bad.code,1,bad.stderr);assert.match(bad.stderr,/disagree with total selections/);
+      for(const f of ['checkpoint.json','editions.jsonl'])await assert.rejects(readFile(path.join(out,f)),{code:'ENOENT'});
+      continue;
+    }
+    if(mode==='matched'){
       const paused=await run(out,['--pause-after-members','2']);assert.equal(paused.code,75,paused.stderr);
       const {state}=JSON.parse(await readFile(path.join(out,'checkpoint.json'),'utf8'));
       assert.deepEqual(state.stat.languageFollows,[[heads[1].heading,heads[1].count,heads[1].follows.toString('hex')]]);
     }
-    const result=await run(out,swapped?[]:['--resume']);
-    assert.ok([0,2].includes(result.code),result.stderr);
+    const result=await run(out,mode==='matched'?['--resume']:[]);
+    // All cases lack the actual XML page/revision membership; no route match
+    // is whole-edition acceptance, even if every physical row was rendered.
+    assert.equal(result.code,2,result.stderr);
     const stat=JSON.parse(await readFile(path.join(out,'editions.jsonl'),'utf8'));
+    assert.equal(stat.sourceInventorySha256,sourceHash);assert.equal(stat.sourcePageIdentities,'missing-namespace-comparison');
     assert.equal(stat.completeHash,seal);assert.equal(stat.fullLayoutAtBothWidths,true);
     assert.equal(stat.nativeAliasSelectionComparison,'matched');assert.equal(stat.nativeRedirectEdgeComparison,'matched');
     assert.deepEqual(stat.webDirectLanguageRedirects,proof);assert.deepEqual(stat.nativeDirectLanguageRedirects,comparison);
     assert.equal(stat.nativeDirectLanguageRedirectComparison,swapped?'different':'matched');
+    assert.equal(stat.nativeAliasViewCountComparison,skew?'different':'matched');
+    const issues=(await readFile(path.join(out,'issues.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+    assert.ok(issues.some(x=>x.problems.sourcePageIdentities==='missing-namespace-comparison'));
+    if(skew){
+      assert.equal(stat.readerReviewPending,true);
+      const diff=issues.find(x=>x.completeHash===seal && x.sourceInventorySha256===sourceHash && x.problems.aliasViewCounts)?.problems.aliasViewCounts;
+      assert.equal(diff?.comparison,'different');assert.equal(diff.differences.views,2);
+      const byName=new Map(diff.differences.examples.map(v=>[v.heading,v]));
+      for(const [i,h] of heads.entries())assert.deepEqual(byName.get(h.heading),{
+        kind:'language',heading:h.heading,web:h.selections,native:views[i].alias_matches});
+    }
     if(swapped){
-      assert.equal(result.code,2);assert.equal(stat.readerReviewPending,true);
-      const issues=(await readFile(path.join(out,'issues.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
-      const issue=issues.find(x=>x.completeHash===seal && x.problems.directLanguageRedirects?.comparison==='different');
+      assert.equal(stat.readerReviewPending,true);
+      const issue=issues.find(x=>x.completeHash===seal && x.sourceInventorySha256===sourceHash && x.problems.directLanguageRedirects?.comparison==='different');
       const diff=issue?.problems.directLanguageRedirects.differences;
       assert.equal(diff?.headings,2);
       for(const {heading,native,web} of diff.examples){

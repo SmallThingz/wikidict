@@ -26,6 +26,7 @@ if (process.argv.slice(2).join(' ') === '--help') {
   console.log('--require-source-pages requires source-bound selections and a distinct page and revision ID for every selected XML page, matched to the sealed producer index by page and counted by namespace. This does not attest content fidelity.');
   console.log('A --scroll-review row may specify sourceSense:{heading,code,section,text} for one directly owned visible definition. Add etymology (a compiled section anchor or explicit null for no origin) to require its recorded lexical owner. Its group must also match sourceInventorySha256 in the inventory.');
   console.log('An optional sourceLookup:{heading,code,section,name,target} checks one visible and keyboard-accessible lookup against the same source selection. Add fragment to require the exact dispatched section or sense; this does not attest that the destination exists. Optional tableCell:[table,row,cell] uses one-based direct section table, physical row and cell positions (not expanded spans).');
+  console.log('When supplied, alias_view_counts_sha256 binds the number of selections in each named, fixed or neutral Reader view, including zero. Compact reports without it verify only the available comparisons.');
   console.log('When the native scan reports direct_language_redirects, compare the incoming redirects that actually arrive at ordinary records in each named language. Matching stored edges and total counts alone do not prove these per-language arrivals. Alias-to-alias and feature results are excluded.');
   console.log('When the native scan reports direct_tables.link_languages, the edition scan also compares explicit language tags on links in the covered tables, including ruby readings. Older grid fingerprints alone do not check these tags.');
   console.log('A sourceTableCell:{heading,code,section,tableCell:[table,row,cell],text,header,rowspan,colspan} checks the drawn text and shape of one physical cell, including unlinked forms. Indices are one-based; nested tables and neighboring cells cannot supply the text.');
@@ -705,7 +706,7 @@ try {
     }
     const keepMainTitles=scan.nativeMainTitles&&!reviewed&&members.filter(([name])=>name.startsWith('languages/')).length>1;
     const nativeReview = scan.nativeReviewedLanguageRecords;
-    if (scan.nativeLanguageCatalogSha256 || scan.nativeMainTitles) stat.languageCatalog ??= [];
+    if (scan.nativeLanguageCatalogSha256 || scan.nativeMainTitles || scan.nativeAliasViewCountsSha256) stat.languageCatalog ??= [];
     if (scan.nativeMainTitles || scan.nativeSearchKeysSha256 || scan.nativeRedirectEdgesSha256 || scan.nativeSectionDestinationsSha256 || scan.nativeDefinitionRuns || scan.nativeSenseOwners || scan.nativeDirectTables || scan.nativeBodyDestinations) stat.searchKeyIndexes ??= {ordinary:[],redirects:{}};
     if (scan.nativeRedirectEdgesSha256) stat.redirectEdges ??= {};
     if (scan.nativeSourceRedirectSql?.namespaceRoutesSha256) stat.namespaceRoutes ??= {};
@@ -1002,13 +1003,17 @@ try {
     if(stat.invalidAliasTargets)
       await issue({completeHash,member:stat.aliasOverlay.member,memberSha256:stat.aliasOverlay.sha256},{invalidAliasTargets:stat.invalidAliasTargets});
     if(scan.nativeDirectLanguageRedirects && stat.nativeDirectLanguageRedirectComparison!=='matched')
-      await issue({completeHash},{directLanguageRedirects:{comparison:stat.nativeDirectLanguageRedirectComparison,
+      await issue({completeHash,sourceInventorySha256:sourceHash},{directLanguageRedirects:{comparison:stat.nativeDirectLanguageRedirectComparison,
         native:scan.nativeDirectLanguageRedirects,web:stat.webDirectLanguageRedirects,
         ...(stat.directLanguageRedirectDifferences && {differences:stat.directLanguageRedirectDifferences})}});
     delete stat.languageFollows;
     delete stat.aliasDestinationState;
     if (stat.nativeDestinationBoundsMismatch)
       await issue({completeHash},{nativeDestinationBoundsMismatch:stat.nativeDestinationBoundsMismatch});
+    if (stat.nativeAliasViewCountComparison && stat.nativeAliasViewCountComparison!=='matched')
+      await issue({completeHash,sourceInventorySha256:sourceHash},{aliasViewCounts:{comparison:stat.nativeAliasViewCountComparison,
+        native:stat.nativeAliasViewCountsSha256,web:stat.webAliasViewCountsSha256,
+        ...(stat.aliasViewCountDifferences && {differences:stat.aliasViewCountDifferences})}});
     if (stat.nativeAliasSelectionComparison && stat.nativeAliasSelectionComparison!=='matched')
       await issue({completeHash},{nativeAliasSelectionComparison:stat.nativeAliasSelectionComparison,
         nativeAliasViews:stat.nativeAliasViews,webAliasSelections:stat.webAliasSelections,nativeUnselectableKind:stat.nativeUnselectableKind});
