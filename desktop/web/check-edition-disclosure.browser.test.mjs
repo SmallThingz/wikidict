@@ -5739,6 +5739,117 @@ test('every credited title in the Android English development member renders its
   assert.deepEqual(failures,[]);
 });
 
+async function installedEnglishPage(t){
+  const name='English.wikblb',root=fileURLToPath(new URL('../../android/app/src/debug/assets/',import.meta.url));
+  const {source,index}=await openPublicationIndex(root,name,{size:3365898,
+    sha256:'1388760245fdfc7aaadebe1770415f44cf26e391811abae8d62b4044528b4ee3'});
+  const member={source,...index,id:name,name},views=collections([member]),reads=[],lookups=[];
+  const read=hit=>readEntry([member],hit,(m,r)=>{reads.push(r.raw_key??r.title);return m.source.read(r.offset,r.length);});
+  const page=await readerPage(t,{app:true,setup:async p=>{
+    // Only worker transport/storage are replaced; keep the real app, lookup,
+    // decoder and the member byte ranges chosen by the library.
+    await p.exposeFunction('installedReader',({type,args})=>{
+      if(type==='state')return {settings:{historyLimit:0,collapseOtherSections:false}};
+      if(type==='list')return [{id:name,name,count:index.rows.length,kind:index.metadata.kind}];
+      if(type==='search')return {hits:search(views,args.query),hasDictionaries:true};
+      if(type==='read')return read(args);
+      assert.equal(type,'exact');lookups.push([args.context,args.title,args.fragment]);
+      return readingLink(views,args,read);
+    });
+    await p.addInitScript(()=>{window.Worker=class{
+      async postMessage({id,type,args}){
+        try{this.onmessage({data:{id,value:await window.installedReader({type,args})}});}
+        catch(error){this.onmessage({data:{id,error:error.message}});}
+      }
+    };});
+  }});
+  const article=page.getByRole('article',{name:'Dictionary entry'});
+  async function openWord(origin){
+    await page.getByRole('button',{name:'Search',exact:true}).press('Enter');
+    await page.getByRole('searchbox',{name:'Find a word'}).fill(origin);
+    await page.getByRole('button',{name:'Open '+origin,exact:true}).press('Enter');
+    await article.getByRole('heading',{name:origin,exact:true,level:1}).waitFor();
+  }
+  return {page,article,member,reads,lookups,openWord};
+}
+
+test('all thirteen unfragmented links between installed English development entries round-trip by keyboard',async t=>{
+  const {page,article,member:{name},reads,lookups,openWord}=await installedEnglishPage(t);
+  const matrix={January:['month','December'],April:['month'],June:['month','July'],July:['month','June'],
+    September:['month','October'],October:['month','September'],December:['month','January']};
+  for(const [origin,targets] of Object.entries(matrix)){
+    await page.setViewportSize({width:origin==='April'?900:360,height:730});
+    await openWord(origin);
+    for(const target of targets){
+      // A second link can show the same month but address a specific sense.
+      const link=article.getByRole('link',{name:target,exact:true}).and(article.locator('a[href="#'+target+'"]'));
+      assert.equal(await link.count(),1,origin+' → '+target);
+      assert.equal(await link.getAttribute('href'),'#'+target);
+      const before=reads.length;
+      await link.press('Enter');
+      await article.getByRole('heading',{name:target,exact:true,level:1}).waitFor();
+      assert.deepEqual(lookups.at(-1),[name,target,undefined]);
+      await article.getByRole('button',{name:'Back',exact:true}).press('Enter');
+      await article.getByRole('heading',{name:origin,exact:true,level:1}).waitFor();
+      await page.waitForFunction(href=>document.activeElement?.closest('#entry a')?.getAttribute('href')===href,'#'+target);
+      assert.ok(await link.evaluate(a=>a===document.activeElement));
+      assert.deepEqual(reads.slice(before),[target,origin]);
+    }
+  }
+  assert.equal(lookups.length,13);
+});
+
+test('English Reader distinguishes installed sections from missing sense destinations in its credited dictionary',async t=>{
+  const {page,article,member,lookups,openWord}=await installedEnglishPage(t);
+  const views=collections([member]),keys=new Set(member.rows.map(row=>row.title));
+  const {linkTargetParts}=await import('./validate.js');
+  const incoming=new Map();
+  function collect(value,origin){
+    if(!value||typeof value!=='object')return;
+    if(value.kind==='link'){
+      const {title,fragment}=linkTargetParts(value.target,value.target_fragment);
+      if(fragment && title!==origin && keys.has(title)){
+        const address=title+'#'+fragment;
+        let item=incoming.get(address);
+        if(!item)incoming.set(address,item={title,fragment,origin,count:0});
+        ++item.count;
+      }
+    }
+    for(const child of Object.values(value))collect(child,origin);
+  }
+  for(const row of member.rows){
+    const e=await readEntry([member],exact(views,{context:member.id,title:row.title}),(m,r)=>m.source.read(r.offset,r.length));
+    assert.equal(e.presentation_version,'DPR2');
+    collect(e.sections,e.title);
+  }
+  const months={January:'Q108',April:'Q118',June:'Q120',July:'Q121',September:'Q123',October:'Q124',December:'Q126'};
+  const missing=new Set(Object.entries(months).map(([title,q])=>title+'#English: '+q));
+  const expected=new Map([...missing].map(key=>[key,6]));
+  for(const title of Object.keys(months))expected.set(title+'#English',7);
+  for(const [key,count] of [['pie#English',2],['pies#English',7],['rain cats and dogs#English',1],['raven#English',2],['word#Noun',2]])expected.set(key,count);
+  assert.deepEqual(new Map([...incoming].map(([key,item])=>[key,item.count])),expected);
+  // Exercise one real activation per distinct requested destination. Multiple
+  // mentions remain separately counted above, not claimed as separate UI runs.
+  const status=page.locator('#status');
+  for(const [address,{origin,title,fragment}] of incoming){
+    await openWord(origin);
+    const href='#'+encodeURIComponent(address);
+    const link=article.locator('a[href="'+href+'"]:visible').first();
+    await link.press('Enter');
+    await article.getByRole('heading',{name:title,exact:true,level:1}).waitFor();
+    assert.deepEqual(lookups.at(-1),[member.id,title,fragment],address);
+    if(missing.has(address)){
+      // These old member bytes carry the link, but not a destination for that sense.
+      assert.equal(await status.innerText(),'Section could not be opened in this entry.',address);
+      assert.ok(await article.evaluate(el=>el===document.activeElement));
+    }else{
+      assert.equal(await status.innerText(),'',address);
+      assert.equal(await article.evaluate(el=>el.contains(document.activeElement)&&document.activeElement.id),fragment,address);
+    }
+  }
+  t.diagnostic('105 fragment-bearing mentions; 12 distinct reachable destinations and 7 absent sense destinations');
+});
+
 test('legacy language lookup stops at the visible owner in the retained English development dictionary',async t=>{
   const root=fileURLToPath(new URL('../../android/app/src/debug/assets/',import.meta.url));
   const {source,index}=await openPublicationIndex(root,'English.wikblb',{size:3365898,
