@@ -678,7 +678,7 @@ def emitted_views(root, catalog, query, rows):
 
 def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=None, audit_references=False, row_factory=list,
          catalog_page_size=None, audit_alias_references=False, checkpoint=None, checkpoint_guard=None, browse_page=None,
-         source_namespace_rows=None, source_redirect_rows=None, source_availability=None, reviewed_records=None, sole_owners=None, validated_coverage=None, main_sources=None, main_fragments=None, xml_redirect_target=None, publication=False, source_redirects=None):
+         source_namespace_rows=None, source_redirect_rows=None, source_availability=None, reviewed_records=None, sole_owners=None, validated_coverage=None, main_sources=None, main_fragments=None, xml_redirect_target=None, publication=False, source_redirects=None, reviewed_main_redirects=None):
     require(root.is_dir(), 'root does not exist')
     result = dict(records=0, issues=row_factory(), annotations=row_factory(), views=[], search_matches=0,
                   duplicate_destinations=0, alias_views=0, commands=0, image_alternatives=0,
@@ -871,6 +871,12 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                     route = source_redirects.check(view['kind'], title, entry, redirect, reused)
                     if route is not None:
                         namespace_routes = hashlib.sha256(namespace_routes + route).digest()
+                if reviewed_main_redirects is not None and view['kind'] == 'language':
+                    # An edition can intentionally omit a source page. Check
+                    # what the Reader emitted; do not infer missing selections.
+                    xml_edge = reviewed_main_redirects.get(title)
+                    require((xml_edge is not None) == (redirect is not None),
+                            f'Reader main redirect role differs from reviewed XML: {title!r}')
                 if main_sources is not None and view['kind'] == 'language':
                     target = main_sources.get(title)
                     if target is None:
@@ -881,6 +887,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                     require(isinstance(redirect, dict) and
                             source_lookup_key(view['kind'], redirect.get('source_title')) == title,
                             'alias source/query mismatch')
+                    if reviewed_main_redirects is not None and view['kind'] == 'language':
+                        check_source_redirect(entry, redirect, xml_edge, 'reviewed XML', reused)
                     frame = redirect_edge_frame(redirect, actual_kind, actual_title)
                     redirect_edges = hashlib.sha256(redirect_edges + frame).digest()
                     if actual_kind == 'language' and redirect['followed']:
@@ -1972,7 +1980,8 @@ def run_audit(args, report_files):
                     validated_coverage = scan_coverage(args.root)
                     exclusions = validated_coverage[1]
                     producer_index = page_index_audit.producer_census(
-                        index_path, coverage, page_ids=producer_ids, fallback_titles=pending, reviewed_exclusions=exclusions)
+                        index_path, coverage, page_ids=producer_ids, fallback_titles=pending, reviewed_exclusions=exclusions,
+                        main_redirect_targets=reviewed_xml.get('main_redirect_targets') if reviewed_xml else None)
                     if sql_path is not None:
                         sql_before = file_binding(sql_path)
                         if redirect_path is not None:
@@ -2182,6 +2191,7 @@ def run_audit(args, report_files):
             result = scan(args.root, query, exports, observe_record=review.observe if review and (review.has_definitions or review.heading_pairs) else None,
                           reviewed_records=records, sole_owners=sole_owners, validated_coverage=validated_coverage, main_sources=main_sources, main_fragments=main_fragments,
                           publication=verify_publication, source_redirects=source_redirects,
+                          reviewed_main_redirects=reviewed_xml.get('main_redirect_targets') if reviewed_xml else None,
                           source_namespace_rows=review.namespace_rows if xml_pages is not None and dispositions is not None else None,
                           source_redirect_rows=review.redirect_rows if xml_pages is not None else None,
                           source_availability=review.source_availability if xml_pages is not None else None,

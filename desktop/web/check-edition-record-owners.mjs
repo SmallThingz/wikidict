@@ -195,6 +195,17 @@ export function creditMainSources(main, index, saved) {
   return mask.toString('base64');
 }
 
+// Compare the emitted role and both DAL1 destinations even when there is no
+// separately retained producer index. Absence from a partial scan is not loss.
+export function checkReviewedMainEdge(targets, kind, title, alias) {
+  if (!targets || (alias?.source_kind ?? kind) !== 'language') return;
+  const key=alias ? alias.source_title : title;
+  if (Object.hasOwn(targets,key)!==Boolean(alias))
+    throw Error('Reader main redirect role differs from reviewed XML: '+JSON.stringify(key));
+  if (alias && (alias.xml_target!==targets[key] || alias.target_title!==targets[key]))
+    throw Error('Reader main redirect destination differs from reviewed XML: '+JSON.stringify(key));
+}
+
 export function checkMainRedirect(main, alias) {
   if (alias.source_kind !== 'language') return;
   const source = main.get(alias.source_title), target = source?.xmlTarget;

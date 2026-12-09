@@ -4579,3 +4579,28 @@ test('dated Cherokee source headings distinguish a correctly displayed sense fro
   assert.equal(arabic.examples[0].reason,'unexpected-owner');
   assert.ok(!result.issues.some(i=>i.title==='apple'||i.title==='水')); // Japanese banner isn't an H1.
 });
+
+test('Cherokee Reader aliases preserve the emitted subset of literal main XML targets', async()=>{
+  const {checkReviewedMainEdge}=await import('./check-edition-record-owners.mjs');
+  const {retainedCherokeeMembers}=await import('./cherokee-fixtures.mjs');
+  const {decodeAlias}=await import('./blob.js');
+  const {reviewedXmlMember}=await import('./check-edition-publication.mjs');
+  const edition='chrwiktionary',date='20261001',name=edition+'-'+date+'-pages-meta-current.xml.bz2';
+  const row=[edition,date,name,366003,'10bf199f5a19af31bd1b980e9ab7b5db9e109631'];
+  const source=files=>reviewedXmlMember({edition,date,build_inputs:{files}});
+  const targets=source([row]).main_redirect_targets;
+  assert.equal(Object.keys(targets).length,53);
+  assert.equal(source([[...row.slice(0,4),'0'.repeat(40)]]),null);
+  const emitted=new Set();let direct=0,first;
+  for(const d of await retainedCherokeeMembers(true))for(const r of d.rows){
+    const alias=d.metadata.kind==='alias'?decodeAlias(await d.source.read(r.offset,r.length),r.raw_key).alias:null;
+    checkReviewedMainEdge(targets,d.metadata.kind,r.title,alias);
+    if(alias){emitted.add(alias.source_title); first??=alias;}else ++direct;
+  }
+  assert.deepEqual([direct,emitted.size],[213,51]);
+  for(const k of ['xml_target','target_title'])
+    assert.throws(()=>checkReviewedMainEdge(targets,'alias','unused',{...first,[k]:'Wrong'}),/destination differs/);
+  assert.throws(()=>checkReviewedMainEdge({},'alias','unused',first),/role differs/);
+  assert.throws(()=>checkReviewedMainEdge(targets,'language',first.source_title,null),/role differs/);
+  checkReviewedMainEdge(targets,'citations',first.source_title,null);
+});

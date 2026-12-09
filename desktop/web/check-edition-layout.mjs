@@ -14,7 +14,7 @@ import {emptyLanguageBody} from './entry-body.js';
 import {decode, decodeAlias} from './blob.js';
 import {activateLink,parityObservation} from './check-edition-viewport.mjs';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
-import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifySourceTableCell, verifyMemberLookup, verifySiblingLookup, siblingCatalogFor, verifyMemberFragments, verifySourceSense, reviewedBannerCheck, reviewedNativeLookup, datedPartitionInput, datedSourcePartitions, sourcePartitionReview, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage, observeWordPart, wordPartCoverage} from './check-edition-record-owners.mjs';
+import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifySourceTableCell, verifyMemberLookup, verifySiblingLookup, siblingCatalogFor, verifyMemberFragments, verifySourceSense, reviewedBannerCheck, reviewedNativeLookup, datedPartitionInput, datedSourcePartitions, sourcePartitionReview, reviewedLanguageRecords, creditMainSources, checkReviewedMainEdge, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage, observeWordPart, wordPartCoverage} from './check-edition-record-owners.mjs';
 import {isAliasMember, isReaderMember, directLanguageFollows, aliasDestinationJoin, aliasOverlayKeys, aliasOverlayCollisions, extendMainTitleUnion, resolveMainTitleOverflow, recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationInventory, reviewedXmlMember, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, extendDirectTables, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
@@ -691,11 +691,12 @@ try {
       return opened;
     }
 
+    const xmlCensus = reviewedXmlMember(manifest);
     const checkBanner = reviewedBannerCheck(edition,date);
     const partitionChecks = [];
     for (const [plan,rows,report] of [
       [partitionsByEdition.get(edition),'partitionRows','sourcePartitions'],
-      [await datedSourcePartitions(edition,date,sourceHash,reviewedXmlMember(manifest)),'datedPartitionRows','datedSourcePartitions'],
+      [await datedSourcePartitions(edition,date,sourceHash,xmlCensus),'datedPartitionRows','datedSourcePartitions'],
     ]) if (plan) {
       if (previous?.stat) plan.validate(stat[rows],stat.decoded);
       else stat[rows]=plan.start();
@@ -883,6 +884,7 @@ try {
             const readStarted=performance.now();
             const payload = await source.read(row.offset,row.length);
             const alias = index.metadata.kind === 'alias' ? decodeAlias(payload, row.raw_key ?? row.title) : null;
+            checkReviewedMainEdge(xmlCensus?.main_redirect_targets,index.metadata.kind,row.title,alias?.alias);
             if (alias) {
               if (reviewed) {
                 const id=checkMainRedirect(mainSources,alias.alias);

@@ -404,7 +404,25 @@ def require_fallback_titles_matched(pending, source):
             raise ValueError(f'Fallback page absent from {source} index: {ns}:{min(titles)!r}')
 
 
-def producer_census(path, coverage, *, page_ids=None, fallback_titles=None, reviewed_exclusions=()):
+class ReviewedMainRedirects:
+    """A complete literal source edge set, including the known-empty case."""
+    def __init__(self, targets):
+        self.edges = {k.encode(): v.encode() for k, v in targets.items()}
+        self.pending = set(self.edges)
+
+    def observe(self, title, target, page_id):
+        if target != self.edges.get(title, b'') or (target and title not in self.pending):
+            raise ValueError(f'Producer main redirect differs from reviewed XML at page {page_id}: {title!r}')
+        if target:
+            self.pending.remove(title)
+
+    def finish(self):
+        if self.pending:
+            raise ValueError(f'Reviewed XML main redirect absent from producer index: {min(self.pending)!r}')
+        return len(self.edges)
+
+
+def producer_census(path, coverage, *, page_ids=None, fallback_titles=None, reviewed_exclusions=(), main_redirect_targets=None):
     """Compare the retained physical index with *this* generation's sealed whole-page report.
 
     Stream coordinates are parsed, not dereferenced. This attests the input to
@@ -412,7 +430,8 @@ def producer_census(path, coverage, *, page_ids=None, fallback_titles=None, revi
     """
     if not coverage or not coverage.get('page_index_sha256'):
         raise ValueError('Publication has no sealed producer page index digest')
-    return _scan_producer_index(path, coverage, page_ids, fallback_titles, reviewed_exclusions=reviewed_exclusions)
+    return _scan_producer_index(path, coverage, page_ids, fallback_titles, reviewed_exclusions=reviewed_exclusions,
+                                main_redirect_targets=main_redirect_targets)
 
 
 def selected_index_census(path, *, page_ids=None, dump_size=None, raw_dump=None, whole_raw_export=False, expected_database=None, templates=None, modules=None, module_redirects=None, zstd_table=None, stage_offsets=False, original_slices=None):
@@ -647,7 +666,7 @@ def check_indexed_payload(stream, length, fields, label, *, full_read=False):
     return declared_escape
 
 
-def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=None, raw_dump=None, extent_owners=None, templates=None, modules=None, *, reviewed_exclusions=(), module_redirects=None, zstd_ranges=None, original_slices=None):
+def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=None, raw_dump=None, extent_owners=None, templates=None, modules=None, *, reviewed_exclusions=(), module_redirects=None, zstd_ranges=None, original_slices=None, main_redirect_targets=None):
     expected = coverage['pages_seen'] if coverage is not None else None
     digest = hashlib.sha256()
     rows, redirects, absent, absent_redirects = {}, {}, {}, {}
@@ -664,6 +683,9 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
     # second, differently numbered row cannot reuse an already consumed name.
     review_by_id = {r['page_id']: r['revision_id'] for r in reviewed_exclusions}
     review_by_title = {r['title'].encode(): r['page_id'] for r in reviewed_exclusions}
+    # Literal titles from the exact dated XML; zero edges is a positive census.
+    # Do not retain ordinary page titles or consume the caller's source table.
+    edges = None if main_redirect_targets is None else ReviewedMainRedirects(main_redirect_targets)
     matched_reviews = 0
     remaining = sum(map(len, fallback_titles.values())) if fallback_titles else 0
     ordinal = consumed = checked_extents = escaped_extents = checked_sizes = 0
@@ -700,6 +722,8 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                 if stream_id > highest_stream_id:
                     highest_stream_id = stream_id
             offset, length, page_id, revision, ns = page_fields(fields, ordinal, None if streamed else dump_size)
+            if ns == 0 and edges is not None:
+                edges.observe(fields[2], fields[3], page_id)
             if original_slices is not None:
                 original_slices.observe(page_id, revision, offset, length, fields[11] == b'1')
             if streamed:
@@ -771,6 +795,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
     if page_ids is not None:
         page_ids.seal(digest.hexdigest())
     return dict(page_index_sha256=digest.hexdigest(), input_pages=ordinal,
+                **({'reviewed_xml_main_redirects':edges.finish()} if edges is not None else {}),
                 distinct_revision_id_rows=sum(bits.bit_count() for bits in revision_bands.values()),
                 **({'module_source':dict(matched_rows=module_count, declared_digests=module_proofs,
                                         raw_dump_digests_checked=module_raw_rows)} if modules is not None else {}),
