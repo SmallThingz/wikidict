@@ -1,43 +1,8 @@
-const mediaClasses = new Set(['wikidict-media', 'audiotable']);
+import {inlineText} from './inline-text.js';
+import {sectionHeadingCompanion} from './heading-addresses.js';
+export {inlineText} from './inline-text.js';
 
-export function inlineText(values,lineBreak=' '){
-  let budget=1048576;
-  const chunks=[];
-  const items=(values,depth)=>{
-    if(depth>16||!Array.isArray(values)||(budget-=values.length)<0)throw Error('Inline text exceeds reader limit');
-    return values;
-  };
-  const text=(values,depth)=>{
-    for(const span of items(values,depth)){
-      if(span.kind==='line_break'){if(lineBreak)chunks.push(lineBreak);}
-      else if(span.inline_action_group||span.inline_box_group)text((span.inline_action_group??span.inline_box_group).spans,depth+1);
-      else if(span.ruby){
-        // Match the native plain-text projection, not the graphical layout:
-        // bases precede annotations in each segment. Never invent a delimiter
-        // when the source supplied rp or when an implicit reading is empty.
-        for(const segment of items(span.ruby.segments,depth+1)){
-          text(segment.gap_before,depth+1);
-          for(const base of items(segment.bases,depth+1)){
-            text(base.gap_before,depth+1);text(base.spans,depth+1);
-          }
-          for(const annotation of items(segment.annotations,depth+1)){
-            text(annotation.gap_before,depth+1);
-            if(annotation.explicit_fallback){
-              text(annotation.fallback_before,depth+1);text(annotation.spans,depth+1);text(annotation.fallback_after,depth+1);
-            }else{
-              const start=chunks.length;
-              chunks.push('（');text(annotation.spans,depth+1);
-              if(chunks.length===start+1)chunks.pop();else chunks.push('）');
-            }
-          }
-        }
-      }else if(span.text)chunks.push(span.text);
-      if(span.trail)chunks.push(span.trail);
-    }
-  };
-  text(values,0);
-  return chunks.join('');
-}
+const mediaClasses = new Set(['wikidict-media', 'audiotable']);
 
 function previewText(block) {
   return inlineText((block.spans || [])
@@ -104,24 +69,34 @@ function appendClue(clue,text) {
 }
 
 export function entryClue(entry) {
-  const blocks=entry.sections.flatMap(section=>section.blocks);
-  let first='',headword=false;
-  for(const block of previewContent(blocks)){
+  let first='',collectBody=false;
+  function* blocks(omitCompanions){
+    for(const section of entry.sections){
+      const companion=omitCompanions?sectionHeadingCompanion(section):null;
+      for(const block of section.blocks){
+        if(block===companion){
+          // The displayed section summary is not its authored body. If it
+          // would have been our first clue, collect body runs in reading order.
+          if(!first)collectBody=true;
+        }else yield block;
+      }
+    }
+  }
+  for(const block of previewContent(blocks(true))){
     if(block.kind==='definition'){
       const meaning=previewText(block);
       if(meaning)return appendClue('',meaning);
     }else if(!first&&!block.table){
-      first=previewText(block);
-      headword=!!first&&first===entry.title;
-      if(headword)first=appendClue('',first);
-    }else if(headword&&first.length<417&&!block.table&&
-             block.kind!=='heading'&&block.kind!=='preformatted'&&block.kind!=='blank'&&block.kind!=='rule'){
-      // A literal headword isn't a meaning. Keep the authored explanation
-      // after it; never turn a section label or standalone code into one.
       const text=previewText(block);
+      if(text && text===entry.title)collectBody=true;
+      first=appendClue('',collectBody?text.replace(/\s+/gu,' '):text);
+    }else if(collectBody&&first.length<417&&!block.table&&
+             block.kind!=='heading'&&block.kind!=='preformatted'&&block.kind!=='blank'&&block.kind!=='rule'){
+      // Keep the authored explanation, not another label or standalone code.
+      const text=previewText(block).replace(/\s+/gu,' ');
       if(text){
         const next=appendClue(first,text);
-        if(next===first)headword=false;
+        if(next===first)collectBody=false;
         first=next;
       }
     }
@@ -129,7 +104,7 @@ export function entryClue(entry) {
   if(first)return first;
   // Match the native table-only saved clue: caption, then cells in source order.
   let clue='';
-  for(const run of previewContent(blocks,true)){
+  for(const run of previewContent(blocks(false),true)){
     const text=previewText(run).replace(/\s+/gu,' ');
     if(!text)continue;
     const next=appendClue(clue,text);

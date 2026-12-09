@@ -1,6 +1,6 @@
 // Shared by in-worker lookup and the reading view. These compatibility IDs
 // exist only in old records without a stored heading-address representation.
-import {inlineText} from './preview.js';
+import {inlineText} from './inline-text.js';
 
 export const poemTokens = span => (span.classes || '').split(/[ \t\r\n\v\f]+/).filter(Boolean);
 export const isPoem = span => poemTokens(span).includes('wikidict-poem');
