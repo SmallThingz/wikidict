@@ -5662,6 +5662,34 @@ class VerifiedPublicationInventoryTests(PublicationCompilerFixture):
                                 with lzma.open(target/(name + '.xz')) as completed:
                                     self.assertEqual(completed.read(), raw)
 
+    def test_only_reserved_unclassified_publications_may_lack_the_language_code(self):
+        # Retain the original Writer's record bytes. Change only the language
+        # header: valid filenames and fresh matching hashes cannot repair it.
+        fixture = Path(__file__).resolve().parents[2]/'desktop/web/testdata/or-audio/3667.wikblb'
+        raw = fixture.read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),'fa5327f158ffb72ba90b48b8233f693600c6351ed571726d6d425fc68b450057')
+        prefix = b'WIKBLB08\x01'
+        self.assertTrue(raw.startswith(prefix+b'\0Unclassified\0'))
+        _,body = raw[len(prefix)+1:].split(b'\0',1)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'member.xz'
+            for heading,code,valid in [(b'Unclassified',b'',True),(b'Unclassified ',b'',False),
+                                       (b'Pol',b'',False),(b'Pol',b'pl',True)]:
+                member = 'languages/'+hashlib.sha256(heading).hexdigest()+'.wikblb'
+                blocks = [prefix,code,b'\0',heading,b'\0',body]
+                packed = b''.join(lzma.compress(block,preset=0) for block in blocks)
+                path.write_bytes(packed)
+                with self.subTest(heading=heading,code=code):
+                    if valid:
+                        self.assertEqual(b._hash_blob_blocks(iter(blocks),member)['size'],sum(map(len,blocks)))
+                        self.assertEqual(b._hash_existing_publication_member(member+'.xz',path),
+                                         hashlib.sha256(packed).hexdigest())
+                    else:
+                        with self.assertRaisesRegex(ValueError,'Unclassified'):
+                            b._hash_blob_blocks(iter(blocks),member)
+                        with self.assertRaisesRegex(ValueError,'Unclassified'):
+                            b._hash_existing_publication_member(member+'.xz',path)
+
     def test_language_header_crosses_xz_streams_and_binds_the_unread_compressed_tail(self):
         heading = ' \ufeff𐐀 '
         name = 'languages/' + hashlib.sha256(heading.encode()).hexdigest() + '.wikblb'
@@ -5696,7 +5724,7 @@ class VerifiedPublicationInventoryTests(PublicationCompilerFixture):
             records = {}
             for index, heading in enumerate(headings):
                 name = 'languages/' + hashlib.sha256(heading.encode()).hexdigest() + '.wikblb'
-                logical = b'WIKBLB08\x01' + b'x' * index + b'\0' + heading.encode() + b'\0'
+                logical = b'WIKBLB08\x01' + b'x' * (index + 1) + b'\0' + heading.encode() + b'\0'
                 records[name] = {'size': len(logical), 'sha256': hashlib.sha256(logical).hexdigest()}
                 (staging / (name + '.xz')).write_bytes(lzma.compress(logical, preset=0))
             with patch.object(b, 'PROJECT', root), patch.object(b.subprocess, 'run', wraps=b.subprocess.run) as listing:

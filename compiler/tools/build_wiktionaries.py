@@ -10673,6 +10673,9 @@ def publication_inventory(root, *, allow_raw=False, allow_fallback_pair=False, h
         raise ValueError('Multiple published fallback reports')
     return inventory
 
+_UNCLASSIFIED_MEMBER = 'languages/' + hashlib.sha256(b'Unclassified').hexdigest() + '.wikblb'
+
+
 def _check_member_owner(blocks, member, digest=None, empty_members=None):
     """Check the native header in the same pass that authenticates the file."""
     language = member.startswith('languages/')
@@ -10682,6 +10685,7 @@ def _check_member_owner(blocks, member, digest=None, empty_members=None):
     expected = b'WIKBLB08' + bytes([kind])
     prefix = bytearray()
     language_code_ended = False
+    empty_code = False
     heading = hashlib.sha256()
     heading_size = 0
     consumed = 0
@@ -10720,6 +10724,7 @@ def _check_member_owner(blocks, member, digest=None, empty_members=None):
         if not language_code_ended:
             end = block.find(b'\0', start, stop)
             language_code_ended = end >= 0
+            empty_code = language_code_ended and offset + end == len(expected)
             start = end + 1 if language_code_ended else stop
         if language_code_ended:
             end = block.find(b'\0', start, stop)
@@ -10729,6 +10734,10 @@ def _check_member_owner(blocks, member, digest=None, empty_members=None):
             if end >= 0:
                 if not heading_size or member != 'languages/' + heading.hexdigest() + '.wikblb':
                     raise ValueError('Publication member does not match its compiled language heading: ' + member)
+                # The native verifier and Web publication reader reserve the
+                # empty code for one literal heading, not an arbitrary label.
+                if empty_code and member != _UNCLASSIFIED_MEMBER:
+                    raise ValueError('Only the Unclassified publication heading may lack a language code')
                 return finish(end + 1 == len(block))
         if consumed >= 1024 * 1024:
             raise ValueError('Publication language header exceeds native Reader limit: ' + member)
