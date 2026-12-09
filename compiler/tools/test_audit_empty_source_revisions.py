@@ -123,6 +123,35 @@ class EmptySourceRevisionTests(unittest.TestCase):
         self.assertEqual(totals['acyclic_chain_lengths'][702],2)
         self.assertEqual(totals['acyclic_chain_lengths'][2],2)
 
+    def test_source_census_cannot_pass_an_unavailable_revision_of_any_model(self):
+        import re
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for tag,expected in [
+                    ('', 'missing'),
+                    ('<text bytes="36" deleted="deleted"/>', 'suppressed'),
+                    ('<text bytes="36" location="external"/>', 'external'),
+                    ('<text bytes="36"/>', 'stub'),
+                    ('<text bytes="0"/>', 'stored')]:
+                with self.subTest(tag=tag):
+                    xml,_,review = export('aawiktionary',False)
+                    # A non-wikitext page, not in the lexical namespace. Its
+                    # withheld main slot still counts against whole-source coverage.
+                    xml = xml.replace(b'<model>wikitext</model><format>text/x-wiki</format>',
+                                      b'<model>css</model><format>text/css</format>',1)
+                    xml = re.sub(rb'<text [^>]+>[^<]+</text><sha1>[^<]*</sha1>',tag.encode(),xml,count=1)
+                    raw = bz2.compress(xml)
+                    source = review['sources'][0]
+                    source.update(bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest())
+                    member = root/source['path']; member.parent.mkdir(parents=True,exist_ok=True); member.write_bytes(raw)
+                    result, = audit_selection(root,[review])
+                    ok = expected == 'stored'
+                    self.assertEqual(result['status'],'checked' if ok else 'source-unavailable')
+                    self.assertIs(result['all_main_bodies_stored'],ok)
+                    self.assertEqual(result['main_text_rows'],{'stored':3} if ok else {'stored':2,expected:1})
+                    self.assertEqual(result['mismatched_pages'],0)
+                    self.assertEqual(result['distinct_current_revisions'],3)
+
     def test_size_contradiction_requires_two_eligible_matching_digests_on_this_body(self):
         xml = export('aawiktionary',True)[0]
         claim = b'aszrtp94kzk3lkzcbjeyq5f0ukvvcvo'

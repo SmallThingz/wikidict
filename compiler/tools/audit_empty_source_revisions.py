@@ -28,7 +28,8 @@ def audit_member(stream, review, source, graph=None):
     reader = CompressedDigestReader(stream, sha256=True)
     with bz2.BZ2File(reader) as xml:
         try:
-            pages.read_member(xml, review['edition'], id_masks=ids, revision_bands=revisions, on_revision_mismatch=issues.record, redirect_graph=graph)
+            pages.read_member(xml, review['edition'], id_masks=ids, revision_bands=revisions,
+                              measure_original=True, on_revision_mismatch=issues.record, redirect_graph=graph)
         except RevisionMetadataMismatch as error:
             if error.issue is not None or not issues.pages:
                 raise
@@ -40,7 +41,10 @@ def audit_member(stream, review, source, graph=None):
     if (pages.namespace_rows != review['namespace_counts'] or n != review['total_pages'] or
             any(sum(bits.bit_count() for bits in bands.values()) != n for bands in (ids, revisions))):
         raise ValueError('XML page or current revision population differs from dated review')
-    return dict(edition=review['edition'], status='source-mismatch' if issues.pages else 'checked',
+    stored = pages.main_text_rows.keys() <= {'stored'}
+    status = 'source-mismatch' if issues.pages else 'checked' if stored else 'source-unavailable'
+    return dict(edition=review['edition'], status=status,
+                main_text_rows=pages.main_text_rows, all_main_bodies_stored=stored,
                 xml_sha256=source['sha256'], xml_sha1=reader.digest.hexdigest(), compressed_bytes=source['bytes'],
                 pages=n, distinct_current_revisions=n, source_availability=pages.source_availability,
                 matched_slot_sha1=pages.matched_main_text_sha1_rows, matched_revision_sha1=pages.matched_revision_sha1_rows,
