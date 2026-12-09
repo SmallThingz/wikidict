@@ -17,14 +17,14 @@ export async function directMembers() {
   return members;
 }
 
-export async function serveActions(page,members,reads,{holdSecondPage=false}={}) {
+export async function serveActions(page,members,reads,{holdSecondPage=false,beforeSave}={}) {
   const worker=await readFile(new URL('../../import-worker.js',import.meta.url),'utf8');
   const start=worker.indexOf('const loaded=new Map();');
   assert.ok(start>=0 && worker.lastIndexOf('const loaded=new Map();')===start);
   let state={settings:{historyLimit:0}};
   const action=vm.runInNewContext(worker.slice(start)+'\naction',{self:{},...api,
     async dbcall(store,mode,use) {
-      if (store==='state') return use({get:()=>state,put:value=>{state=value;}});
+      if (store==='state') return use({get:()=>state,put:async value=>{await beforeSave?.(value);state=value;}});
       assert.equal(store,'dictionaries');assert.equal(mode,'readonly');
       return use({getAll:()=>members,get:id=>members.find(m=>m.id===id)});
     },
