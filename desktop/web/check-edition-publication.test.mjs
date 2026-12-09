@@ -4133,3 +4133,11 @@ test('overflow comparison reopens each distinct pinned key set once and preserve
     assert.equal(await resolveMainTitleOverflow({...stat,...extra},members,open),undefined);
   assert.deepEqual(opened,[]);
 });
+
+test('a painted orphan table cell leaves an otherwise complete edition pending review',()=>{
+  const base={selectedStatus:'built',members:1,completedMembers:1,indexFailures:0,indexed:1,decoded:1,views:[1,1],byKind:{language:1}};
+  const members=[['languages/'+sha('Esperanto')+'.wikblb']],scan={nativeComparison:'matched',nativeScanStatus:'passed',nativeDistinctDestinations:1};
+  const assess=categories=>editionCoverage({...base,categories},scan,members);
+  assert.notEqual(assess({}).readerReviewPending,true);
+  const bad=assess({visibleTableTailCandidates:2});assert.equal(bad.fullLayoutAtBothWidths,true);assert.equal(bad.readerReviewPending,true);
+});

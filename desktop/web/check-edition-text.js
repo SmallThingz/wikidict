@@ -770,6 +770,28 @@ function checkTableGrids(entry, main, problems) {
   }
 }
 
+// A detached wiki cell can still look like successfully rendered body text.
+// Only flag the adjacent, painted sequence table -> attributed cell line ->
+// literal table terminator in one section. A code sample is not evidence.
+function checkTableTails(main, problems) {
+  for(const wrap of main.querySelectorAll('details > .table-scroll')){
+    const row=wrap.nextElementSibling,close=row?.nextElementSibling;
+    if(!row?.matches('.block.paragraph')||!close?.matches('.block.paragraph'))continue;
+    const body=row.querySelector(':scope > .body'),end=close.querySelector(':scope > .body');
+    if(!body||!end||end.textContent.trim()!=='|}'||end.querySelector('code,pre')||body.querySelector('code,pre'))continue;
+    const text=normalizeVisibleText(drawnBodyText(body));
+    if(!/^(?:\|\||!!)\s*(?:bgcolor|style|class|rowspan|colspan|align|valign|width|height|scope)\s*=/iu.test(text)||
+       !text.slice(2).includes('|')||drawnBodyText(end).trim()!=='|}')continue;
+    const table=wrap.querySelector(':scope > table');
+    if(!table?.rows.length||!textCanPaint(table)||!table.getClientRects().length)continue;
+    problems.visibleTableTailCandidates=(problems.visibleTableTailCandidates??0)+1;
+    if(problems.visibleTableTailCandidates<=4)(problems.visibleTableTailExamples??=[]).push({
+      section:wrap.parentElement.id,rows:table.rows.length,lastRowCells:table.rows[table.rows.length-1].cells.length,
+      cellMarkup:text.slice(0,160)
+    });
+  }
+}
+
 export function entryTextProblems(entry, renderedText, bodyNodes, alternateText = [], main) {
   const problems = {}, texts = [renderedText, ...alternateText].map(normalizeVisibleText);
   // A quotation can contain the same spelling. Report each visible occurrence
@@ -856,6 +878,7 @@ export function entryTextProblems(entry, renderedText, bodyNodes, alternateText 
     checkDefinitionOwners(entry, main, problems);
     checkSenseDetails(entry, main, problems);
     checkTableGrids(entry, main, problems);
+    if(texts[0].includes('|}')&&(texts[0].includes('||')||texts[0].includes('!!')))checkTableTails(main,problems);
   }
   return problems;
 }

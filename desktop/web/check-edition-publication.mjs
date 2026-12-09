@@ -1754,7 +1754,7 @@ export function editionCoverage(stat, scan, members, mainSources) {
       stat.categories?.visiblePropertyInvocationCandidates > 0 || stat.categories?.visiblePositionalParameterCandidates > 0 ||
       stat.categories?.citationMarkerDestinationCandidates > 0 || stat.categories?.visibleCitationMarkupCandidates > 0 || stat.categories?.emptyVisibleBody > 0 || stat.categories?.missingRepeatedSectionSenses > 0 || stat.categories?.missingSectionSenses > 0 ||
       stat.categories?.sectionSenseOrder > 0 || stat.categories?.surplusSectionSenses > 0 || stat.categories?.sectionLinkMismatches > 0 ||
-      stat.categories?.tableGridMismatches > 0 || stat.categories?.senseDetailMismatches > 0)
+      stat.categories?.visibleTableTailCandidates > 0 || stat.categories?.tableGridMismatches > 0 || stat.categories?.senseDetailMismatches > 0)
     coverage.readerReviewPending = true;
   if (stat.namespaceCoverageTotals?.reviewed_nonlexical_rows > 0)
     coverage.reviewedExclusionSources = scan.nativeXmlStoredExclusions === stat.namespaceCoverageTotals.reviewed_nonlexical_rows
