@@ -5943,3 +5943,48 @@ test('the Gaelic cù article folds its etymology and pronunciation independently
   assert.equal(await toggle.evaluate(node=>node===document.activeElement),true);
   assert.equal(await page.locator('details#Freumhachadh').evaluate(node=>node.open),true);
 });
+
+test('Serbian 日 follows every authored Wikipedia route through the selected interwiki map',async t=>{
+  const root=new URL('../../compiler/src/encoder/testdata/sr-ji-mul210/',import.meta.url);
+  async function retained(name,sha) {
+    const bytes=await readFile(new URL(name,root));
+    assert.equal(createHash('sha256').update(bytes).digest('hex'),sha);
+    return bytes.toString('utf8');
+  }
+  const [source,map,reply]=await Promise.all([
+    retained('page.expanded.wikitext','c042ac0556b81424befbc42f554eee90b2b549dfc59db9bf4116563b0a83bea0'),
+    retained('interwiki-map.tsv','6acb804b7572f7118146979fca3d3c94753822034340d09315ed43dbece8b7e0'),
+    retained('chinese-reader.json','6931dcefa5d048090138106d16855d9348b8b34f2e2022b94fc453267a938090')
+  ]);
+  const routes=map.split('\n').filter(s=>s.startsWith('w\t'));
+  assert.equal(routes.length,1);
+  const template=routes[0].split('\t')[5];
+  assert.equal(template,'https://sr.wikipedia.org/wiki/$1');
+  // This retained language record includes the international and Chinese sections,
+  // not the later Japanese, Korean, Okinawan, Old Japanese and Vietnamese sections.
+  const headings=[...source.matchAll(/^==(?!=).*?(?<!=)==[ \t]*$/gm)];
+  assert.match(headings[0][0],/међународно/);
+  assert.match(headings[1][0],/Кинески/);
+  assert.match(headings[2][0],/Јапански/);
+  const owned=source.slice(0,headings[2].index).replaceAll('&#x3A;',':');
+  const expected=[...owned.matchAll(/\[\[:?w:([^\[\]|]+)(?:\|[^\]\n]*)?\]\]/gi)]
+    .map(([,title])=>new URL(template.replace('$1',title.replaceAll(' ','_'))).href);
+  assert.equal(expected.length,34);
+  const page=await readerPage(t);
+  const links=await page.evaluate(async reply=>{
+    const {validate}=await import('/validate.js'),{renderEntry}=await import('/renderer.js');
+    const [entry]=validate(JSON.parse(reply)).entries;
+    const main=document.querySelector('main');
+    main.append(renderEntry(entry,()=>{}));
+    for(const d of main.querySelectorAll('details')) d.open=true;
+    window.visits=[];
+    main.addEventListener('click',e=>{e.preventDefault();window.visits.push(e.target.closest('a')?.href);});
+    return [...main.querySelectorAll('a[href]')].filter(a=>new URL(a.href).hostname.endsWith('.wikipedia.org')).map(a=>a.href);
+  },reply);
+  assert.deepEqual(links.toSorted(),expected.toSorted()); // repeated destinations count too
+  const fragment=page.getByRole('link',{name:'composition',exact:true});
+  assert.ok(await fragment.isVisible());
+  await fragment.focus();
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await page.evaluate(()=>window.visits),[expected[0]]);
+});
