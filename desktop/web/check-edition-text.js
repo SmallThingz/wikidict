@@ -52,10 +52,11 @@ export function hasRenderedHeading(main, entry, requireSpelling = false) {
 }
 
 // Range rectangles describe the scrollable text even when clip-path removes
-// every painted pixel. Keep the Reader's live message in the accessibility
-// tree; only exclude it from article geometry while its actual clip applies.
+// every painted pixel. Keep accessible messages and authored screen-reader
+// text in the document. Skip their ranges only while their CSS clips apply.
 export function* articleGeometryText(main) {
   const walker = main.ownerDocument.createTreeWalker(main,NodeFilter.SHOW_TEXT);
+  const hasClippedBodies = !!main.querySelector('.compiled-clipped-body');
   let node;
   while ((node = walker.nextNode())) {
     const owner = node.parentElement;
@@ -63,6 +64,16 @@ export function* articleGeometryText(main) {
     const style = getComputedStyle(owner);
     if (!textCanPaint(owner, style) ||
         (style.clipPath === 'inset(50%)' && owner.matches(':is(.inline-audio-control,.phonos-control) > .audio-control-status[role="status"]'))) continue;
+    if (hasClippedBodies) {
+      // The actual text can be several inline formatting runs below its
+      // positioned clipping box. An unclipped occurrence still counts.
+      const body = owner.closest('.compiled-clipped-body');
+      if (body) {
+        const clip = body === owner ? style : getComputedStyle(body);
+        if (clip.clipPath === 'inset(50%)' ||
+            (clip.position === 'absolute' && clip.clip === 'rect(0px, 0px, 0px, 0px)')) continue;
+      }
+    }
     yield node;
   }
 }

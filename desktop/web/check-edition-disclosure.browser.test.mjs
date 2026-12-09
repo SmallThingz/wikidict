@@ -4954,6 +4954,32 @@ async function hungarianExteriorEntry() {
   return readEntry([m],exact(collections([m]),{title,context:name}),(owner,row)=>owner.source.read(row.offset,row.length));
 }
 
+test('Hungarian accessibility-only infobox text is not an unreachable painted range',async t=>{
+  const entry=await hungarianExteriorEntry(),page=await readerPage(t);
+  const label='Tooltip time to peak concentrations';
+  await page.setViewportSize({width:360,height:800});
+  await page.evaluate(async()=>{window.Product=Object.assign({},...await Promise.all([
+    import('/renderer.js'),import('/media.js'),import('/check-edition-text.js'),import('/check-edition-link-name.js')]));});
+  const [batch]=await page.evaluate(inspectBatch,{edition:'huwiktionary',entries:[entry]});
+  assert.ifError(batch.error);
+  const body=page.locator('.compiled-clipped-body').filter({hasText:label});
+  assert.equal(await body.count(),1);
+  assert.match(await body.ariaSnapshot(),/Tooltip time to peak concentrations/);
+  const included=()=>page.evaluate(label=>Array.from(Product.articleGeometryText(document.querySelector('main')),
+    node=>node.data).includes(label),label);
+  assert.equal(await included(),false);
+  const scroll=await page.evaluate(inspectScroll);
+  assert.ok(scroll.outsideNodes>0);
+  assert.equal(scroll.reachableNodes,scroll.outsideNodes);
+  // Both independent CSS clips hide the semantic body. Removing just the
+  // class's clip-path is not enough to expose it; removing both really is.
+  await body.evaluate(el=>{el.style.clipPath='none';el.style.overflow='visible';});
+  assert.equal(await included(),false);
+  await body.evaluate(el=>{el.style.clip='auto';});
+  assert.equal(await included(),true);
+  assert.ok((await page.evaluate(inspectScroll)).outsideNodes>scroll.outsideNodes);
+});
+
 test('the Hungarian Reader keeps the addressed heading on screen, not the middle of its definition list',async t=>{
   const entry=await hungarianExteriorEntry();
   const section=entry.sections.find(s=>s.title==='Alkalmazási területek');
