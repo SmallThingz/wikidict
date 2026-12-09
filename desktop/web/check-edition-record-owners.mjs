@@ -789,6 +789,74 @@ export async function datedSourcePartitions(edition,date,inventory,xmlCensus) {
   })})));
 }
 
+// Body illustrations are source obligations, not a count of catalog files or
+// navigation-table images. This witness covers the file, requested width and
+// default File action; it does not certify float geometry, alt text or pixels.
+export const bodyImageInput='chr-terminal-doc/body-images.json';
+const bodyImageHash='35939204175e183771a6bfbd6f5f07a0e428bc9feb502e75dfd1a563a12e8ea2';
+export async function datedBodyImages(edition,date,inventory,xmlCensus) {
+  if (edition!=='chrwiktionary' || date!=='20261001' || !/^[a-f0-9]{64}$/.test(inventory??'') ||
+      xmlCensus?.sha1!=='10bf199f5a19af31bd1b980e9ab7b5db9e109631' || xmlCensus.size!==366003) return null;
+  const {wiki,date:when,xml_sha1,width_px,cases}=JSON.parse(await reviewedInput(bodyImageInput,bodyImageHash));
+  assert.ok(wiki===edition && when===date && xml_sha1===xmlCensus.sha1);
+  const titles=new Map(cases.map(({title},i)=>[title,i]));
+  return {
+    casesSha256:bodyImageHash,
+    start:()=>cases.map(()=>({rows:0,matched:0})),
+    validate(rows,decoded) {
+      assert.ok(Array.isArray(rows) && rows.length===cases.length &&
+        rows.every(r=>r && Number.isSafeInteger(r.rows) && Number.isSafeInteger(r.matched) &&
+          r.matched>=0 && r.matched<=r.rows) && rows.reduce((n,r)=>n+r.rows,0)<=decoded,
+        'Invalid source body image checkpoint');
+    },
+    observe(rows,entry) {
+      if(entry.kind!=='language' || entry.alias || entry.redirect) return;
+      const i=titles.get(entry.title);
+      if(i===undefined) return;
+      const want=cases[i], state=rows[i];
+      ++state.rows;
+      const sections=entry.sections.filter(s=>s.level===want.level && s.title===want.section);
+      if(sections.length!==1)return;
+      let images=0, actions=0, matching=0;
+      function inspect(s) {
+        const action=s.kind==='link' && s.target==='File:'+want.file && s.target_fragment==null;
+        if(action)++actions;
+        if(s.image?.file===want.file) {
+          ++images;
+          if(action && s.image.width_px===width_px)++matching;
+        }
+      }
+      function flow(parts) {
+        for(const p of parts) {
+          if(p.kind==='inline')p.spans.forEach(inspect);
+          else if(p.kind==='figure' && p.figure?.image_span)inspect(p.figure.image_span);
+          else if(p.kind==='scope')flow(p.scope.parts);
+        }
+      }
+      function blocks(items) {
+        for(const b of items) {
+          if(b.kind==='container')blocks(b.container.blocks);
+          else if(b.kind==='paragraph'){
+            if(b.flow)flow(b.flow);
+            else if(b.figure?.image_span)inspect(b.figure.image_span);
+            else b.spans.forEach(inspect);
+          }
+        }
+      }
+      blocks(sections[0].blocks);
+      if(images===1 && actions===1 && matching===1)++state.matched;
+    },
+    finish(rows,complete) {
+      const issues=cases.flatMap(({page,revision,title},i)=>{
+        const r=rows[i];
+        return r.rows===1 && r.matched===1 ? [] : [{page,revision,title,...r}];
+      });
+      return {expected:cases.length,matched:cases.length-issues.length,
+        status:!complete?'incomplete-scan':issues.length?'different':'matched',issues};
+    }
+  };
+}
+
 // Ordered direct definition blocks only. Preserve literal text, Unicode scalar
 // link ranges and targets, and emphasis. Another section cannot supply them.
 function definitionDigest(runs) {

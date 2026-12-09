@@ -2032,6 +2032,8 @@ def run_audit(args, report_files):
                 tooling = [Path(__file__), Path(audit_checkpoint.__file__), Path(source_definition_audit.__file__),
                            Path(nonlexical.__file__), Path(edition_publication.__file__), Path(raw_export_extents.__file__),
                            Path(missing_snapshot.__file__)]
+                if args.definition_dump and source_definition_audit.chr_body_image_member(publication):
+                    tooling.append(source_definition_audit.CHR_BODY_IMAGE_ORACLE)
                 if args.source_inventory_sha256 or args.definition_dump:
                     tooling.append(edition_publication.REVIEWED_SOURCE_PAGE_COUNTS)
                 if index_path is not None or args.definition_dump:
@@ -2143,7 +2145,7 @@ def run_audit(args, report_files):
                 try:
                     review = SourceDefinitions('', args.root, args.definition_dump, args.definition_registry, checkpoint=checkpoint,
                                                fallback_titles=fallback_titles, reviewed_exclusions=exclusions, track_main_redirects=track_main_redirects,
-                                               producer_page_ids=producer_ids)
+                                               producer_page_ids=producer_ids, manifest=publication if verify_publication else None)
                 except RevisionMetadataMismatch as error:
                     # The selected manifest and source inventory matched on
                     # entry. A failed XML read is NOT a completed native scan
@@ -2188,7 +2190,7 @@ def run_audit(args, report_files):
             main_fragments = {}
             records = edition_publication.reviewed_language_records(source_review, sole_owners=sole_owners, main_fragments=main_fragments,
                                                                     main_sources=main_sources, include_source_cohort=True)
-            result = scan(args.root, query, exports, observe_record=review.observe if review and (review.has_definitions or review.heading_pairs) else None,
+            result = scan(args.root, query, exports, observe_record=review.observe if review and (review.has_definitions or review.heading_pairs or review.chr_body_images) else None,
                           reviewed_records=records, sole_owners=sole_owners, validated_coverage=validated_coverage, main_sources=main_sources, main_fragments=main_fragments,
                           publication=verify_publication, source_redirects=source_redirects,
                           reviewed_main_redirects=reviewed_xml.get('main_redirect_targets') if reviewed_xml else None,
@@ -2250,7 +2252,11 @@ def run_audit(args, report_files):
                         require(all(nouns[k] == authority[k] for k in ('xml_sha1','table_sha256','pages','definitions')),
                                 'Source noun list census differs from reviewed generation')
                 fragments = definitions.get('reviewed_section_destinations')
-                if definitions['unmatched'] or (fragments and fragments['unmatched_ids']) or (nouns and nouns['organized_pages'] != nouns['pages']):
+                body_images = definitions.get('reviewed_body_images')
+                if body_images is not None:
+                    result['reviewed_body_images'] = body_images
+                if (definitions['unmatched'] or (fragments and fragments['unmatched_ids']) or
+                        (nouns and nouns['organized_pages'] != nouns['pages']) or (body_images and body_images['unmatched'])):
                     result['status'] = 'failed'
                 examples = len(definitions['examples'])
                 if definitions['unmatched'] > examples:
@@ -2310,7 +2316,7 @@ def run_audit(args, report_files):
     if args.summary_json:
         summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'error', 'attempted_xml_revision', 'records', 'empty_language_records',
                                           'search_keys_sha256', 'redirect_edges_sha256', 'alias_view_counts_sha256', 'direct_language_redirects',
-                                          'section_destinations_sha256', 'direct_body_destinations', 'direct_definition_runs', 'direct_tables', 'sense_owners', 'direct_noun_lists', 'language_catalog_sha256', 'shared_redirect_edge_variants',
+                                          'section_destinations_sha256', 'direct_body_destinations', 'direct_definition_runs', 'direct_tables', 'sense_owners', 'direct_noun_lists', 'reviewed_body_images', 'language_catalog_sha256', 'shared_redirect_edge_variants',
                                           'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
                                           'fixed_source_count_mismatches', 'language_record_count_mismatches', 'language_destination_mismatches',
                                           'publication_manifest_sha256',
@@ -2349,6 +2355,9 @@ def run_audit(args, report_files):
             if fragments := score.get('reviewed_section_destinations'):
                 print(f"SOURCE_SECTION_DESTINATIONS matched={fragments['matched']} expected={fragments['eligible']} "
                       f"title={fragments['title']!r}")
+        if images := result.get('reviewed_body_images'):
+            print(f"SOURCE_BODY_IMAGES matched={images['matched']} expected={images['eligible']} "
+                  f"unmatched={images['unmatched']}")
         if nouns := result.get('direct_noun_lists'):
             print(f"DIRECT_NOUN_LISTS organized={nouns['organized_pages']} expected={nouns['pages']} "
                   f"definitions={nouns['definitions']}")
