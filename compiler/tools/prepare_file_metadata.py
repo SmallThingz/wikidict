@@ -37,6 +37,8 @@ MAX_TITLES = 250_000
 MAX_SQL_ROWS = 1_000_000
 MAX_URL = 7 * 1024
 SCHEMA = 'wikidict.file-metadata-capture.v1'
+# Last collector before target-ID seeds; its original input contract permits image/il_to only.
+LEGACY_SQL_COLLECTOR = 'cc8684fd9d0b8e38d4ccf53730cb0863249b2706132c474a2c5c42c0e738d802'
 EVIDENCE_FIELDS = ('namespace_registry', 'input_sources', 'dumpstatus', 'russian_variants', 'batches', 'artifacts')
 REPO = Path(__file__).resolve().parent.parent
 SPACES = set(' _\t\r\n') | {chr(x) for x in (0xa0, 0x1680, 0x180e, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000)} | {chr(x) for x in range(0x2000, 0x200b)}
@@ -276,23 +278,91 @@ def seed_file(path, kind, titles, registry, russian):
             add_candidate(titles, line, registry, russian)
 
 
-def seed_sql(path, status, titles, registry, russian):
-    table = next((name for name in ('image', 'imagelinks') if path.name == f'{registry.wiki}-{registry.date}-{name}.sql.gz'), None)
-    if table is None:
-        raise ValueError('Expected matching dated image or imagelinks SQL')
-    job = status.get('jobs', {}).get(table + 'table', {})
-    expected = job.get('files', {}).get(path.name, {})
-    identity = fingerprint(path)
-    if (job.get('status') != 'done' or identity['size'] != expected.get('size')
-            or identity['sha1'] != expected.get('sha1')
-            or expected.get('url') != f'/{registry.wiki}/{registry.date}/{path.name}'):
-        raise ValueError('SQL differs from pinned dumpstatus size/SHA1/URL')
-    for number, (name,) in enumerate(sql_rows(path, ('img_name' if table == 'image' else 'il_to',)), 1):
-        if number > MAX_SQL_ROWS:
+def file_sql_rows(path, table, columns, max_rows):
+    values = sql_rows(path, columns, table=table)
+    if max_rows is None:
+        yield from values
+        return
+    for number, row in enumerate(values, 1):
+        if number > max_rows:
             raise ValueError('SQL candidate row count exceeds bounded preparation capacity')
+        yield row
+
+
+def visit_imagelinks(links, linktarget, emit, *, max_rows=None):
+    """Emit only referenced filenames, retaining target IDs, not the global title table."""
+    with gzip.open(links, 'rb') as stream:
+        header = stream.read(65536)
+    schema = re.search(rb'^CREATE TABLE `imagelinks` \((.*?)^\)', header, re.M | re.S)
+    if schema is None:
+        raise ValueError('Missing bounded imagelinks schema')
+    columns = re.findall(rb'^  `([^`]+)`', schema[1], re.M)
+    if b'il_to' in columns and b'il_target_id' not in columns:
+        if linktarget is not None:
+            raise ValueError('Legacy imagelinks inventory does not consume linktarget')
+        for name, in file_sql_rows(links, b'imagelinks', ('il_to',), max_rows):
+            emit(name)
+        return 'il_to'
+    if b'il_target_id' not in columns or b'il_to' in columns:
+        raise ValueError('Unsupported or ambiguous imagelinks filename schema')
+    if linktarget is None:
+        raise ValueError('This imagelinks schema requires the matching dated linktarget SQL')
+    targets = {}
+    for target, in file_sql_rows(links, b'imagelinks', ('il_target_id',), max_rows):
+        if type(target) is not int or not 0 < target < 2**64:
+            raise ValueError('Invalid imagelinks target identity')
+        targets[target] = False
+    # Finish the stream: a duplicate selected ID after the last match is still a conflict.
+    for target, namespace, name in file_sql_rows(linktarget, b'linktarget', ('lt_id','lt_namespace','lt_title'), max_rows):
+        if type(target) is not int or not 0 < target < 2**64 or type(namespace) is not int:
+            raise ValueError('Invalid linktarget identity')
+        resolved = targets.get(target)
+        if resolved is None:
+            continue
+        if resolved or namespace != 6:
+            raise ValueError('Conflicting or non-file imagelinks target')
+        targets[target] = True
+        emit(name)
+    if not all(targets.values()):
+        raise ValueError('Imagelinks target is absent from the dated linktarget table')
+    return 'il_target_id-to-linktarget-namespace6'
+
+
+def seed_sql(path, status, titles, registry, russian, *, linktarget=None):
+    tables = {f'{registry.wiki}-{registry.date}-{t}.sql.gz':t for t in ('image','imagelinks','linktarget')}
+    table = tables.get(path.name)
+    if table not in ('image','imagelinks') or (linktarget is not None and
+            (table != 'imagelinks' or tables.get(linktarget.name) != 'linktarget')):
+        raise ValueError('Expected matching dated image or imagelinks SQL and its selected linktarget')
+    before = {}
+    for source in ((path, linktarget) if linktarget is not None else (path,)):
+        before[source] = stamp(source)
+        jobs = status.get('jobs') if isinstance(status, dict) else None
+        job = jobs.get(tables[source.name] + 'table') if isinstance(jobs, dict) else None
+        files = job.get('files') if isinstance(job, dict) and job.get('status') == 'done' else None
+        expected = files.get(source.name) if isinstance(files, dict) else None
+        if (not isinstance(expected, dict) or type(expected.get('size')) is not int
+                or before[source][2] != expected['size']
+                or expected.get('url') != f'/{registry.wiki}/{registry.date}/{source.name}'):
+            raise ValueError('SQL differs from pinned dumpstatus size/SHA1/URL')
+        found = fingerprint(source)
+        if found['size'] != expected['size'] or found['sha1'] != expected.get('sha1'):
+            raise ValueError('SQL differs from pinned dumpstatus size/SHA1/URL')
+        if source == path:
+            identity = found
+
+    def emit(name):
         if not isinstance(name, bytes):
             raise ValueError('Invalid SQL filename')
         add_candidate(titles, registry.specs[6]['name'] + ':' + name.decode('utf-8'), registry, russian)
+
+    if table == 'image':
+        for name, in file_sql_rows(path, b'image', ('img_name',), MAX_SQL_ROWS):
+            emit(name)
+    else:
+        visit_imagelinks(path, linktarget, emit, max_rows=MAX_SQL_ROWS)
+    if any(stamp(source) != initial for source, initial in before.items()):
+        raise ValueError('File SQL input changed during candidate selection')
     return identity
 
 
@@ -524,6 +594,11 @@ def seed_candidates(root, sources, namespace, wiki, date, russian, dumpstatus):
     registry = Registry(small(root / namespace), wiki, date)
     titles = set()
     status = decode(small(root / dumpstatus)) if dumpstatus else None
+    sql_paths = [root / source['path'] for source in sources if source['kind'] == 'sql']
+    targets = [p for p in sql_paths if p.name == f'{wiki}-{date}-linktarget.sql.gz']
+    links = [p for p in sql_paths if p.name == f'{wiki}-{date}-imagelinks.sql.gz']
+    if targets and (len(targets) != 1 or len(links) != 1):
+        raise ValueError('Expected one selected imagelinks table for its dated linktarget')
     for source in sources:
         path = root / source['path']
         if source['kind'] not in ('sql', 'log', 'titles'):
@@ -532,7 +607,9 @@ def seed_candidates(root, sources, namespace, wiki, date, russian, dumpstatus):
             if status is None:
                 raise ValueError('SQL candidate inputs require pinned dumpstatus')
             # Copies retain the original dated filename under their own folder.
-            seed_sql(path, status, titles, registry, russian)
+            if path not in targets:
+                seed_sql(path, status, titles, registry, russian,
+                         linktarget=targets[0] if targets and path == links[0] else None)
         else:
             seed_file(path, source['kind'], titles, registry, russian)
     if not titles:
@@ -631,7 +708,7 @@ def verify(root, require_complete=True):
     marker = decode(small(root / 'file-metadata.complete.json')) if require_complete else {'schema': SCHEMA, 'manifest_sha256': digest(raw)}
     if not isinstance(marker, dict) or not isinstance(manifest, dict) or marker.get('schema') != SCHEMA or marker.get('manifest_sha256') != digest(raw) or manifest.get('schema') != SCHEMA:
         raise ValueError('Capture completion/manifest identity mismatch')
-    if manifest.get('generator_sha256') != digest(small(Path(__file__))):
+    if manifest.get('generator_sha256') not in (digest(small(Path(__file__))), LEGACY_SQL_COLLECTOR):
         raise ValueError('Capture requires its original collector for replay')
     if manifest.get('dependency_sha256') != dependencies():
         raise ValueError('Capture preparation/normalization dependencies changed')
@@ -646,6 +723,10 @@ def verify(root, require_complete=True):
     evidence = decode(evidence_raw)
     if not isinstance(evidence, dict) or set(evidence) != set(EVIDENCE_FIELDS) or set(evidence).intersection(manifest):
         raise ValueError('Invalid capture evidence index')
+    if manifest['generator_sha256'] == LEGACY_SQL_COLLECTOR and any(
+            Path(source['path']).name.endswith('-linktarget.sql.gz') for source in evidence['input_sources']
+            if source['kind'] == 'sql'):
+        raise ValueError('Legacy collector did not support target-ID SQL')
     compact_manifest = manifest
     manifest = {**manifest, **evidence}
     if artifacts(root) != manifest.get('artifacts'):
@@ -707,7 +788,7 @@ def main():
     collect.add_argument('--output', required=True, type=Path, help='New isolated directory; existing paths are never replaced')
     collect.add_argument('--log', action='append', type=Path, default=[])
     collect.add_argument('--titles', action='append', type=Path, default=[], help='UTF-8 full File/Media titles, one per line')
-    collect.add_argument('--sql', action='append', type=Path, default=[], help='Local dated image/imagelinks SQL candidate input')
+    collect.add_argument('--sql', action='append', type=Path, default=[], help='Dated image or imagelinks SQL; also pass its linktarget SQL for target-ID dumps')
     collect.add_argument('--dumpstatus', type=Path, help='Pinned dumpstatus for size/SHA1/URL verification of SQL seeds')
     collect.add_argument('--russian-variants', action='store_true', help='Seed all three preserved Russian audio probe branches')
     collect.add_argument('--batch-size', type=int, default=50)

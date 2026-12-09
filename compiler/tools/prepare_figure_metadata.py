@@ -2611,47 +2611,9 @@ def source_inventory(namespace_raw, wiki, date, dumpstatus_raw, paths):
         if registry.file_title(title) != title:
             raise ValueError('Non-idempotent Figure filename normalization')
         titles.add(title)
-    for name, in evidence.sql_rows(by_name[f'{wiki}-{date}-image.sql.gz'], ('img_name',)):
+    for name, in evidence.file_sql_rows(by_name[f'{wiki}-{date}-image.sql.gz'], b'image', ('img_name',), None):
         add_name(name)
-    links = by_name[f'{wiki}-{date}-imagelinks.sql.gz']
-    with gzip.open(links, 'rb') as stream:
-        header = stream.read(65536)
-    schema = re.search(rb'CREATE TABLE `imagelinks` \((.*?)\n\)', header, re.S)
-    if schema is None:
-        raise ValueError('Missing bounded imagelinks schema')
-    columns = re.findall(rb'^  `([^`]+)`', schema[1], re.M)
-    if b'il_to' in columns and b'il_target_id' not in columns:
-        if target_name in by_name:
-            raise ValueError('Legacy imagelinks inventory does not consume linktarget')
-        for name, in evidence.sql_rows(links, ('il_to',)):
-            add_name(name)
-        link_mode = 'il_to'
-    elif b'il_target_id' in columns and b'il_to' not in columns:
-        if target_name not in by_name:
-            raise ValueError('This imagelinks schema requires the matching dated linktarget SQL')
-        targets = set()
-        for target, in evidence.sql_rows(links, ('il_target_id',)):
-            if type(target) is not int or not 0 < target < 2**64:
-                raise ValueError('Invalid imagelinks target identity')
-            targets.add(target)
-        resolved = set()
-        # The global table includes unrelated namespaces. Stream its bounded
-        # SQL lines, retaining only the selected imagelinks target set.
-        # Keep reading after resolution so late duplicate targets still fail.
-        for target, namespace, name in evidence.sql_rows(by_name[target_name], ('lt_id', 'lt_namespace', 'lt_title')):
-            if type(target) is not int or not 0 < target < 2**64 or type(namespace) is not int:
-                raise ValueError('Invalid linktarget identity')
-            if target not in targets:
-                continue
-            if target in resolved or namespace != 6:
-                raise ValueError('Conflicting or non-file imagelinks target')
-            resolved.add(target)
-            add_name(name)
-        if resolved != targets:
-            raise ValueError('Imagelinks target is absent from the dated linktarget table')
-        link_mode = 'il_target_id-to-linktarget-namespace6'
-    else:
-        raise ValueError('Unsupported or ambiguous imagelinks filename schema')
+    link_mode = evidence.visit_imagelinks(by_name[f'{wiki}-{date}-imagelinks.sql.gz'], by_name.get(target_name), add_name)
     if any(evidence.stamp(path) != before for path, before in stamps.items()):
         raise ValueError('Figure SQL input changed during inventory replay')
     names = sorted(titles, key=lambda name: name.encode('utf-8'))
