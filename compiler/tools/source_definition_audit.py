@@ -1382,8 +1382,11 @@ class SourceDefinitions(SourcePageAudit):
                 or _head_digest(*head, compiled_emphasis(spans)) != head_sha):
             return False
         refs = noun.get('definitions', [])
-        return len(blocks) == count == len(refs) and all(type(r.get('block')) is int and r['block'] == n and
-            r.get('parent') is None and not r.get('block_path') for r,n in zip(refs,blocks))
+        # The complete reviewed grammar has flat glosses, with no examples,
+        # quotations or notes. A matching gloss cannot also serve a second role.
+        return (len(blocks) == count == len(refs) and set(blocks).isdisjoint(noun.get('other_blocks', [])) and
+                all(type(r.get('block')) is int and r['block'] == n and r.get('parent') is None and
+                    not any(r.get(key) for key in ('block_path','examples','quotations','notes')) for r,n in zip(refs,blocks)))
 
     def observe(self, entry):
         if entry['kind'] != 'language':
@@ -1515,7 +1518,7 @@ class SourceDefinitions(SourcePageAudit):
             organized += owned
             other_language_pages += foreign
         return dict(xml_sha1=MANX_NOUN_XML_SHA1, table_sha256=table.hexdigest(), pages=pages, definitions=definitions,
-                    organized_pages=organized, other_language_pages=other_language_pages)
+                    organized_pages=organized, other_language_pages=other_language_pages, exclusive_sense_roles=True)
 
     def unmatched_locations(self, *, after_examples):
         rows = self.db.execute('SELECT title,owner,page,revision,line FROM sense WHERE matched=0 '

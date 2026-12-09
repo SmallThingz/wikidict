@@ -323,7 +323,9 @@ export function observeDirectNoun(required, seen, entry) {
   const blocks=section?.blocks.flatMap((b,i)=>b.kind==='definition' ? [i] : []);
   const owned=lex?.kind==='Noun' && !!entry.language && lex.language===entry.language &&
     section?.level===3 && section.title==='Ennymockle' && !org.other_sections.includes(lex.section) &&
-    blocks.length===count && refs?.length===count && refs.every((r,i)=>r.block===blocks[i] && r.parent==null && !r.block_path?.length);
+    blocks.length===count && refs?.length===count && refs.every((r,i)=>r.block===blocks[i] &&
+      !lex.other_blocks.includes(r.block) && r.parent==null && !r.block_path?.length &&
+      !r.examples.length && !r.quotations.length && !r.notes.length);
   if (!owned) { seen[page]='noun-organization'; return; }
   const head=section.blocks[0], paths=lex.introduction_paths ?? [];
   const ownsHead=lex.introduction?.length===1 && lex.introduction[0]===0 && blocks[0]>0 &&

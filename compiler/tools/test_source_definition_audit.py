@@ -117,7 +117,7 @@ class SourceDefinitionTests(unittest.TestCase):
                     audit.observe(dict(title='nước',language='Vietnamese',language_code='vi',kind='language',
                                        sections=[dict(blocks=defs)]))
                     self.assertEqual(audit.report()['matched'],matched)
-                receipt = dict(xml_sha1=sha,pages=3,definitions=4,organized_pages=0,other_language_pages=1,
+                receipt = dict(xml_sha1=sha,pages=3,definitions=4,organized_pages=0,other_language_pages=1,exclusive_sense_roles=True,
                                table_sha256='54cf5f8613760423cb23555253fa2e7be265aee28599367061162b6a101746a0')
                 self.assertEqual(audit.report()['direct_noun_lists'],receipt)
                 org = dict(lexemes=[dict(kind='Noun',language='Vietnamese',section=0,
@@ -126,11 +126,12 @@ class SourceDefinitionTests(unittest.TestCase):
                 entry = dict(title='nước',language='Vietnamese',language_code='vi',kind='language',
                              sections=[dict(title='Ennymockle',level=3,blocks=[head,a,b])])
                 for refs in ([dict(block=2),dict(block=1)], [dict(block=1),dict(block=2,parent=0)],
-                             [dict(block=True),dict(block=2)], [dict(block=1,block_path=[0]),dict(block=2)]):
+                             [dict(block=True),dict(block=2)], [dict(block=1,block_path=[0]),dict(block=2)],
+                             *([dict(block=1,**{role:[2]}),dict(block=2)] for role in ('quotations','examples','notes'))):
                     audit.observe(dict(entry,organization=dict(org,lexemes=[dict(org['lexemes'][0],definitions=refs)])))
                     self.assertEqual(audit.report()['direct_noun_lists'],receipt)
                 for change in [dict(introduction=[]),dict(introduction=[False]),dict(introduction=[1]),
-                               dict(introduction_paths=[[0]]),dict(other_blocks=[0])]:
+                               dict(introduction_paths=[[0]]),dict(other_blocks=[0]),dict(other_blocks=[2])]:
                     audit.observe(dict(entry,organization=dict(org,lexemes=[dict(org['lexemes'][0],**change)])))
                     self.assertEqual(audit.report()['direct_noun_lists'],receipt)
                 for spans in [[dict(kind='text',text='nước')], [dict(kind='link',text='nước',bold=True,target='nước')],
