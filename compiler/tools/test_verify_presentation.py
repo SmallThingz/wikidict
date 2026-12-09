@@ -3520,7 +3520,9 @@ class PresentationDiagnosticTests(unittest.TestCase):
             entries = [first, dict(blank, title='other')]
             for field in ('display_title', 'preamble_spans', 'sections', 'references', 'media'):
                 entries.append(dict(blank, title=field, **{field: [dict(text='visible')]}))
-            entries.append(dict(blank, title='lexeme', organization={'lexemes': ['lexical'], 'other_sections': []}))
+            entries.append(dict(blank, title='lexeme', sections=[dict(title='rzeczownik', blocks=[])],
+                                organization={'lexemes': [dict(section=0, language='polski', kind='noun', definitions=[])],
+                                              'other_sections': []}))
             entries.append(f.entry('legacy', '', language='polski'))
             alias = dict(first, redirect=dict(source_title='alias', target_title='czytać', fragment='', followed=True))
             f.language('polski', entries, aliases={'alias': alias})
@@ -6319,7 +6321,7 @@ class DisposableIndexTests(unittest.TestCase):
                   preexisting=False, unexpected=None, report_error=False):
         stage = base / 'dictionary'
         stage.mkdir(mode=0o700, exist_ok=True)
-        source = stage / 'a.wikblb'
+        source = stage / 'thesaurus.wikblb'
         if not source.exists():
             source.write_bytes(b'published source')
             (stage / 'complete.json').write_text(json.dumps(dict(publication_files={
@@ -6340,7 +6342,7 @@ class DisposableIndexTests(unittest.TestCase):
 
         def scan(*_args, **_kwargs):
             snapshots.append(audit.dictionary_snapshot(stage))
-            (cache / 'a.wikblb.idx').write_bytes(self.index_body)
+            (cache / 'thesaurus.wikblb.idx').write_bytes(self.index_body)
             if unexpected:
                 unexpected(cache)
             if status == 'error':
@@ -6377,13 +6379,13 @@ class DisposableIndexTests(unittest.TestCase):
             code, _, cache, _ = self.run_stage(Path(d), preexisting=True)
             self.assertEqual(code, 0)
             self.assertEqual((cache / 'kept.idx').read_bytes(), b'preexisting cache evidence')
-            self.assertEqual((cache / 'a.wikblb.idx').read_bytes(), self.index_body)
+            self.assertEqual((cache / 'thesaurus.wikblb.idx').read_bytes(), self.index_body)
         with tempfile.TemporaryDirectory() as d:
             self.run_stage(Path(d), checkpoint=True, complete=False)
             code, report, cache, _ = self.run_stage(Path(d), checkpoint=True)
             self.assertEqual(code, 0)
             self.assertTrue(report['scan_complete'])
-            self.assertEqual((cache / 'a.wikblb.idx').read_bytes(), self.index_body)
+            self.assertEqual((cache / 'thesaurus.wikblb.idx').read_bytes(), self.index_body)
 
     def test_incomplete_and_error_audits_preserve_generated_indexes(self):
         for kwargs in ({'complete': False}, {'status': 'error'}):
@@ -6391,28 +6393,28 @@ class DisposableIndexTests(unittest.TestCase):
                 code, report, cache, _ = self.run_stage(Path(d), **kwargs)
                 self.assertFalse(report['scan_complete'])
                 self.assertEqual(code, 2 if kwargs.get('status') == 'error' else 0)
-                self.assertEqual((cache / 'a.wikblb.idx').read_bytes(), self.index_body)
+                self.assertEqual((cache / 'thesaurus.wikblb.idx').read_bytes(), self.index_body)
 
     def test_report_failure_preserves_indexes(self):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaisesRegex(OSError, 'report failed'):
                 self.run_stage(Path(d), report_error=True)
-            self.assertEqual(Path(d, 'dictionary/.dict-cache/a.wikblb.idx').read_bytes(), self.index_body)
+            self.assertEqual(Path(d, 'dictionary/.dict-cache/thesaurus.wikblb.idx').read_bytes(), self.index_body)
 
     def test_unknown_partial_hardlinked_or_symlinked_files_refuse_cleanup(self):
         def hardlink(cache):
-            os.link(cache / 'a.wikblb.idx', cache.parent.parent / 'borrowed.idx')
+            os.link(cache / 'thesaurus.wikblb.idx', cache.parent.parent / 'borrowed.idx')
         def symlink(cache):
-            (cache / 'a.wikblb.idx').unlink()
-            (cache / 'a.wikblb.idx').symlink_to(cache.parent / 'a.wikblb')
+            (cache / 'thesaurus.wikblb.idx').unlink()
+            (cache / 'thesaurus.wikblb.idx').symlink_to(cache.parent / 'thesaurus.wikblb')
         mutations = [lambda cache: (cache / 'unknown.idx').write_bytes(self.index_body),
-                     lambda cache: (cache / 'a.wikblb.idx').write_bytes(b'partial'), hardlink, symlink]
+                     lambda cache: (cache / 'thesaurus.wikblb.idx').write_bytes(b'partial'), hardlink, symlink]
         for change in mutations:
             with self.subTest(change=change), tempfile.TemporaryDirectory() as d:
                 code, report, cache, _ = self.run_stage(Path(d), unexpected=change)
                 self.assertEqual(code, 2)
                 self.assertTrue(report['scan_complete'])
-                self.assertTrue((cache / 'a.wikblb.idx').exists())
+                self.assertTrue((cache / 'thesaurus.wikblb.idx').exists())
 
     def test_replaced_cache_is_not_removed(self):
         with tempfile.TemporaryDirectory() as d, ExitStack() as resources:

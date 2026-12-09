@@ -1236,6 +1236,11 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
             result['alias_count_mismatches'] = alias_count_mismatches(rows, result['views'])
             if result['alias_count_mismatches']:
                 result['status'] = 'failed'
+    # A checkpoint records hash fields at every page boundary; an optional
+    # field (e.g. the first alias on page two) may be inserted after them.
+    # Keep identical evidence byte-identical regardless of interruptions.
+    for i, view in enumerate(result['views']):
+        result['views'][i] = dict(sorted(view.items()))
     return result
 
 
