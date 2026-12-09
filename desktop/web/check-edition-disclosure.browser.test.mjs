@@ -5102,7 +5102,7 @@ test('Serbian source body addresses reach the right rendered meaning or translat
   }
 });
 
-async function checkInflectionLinkBack(t,fromWidth,toWidth){
+async function checkInflectionLinkBack(t,fromWidth,toWidth,fromHeight=600,toHeight=600,scrollAway=false){
   const base=new URL('../tests/fixtures/',import.meta.url);
   const contract=JSON.parse(await readFile(new URL('bew-pisany-contract01.json',base)));
   const name=contract.member_relative;
@@ -5123,20 +5123,27 @@ async function checkInflectionLinkBack(t,fromWidth,toWidth){
   const position=()=>link.evaluate(a=>{
     const port=a.closest('.table-scroll'),edge=port.getBoundingClientRect().left+port.clientLeft;
     const r=a.getBoundingClientRect();
-    return {offset:port.scrollLeft,inside:r.left>=edge-1 && r.right<=edge+port.clientWidth+1,href:a.getAttribute('href')};
+    const x=(r.left+r.right)/2,y=(r.top+r.bottom)/2;
+    return {offset:port.scrollLeft,inside:r.left>=edge-1 && r.right<=edge+port.clientWidth+1,
+      exposed:a.contains(document.elementFromPoint(x,y)),centerY:Math.round(y),scrollY,href:a.getAttribute('href')};
   });
-  await page.setViewportSize({width:fromWidth,height:600});
+  await page.setViewportSize({width:fromWidth,height:fromHeight});
   await link.focus();
+  if(fromHeight!==toHeight)await link.evaluate(a=>a.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}));
+  if(scrollAway)await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
   const before=await position();
+  if(fromHeight!==toHeight)assert.equal(before.exposed,!scrollAway,JSON.stringify(before));
   assert.ok(before.inside);
   assert.equal(before.offset>0,fromWidth===360);
   await page.evaluate(()=>window.revisitWord()); // another real read of the one installed key
-  await page.setViewportSize({width:toWidth,height:600});
+  await page.setViewportSize({width:toWidth,height:toHeight});
   await article.getByRole('button',{name:'Back',exact:true}).press('Enter');
   await page.waitForFunction(()=>document.activeElement?.matches('.table-scroll a'));
   assert.ok(await link.evaluate(a=>document.activeElement===a));
   const after=await position();
   assert.equal(after.href,before.href);
+  if(fromHeight!==toHeight)assert.equal(after.exposed,!scrollAway,JSON.stringify({fromHeight,toHeight,before,after}));
+  if(scrollAway)assert.equal(after.scrollY,before.scrollY);
   assert.ok(after.inside,JSON.stringify({fromWidth,toWidth,before,after}));
   if(fromWidth===toWidth)assert.equal(after.offset,before.offset);
   else assert.equal(after.offset>0,toWidth===360);
@@ -5150,3 +5157,5 @@ test('Back keeps the focused Betawi inflection link inside its horizontal scroll
 for(const [from,to] of [[900,360],[360,900]]){
   test(`Back after resize ${from} to ${to} keeps the Betawi inflection link visible`,t=>checkInflectionLinkBack(t,from,to));
 }
+test('Back exposes the same focused link in the shorter reading window',t=>checkInflectionLinkBack(t,900,360,800,280));
+test('Back respects an intentional scroll away from the focused link across a resize',t=>checkInflectionLinkBack(t,900,360,280,240,true));

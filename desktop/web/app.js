@@ -31,6 +31,16 @@ async function performAction(action){try{return await action();}catch(error){sta
 // Only obsolete read failures belong to an abandoned view; mutation/save errors still surface.
 async function readForView(type,args,isCurrent){try{return await call(type,args);}catch(error){if(isCurrent())throw error;}}
 let readingTrail=[];
+// A multiline dictionary link may have several disjoint boxes. A bounding
+// box or DOM focus alone cannot tell whether a visible box hits this link.
+function exposedReadingLink(link){
+ for(const r of link.getClientRects()){
+  const left=Math.max(0,r.left),right=Math.min(window.innerWidth,r.right);
+  const top=Math.max(0,r.top),bottom=Math.min(window.innerHeight,r.bottom);
+  if(right>left&&bottom>top&&link.contains(document.elementFromPoint((left+right)/2,(top+bottom)/2)))return true;
+ }
+ return false;
+}
 function readingPosition(){
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)
   return {hit:{...currentHit},nativeRow:__WIKIDICT_NATIVE_ARTICLE__.snapshot(),scroll:[window.scrollX,window.scrollY]};
@@ -44,7 +54,8 @@ function readingPosition(){
    ports.push({depth,tag:el.localName,cls:el.getAttribute('class'),x:el.scrollLeft,y:el.scrollTop,width});
  }
  return {hit:{...currentHit},details:[...entryView.querySelectorAll('details')].map(el=>el.open),
-  scroll:[window.scrollX,window.scrollY],link:link&&{index,href:link.getAttribute('href'),ports}};
+  scroll:[window.scrollX,window.scrollY],link:link&&{index,href:link.getAttribute('href'),ports,
+   viewport:exposedReadingLink(link)?[window.innerWidth,window.innerHeight]:null}};
 }
 function restoreReadingPosition(previous){
  const version=renderVersion;
@@ -73,7 +84,15 @@ function restoreReadingPosition(previous){
  }
  else entryView.focus({preventScroll:true});
  // Restoring focus can synchronously navigate or start another read.
- if(page==='reading'&&renderVersion===version)window.scrollTo(previous.scroll[0],previous.scroll[1]);
+ if(page!=='reading'||renderVersion!==version)return;
+ window.scrollTo(previous.scroll[0],previous.scroll[1]);
+ const size=previous.link?.viewport;
+ // An absolute document offset may now point above or below the old link.
+ // Don't undo intentional scrolling away, steal focus, or reset local tables.
+ if(size&&link===document.activeElement&&(size[0]!==window.innerWidth||size[1]!==window.innerHeight)&&!exposedReadingLink(link)){
+  const r=[...link.getClientRects()].find(r=>r.height&&r.width&&r.right>0&&r.left<window.innerWidth);
+  if(r)window.scrollBy({top:(r.top+r.bottom-window.innerHeight)/2,behavior:'instant'});
+ }
 }
 async function back(){const previous=readingTrail.at(-1);if(previous)await open(previous.hit,undefined,{restore:previous});}
 let saveTimer;function flushSave(){clearTimeout(saveTimer);saveTimer=null;return call('saveState',state);}
