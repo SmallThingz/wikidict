@@ -4421,6 +4421,87 @@ class PublicationResumeTests(PublicationCompilerFixture):
                     self.assertTrue((workspace/'sentinel').exists())
                     self.assertTrue((staging/b.VERIFIED_MARKER).exists())
 
+    def test_core_encoded_alias_only_member_survives_publication_and_existing_output_reuse(self):
+        fixture = Path(__file__).resolve().parents[2] / 'desktop/tests/fixtures/alias-cases/aliases.wikblb'
+        self.assertEqual(b.sha256_file(fixture),'6a612c395d676f87e66a3f7bfe1f71156f081cef4440607e9add1a875a9af6f6')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(b, 'PROJECT', root):
+                item, target, _ = self.prepare(root, publish=False)
+                stage = target.with_name(item['date']+'.building')
+                folder = root/item['wiki']/item['date']
+                ns = folder/'namespace-registry.tsv'
+                with ns.open('a') as registry:
+                    registry.write('100\tAnnexe\tAnnexe\tcase-sensitive\t0\t0\t0\t\tsupplemental\tentries\n')
+                hashes = b.verified_auxiliary_hashes({'namespace-registry':ns, 'language-registry':folder/'language-registry.tsv'})
+                identity = b.build_input_identity([item], 'zig', hashes, None, None)
+                (stage/b.AUXILIARY_SHA_NAME).write_text(json.dumps(hashes))
+                b.persist_build_identity(stage, identity)
+                (stage/'supplemental.wikblb').unlink()
+                (stage/'aliases.wikblb').write_bytes(fixture.read_bytes())
+                coverage = json.loads((stage/'page-coverage.json').read_bytes())
+                coverage.update(pages_seen=6,expected_input_pages=6)
+                (stage/'page-coverage.json').write_text(json.dumps(coverage))
+                row = FallbackNamespaceHistogramTests.row
+                (stage/'namespace-coverage.json').write_text(json.dumps(dict(version=1,registry_sha256=b.sha256_file(ns),
+                    namespaces=[row(0,'','language',expanded=5,aliases=5),row(100,'Annexe','supplemental',expanded=1,aliases=1)])))
+                (stage/b.VERIFIED_INVENTORY_NAME).unlink()
+                b.seal_verified_publication_inventory(stage)
+                b._publish_verified_staging(stage,target,item['wiki'],item['date'],1,auxiliary_hashes=hashes,
+                                            build_identity=identity,namespace_snapshot=ns)
+                complete = json.loads((target/'complete.json').read_bytes())
+                self.assertEqual((complete['status'],complete['blobs'],complete['namespace_coverage_totals']['alias_pages']),
+                                 ('built',1,6))
+                self.assertEqual(lzma.decompress((target/'aliases.wikblb.xz').read_bytes()),fixture.read_bytes())
+                with patch.object(b, 'run_checked') as native:
+                    self.assertEqual(b.build_locked([item],root,root/'output','zig',1),'existing_output')
+                    native.assert_not_called()
+
+    def test_reported_aliases_require_the_reader_member_before_publication_or_reuse(self):
+        # Both the coverage totals and the physical inventory can be valid on
+        # their own while an entire redirect store is missing.
+        for existing in (False, True):
+            with self.subTest(existing=existing), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                with patch.object(b, 'PROJECT', root):
+                    item, target, workspace, staging, namespace, hashes, identity = self.fallback_namespace_fixture(root)
+                    def publish():
+                        return b._publish_verified_staging(staging, target, item['wiki'], item['date'], 1,
+                                    auxiliary_hashes=hashes, build_identity=identity, namespace_snapshot=namespace)
+                    if existing:
+                        publish()
+                        workspace.mkdir()
+                        (workspace/'sentinel').touch()
+                    stage = target if existing else staging
+                    path = stage/'namespace-coverage.json'
+                    report = json.loads(path.read_bytes())
+                    for row in report['namespaces']:
+                        row['alias_pages'] = int(row['id'] == 0)
+                    path.write_text(json.dumps(report))
+                    if existing:
+                        complete = target/'complete.json'
+                        metadata = json.loads(complete.read_bytes())
+                        metadata['namespace_coverage_totals']['alias_pages'] = 1
+                        metadata['publication_files'] = b.publication_inventory(target)
+                        complete.write_text(json.dumps(metadata))
+                        before = complete.read_bytes()
+                    else:
+                        (stage/b.VERIFIED_INVENTORY_NAME).unlink()
+                        b.seal_verified_publication_inventory(stage)
+                    with patch.object(b,'run_checked') as native, patch.object(b,'compress_many',side_effect=AssertionError('must fail before compression')):
+                        with self.assertRaisesRegex(ValueError,'Reported alias pages require aliases.wikblb'):
+                            if existing:
+                                b.build_locked([item], root, root/'output', 'zig', 1)
+                            else:
+                                publish()
+                        native.assert_not_called()
+                    self.assertTrue((workspace/'sentinel').is_file())
+                    if existing:
+                        self.assertEqual(complete.read_bytes(),before)
+                    else:
+                        self.assertFalse(target.exists())
+                        self.assertTrue((stage/b.VERIFIED_MARKER).is_file())
+
     def test_fallback_namespace_histogram_refuses_existing_output_same_total(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

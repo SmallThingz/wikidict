@@ -1993,6 +1993,22 @@ class ContentReviewTests(unittest.TestCase):
                         self.assertEqual(accepted['reports'][path.name], controller.descriptor(path))
                         self.assertIsNone(review['verdict'])
 
+    def test_accept_refuses_alias_coverage_without_an_alias_member(self):
+        row, root, complete, cfg, items = self.acceptance_inputs()
+        path = root/'namespace-coverage.json'
+        coverage = json.loads(path.read_bytes())
+        coverage['namespaces'][0]['alias_pages'] = 1
+        write_json(path, coverage)
+        complete['namespace_coverage_totals']['alias_pages'] = 1
+        complete['publication_files'][path.name] = dict(size=path.stat().st_size, sha256=controller.digest(path))
+        write_json(root/'complete.json', complete)
+        attempt = self.top/'alias-missing'
+        attempt.mkdir()
+        with mock.patch('build_wiktionaries.select_manifest_files', return_value=items):
+            with self.assertRaisesRegex(ValueError, 'Reported alias pages require aliases.wikblb'):
+                controller.accept(cfg, row['edition'], attempt, {'status':'success'}, None)
+        self.assertEqual(list(attempt.iterdir()), [])
+
     def test_accept_requires_the_actual_pages_named_by_a_nonlexical_review(self):
         row, root, complete, cfg, items = self.acceptance_inputs()
         execution = root / 'reviewed-nonlexical.json'

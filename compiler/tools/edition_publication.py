@@ -939,6 +939,13 @@ def read_language_catalog(path):
     return data
 
 
+def require_reported_alias_member(totals, members):
+    # Every source kind shares the same Reader alias file. Older namespace
+    # reports do not distinguish redirects. Its presence is not a row count.
+    if totals.get('alias_pages', 0) and 'aliases.wikblb' not in members and 'aliases.wikblb.xz' not in members:
+        raise ValueError('Reported alias pages require aliases.wikblb in the publication inventory')
+
+
 def check_language_members(root, files):
     path = root / 'languages.tsv'
     expected = files[path.name]
