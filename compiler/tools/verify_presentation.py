@@ -2174,6 +2174,8 @@ def run_audit(args, report_files):
                                                          source_availability=review.source_availability,
                                                          matched_main_text_sha1_rows=review.matched_main_text_sha1_rows,
                                                          matched_revision_sha1_rows=review.matched_revision_sha1_rows)
+                if review.single_empty_xml is not None:
+                    result['source_xml_page_coverage']['single_empty_xml'] = review.single_empty_xml
                 if review.namespace_headers is not None:
                     result['source_xml_page_coverage']['namespace_headers'] = review.namespace_headers
                 if review.xml_page_ids_index_sha256 is not None:

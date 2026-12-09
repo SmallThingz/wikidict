@@ -2227,6 +2227,54 @@ class PublicationPageCoverageTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError,'Namespace 100 redirect count'):
                         check(1,1)
 
+    def test_catalogless_empty_summary_binds_the_xml_actually_read(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            root = base / 'edition'
+            root.mkdir()
+            edition, date = 'akwiktionary', '20261001'
+            # Private compressed source, not the dated Akan archive.
+            dump = base / f'{edition}-{date}-pages-meta-current.xml.bz2'
+            dump.write_bytes(bz2.compress(b'<mediawiki><page><title>Template:A</title><ns>10</ns><id>2</id>'
+                                          b'<revision><id>9</id><text>A</text></revision></page></mediawiki>'))
+            member = [edition, date, dump.name, dump.stat().st_size, hashlib.sha1(dump.read_bytes()).hexdigest()]
+            source_hash = audit.edition_publication._inventory_digest([member])
+            page = root / 'page-coverage.json'
+            page.write_text(json.dumps(dict(version=1, start_page=0, requested_limit=None, index_byte_offset=0,
+                pages_seen=1, expected_input_pages=1, page_index_rows=1,
+                page_index_identity=dict(device_major=0, device_minor=1, inode=1, size=12, mtime_ns=1))))
+            counts = dict(input_rows=1, compile_only_rows=1, source_unavailable_rows=0, dispatched_rows=0,
+                          expanded_pages=0, fallback_pages=0, duplicate_rows=0)
+            ns = root / 'namespace-coverage.json'
+            ns.write_text(json.dumps(dict(version=1,namespaces=[dict(counts,id=10,name='Template',kind=None)])))
+            manifest = root / 'complete.json'
+            manifest.write_text(json.dumps(dict(edition=edition,date=date,status='empty',blobs=0,input_pages=1,
+                build_inputs=dict(files=[member]),namespace_coverage_report=ns.name,namespace_coverage_totals=counts,
+                publication_files={p.name:dict(size=p.stat().st_size,sha256=audit.file_sha256(p)) for p in (ns,page)})))
+            binary = base / 'reader'
+            binary.touch()
+            seal = audit.file_sha256(manifest)
+            full = base / 'scan.json'
+            args = ['audit','--root',str(root),'--binary',str(binary),'--report',str(full),'--summary-json',
+                    '--publication-sha256',seal,'--source-inventory-sha256',source_hash,'--definition-dump',str(dump)]
+            summary = io.StringIO()
+            # Only the empty language catalog reply is controlled. The CLI,
+            # sealed intake, compressed XML parser and both reports are real.
+            with mock.patch('sys.argv',args), mock.patch('sys.stdout',summary), mock.patch.object(
+                    audit,'cli_query',return_value={'languages':[],'accounting':[]}) as query:
+                self.assertEqual(audit.main(),0,summary.getvalue())
+            self.assertEqual([call.args[2:] for call in query.call_args_list],[('languages',)])
+            for result in (json.loads(full.read_bytes()),json.loads(summary.getvalue())):
+                self.assertTrue(result['scan_complete'])
+                self.assertEqual(result['publication_manifest_sha256'],seal)
+                self.assertEqual(result['source_inventory_sha256'],source_hash)
+                self.assertEqual(result['records'],0)
+                proof = result['source_xml_page_coverage']
+                self.assertEqual(proof['namespace_rows'],{'10':1})
+                self.assertEqual(proof['single_empty_xml'],dict(name=dump.name,bytes=member[3],sha1=member[4],
+                                                               sha256=audit.file_sha256(dump)))
+            self.assertFalse((root/'languages.tsv').exists())
+
     def test_authenticated_multipart_xml_refuses_an_omitted_page_or_moved_namespace_before_reader(self):
         from source_definition_audit import SourceDefinitions
         with tempfile.TemporaryDirectory() as tmp:
@@ -2279,6 +2327,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
                     review = SourceDefinitions('',root,dumps,checkpoint=cp)
                     self.assertFalse(review.has_definitions)
                     self.assertEqual(review.report()['namespace_rows'],{'0':1,'10':1})
+                    self.assertIsNone(review.single_empty_xml)
             for total, main, error in [(1,1,'expected 2, got 1'),(2,0,'Namespace 0 differs from selected XML dumps')]:
                 seal(total,main)
                 output = base/'audit.json'

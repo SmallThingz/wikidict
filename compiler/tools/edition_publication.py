@@ -1099,6 +1099,8 @@ def validate_publication_inventory(root, manifest, *, require_count=True):
         raise ValueError('Empty publication declares a dictionary member')
     empty = not blobs and manifest.get('status') == 'empty'
     names = _check_reader_directory(root, '', files, empty)
+    if '.incomplete' in names:
+        raise ValueError('Unfinished publication')
     if 'languages' in names:
         directory = root / 'languages'
         if not stat.S_ISDIR(directory.lstat().st_mode):

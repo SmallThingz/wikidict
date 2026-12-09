@@ -11,7 +11,7 @@ import unicodedata
 import xml.etree.ElementTree as ET
 from xml.parsers import expat
 
-from edition_publication import language_headings, read_language_catalog, selected_page_ranges
+from edition_publication import language_headings, read_language_catalog, selected_page_ranges, validate_publication_inventory
 from page_index_audit import mark_page_id
 from raw_export_extents import EXPORT, canonical_slot_size, observe_current_revision, writer_newline
 
@@ -661,13 +661,16 @@ def check_site_namespaces(site, registry):
 
 
 class CompressedDigestReader:
-    def __init__(self, stream):
+    def __init__(self, stream, *, sha256=False):
         self.stream = stream
         self.digest = hashlib.sha1()
+        self.strong = hashlib.sha256() if sha256 else None
 
     def read(self, count=-1):
         data = self.stream.read(count)
         self.digest.update(data)
+        if self.strong is not None:
+            self.strong.update(data)
         return data
 
 
@@ -924,7 +927,15 @@ class SourceDefinitions(SourcePageAudit):
                 self._exclusions = _ReviewedExclusions(reviewed_exclusions)
                 self.xml_reviewed_exclusions = dict(pages=len(reviewed_exclusions), stored_main_source_pages=len(reviewed_exclusions),
                     review_sha256=manifest['publication_files']['reviewed-nonlexical.json']['sha256'])
-            headings = set(language_headings(read_language_catalog(root / 'languages.tsv')))
+            if (manifest.get('status') == 'empty' and manifest.get('blobs') == 0 and
+                    'languages.tsv' not in manifest.get('publication_files', {})):
+                # A catalogless empty publication has no language headings.
+                # Check the real inventory first; an unlisted catalog or blob
+                # must not be interpreted as an empty selection.
+                validate_publication_inventory(root, manifest)
+                headings = set()
+            else:
+                headings = set(language_headings(read_language_catalog(root / 'languages.tsv')))
             self.codes = {}
             self.trail_rule = None
             self.registry_sha256 = None
@@ -952,6 +963,8 @@ class SourceDefinitions(SourcePageAudit):
             # Every compressed byte must still pass the existing digest check.
             self.manx_noun_source = (manifest['edition'] == 'gvwiktionary' and manifest['date'] == '20261001' and
                 len(members) == 1 and members.get('gvwiktionary-20261001-pages-meta-current.xml.bz2', (0,None))[1] == MANX_NOUN_XML_SHA1)
+            empty_xml = manifest.get('status') == 'empty' and len(members) == 1
+            self.single_empty_xml = None
             ranges = selected_page_ranges(members)
             self.namespace_headers = None
             if self.namespace_authority is not None:
@@ -968,6 +981,17 @@ class SourceDefinitions(SourcePageAudit):
                     raise ValueError('Source checkpoint XML page ID comparison differs')
                 if bool(checkpoint.get('track_main_redirects')) != track_main_redirects:
                     raise ValueError('Source checkpoint XML redirect target scope differs')
+                receipt = checkpoint.get('single_empty_xml')
+                if empty_xml:
+                    name,(size,sha1) = next(iter(members.items()))
+                    if (not isinstance(receipt, dict) or set(receipt) != {'name','bytes','sha1','sha256'} or
+                            (receipt['name'],receipt['bytes'],receipt['sha1']) != (name,size,sha1) or
+                            type(receipt['bytes']) is not int or not isinstance(receipt['sha256'], str) or
+                            not re.fullmatch('[0-9a-f]{64}', receipt['sha256'])):
+                        raise ValueError('Invalid source checkpoint empty XML archive')
+                    self.single_empty_xml = receipt
+                elif receipt is not None:
+                    raise ValueError('Unexpected empty XML archive in source checkpoint')
                 saved_exclusions = checkpoint.get('xml_reviewed_exclusions')
                 if saved_exclusions != self.xml_reviewed_exclusions or (saved_exclusions is not None and
                         any(type(saved_exclusions[k]) is not int for k in ('pages','stored_main_source_pages'))):
@@ -1072,11 +1096,13 @@ class SourceDefinitions(SourcePageAudit):
                     size, expected = members[path.name]
                     if path.stat().st_size != size:
                         raise ValueError(f'Dump size differs: {path.name}')
-                    reader = CompressedDigestReader(raw)
+                    reader = CompressedDigestReader(raw, sha256=empty_xml)
                     with bz2.BZ2File(reader) as xml:
                         self._read_pages(xml, headings, manifest['edition'], ranges.get(path.name), id_masks, revision_bands)
                     if reader.digest.hexdigest() != expected:
                         raise ValueError(f'Dump SHA-1 differs: {path.name}')
+                    if empty_xml:
+                        self.single_empty_xml = dict(name=path.name, bytes=size, sha1=expected, sha256=reader.strong.hexdigest())
                     self.inputs[path.name] = expected
             if id_masks is not None:
                 self.xml_distinct_page_id_rows = sum(mask.bit_count() for mask in id_masks.values())
@@ -1111,6 +1137,7 @@ class SourceDefinitions(SourcePageAudit):
                 checkpoint.put('matched_revision_sha1_rows', self.matched_revision_sha1_rows)
                 checkpoint.put('xml_fallback_pages', self.xml_fallback_pages)
                 checkpoint.put('xml_reviewed_exclusions', self.xml_reviewed_exclusions)
+                checkpoint.put('single_empty_xml', self.single_empty_xml)
                 checkpoint.put('xml_page_ids_index_sha256', self.xml_page_ids_index_sha256)
                 checkpoint.put('xml_distinct_page_id_rows', self.xml_distinct_page_id_rows)
                 checkpoint.put('xml_redirect_edges', self.xml_redirect_edges)
