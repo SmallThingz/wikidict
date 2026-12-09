@@ -1,4 +1,5 @@
 import {articleDefaults} from './article-defaults.js';
+import {legacyDestinations} from './heading-addresses.js';
 import {readingDisclosureState,restoreReadingDisclosures,sectionHeadingCompanion} from './renderer.js';
 import {linkNameCandidate} from './check-edition-link-name.js';
 
@@ -783,17 +784,21 @@ function gridMismatch(value,rows) {
 // between them. Nested grids, list tables and viewport/feature replacements
 // are not interchangeable positional witnesses.
 function checkTableGrids(entry, main, problems) {
+  let legacy;
   for (const section of entry.sections || []) {
-    if (!section.anchor) continue;
     const blocks=section.blocks.filter(b=>b.table);
     if (!blocks.length || blocks.some(b=>b.kind!=='table' || !b.table.rows?.length || b.feature ||
         b.table.caption_viewport || b.table.principal_viewport)) continue;
-    const fold=main.ownerDocument.getElementById(section.anchor);
+    // Only an actual pre-address wire record can supply a compatibility ID.
+    // The Reader excludes ambiguous legacy labels and newer empty addresses.
+    const id=section.anchor || (entry.presentation_version && (legacy??=legacyDestinations(entry)).get(section));
+    if (!id) continue;
+    const fold=main.ownerDocument.getElementById(id);
     const tables=main.contains(fold) && fold.tagName==='DETAILS'
       ? fold.querySelectorAll(':scope > .table-scroll > table') : [];
     const report=at=>{
       problems.tableGridMismatches=(problems.tableGridMismatches??0)+1;
-      if (problems.tableGridMismatches<=4) (problems.tableGridExamples??=[]).push({section:section.anchor,...at});
+      if (problems.tableGridMismatches<=4) (problems.tableGridExamples??=[]).push({section:id,...at});
     };
     if (tables.length!==blocks.length) {
       report({expectedTables:blocks.length,actualTables:tables.length});

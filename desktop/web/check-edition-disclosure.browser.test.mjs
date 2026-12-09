@@ -7349,3 +7349,27 @@ test('bulk review finds swapped or omitted Marathi grids within one section and 
   assert.deepEqual(observed.omitted,[{section:'Paukulan_2',expectedTables:2,actualTables:1}]);
   assert.deepEqual(observed.damaged,[{section:observed.section,row:2,expectedCells:2,actualCells:1}]);
 });
+
+test('legacy English edition grids stay bound to their unique Reader section, never a repeated heading label',async t=>{
+  const name='English-extreme.wikblb.xz',root=fileURLToPath(new URL('../../android/app/src/androidTest/assets/',import.meta.url));
+  const {source,index}=await openPublicationIndex(root,name,{size:305804,sha256:'90a581c7a87a985818d62c0a10300aa8f7153ab5c14a755a4e5d513ef72f3fde'});
+  const member={...index,id:name,name},hit=exact(collections([member]),{title:'elephant',context:name});
+  const entry=await readEntry([member],hit,(_,r)=>source.read(r.offset,r.length));
+  assert.equal(entry.presentation_version,'DPR2');
+  const section=entry.sections.find(s=>s.title==='See also');assert.ok(section&&!section.anchor);
+  assert.equal(section.blocks.find(b=>b.table).table.rows[2].cells[6].spans[0].text,'soldier');
+  const page=await readerPage(t);
+  const result=await page.evaluate(async entry=>{
+    const {renderEntry}=await import('/renderer.js'),{entryTextProblems,expandArticleForInspection}=await import('/check-edition-text.js');
+    const main=document.querySelector('main');
+    const mount=()=>{main.replaceChildren(renderEntry(entry,()=>{}));expandArticleForInspection(main);};
+    const issues=()=>entryTextProblems(entry,main.innerText,main.querySelectorAll('p,td,th').length,[],main).tableGridExamples??[];
+    mount();const good=issues(),section=document.getElementById('See_also'),cell=section.querySelector('table').rows[2].cells[6];
+    const spelling=cell.textContent;cell.remove();section.append(spelling);const dropped=issues();
+    // DPR2 has no recorded section id. A second section with the same title
+    // makes this compatibility address ineligible; do not credit either by name.
+    const model=entry.sections.find(s=>s.title==='See also');entry.sections.push({...model,blocks:[]});
+    mount();const ambiguousId=main.querySelector('[id="See_also"]');return {good,dropped,ambiguousId:!!ambiguousId,ambiguous:issues()};
+  },entry);
+  assert.deepEqual(result,{good:[],dropped:[{section:'See_also',row:3,expectedCells:7,actualCells:6}],ambiguousId:false,ambiguous:[]});
+});
