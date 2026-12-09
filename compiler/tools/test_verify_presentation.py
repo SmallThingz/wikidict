@@ -6118,6 +6118,101 @@ class Fixture:
         assert '--case-sensitive' in parts and parts[-2:] == ('--', '')
 
 
+class CherokeeBodyImageAuditTests(unittest.TestCase):
+    def test_cli_fails_for_link_only_and_resumes_without_recounting(self):
+        from xml.sax.saxutils import escape
+        import source_definition_audit as source
+        with Fixture() as f, tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            oracle = json.loads(source.CHR_BODY_IMAGE_ORACLE.read_bytes())
+            pages, records = [], []
+            for case in oracle['cases']:
+                # Native-shaped Reader and compact source controls with the real
+                # cohort's identities/owners, not a replacement for original XML.
+                raw = '{{-mul-}}\n'
+                if case['level'] == 2:
+                    raw += f"=={case['section']}==\n"
+                raw += '[[File:' + case.get('raw_file', case['file']) + '|80px|right|frameless|{{PAGENAME}}]]\n'
+                case['raw_sha256'] = hashlib.sha256(raw.encode()).hexdigest()
+                pages.append(f"<page><title>{escape(case['title'])}</title><ns>0</ns><id>{case['page']}</id>"
+                             f"<revision><id>{case['revision']}</id><model>wikitext</model><format>text/x-wiki</format>"
+                             f"<text>{escape(raw)}</text></revision></page>")
+                record = f.entry(case['title'], '', language='Unclassified')
+                record['language_code'] = ''
+                record['sections'] = [dict(title=case['section'], level=case['level'], blocks=[dict(kind='paragraph',
+                    spans=[dict(kind='link', text='', target='File:'+case['file'],
+                                image=dict(file=case['file'], width_px=80))])])]
+                records.append(record)
+            f.language('Unclassified', records)
+            image = records[0]['sections'][0]['blocks'][0]['spans'][0].pop('image')
+            records[0]['media'] = [dict(file=image['file'],kind='image')]
+            data = bz2.compress(('<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11">'
+                '<siteinfo><dbname>chrwiktionary</dbname></siteinfo>' + ''.join(pages) + '</mediawiki>').encode())
+            dump = out / source.CHR_BODY_IMAGE_MEMBER
+            dump.write_bytes(data)
+            oracle_path = out / 'body-images.json'
+            oracle_path.write_text(json.dumps(oracle))
+            oracle_digest = audit.file_sha256(oracle_path)
+            members = {p.relative_to(f.root).as_posix(): dict(size=p.stat().st_size, sha256=audit.file_sha256(p))
+                       for p in f.root.rglob('*') if p.is_file()}
+            (f.root/'complete.json').write_text(json.dumps(dict(edition='chrwiktionary',date='20261001',
+                publication_files=members, build_inputs=dict(files=[['chrwiktionary','20261001',dump.name,len(data),hashlib.sha1(data).hexdigest()]]))))
+            binary = out/'dict'
+            binary.touch()
+            report = out/'report.json'
+            checkpoint = out/'source.sqlite'
+            base = ['verify_presentation.py','--root',str(f.root),'--binary',str(binary),
+                    '--definition-dump',str(dump),'--report',str(report),'--summary-json']
+            def invoke(query, *options):
+                with (mock.patch.object(source,'chr_body_image_member',return_value=True),
+                      mock.patch.object(source,'CHR_BODY_IMAGE_ORACLE',oracle_path),
+                      mock.patch.object(source,'CHR_BODY_IMAGE_ORACLE_SHA256',oracle_digest),
+                      mock.patch.object(audit,'cli_query',side_effect=query), mock.patch('sys.argv',base+list(options)),
+                      mock.patch('builtins.print') as output):
+                    code = audit.main()
+                    return code, json.loads(report.read_bytes()), json.loads(output.call_args.args[0])
+            def query(_binary,_root,*parts):
+                return f.query(*parts)
+            options = ('--checkpoint',str(checkpoint))
+            code, failure, summary = invoke(query,*options)
+            self.assertEqual(code,1,failure.get('error'))
+            self.assertTrue(failure['scan_complete'])
+            score = failure['reviewed_body_images']
+            self.assertEqual((score['eligible'],score['matched'],score['unmatched']),(18,17,1))
+            self.assertEqual(summary['reviewed_body_images'],score)
+            bad, = (case for case in score['cases'] if not case['matched'])
+            self.assertEqual([bad[k] for k in ('records','sections','file_actions','images','matches')],[1,1,1,0,0])
+            self.assertEqual(failure['source_definitions']['eligible'],0)
+            with mock.patch.object(source.SourceDefinitions,'_read_pages',side_effect=AssertionError('XML reindexed')):
+                self.assertEqual(invoke(query,*options)[1]['reviewed_body_images'],score)
+            oracle_path.write_text(oracle_path.read_text()+'\n')
+            code, changed, _ = invoke(query,*options)
+            self.assertEqual(code,2,changed)
+            self.assertIn('checkpoint inputs',changed['error'])
+            oracle_path.write_text(json.dumps(oracle))
+            records[0]['sections'][0]['blocks'][0]['spans'][0]['image'] = image
+            code, fixed, _ = invoke(query)
+            self.assertEqual(code,0,fixed.get('error'))
+            self.assertEqual(fixed['reviewed_body_images']['matched'],18)
+            with (mock.patch.object(source,'chr_body_image_member',return_value=True),
+                  mock.patch.object(source,'CHR_BODY_IMAGE_ORACLE',oracle_path),
+                  mock.patch.object(source,'CHR_BODY_IMAGE_ORACLE_SHA256',oracle_digest),
+                  closing(source.SourceDefinitions('',f.root,[dump])) as review):
+                entry = records[0]
+                for wrong in (dict(entry, kind='alias'), dict(entry, redirect={'followed':True}),
+                              dict(entry, alias={})):
+                    review.observe(wrong)
+                def observed():
+                    return next(case for case in review.report()['reviewed_body_images']['cases']
+                                if case['title'] == entry['title'])
+                self.assertEqual(observed()['records'],0)
+                review.observe(dict(entry, language='Translingual', language_code='mul'))
+                self.assertTrue(observed()['matched'])
+                review.observe(entry)
+                self.assertEqual(observed()['records'],2)
+                self.assertFalse(observed()['matched'])
+
+
 class BatchExportBoundaryTests(unittest.TestCase):
     @mock.patch.object(audit.os, 'pidfd_open', side_effect=OSError, create=True)
     def test_previous_decoded_response_is_released_before_next_native_or_fallback_response(self, _pidfd):

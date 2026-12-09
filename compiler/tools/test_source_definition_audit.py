@@ -1,4 +1,5 @@
 import bz2
+from copy import deepcopy
 import hashlib
 import json
 import tempfile
@@ -8,8 +9,78 @@ from pathlib import Path
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
+import source_definition_audit as source_audit
 from source_definition_audit import (SourceDefinitions, compiled_emphasis, compiled_line, definitions,
                                      localized_language_codes, registry_link_trail, simple_line, source_actions_match, source_line)
+
+
+class CherokeeBodyImageTests(unittest.TestCase):
+    def test_exact_original_selection_only(self):
+        row = ['chrwiktionary', '20261001', source_audit.CHR_BODY_IMAGE_MEMBER, 366003,
+               '10bf199f5a19af31bd1b980e9ab7b5db9e109631']
+        def selected(rows):
+            return source_audit.chr_body_image_member(dict(edition=row[0], date=row[1], build_inputs=dict(files=rows)))
+        self.assertTrue(selected([row]))
+        self.assertTrue(selected([row, [*row[:2], 'chrwiktionary-20261001-page.sql.gz', 1, '0'*40]]))
+        self.assertFalse(selected([row, row]))
+        self.assertFalse(selected([[*row[:-1], '0'*40]]))
+        self.assertFalse(selected([[*row[:3], row[3]+1, row[4]]]))
+
+    def test_source_case_binds_revision_bytes_and_file_operation(self):
+        case = source_audit.load_chr_body_images(source_audit.CHR_BODY_IMAGE_ORACLE.read_bytes())['☄'].copy()
+        raw = '{{-mul-}}\n[[File:comet symbol (fixed width).svg|80px|right|frameless|{{PAGENAME}}]]\n==ᎪᏟᏍᏙᏗ==\n'
+        case['raw_sha256'] = hashlib.sha256(raw.encode()).hexdigest()
+        source_audit.check_chr_body_image_source(case, case['page'], case['revision'], raw)
+        for page, revision, source in ((case['page']+1, case['revision'], raw),
+                                       (case['page'], case['revision']+1, raw),
+                                       (case['page'], case['revision'], raw+'extra')):
+            with self.assertRaisesRegex(ValueError,'source differs'):
+                source_audit.check_chr_body_image_source(case, page, revision, source)
+        for modified in (raw.replace('80px','81px'), raw.replace('File:comet','File:Comet')):
+            with self.assertRaisesRegex(ValueError,'source differs'):
+                source_audit.check_chr_body_image_source(dict(case, raw_sha256=hashlib.sha256(modified.encode()).hexdigest()),
+                                                        case['page'], case['revision'], modified)
+
+    def test_all_eighteen_native_body_shapes_and_disallowed_owners(self):
+        raw = source_audit.CHR_BODY_IMAGE_ORACLE.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'differs from reviewed input'):
+            source_audit.load_chr_body_images(raw+b'\n')
+        cases = source_audit.load_chr_body_images(raw)
+        self.assertEqual(len(cases), 18)
+        for case in cases.values():
+            with self.subTest(title=case['title']):
+                span = dict(kind='link', target='File:'+case['file'], image=dict(file=case['file'], width_px=80))
+                def body(*blocks):
+                    return dict(sections=[dict(title=case['section'], level=case['level'], blocks=blocks)])
+                paragraph = dict(kind='paragraph', spans=[span])
+                inspect = lambda entry: tuple(source_audit.chr_body_image_counts(entry, case).values())
+                for block in (paragraph, dict(kind='container', container=dict(blocks=[paragraph])),
+                              dict(kind='paragraph', figure=dict(image_span=span)),
+                              dict(kind='paragraph', flow=[dict(kind='inline', spans=[span])]),
+                              dict(kind='paragraph', flow=[dict(kind='scope', scope=dict(parts=[
+                                   dict(kind='figure', figure=dict(image_span=span))]))])):
+                    self.assertEqual(inspect(body(block)), (1,1,1,1))
+                link_only = dict(kind='link', target=span['target'])
+                self.assertEqual(inspect(dict(body(dict(kind='paragraph', spans=[link_only])),
+                                              media=[dict(kind='image', file=case['file'])])), (1,1,0,0))
+                for block in (dict(kind='heading', spans=[span]),
+                              dict(kind='table', table=dict(rows=[dict(cells=[dict(spans=[span])])])),
+                              dict(kind='paragraph', figure=dict(caption=[span], caption_blocks=[paragraph]))):
+                    self.assertEqual(inspect(body(block)), (1,0,0,0))
+                self.assertEqual(inspect(dict(body(), references=[dict(blocks=[paragraph])])), (1,0,0,0))
+                wrong_section = body(paragraph)
+                wrong_section['sections'][0]['level'] += 1
+                self.assertEqual(inspect(wrong_section), (0,0,0,0))
+                duplicated_section = body(paragraph)
+                duplicated_section['sections'] *= 2
+                self.assertEqual(inspect(duplicated_section), (2,0,0,0))
+                self.assertEqual(inspect(body(paragraph, paragraph)), (1,2,2,2))
+                for mutation in (dict(target_fragment='part'), dict(target='Different'),
+                                 dict(image=dict(file=case['file'], width_px=81)),
+                                 dict(image=dict(file='Different', width_px=80))):
+                    invalid = deepcopy(paragraph)
+                    invalid['spans'][0].update(mutation)
+                    self.assertEqual(inspect(body(invalid))[-1], 0)
 
 
 class SourceDefinitionTests(unittest.TestCase):

@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 import hashlib
 from itertools import groupby
 import json
+from pathlib import Path
 import re
 import sqlite3
 import unicodedata
@@ -21,6 +22,90 @@ from raw_export_extents import EXPORT, canonical_slot_size, observe_current_revi
 # not interpret this adjacency as a general wikitext/template grammar.
 HU_SECTION_TITLE = 'klavulánsav'
 HU_SECTION_SOURCE = 'ea973f4c09b17622b52bdccd838a2c782f8a9fea9286b1d33b05766e717cc0bd'
+
+
+CHR_BODY_IMAGE_WIKI = 'chrwiktionary'
+CHR_BODY_IMAGE_DATE = '20261001'
+CHR_BODY_IMAGE_XML_SHA1 = '10bf199f5a19af31bd1b980e9ab7b5db9e109631'
+CHR_BODY_IMAGE_MEMBER = f'{CHR_BODY_IMAGE_WIKI}-{CHR_BODY_IMAGE_DATE}-pages-meta-current.xml.bz2'
+CHR_BODY_IMAGE_ORACLE = Path(__file__).with_name('testdata') / 'chr-terminal-doc' / 'body-images.json'
+CHR_BODY_IMAGE_ORACLE_SHA256 = '35939204175e183771a6bfbd6f5f07a0e428bc9feb502e75dfd1a563a12e8ea2'
+BODY_IMAGE_COUNTS = ('sections', 'file_actions', 'images', 'matches')
+
+
+def chr_body_image_member(manifest):
+    """Enable only for the one original XML member, not for a rebuilt dump with the same date."""
+    if (manifest.get('edition'), manifest.get('date')) != (CHR_BODY_IMAGE_WIKI, CHR_BODY_IMAGE_DATE):
+        return False
+    members = [row for row in manifest['build_inputs']['files'] if '-pages-meta-current' in row[2]
+               and re.search(r'\.xml(?:-p[0-9]+p[0-9]+)?\.bz2$', row[2])]
+    return members == [[CHR_BODY_IMAGE_WIKI, CHR_BODY_IMAGE_DATE, CHR_BODY_IMAGE_MEMBER, 366003, CHR_BODY_IMAGE_XML_SHA1]]
+
+
+def load_chr_body_images(raw):
+    if hashlib.sha256(raw).hexdigest() != CHR_BODY_IMAGE_ORACLE_SHA256:
+        raise ValueError('Cherokee body image oracle differs from reviewed input')
+    return {case['title']: case for case in json.loads(raw)['cases']}
+
+
+def check_chr_body_image_source(case, page, revision, source):
+    token = '[[File:' + case.get('raw_file', case['file']) + '|80px|right|frameless|{{PAGENAME}}]]'
+    lines = source.splitlines()
+    if ((page, revision) != (case['page'], case['revision']) or
+            hashlib.sha256(source.encode()).hexdigest() != case['raw_sha256'] or lines.count(token) != 1):
+        raise ValueError(f"Cherokee body image source differs at {case['title']!r}")
+    # The single reviewed template language banner opens the level-1 root.
+    # Only Comet's file operation belongs to that root, before level 2.
+    heading = next((line for line in reversed(lines[:lines.index(token)]) if line.startswith('=')), None)
+    if (not lines or lines[0] != '{{-mul-}}' or
+            heading != (None if case['level'] == 1 else f"=={case['section']}==")):
+        raise ValueError(f"Cherokee body image source section differs at {case['title']!r}")
+
+
+def chr_body_image_counts(entry, case):
+    """Native JSON body edges only; never walk a generic recursive object graph."""
+    sections = [s for s in entry['sections'] if s.get('title') == case['section'] and
+                type(s.get('level')) is int and s['level'] == case['level']]
+    counts = dict.fromkeys(BODY_IMAGE_COUNTS, 0)
+    counts['sections'] = len(sections)
+    if len(sections) != 1:
+        return counts
+
+    def spans(runs):
+        for span in runs:
+            image = span.get('image')
+            same_image = isinstance(image, dict) and image.get('file') == case['file']
+            default_action = (span.get('kind') == 'link' and span.get('target') == 'File:' + case['file']
+                              and span.get('target_fragment') is None)
+            counts['file_actions'] += default_action
+            counts['images'] += same_image
+            counts['matches'] += bool(same_image and default_action and
+                                      type(image.get('width_px')) is int and image['width_px'] == 80)
+
+    def figure(value):
+        if value and value.get('image_span'):
+            spans([value['image_span']])
+
+    def flow(parts):
+        for part in parts:
+            if part['kind'] == 'inline':
+                spans(part.get('spans', []))
+            elif part['kind'] == 'figure':
+                figure(part.get('figure'))
+            elif part['kind'] == 'scope':
+                flow(part['scope']['parts'])
+
+    def blocks(items):
+        for block in items:
+            if block['kind'] == 'container':
+                blocks(block['container']['blocks'])
+            elif block['kind'] == 'paragraph':
+                spans(block.get('spans', []))
+                figure(block.get('figure'))
+                flow(block.get('flow') or ())
+
+    blocks(sections[0]['blocks'])
+    return counts
 
 
 def section_destination_mask(sections, pairs):
@@ -1012,11 +1097,13 @@ class SourcePageAudit:
 
 class SourceDefinitions(SourcePageAudit):
     def __init__(self, database, root, dumps, registry=None, checkpoint=None, *, fallback_titles=None, reviewed_exclusions=None, track_main_redirects=False,
-                 producer_page_ids=None):
+                 producer_page_ids=None, manifest=None):
         super().__init__(producer_page_ids)
         self.owns_db = checkpoint is None
         self.db = sqlite3.connect(database) if self.owns_db else checkpoint.db
         self.heading_pairs = ()
+        self.chr_body_images = {}
+        self.chr_body_image_binding = None
         self.matched_example = None
         self.track_main_redirects = track_main_redirects
         # Most Reader titles can have no source witness (e.g. template-only
@@ -1034,7 +1121,8 @@ class SourceDefinitions(SourcePageAudit):
         try:
             if producer_page_ids is not None and producer_page_ids.index_sha256 is None:
                 raise ValueError('Missing sealed producer index for XML page IDs')
-            manifest = json.loads((root / 'complete.json').read_bytes())
+            if manifest is None:
+                manifest = json.loads((root / 'complete.json').read_bytes())
             # The intake has already parsed and authenticated these exact JSONL
             # rows. Consume the transient sets while indexing the selected XML;
             # do not create a full corpus title database just to prove membership.
@@ -1093,6 +1181,11 @@ class SourceDefinitions(SourcePageAudit):
             if self.manx_noun_source:
                 reviewed = json.loads(REVIEWED_SOURCE_PAGE_COUNTS.read_bytes())
                 self.noun_headings = reviewed['single_xml_members'][MANX_NOUN_MEMBER]['direct_noun_headings']
+            if chr_body_image_member(manifest):
+                raw = CHR_BODY_IMAGE_ORACLE.read_bytes()
+                self.chr_body_images = load_chr_body_images(raw)
+                self.chr_body_image_binding = CHR_BODY_IMAGE_ORACLE_SHA256
+                self._pending_body_images = set(self.chr_body_images)
             empty_xml = manifest.get('status') == 'empty' and len(members) == 1
             self.single_empty_xml = None
             ranges = selected_page_ranges(members)
@@ -1101,6 +1194,10 @@ class SourceDefinitions(SourcePageAudit):
                 self.namespace_headers = dict(registry_sha256=self.namespace_authority.sha256,
                     namespaces_per_member=len(self.namespace_authority.routes), member_sha1={k:v[1] for k,v in members.items()})
             if checkpoint is not None and checkpoint.get('source_index'):
+                if checkpoint.get('chr_body_image_binding') != self.chr_body_image_binding:
+                    raise ValueError('Source checkpoint Cherokee body image oracle differs')
+                if self.chr_body_images and {t for t, in self.db.execute('SELECT title FROM chr_body_image')} != self.chr_body_images.keys():
+                    raise ValueError('Source checkpoint Cherokee body image cohort differs')
                 if checkpoint.get('source_xml_namespace_headers') != self.namespace_headers:
                     raise ValueError('Source checkpoint XML namespace declarations differ')
                 if manifest['edition'] == 'huwiktionary':
@@ -1215,6 +1312,10 @@ class SourceDefinitions(SourcePageAudit):
             if manifest['edition'] == 'huwiktionary':
                 self.db.execute('CREATE TABLE heading_case (id INTEGER PRIMARY KEY CHECK(id=1), pairs TEXT NOT NULL, '
                                 'matched INTEGER NOT NULL DEFAULT 0, mask INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0)')
+            if self.chr_body_images:
+                self.db.execute('CREATE TABLE chr_body_image(title TEXT PRIMARY KEY, records INTEGER NOT NULL DEFAULT 0, '
+                                'sections INTEGER NOT NULL DEFAULT 0, file_actions INTEGER NOT NULL DEFAULT 0, '
+                                'images INTEGER NOT NULL DEFAULT 0, matches INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID')
             self.db.execute('CREATE TABLE sense (title, owner, code, line, list_path, text, links, emphasis, page, revision, noun_organized INTEGER, noun_head_sha TEXT, matched INTEGER DEFAULT 0)')
             self.inputs = {}
             # IDs belong to the wiki, not to a namespace or a dump member.
@@ -1238,6 +1339,8 @@ class SourceDefinitions(SourcePageAudit):
                     if empty_xml:
                         self.single_empty_xml = dict(name=path.name, bytes=size, sha1=expected, sha256=reader.strong.hexdigest())
                     self.inputs[path.name] = expected
+            if self.chr_body_images and self._pending_body_images:
+                raise ValueError(f'Missing Cherokee body image sources: {sorted(self._pending_body_images)!r}')
             if id_masks is not None:
                 self.xml_distinct_page_id_rows = sum(mask.bit_count() for mask in id_masks.values())
             del id_masks, revision_bands
@@ -1282,6 +1385,8 @@ class SourceDefinitions(SourcePageAudit):
                 checkpoint.put('xml_indexed_timestamp_rows', self.xml_indexed_timestamp_rows)
                 checkpoint.put('xml_other_model_source_rows', self.xml_other_model_source_rows)
                 checkpoint.put('xml_indexed_availability_rows', self.xml_indexed_availability_rows)
+                if self.chr_body_image_binding is not None:
+                    checkpoint.put('chr_body_image_binding', self.chr_body_image_binding)
                 checkpoint.put('source_index', True)
             self.db.commit()
             self.has_definitions = self.db.execute('SELECT 1 FROM sense LIMIT 1').fetchone() is not None
@@ -1326,6 +1431,10 @@ class SourceDefinitions(SourcePageAudit):
                 # Legacy snapshots may omit model/format; explicit metadata
                 # must not identify another model or compete for ownership.
                 source = (text.text or '') if eligible else ''
+                if case := self.chr_body_images.get(title):
+                    check_chr_body_image_source(case, page_id, revision_id, source)
+                    self.db.execute('INSERT INTO chr_body_image(title) VALUES (?)', (title,))
+                    self._pending_body_images.remove(title)
                 if (edition == 'huwiktionary' and page_id == 83843 and revision_id == 3513767 and
                         title == HU_SECTION_TITLE and eligible):
                     if hashlib.sha256(source.encode()).hexdigest() != HU_SECTION_SOURCE:
@@ -1403,6 +1512,12 @@ class SourceDefinitions(SourcePageAudit):
     def observe(self, entry):
         if entry['kind'] != 'language':
             return
+        if (self.chr_body_images and entry.get('redirect') is None and entry.get('alias') is None and
+                (case := self.chr_body_images.get(entry['title']))):
+            counts = chr_body_image_counts(entry, case)
+            self.db.execute('UPDATE chr_body_image SET records=records+1, sections=sections+?, file_actions=file_actions+?, '
+                            'images=images+?, matches=matches+? WHERE title=?',
+                            (*counts.values(), entry['title']))
         if (self.heading_pairs and entry['title'] == HU_SECTION_TITLE and
                 (entry.get('language_code') == 'hu' or (entry.get('language_code'), entry.get('language')) == ('', 'Unclassified'))):
             mask = section_destination_mask(entry['sections'], self.heading_pairs)
@@ -1494,6 +1609,18 @@ class SourceDefinitions(SourcePageAudit):
                     examples=examples, matched_example=self.matched_example,
                     scope='Compare simple numbered lines in a single stored main revision (wikitext where model/format is declared), under exact plain or unpiped linked language headings on template-free pages, ignoring standalone plain editor comments, to ordered definition blocks at their authored nesting depth. Compare the visible ranges of bold and italic text, including disjoint runs and plain text with one nested run. Require the registered code for a unique primary name or its explicitly listed initial-capital spelling. For the reviewed October 2026 Manx source, also compare complete directly authored noun lists of the recognized shape by declared code, including their exact definition count and the lexical owner, text, links and emphasis of the headword paragraph. Unmatched items need source review; numbered examples and related terms can be intentional.')
 
+        if self.chr_body_images:
+            cases = []
+            for title, records, *counts in self.db.execute(
+                    'SELECT title,records,sections,file_actions,images,matches FROM chr_body_image ORDER BY title'):
+                case = self.chr_body_images[title]
+                cases.append(dict(**{key: case[key] for key in ('title', 'page', 'revision', 'file', 'section', 'level')},
+                                  records=records, **dict(zip(BODY_IMAGE_COUNTS, counts)),
+                                  matched=records == 1 and all(n == 1 for n in counts)))
+            matched = sum(case['matched'] for case in cases)
+            report['reviewed_body_images'] = dict(xml_sha1=CHR_BODY_IMAGE_XML_SHA1, oracle_sha256=self.chr_body_image_binding,
+                                                  width_px=80, eligible=len(cases),
+                                                  matched=matched, unmatched=len(cases)-matched, cases=cases)
         if self.heading_pairs:
             matched, mask, seen = self.db.execute('SELECT matched,mask,seen FROM heading_case').fetchone()
             report['reviewed_section_destinations'] = dict(title=HU_SECTION_TITLE, page=83843, revision=3513767,

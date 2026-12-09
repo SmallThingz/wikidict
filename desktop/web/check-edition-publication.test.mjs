@@ -4660,3 +4660,51 @@ test('Cherokee Reader aliases preserve the emitted subset of literal main XML ta
   assert.throws(()=>checkReviewedMainEdge(targets,'language',first.source_title,null),/role differs/);
   checkReviewedMainEdge(targets,'citations',first.source_title,null);
 });
+
+test('dated Cherokee body image review does not credit link-only records or their illustrated navigation table',async()=>{
+  const {datedBodyImages,bodyImageInput}=await import('./check-edition-record-owners.mjs');
+  const {directMembers}=await import('./native-ui/tests/direct-reader.browser-fixture.mjs');
+  const {wiki,date,xml_sha1,cases}=JSON.parse(await readFile(new URL('../../compiler/tools/testdata/'+bodyImageInput,import.meta.url)));
+  const inventory='a'.repeat(64),census={size:366003,sha1:xml_sha1};
+  const plan=await datedBodyImages(wiki,date,inventory,census);
+  for(const args of [[wiki,date,null,census],[wiki,date,inventory,{...census,size:366002}],
+    [wiki,date,inventory,{...census,sha1:'0'.repeat(40)}],[wiki,'20261101',inventory,census],
+    ['gvwiktionary',date,inventory,census]])assert.equal(await datedBodyImages(...args),null);
+  const m=(await directMembers()).find(m=>m.id==='unclassified'), v=collections([m]);
+  const entries=[];
+  for(const {title} of cases)entries.push(await readEntry([m],exact(v,{context:m.id,title}),(m,r)=>m.file.source.read(r.offset,r.length)));
+  const rows=plan.start();entries.forEach(e=>plan.observe(rows,e));
+  const measured=plan.finish(rows,true);
+  assert.deepEqual([measured.status,measured.matched,measured.expected],['different',0,18]);
+  assert.ok(measured.issues.every(r=>r.rows===1 && !r.matched));
+  assert.equal(plan.finish(rows,false).status,'incomplete-scan');
+  plan.validate(structuredClone(rows),entries.length);
+  assert.throws(()=>plan.validate(rows,17));assert.throws(()=>plan.validate(rows.slice(1),18));
+  // Controlled change only to the original link in its original paragraph.
+  const repaired=plan.start();
+  for(const [i,e] of entries.entries()){
+    const w=cases[i],blocks=e.sections.find(s=>s.title===w.section && s.level===w.level).blocks;
+    const p=blocks.find(b=>b.kind==='paragraph' && b.spans.some(s=>s.target==='File:'+w.file));
+    const run=p.spans.find(s=>s.target==='File:'+w.file);
+    run.image={file:w.file,width_px:80};plan.observe(repaired,e);
+  }
+  assert.equal(plan.finish(repaired,true).status,'matched');
+  const w=cases[0],e=entries[0],section=e.sections.find(s=>s.title===w.section);
+  const p=section.blocks.find(b=>b.spans.some(s=>s.image?.width_px===80));
+  const img=p.spans.find(s=>s.image?.width_px===80), sole=(blocks,over={})=>{
+    const state=plan.start();plan.observe(state,{...e,sections:[{...section,blocks}],...over});return state[0].matched;
+  };
+  assert.equal(sole([{kind:'container',container:{blocks:[{kind:'paragraph',flow:[{kind:'scope',scope:{parts:[{kind:'inline',spans:[img]}]}}]}]}}]),1);
+  const frame=span=>({kind:'paragraph',spans:[],figure:{image_span:span,caption_blocks:[p]}});
+  assert.equal(sole([frame(img)]),1);
+  assert.equal(sole([frame({...img,image:null})]),0); // Caption cannot supply the missing image.
+  assert.equal(sole([p,{...p,spans:[{...img,image:null}]}]),0);
+  assert.equal(sole([p,p]),0);
+  for(const s of [{...img,target:'File:Wrong.svg'},{...img,target_fragment:'part'},{...img,kind:'text'},
+      {...img,image:{...img.image,width_px:16}},{...img,image:{...img.image,file:'Elsewhere.svg'}}])
+    assert.equal(sole([{...p,spans:[s]}]),0);
+  assert.equal(sole([{...p,kind:'heading'}]),0);
+  assert.equal(sole([p],{redirect:{}}),0);
+  assert.equal(sole([p],{sections:[{...section,title:'Other',blocks:[p]}]}),0);
+  plan.observe(repaired,e);assert.equal(plan.finish(repaired,true).matched,17);
+});

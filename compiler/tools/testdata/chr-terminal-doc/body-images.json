@@ -1,0 +1,171 @@
+{
+  "wiki": "chrwiktionary",
+  "date": "20261001",
+  "xml_sha1": "10bf199f5a19af31bd1b980e9ab7b5db9e109631",
+  "width_px": 80,
+  "cases": [
+    {
+      "page": 198145,
+      "revision": 778724,
+      "title": "☉",
+      "section": "ᎪᏟᏍᏙᏗ",
+      "level": 2,
+      "raw_sha256": "8070126fccbb1bed94e62af4cfa77e712a39caa94efb8e9c11e3b7713d2fd7c2",
+      "file": "Sun symbol (fixed width).svg"
+    },
+    {
+      "page": 198146,
+      "revision": 778725,
+      "title": "☿",
+      "section": "ᎪᏟᏍᏙᏗ",
+      "level": 2,
+      "raw_sha256": "98886ffeb5835ee68b29f162ced84001806c9fa0d17506c3cf0c9638990063fa",
+      "file": "Mercury symbol (fixed width).svg"
+    },
+    {
+      "page": 198147,
+      "revision": 778712,
+      "title": "♀",
+      "section": "ᎪᏟᏍᏙᏗ",
+      "level": 2,
+      "raw_sha256": "ea00700146629fc227d28ba08e7f39b816e96b9a22c425d494bfbd55147e9a32",
+      "file": "Venus symbol (fixed width).svg"
+    },
+    {
+      "page": 198148,
+      "revision": 778717,
+      "title": "♂",
+      "section": "ᎪᏟᏍᏙᏗ",
+      "level": 2,
+      "raw_sha256": "c7ff666adf64482436cf16b5b21145c02b3e4ab04233172465cc4f8a70e74b22",
+      "file": "Mars symbol (fixed width).svg"
+    },
+    {
+      "page": 198149,
+      "revision": 778722,
+      "title": "🜨",
+      "section": "ᎪᏟᏍᏙᏗ",
+      "level": 2,
+      "raw_sha256": "ceadc36906ccff23ee87f8d27056fea070b1cb99bd3cabc067037e9ecefab18c",
+      "file": "Earth symbol (fixed width).svg"
+    },
+    {
+      "page": 198150,
+      "revision": 778716,
+      "title": "☾",
+      "section": "ᎪᏟᏍᏙᏗ",
+      "level": 2,
+      "raw_sha256": "6f7e5c3aaca1b86c8c76bc4bd6aacd5f5cce01a2b47e1fb6294d2cd92df8291c",
+      "file": "Moon decrescent symbol (fixed width).svg"
+    },
+    {
+      "page": 198151,
+      "revision": 778715,
+      "title": "☽",
+      "section": "ᎪᏟᏍᏙᏗ",
+      "level": 2,
+      "raw_sha256": "40356b260b2371c529f8f28511501ab5f5634d0dacdbd4e1a956349498303a31",
+      "file": "Moon crescent symbol (fixed width).svg"
+    },
+    {
+      "page": 198152,
+      "revision": 778714,
+      "title": "♁",
+      "section": "ᎪᏟᏍᏙᏗ",
+      "level": 2,
+      "raw_sha256": "f865ef96aa108f9ce9ddc1a09b0f4a14ee5112e1e369852c1ea1041739ee94dd",
+      "file": "Globus cruciger (fixed width).svg"
+    },
+    {
+      "page": 198153,
+      "revision": 778726,
+      "title": "♃",
+      "section": "ᎪᏟᏍᏙᏗ",
+      "level": 2,
+      "raw_sha256": "45a9e83c98bbd94082bcb70a97f2024040731539891e32586f6181dd87ead619",
+      "file": "Jupiter symbol (fixed width).svg"
+    },
+    {
+      "page": 198154,
+      "revision": 778727,
+      "title": "♄",
+      "section": "ᎪᏟᏍᏙᏗ",
+      "level": 2,
+      "raw_sha256": "6f5744725756e9c61386c82b4b37df421b04c76439c23b3f8df4a1557e511d35",
+      "file": "Saturn symbol (fixed width).svg"
+    },
+    {
+      "page": 198155,
+      "revision": 778728,
+      "title": "♆",
+      "section": "ᎪᏟᏍᏙᏗ",
+      "level": 2,
+      "raw_sha256": "9677afc4de28fa4a4598c77b5f3fc5c6825e07045615de0041b29ef5d317d020",
+      "file": "Neptune symbol (fixed width).svg"
+    },
+    {
+      "page": 198156,
+      "revision": 778720,
+      "title": "⛢",
+      "section": "ᎪᏟᏍᏙᏗ",
+      "level": 2,
+      "raw_sha256": "b33e9c87c558834e8d563add2eb92ce4b807684c23239c94e78897b297416792",
+      "file": "Uranus symbol (fixed width).svg"
+    },
+    {
+      "page": 198157,
+      "revision": 778698,
+      "title": "♅",
+      "section": "ᎪᏟᏍᏙᏗ",
+      "level": 2,
+      "raw_sha256": "ac8bae41858bd109435917066ade9a4754a6712eb3ec73d730601ab04685253f",
+      "file": "Uranus monogram (fixed width).svg"
+    },
+    {
+      "page": 198158,
+      "revision": 778850,
+      "title": "⯓",
+      "section": "ᎪᏟᏍᏙᏗ",
+      "level": 2,
+      "raw_sha256": "92c561d400181c5dfa693f5dcf0c477e7afd7992a744f96c0d7ace0b1e2311b9",
+      "file": "Pluto symbol (large orb, fixed width).svg"
+    },
+    {
+      "page": 198159,
+      "revision": 778703,
+      "title": "♇",
+      "section": "ᎪᏟᏍᏙᏗ",
+      "level": 2,
+      "raw_sha256": "27e73c04b5f6e16f12ab39247d8586600327daff53003825a50e57142ce142d3",
+      "file": "Pluto monogram (fixed width).svg"
+    },
+    {
+      "page": 198160,
+      "revision": 778702,
+      "title": "⯕",
+      "section": "ᎪᏟᏍᏙᏗ",
+      "level": 2,
+      "raw_sha256": "b124f10e5ec1644238dd32d88f1c79e4144865968c16a2b18a16e45960bd1b1d",
+      "file": "Charon symbol (fixed width).svg"
+    },
+    {
+      "page": 198161,
+      "revision": 778729,
+      "title": "⯉",
+      "section": "ᎪᏟᏍᏙᏗ",
+      "level": 2,
+      "raw_sha256": "0f7ebd630a228bc2b7b8d8cfea750edd87d97dbdf58f28eb09a928bebd5980dc",
+      "file": "Neptune monogram (fixed width).svg"
+    },
+    {
+      "page": 198164,
+      "revision": 778686,
+      "title": "☄",
+      "section": "ᎠᏰᎵᏚᎾᏙᏢᏒ",
+      "level": 1,
+      "raw_file": "comet symbol (fixed width).svg",
+      "raw_sha256": "ba27720ada41686031b4777ddea56c74f0e9fb66b54ab58a3ca86dd30a57cdda",
+      "file": "Comet symbol (fixed width).svg"
+    }
+  ]
+}
