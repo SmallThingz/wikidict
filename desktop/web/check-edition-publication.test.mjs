@@ -3221,3 +3221,53 @@ test('edition intake binds Serbian 日 table contents to their original cells, n
   assert.equal(compare(entry,await reader(undefined)).nativeDirectTableComparison,'unreported');
   await assert.rejects(reader({count:7,sha256:null}),/Invalid native table grid comparison/);
 });
+
+test('Manx DAL1 first-hop fragments agree with the separately reviewed redirect SQL',async t=>{
+  const {reviewedLanguageRecords,checkMainRedirect,creditMainSources}=await import('./check-edition-record-owners.mjs');
+  const main=new Map(), pin='e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0';
+  await reviewedLanguageRecords('gvwiktionary',pin,{mainSources:main});
+  const reviewed=[...main].filter(([,r])=>Object.hasOwn(r,'sqlFragment'));
+  assert.deepEqual(reviewed.map(([t,r])=>[t,r.sqlFragment]).sort(),
+    [['An tSicil',''],['Main Page',''],['Yn Rank',''],['main Page','']]);
+  const root=fileURLToPath(new URL('../../renderer/src/frontend/testdata/manx-plain-links/',import.meta.url));
+  const {index,source}=await openPublicationIndex(root,'aliases.wikblb',
+    {size:309,sha256:'6bb031ea0f2799c2a64ffdd4bc1d4a16b949d0b4eaca7ca197f54dc5529ede4c'});
+  // Only two of the four source aliases exist in this original member.
+  assert.deepEqual(index.rows.map(r=>r.source_title),['An tSicil','Yn Rank']);
+  const actualIds=[];
+  for(const row of index.rows) {
+    const bytes=Buffer.from(await source.read(row.offset,row.length));
+    const original=decodeAlias(bytes,row.raw_key);
+    actualIds.push(checkMainRedirect(main,original.alias));
+    // Alter only the empty sixth DAL1 string. Both Reader-shaped outputs
+    // still agree with one another and the XML destination hasn't moved.
+    let pos=15;
+    for(let i=0;i<5;++i) {const len=bytes[pos++];assert.ok(len<128);pos+=len;}
+    assert.equal(bytes[pos],0);
+    const changed=Buffer.concat([bytes.subarray(0,pos),Buffer.from([1,88]),bytes.subarray(pos+1)]);
+    const {alias,entry}=decodeAlias(changed,row.raw_key);
+    assert.deepEqual(alias,{...original.alias,fragment:'X'});
+    assert.equal(entry.redirect.fragment,entry.alias.fragment);
+    assert.throws(()=>checkMainRedirect(main,alias),/Reviewed SQL redirect fragment differs/);
+  }
+  const input='aliases.wikblb', members=[[input,{}]], selected=sha('original two-alias comparison control');
+  const stat={members:1,completedMembers:1,indexFailures:0,indexed:2,decoded:2,views:[0,0],
+    decodedAliasSources:{'0/language':2},sqlMainRedirectIds:actualIds,mainSourceMask:creditMainSources(main,index)};
+  const tmp=await mkdtemp(path.join(tmpdir(),'redirect-sql-'));t.after(()=>rm(tmp,{recursive:true,force:true}));
+  async function report(ids) {
+    const bytes=JSON.stringify({status:'passed',scan_complete:true,records:2,publication_manifest_sha256:selected,
+      source_inventory_sha256:pin,source_sql_main_redirect_ids:ids});
+    await writeFile(path.join(tmp,'scan.json'),bytes);
+    return nativeScan({sha:selected,count:'2',summary:'scan.json',summarySha:sha(bytes)},selected,tmp,pin);
+  }
+  const r=await report(actualIds);
+  const coverage=(overrides={},scan=r)=>editionCoverage({...stat,...overrides},scan,members,main);
+  assert.deepEqual(coverage().reviewedMainSources.sqlMainRedirectIds,[2373,2468]);
+  assert.equal(coverage().nativeSqlRedirectComparison,'matched-emitted');
+  assert.equal(coverage({sqlMainRedirectIds:[2373,2373]}).nativeSqlRedirectComparison,'incomplete-web-decode');
+  assert.equal(coverage({decoded:1}).nativeSqlRedirectComparison,'incomplete-web-decode');
+  assert.equal(coverage({},await report([1700,2211])).nativeSqlRedirectComparison,'different');
+  assert.equal(coverage({},await report(undefined)).nativeSqlRedirectComparison,'unreported');
+  await assert.rejects(report([2373,2373]),/Invalid native reviewed SQL redirect IDs/);
+  await assert.rejects(report([1560]),/Invalid native reviewed SQL redirect IDs/);
+});

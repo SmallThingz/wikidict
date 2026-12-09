@@ -612,7 +612,7 @@ def emitted_views(root, catalog, query, rows):
 
 def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=None, audit_references=False, row_factory=list,
          catalog_page_size=None, audit_alias_references=False, checkpoint=None, checkpoint_guard=None, browse_page=None,
-         source_namespace_rows=None, source_redirect_rows=None, source_availability=None, reviewed_records=None, sole_owners=None, validated_coverage=None, main_sources=None, xml_redirect_target=None, publication=False):
+         source_namespace_rows=None, source_redirect_rows=None, source_availability=None, reviewed_records=None, sole_owners=None, validated_coverage=None, main_sources=None, main_fragments=None, xml_redirect_target=None, publication=False):
     require(root.is_dir(), 'root does not exist')
     result = dict(records=0, issues=row_factory(), annotations=row_factory(), views=[], search_matches=0,
                   duplicate_destinations=0, alias_views=0, commands=0, image_alternatives=0,
@@ -677,7 +677,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
         shared_keys = {} if checkpoint is None else checkpoint.mapping('main_source_keys')
     # Main aliases occur in every heading. Bind their source XML exactly
     # once; the existing per-view edge/key checks cover differing overlays.
-    xml_view = next((i for i,v in enumerate(views) if v['kind'] == 'language'), None) if xml_redirect_target else None
+    first_language = next((i for i,v in enumerate(views) if v['kind'] == 'language'), None)
+    xml_view = first_language if xml_redirect_target else None
     for index, view in enumerate(views):
         if index < cursor[0]:
             continue
@@ -804,6 +805,15 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                     redirect_edges = extend_redirect_edges(redirect_edges, redirect, actual_kind, actual_title)
                     if main_sources is not None and view['kind'] == 'language':
                         check_source_redirect(entry, redirect, target, 'dated page index', reused)
+                        if main_fragments is not None and title in main_fragments:
+                            source_id, fragment = main_fragments[title]
+                            require(redirect['fragment'] == fragment,
+                                    f'Reader redirect fragment differs from dated SQL: {title!r}')
+                            if not redirect['followed'] and reused is None:
+                                require(entry['alias'].get('fragment') == fragment,
+                                        f'Exported alias fragment differs from dated SQL: {title!r}')
+                            if index == first_language:
+                                summary.setdefault('sql_fragment_ids', []).append(source_id)
                     if index == xml_view:
                         raw_target = xml_redirect_target(title)
                         if raw_target is None:
@@ -992,6 +1002,11 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                 break
         require(offset == expected_total, 'incomplete view')
     result['empty_language_records'] = sum(view['empty_language_records'] for view in result['views'])
+    if main_fragments:
+        # A missing source alias is not a fragment match. Record only emitted
+        # IDs, once across language overlays, rather than crediting every ID.
+        selected = result['views'][first_language] if first_language is not None else {}
+        result['source_sql_main_redirect_ids'] = sorted(selected.get('sql_fragment_ids', []))
     if xml_redirect_target is not None:
         selected = result['views'][xml_view] if xml_view is not None else {}
         ambiguous = selected.get('ambiguous_xml_targets', 0)
@@ -1954,10 +1969,11 @@ def run_audit(args, report_files):
                 row_factory = lambda: checkpoint.rows(next(kinds), paged=True)
             sole_owners = {}
             main_sources = {} if source_review and 'language_cases' in source_review else None
-            records = edition_publication.reviewed_language_records(source_review, sole_owners=sole_owners,
+            main_fragments = {}
+            records = edition_publication.reviewed_language_records(source_review, sole_owners=sole_owners, main_fragments=main_fragments,
                                                                     main_sources=main_sources, include_source_cohort=True)
             result = scan(args.root, query, exports, observe_record=review.observe if review and (review.has_definitions or review.heading_pairs) else None,
-                          reviewed_records=records, sole_owners=sole_owners, validated_coverage=validated_coverage, main_sources=main_sources,
+                          reviewed_records=records, sole_owners=sole_owners, validated_coverage=validated_coverage, main_sources=main_sources, main_fragments=main_fragments,
                           publication=verify_publication,
                           source_namespace_rows=review.namespace_rows if xml_pages is not None and dispositions is not None else None,
                           source_redirect_rows=review.redirect_rows if xml_pages is not None else None,
@@ -2069,7 +2085,7 @@ def run_audit(args, report_files):
                                           'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
                                           'fixed_source_count_mismatches', 'language_record_count_mismatches', 'language_destination_mismatches',
                                           'publication_manifest_sha256',
-                                          'source_inventory_sha256', 'producer_page_index', 'source_page_coverage', 'source_xml_page_coverage', 'source_xml_main_redirect_targets', 'source_xml_fallback_pages', 'source_xml_reviewed_exclusions', 'namespace_coverage_totals') if k in result}
+                                          'source_inventory_sha256', 'producer_page_index', 'source_page_coverage', 'source_xml_page_coverage', 'source_xml_main_redirect_targets', 'source_sql_main_redirect_ids', 'source_xml_fallback_pages', 'source_xml_reviewed_exclusions', 'namespace_coverage_totals') if k in result}
         if 'reviewed_language_records' in result:
             summary['reviewed_language_records'] = {k:v for k,v in result['reviewed_language_records'].items() if k not in ('missing', 'unexpected_owner_examples')}
         if 'issues' in result:

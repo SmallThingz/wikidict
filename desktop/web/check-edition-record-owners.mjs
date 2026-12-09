@@ -37,16 +37,27 @@ export async function reviewedLanguageRecords(edition, sourceHash, {includeSingl
   const groups = [review];
   if (includeSingleOwner && review.single_owner_cases) groups.push(review.single_owner_cases);
   const index = await reviewedInput(review.page_index, review.page_index_sha256);
-  const pages = new Map();
+  const pages = new Map(), fragments=review.main_redirect_fragments?.by_page_id, matchedIds=new Set();
   for (const line of index.trimEnd().split('\n')) {
     const row = line.split('\t');
     if (row[9] !== '0' || row[10] !== '1') continue;
     if (mainSources) {
       assert.ok(!mainSources.has(row[2]), 'Ambiguous reviewed main source: ' + row[2]);
-      mainSources.set(row[2], {ordinal:mainSources.size, xmlTarget:row[3]});
+      const source={ordinal:mainSources.size, xmlTarget:row[3]};
+      if (fragments && row[3]) {
+        const id=row[4];
+        assert.ok(!matchedIds.has(id) && Object.hasOwn(fragments,id) && typeof fragments[id]==='string',
+          'Dated main redirect differs from reviewed SQL page IDs');
+        source.sqlFragment=fragments[id];
+        source.sqlPageId=Number(id);
+        matchedIds.add(id);
+      }
+      mainSources.set(row[2],source);
     }
     if (!row[3]) pages.set(row[2], row);
   }
+  if (mainSources && fragments)
+    assert.equal(matchedIds.size,Object.keys(fragments).length,'Reviewed SQL redirect absent from dated main pages');
   if (directNouns && review.direct_noun_lists) {
     const scope = review.direct_noun_lists;
     const byId = new Map([...pages.values()].map(row=>[row[4],row]));
@@ -130,11 +141,14 @@ export function creditMainSources(main, index, saved) {
 
 export function checkMainRedirect(main, alias) {
   if (alias.source_kind !== 'language') return;
-  const target = main.get(alias.source_title)?.xmlTarget;
+  const source = main.get(alias.source_title), target = source?.xmlTarget;
   if (!target || target !== alias.xml_target)
     throw Error('Reviewed XML redirect target differs: ' + JSON.stringify(alias.source_title));
   if (target !== alias.target_title)
     throw Error('Reviewed redirect destination differs: ' + JSON.stringify(alias.source_title));
+  if (Object.hasOwn(source,'sqlFragment') && alias.fragment !== source.sqlFragment)
+    throw Error('Reviewed SQL redirect fragment differs: ' + JSON.stringify(alias.source_title));
+  return source.sqlPageId;
 }
 
 export function mainSourceCoverage(main, saved, stat, enumerated = stat.enumerated) {
@@ -142,6 +156,14 @@ export function mainSourceCoverage(main, saved, stat, enumerated = stat.enumerat
   let indexed = 0;
   for (let byte of mask) while (byte) { byte &= byte - 1; ++indexed; }
   const evidence = {pageIndexSha256:review.page_index_sha256, available:main.size, indexed};
+  if (Array.isArray(stat.sqlMainRedirectIds) && enumerated && Number.isSafeInteger(stat.indexed) && stat.decoded===stat.indexed) {
+    const compared=stat.sqlMainRedirectIds.toSorted((a,b)=>a-b);
+    const indexedIds=[];
+    for (const s of main.values()) if (Object.hasOwn(s,'sqlPageId') && (mask[s.ordinal>>>3] & (1<<(s.ordinal&7))))
+      indexedIds.push(s.sqlPageId);
+    if (compared.length===(stat.decodedAliasSources?.['0/language']??0) &&
+        JSON.stringify(compared)===JSON.stringify(indexedIds.sort((a,b)=>a-b))) evidence.sqlMainRedirectIds=compared;
+  }
   if (stat.expectedNamespaceRecords)
     evidence.expectedCompleted = (stat.expectedNamespaceRecords.language ?? 0) + (stat.expectedAliasSources['0/language'] ?? 0);
   else if (stat.legacyNamespacePages) evidence.expectedCompleted = stat.legacyNamespacePages['0/language'] ?? 0;

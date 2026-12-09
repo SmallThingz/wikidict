@@ -3389,6 +3389,38 @@ class RedirectAuditTests(unittest.TestCase):
                 else:
                     self.assertEqual(audit.scan(f.root,f.query,main_sources=sources)['status'],'passed')
 
+    def test_dated_redirect_sql_binds_reader_fragment_independently_of_xml_title(self):
+        pub = audit.edition_publication
+        review = json.loads(pub.REVIEWED_SOURCE_PAGE_COUNTS.read_bytes())[
+            'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0']
+        sources, fragments = {}, {}
+        pub.reviewed_language_records(review, main_sources=sources, main_fragments=fragments)
+        self.assertEqual(fragments,{'main Page':(1700,''),'Main Page':(2211,''),'An tSicil':(2373,''),'Yn Rank':(2468,'')})
+        source, target = 'An tSicil', 'an tSicil'
+        with Fixture() as f:
+            edge = dict(source_title=source,target_title=target,fragment='',followed=False)
+            body = dict(xml_target=target,target_title=target,fragment='')
+            e = dict(f.entry(source,'alias',kind='alias'),redirect=edge,alias=body)
+            f.language('English',[],{source:e})
+            def scan():
+                return audit.scan(f.root,f.query,main_sources=sources,main_fragments=fragments)
+            self.assertEqual(scan()['source_sql_main_redirect_ids'],[2373])
+            edge['fragment'] = body['fragment'] = 'Other'
+            with self.assertRaisesRegex(audit.ScanError,'Reader redirect fragment differs from dated SQL'):
+                scan()
+            edge['fragment']=''
+            with self.assertRaisesRegex(audit.ScanError,'Exported alias fragment differs from dated SQL'):
+                scan()
+        # A reviewed fragment is incoming. Even if the record we followed
+        # happens to be another alias, its outgoing fragment is not this one.
+        with Fixture() as f:
+            f.language('English',[],{source:dict(f.entry(target,'second alias',kind='alias'),
+                redirect=dict(edge,followed=True),alias=dict(xml_target='third',fragment='Elsewhere'))})
+            self.assertEqual(scan()['status'],'passed')
+        wrong = dict(review,main_redirect_fragments=dict(review['main_redirect_fragments'],by_page_id={'1700':''}))
+        with self.assertRaisesRegex(ValueError,'differs from reviewed SQL page IDs'):
+            pub.reviewed_language_records(wrong,main_fragments={})
+
     def test_main_redirect_must_route_to_its_indexed_title_in_each_view(self):
         publication = audit.edition_publication
         review = json.loads(publication.REVIEWED_SOURCE_PAGE_COUNTS.read_bytes())[
