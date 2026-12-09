@@ -1,4 +1,4 @@
-// Isolated Worker transport over the real direct Cherokee members and product actions.
+// Isolated Worker transport over the supplied members and real product actions.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
@@ -17,7 +17,7 @@ export async function directMembers() {
   return members;
 }
 
-export async function serveActions(page,members,reads,{holdSecondPage=false,beforeSave}={}) {
+export async function serveActions(page,members,reads,{holdSecondPage=false,beforeSave,onAction}={}) {
   const worker=await readFile(new URL('../../import-worker.js',import.meta.url),'utf8');
   const start=worker.indexOf('const loaded=new Map();');
   assert.ok(start>=0 && worker.lastIndexOf('const loaded=new Map();')===start);
@@ -32,7 +32,10 @@ export async function serveActions(page,members,reads,{holdSecondPage=false,befo
       reads.push([id,offset,length]);return source.read(offset,length);
     }}),
   });
-  await page.exposeFunction('pagedAction',({type,args})=>action(type,args));
+  await page.exposeFunction('pagedAction',({type,args})=>{
+    onAction?.(type,args);
+    return action(type,args);
+  });
   await page.addInitScript(hold=>{window.Worker=class {
     async postMessage(message) {
       let value,error;
