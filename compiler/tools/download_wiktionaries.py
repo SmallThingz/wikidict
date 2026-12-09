@@ -41,6 +41,7 @@ SQL_TABLES = {
     "imagelinkstable": "imagelinks",
 }
 JOBS = ("metacurrentdump", *SQL_TABLES)
+SQL_MEMBER_JOBS = {table + ".sql.gz": job for job, table in SQL_TABLES.items()}
 ISO_639_3_PATHS = (
     Path("/usr/share/iso-codes/json/iso_639-3.json"),
     Path("/usr/local/share/iso-codes/json/iso_639-3.json"),
@@ -65,6 +66,11 @@ def fetch(url):
 def editions():
     return sorted(set(re.findall(r'href=["\'](?:https://dumps.wikimedia.org/)?/?([a-z0-9_]+wiktionary)/', fetch(BASE + "/backup-index.html"))))
 
+def dump_member_job(member):
+    if re.fullmatch(r"pages-meta-current[0-9]*\.xml(?:-p[0-9]+p[0-9]+)?\.bz2", member):
+        return "metacurrentdump"
+    return SQL_MEMBER_JOBS.get(member)
+
 def files_from_status(wiki, date, jobs, status):
     required = [(role, status.get(role, {})) for role in jobs]
     if not all(job.get("status") == "done" and job.get("files") for _, job in required):
@@ -78,9 +84,7 @@ def files_from_status(wiki, date, jobs, status):
             if name in files:
                 raise ValueError(f"Duplicate selected dump member: {name}")
             member = name[len(prefix):]
-            if role == "metacurrentdump" and not re.fullmatch(r"pages-meta-current[0-9]*\.xml(?:-p[0-9]+p[0-9]+)?\.bz2", member):
-                raise ValueError(f"Unexpected member for {role}: {name}")
-            if role in SQL_TABLES and member != SQL_TABLES[role] + ".sql.gz":
+            if dump_member_job(member) != role:
                 raise ValueError(f"Unexpected member for {role}: {name}")
             item = dict(wiki=wiki, date=date, name=name, url=urllib.parse.urljoin(BASE, info["url"]),
                         size=info["size"], sha1=info["sha1"])
@@ -1095,6 +1099,25 @@ def select_manifest_files(manifest, requested=None):
         for wiki, items in groups.items():
             if hashes.get(wiki) != source_inventory_sha256(items):
                 raise ValueError(f'Saved source inventory differs for {wiki}')
+    # Historical file lists did not distinguish a full run from --xml-only.
+    # New plans retain discovery intent independently of the digest of its rows.
+    if 'dump_jobs' in manifest:
+        roles = manifest['dump_jobs']
+        if (not isinstance(roles, list) or any(not isinstance(role, str) or role not in JOBS for role in roles)
+                or 'metacurrentdump' not in roles or len(set(roles)) != len(roles)):
+            raise ValueError('Invalid dump job selection')
+        expected_roles = set(roles)
+        for (wiki, date), names in generation_names.items():
+            prefix = f'{wiki}-{date}-'
+            found = set()
+            for name in names:
+                role = dump_member_job(name[len(prefix):]) if name.startswith(prefix) else None
+                if role not in expected_roles:
+                    raise ValueError(f'Unexpected dump member for {wiki}/{date}: {name}')
+                found.add(role)
+            missing = expected_roles - found
+            if missing:
+                raise ValueError(f'Missing dump job for {wiki}/{date}: {", ".join(sorted(missing))}')
     return selected
 
 
@@ -1181,8 +1204,10 @@ def main():
     files, registries, failures = [], [], []
     source_hashes = {}
 
+    dump_jobs = JOBS[:1] if args.xml_only else JOBS
+
     def discover(wiki):
-        selected = snapshot(wiki, JOBS[:1] if args.xml_only else JOBS)
+        selected = snapshot(wiki, dump_jobs)
         if not selected:
             raise ValueError(f"No dump files for {wiki}")
         dates = {item["date"] for item in selected}
@@ -1216,7 +1241,7 @@ def main():
     registries.sort(key=lambda x: x["wiki"])
     manifest = args.output / "manifest.json"
     temp = manifest.with_suffix(".part")
-    temp.write_text(json.dumps(dict(requested_editions=sorted(requested), files=files, language_registries=registries,
+    temp.write_text(json.dumps(dict(requested_editions=sorted(requested), dump_jobs=dump_jobs, files=files, language_registries=registries,
                                     source_inventory_sha256=dict(sorted(source_hashes.items())), failures=failures), indent=2) + "\n")
     os.replace(temp, manifest)
     print(f"{len(files)} files, {sum(x['size'] for x in files):,} bytes; manifest: {manifest}", flush=True)
