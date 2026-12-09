@@ -5159,3 +5159,69 @@ for(const [from,to] of [[900,360],[360,900]]){
 }
 test('Back exposes the same focused link in the shorter reading window',t=>checkInflectionLinkBack(t,900,360,800,280));
 test('Back respects an intentional scroll away from the focused link across a resize',t=>checkInflectionLinkBack(t,900,360,280,240,true));
+
+test('narrow citations keep literal URL components and following English words legible without changing link owners',async t=>{
+  const {buildIndex,RawSource}=await import('./blob.js');
+  const raw=await readFile(new URL('../../android/app/src/debug/assets/English.wikblb',import.meta.url));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'1388760245fdfc7aaadebe1770415f44cf26e391811abae8d62b4044528b4ee3');
+  const source=new RawSource(new Blob([raw])),member={...await buildIndex(source),id:'en',name:'English'};
+  const page=await readerPage(t);
+  await page.setViewportSize({width:360,height:800});
+  for(const title of ['April','floccinaucinihilipilification']){
+    const entry=await readEntry([member],{dictionary:'en',title},(_,r)=>source.read(r.offset,r.length));
+    const blocks=entry.sections.flatMap(s=>s.blocks);
+    const run=blocks.flatMap(b=>b.spans??[]).find(s=>s.kind==='external_link'&&
+      (title==='April'?s.target.startsWith('https://web.archive.org/web/20250429123039/'):s.target.startsWith('http://books.google.com/books?id=raN6AAAAIAAJ')));
+    assert.ok(run);
+    const names=blocks.flatMap(b=>b.spans??[]).filter(s=>s.kind==='external_link'&&s.target===run.target).map(s=>s.text);
+    assert.equal(names.join(''),run.target);
+    const result=await page.evaluate(async({entry,href,names})=>{
+      const {renderEntry}=await import('/renderer.js');
+      const {expandArticleForInspection}=await import('/check-edition-text.js');
+      const main=document.querySelector('main');main.replaceChildren(renderEntry(entry,()=>{},{allowImages:false}));
+      expandArticleForInspection(main);await document.fonts.ready;
+      const links=[...main.querySelectorAll('a')].filter(a=>a.getAttribute('href')===href);
+      function lines(root,word){
+        const from=root.textContent.indexOf(word),to=from+word.length;
+        if(from<0)throw Error('Missing text: '+word);
+        const walk=document.createTreeWalker(root,NodeFilter.SHOW_TEXT),range=document.createRange();
+        let i=0;
+        while(walk.nextNode()){
+          const n=walk.currentNode,j=i+n.length;
+          if(i<=from&&from<j)range.setStart(n,from-i);
+          if(i<to&&to<=j){range.setEnd(n,to-i);break;}
+          i=j;
+        }
+        if(range.toString()!==word)throw Error('Changed text: '+word);
+        return new Set([...range.getClientRects()].filter(r=>r.height&&r.width).map(r=>r.top)).size;
+      }
+      const selection=getSelection(),copy=links.map(link=>{
+        const range=document.createRange();range.selectNodeContents(link);selection.removeAllRanges();selection.addRange(range);
+        return selection.toString();
+      });
+      selection.removeAllRanges();
+      const text=links.map(a=>a.textContent);
+      const body=links[0].closest('.body');
+      const filename='en-us-floccinaucinihilipilification.ogg';
+      const audioLinks=[...main.querySelectorAll('a')].filter(a=>a.getAttribute('href')==='#'+encodeURIComponent('File:'+filename));
+      return {text,copy,lines:lines(links[0],names.length===1?'org':'com'),
+        passage:names.length>1?lines(body,'They'):null,
+        audio:names.length>1?{labels:audioLinks.map(a=>a.textContent),lines:lines(audioLinks[1],'file'),
+          joined:audioLinks[1].parentElement.textContent.includes(filename+'(file)')}:null,
+        // Ordinary labeled references adjacent to one another are not a displayed URL.
+        other:[...main.querySelectorAll('a')].filter(a=>a.textContent==='page ').map(a=>a.querySelectorAll('wbr').length)};
+    },{entry,href:run.target,names});
+    assert.deepEqual(result.text,names);
+    assert.deepEqual(result.copy,names);
+    assert.equal(result.lines,1,title+' domain component');
+    if(names.length>1){
+      assert.equal(result.passage,1,'The ordinary word after the split styled URL');
+      assert.deepEqual(result.audio,{labels:['en-us-floccinaucinihilipilification.ogg','file'],lines:1,joined:true});
+      assert.ok(result.other.length && result.other.every(n=>n===0));
+    }
+    for(const label of new Set(names)){
+      const loc=page.getByRole('link',{name:label,exact:true}).and(page.locator('a[href='+JSON.stringify(run.target)+']'));
+      assert.equal(await loc.count(),names.filter(n=>n===label).length);
+    }
+  }
+});
