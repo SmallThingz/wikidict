@@ -14,8 +14,13 @@ export async function inspectBatch(payload) {
       function inspectCells(cells) {
         for (const cell of cells) if (cell.scrollWidth > cell.clientWidth + 1) overflowing.add(cell);
       }
+      let localFragments;
       function inspectLinks(links) {
-        for (const link of links) if (!Product.linkNameCandidate(link)) unnamed.add(link);
+        for (const link of links) {
+          if (!Product.linkNameCandidate(link)) unnamed.add(link);
+          const fragment=link.dataset.localFragment;
+          if (fragment) (localFragments??=new Set()).add(fragment);
+        }
       }
       const visibleLinks = root => [...root.querySelectorAll('a')].filter(a => a.getClientRects().length);
       const alternateText = Product.expandArticleForInspection(main, row => {
@@ -33,6 +38,10 @@ export async function inspectBatch(payload) {
       if (overflowing.size) problems.cellOverflowCandidates = overflowing.size;
       const links = visibleLinks(main); // ordinary expanded state used for keyboard sampling
       inspectLinks(links);
+      if (localFragments) {
+        const {count,examples}=Product.unresolvedLocalFragments(main,localFragments);
+        if (count) {problems.unresolvedLocalFragments=count;problems.localFragmentExamples=examples;}
+      }
       if (unnamed.size) problems.unnamedLinkCandidates = unnamed.size;
       let bodyNodes = 0, outside = 0, splitWords = 0;
       for (const node of Product.articleGeometryText(main)) {

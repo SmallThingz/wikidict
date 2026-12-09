@@ -155,6 +155,13 @@ function validateImageOccurrence(image){
        (key.startsWith('padding_')&&length.value<0))throw Error('Invalid inline image occurrence length');
   }
 }
+// A local fragment and a plain dictionary title can serialize to the same
+// href. Retain the actual binding on the actionable element, not its label.
+function markLocalFragment(link,target,component) {
+  if (typeof target!=='string' || (target && !target.startsWith('#'))) return;
+  const parts=linkTargetParts(target,component);
+  if (!parts.title && parts.fragment) link.dataset.localFragment=parts.fragment;
+}
 // A disabled image's status is not the name of the action around it.
 function nameBlankLink(link, span, content, fallback) {
   if (!span.image?.alt?.trim() && !span.image?.tooltip?.trim() && !span.ruby && !span.clipped_absolute &&
@@ -598,6 +605,7 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
       } else {
         link.href = '#' + (span.target ? encodeURIComponent(span.target) + '#' : '') + encodeURIComponent(span.target_fragment);
       }
+      markLocalFragment(link,span.target,span.target_fragment);
       nameBlankLink(link,span,el);
       link.addEventListener('click', event => { event.preventDefault(); if(withinSummary)event.stopPropagation(); if(span.target_fragment==null)onLink(span.target);else onLink(span.target,span.target_fragment); }); link.append(el); el = link;
     } else if (span.kind === 'external_link' && externalURL && !span.image?.map) {
@@ -653,20 +661,40 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
   }
   return fragment;
 }
-// Resolve exact compiled IDs within the active entry, without CSS selector escaping.
+// Null means ambiguous; undefined means absent. Inline owners match only an
+// exact spelling. Only DOM IDs supply the space-to-underscore fallback.
+function fragmentResolver(root,fragments) {
+  const wanted=new Set(fragments);
+  for (const id of fragments) wanted.add(id.replaceAll(' ','_'));
+  const dom=new Map(), inline=new Map();
+  const add=(map,id,value)=>map.set(id,map.has(id)?null:value);
+  for (const el of root.querySelectorAll('[id]')) if (wanted.has(el.id)) add(dom,el.id,el);
+  for (const label of root.querySelectorAll('.heading-label')) {
+    const mapped=inlineDestinationOwners.get(label);
+    if (mapped) for (const [id,text] of mapped) if (wanted.has(id)) add(inline,id,{label,text});
+  }
+  return id=>inline.has(id) ? (dom.has(id)?null:inline.get(id)) :
+    dom.has(id) ? dom.get(id) : dom.get(id.replaceAll(' ','_'));
+}
+
+// The edition inspector can check several distinct addresses in one scan
+// without opening disclosures or moving the user's focus and scroll position.
+export function unresolvedLocalFragments(root,fragments) {
+  const resolve=fragmentResolver(root,fragments),examples=[];
+  let count=0;
+  for (const fragment of fragments) {
+    const match=resolve(fragment);
+    if (match) continue;
+    ++count;
+    if (examples.length<4) examples.push({fragment,reason:match===null?'ambiguous':'missing'});
+  }
+  return {count,examples};
+}
 export function revealFragment(root, fragment) {
   if (!fragment) return false;
-  const destinations = [...root.querySelectorAll('[id]')];
-  const inline=[];
-  for(const label of root.querySelectorAll('.heading-label')){
-    const text=inlineDestinationOwners.get(label)?.get(fragment);
-    if(text)inline.push({label,text});
-  }
-  let matches = [...destinations.filter(el => el.id === fragment),...inline];
-  if (!matches.length) matches = destinations.filter(el => el.id === fragment.replaceAll(' ','_'));
-  if (matches.length !== 1) return false;
-  const match = matches[0];
-  if(inline.includes(match))return revealInlineDestination(match.label,match.text);
+  const match=fragmentResolver(root,[fragment])(fragment);
+  if (!match) return false;
+  if (!match.nodeType) return revealInlineDestination(match.label,match.text);
   // The zero-sized alternate spelling is an address, not a focus target.
   const target = fallbackOwners.get(match) ?? match;
   revealReadingAncestors(root,target,true);
@@ -942,7 +970,7 @@ function richAction(action,onLink,explanations,label=action.label){
   const el=node('a',label);let href=null;
   if(action.kind==='external')href=safeURL(action.target,explanations?.sourceEdition);
   else if(action.target.startsWith('File:'))href=safeURL(explanations?.imageActionURL?.(action.target,action.target_fragment));
-  else {const p=linkTargetParts(action.target,action.target_fragment);href='#'+encodeURIComponent(p.title)+(p.fragment===undefined?'':'#'+encodeURIComponent(p.fragment));el.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();action.target_fragment==null?onLink(action.target):onLink(action.target,action.target_fragment);});}
+  else {const p=linkTargetParts(action.target,action.target_fragment);if (!p.title && p.fragment) el.dataset.localFragment=p.fragment;href='#'+encodeURIComponent(p.title)+(p.fragment===undefined?'':'#'+encodeURIComponent(p.fragment));el.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();action.target_fragment==null?onLink(action.target):onLink(action.target,action.target_fragment);});}
   if(href){el.href=href;if(action.kind==='external'||action.target.startsWith('File:')){el.target='_blank';el.rel='noopener noreferrer';}}
   else {el.setAttribute('role','link');el.setAttribute('aria-disabled','true');el.dataset.actionTarget=action.target;}
   return el;

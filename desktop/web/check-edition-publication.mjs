@@ -1537,7 +1537,7 @@ export function editionCoverage(stat, scan, members, mainSources) {
   // Visible Writer diagnostics need disposition even without a script-error
   // span; a literal quotation remains a review candidate, not a proven loss.
   if (stat.compilerFallbackErrors || scan.nativeScanStatus === 'failed' || stat.categories?.missingHeading > 0 ||
-      stat.categories?.unreachableTextNodes > 0 || stat.categories?.missingTextCandidates > 0 ||
+      stat.categories?.unreachableTextNodes > 0 || stat.categories?.missingTextCandidates > 0 || stat.categories?.unresolvedLocalFragments > 0 ||
       stat.categories?.decodedScriptErrorFields > 0 || stat.categories?.visibleCompilerDiagnosticCandidates > 0 ||
       stat.categories?.visiblePropertyInvocationCandidates > 0 || stat.categories?.visiblePositionalParameterCandidates > 0 ||
       stat.categories?.citationMarkerDestinationCandidates > 0 || stat.categories?.visibleCitationMarkupCandidates > 0 || stat.categories?.emptyVisibleBody > 0 || stat.categories?.missingRepeatedSectionSenses > 0 || stat.categories?.missingSectionSenses > 0 ||
