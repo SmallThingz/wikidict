@@ -201,6 +201,56 @@ class PageLinksTests(unittest.TestCase):
         self.assertEqual(p.read_wire(output.read_bytes()), {7:'Q1'})
         self.assertEqual(json.loads((output.parent/'complete.json').read_bytes())['repository_rows_shadowed_by_sql'], [7])
 
+    def test_uncertain_repository_results_cannot_supply_an_explicit_negative(self):
+        self.properties()
+        self.pages()
+        self.observe()
+        obs = self.root / 'observed'
+        req = p.parse((obs/'request.json').read_bytes())
+        receipt = p.parse((obs/'http-receipt.json').read_bytes())
+        row = {'site':self.wiki, 'title':'Example', 'missing':''}
+        namespace = p.digest(self.namespace.read_bytes())
+        def replay(entity=row, **reply):
+            response = {'success':1, 'entities':{'-1':entity}, **reply}
+            return p.replay_request(req, response, receipt, self.wiki, self.date, namespace)
+        for good in (row, {**row,'missing':True}):
+            self.assertEqual(replay(good), (7, 'Example', None))
+        for change in ({'missing':1}, {'missing':1.0}, {'id':'Q397'}, {'pageid':42},
+                       {'lastrevid':123}, {'sitelinks':{'gvwiki':{'title':'Example'}}}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'Negative page-link'):
+                replay({**row, **change})
+        for partial in ({'continue':{}}, {'errors':[{'code':'unavailable'}]},
+                        {'warnings':{'wbgetentities':'partial'}}, {'success':True}):
+            with self.subTest(partial=partial), self.assertRaisesRegex(ValueError, 'unsuccessful'):
+                replay(**partial)
+        del receipt['result_entity_id']
+        with self.assertRaisesRegex(ValueError, 'receipt'):
+            replay()
+
+    def test_incomplete_page_link_capture_never_leaves_a_manifest_and_valid_prior_evidence_replays(self):
+        self.properties()
+        self.pages()
+        tsv = self.observe()
+        manifest = tsv.with_name(p.NAME + '.manifest.json')
+        record = p.parse(manifest.read_bytes())
+        # The exact prior generator is still replayable; this is not a bypass
+        # for changed artifacts, invalid negatives or unknown producer identities.
+        record['generator_sha256'] = 'c74fe36e075a0070472d4340055e1b24712cde7395f95f80495904cf1c29fc14'
+        manifest.write_bytes(p.document(record))
+        self.assertEqual(b.validated_auxiliary_capture(p.NAME, tsv, self.wiki, self.date)[0], record)
+        record['generator_sha256'] = '0' * 64
+        manifest.write_bytes(p.document(record))
+        with self.assertRaisesRegex(ValueError, 'provenance'):
+            p.validate_snapshot(tsv)
+        obs = self.root / 'observed'
+        # Raw bytes changed but the certificate of retrieval did not.
+        with (obs/'response.raw.json').open('ab') as raw:
+            raw.write(b' ')
+        destination = self.root/'unfinished'
+        with self.assertRaisesRegex(ValueError, 'HTTP receipt'):
+            p.create_supplement([obs], self.items, self.namespace, destination)
+        self.assertFalse((destination/manifest.name).exists())
+
     def test_repository_title_must_match_pinned_page_id(self):
         self.properties()
         self.pages(((7, 0, 'Different'),))
