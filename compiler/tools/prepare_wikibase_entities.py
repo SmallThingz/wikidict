@@ -328,18 +328,25 @@ def response_records(raw, ids, mode, *, retain=None):
                         {'Q': 'item', 'P': 'property', 'L': 'lexeme'}[canonical[0]])
             if entity.get('type') != expected:
                 raise ValueError('Entity type does not match ID')
-            for field in ('claims', 'labels', 'descriptions', 'aliases'):
+            # Native validateEntityPayload checks every retained property, not
+            # just the seed properties traversed later for dependency closure.
+            for prop, statements in map_field(entity, 'claims').items():
+                if not isinstance(statements, list) or any(not isinstance(row, dict) for row in statements):
+                    raise ValueError(f'Invalid claim statements for {canonical}: {prop}')
+            for field in ('aliases', 'lemmas', 'representations', 'glosses'):
                 map_field(entity, field)
+            for field in ('forms', 'senses', 'grammaticalFeatures'):
+                if field in entity and not isinstance(entity[field], list) and entity[field] != {}:
+                    raise ValueError(f'Invalid entity list for {canonical}: {field}')
             # Both runtime getSitelink paths index by site and return the title.
             # Do not let a crossed record silently supply a different site's title.
             for site, link in map_field(entity, 'sitelinks').items():
                 if (not site or not isinstance(link, dict) or link.get('site', site) != site
                         or not isinstance(link.get('title'), str) or not link['title']):
                     raise ValueError(f'Invalid entity sitelink for {canonical}: {site!r}')
-            if expected == 'lexeme':
-                map_field(entity, 'lemmas')
-                if not isinstance(entity.get('forms', []), list) or not isinstance(entity.get('senses', []), list):
-                    raise ValueError('Invalid lexeme forms or senses')
+            if expected == 'lexeme' and (not isinstance(entity.get('forms', []), list)
+                                         or not isinstance(entity.get('senses', []), list)):
+                raise ValueError('Invalid lexeme forms or senses')
         for field in ('labels', 'descriptions'):
             for key, term in map_field(entity, field).items():
                 if (not isinstance(key, str) or not isinstance(term, dict)
@@ -431,8 +438,13 @@ def resolved_terms(full, response, content_language):
         if term.get('for-language', content_language) != content_language:
             raise ValueError('Resolved term targets the wrong content language')
         result[singular] = {key: term[key] for key in ('value', 'language', 'source-language') if key in term}
-        if not result[singular].get('language'):
-            raise ValueError('Resolved term has no actual language')
+        # The native capturedTerm reader accepts ASCII alphanumerics and
+        # hyphens only. Preserve valid case, variants, and the exact term text.
+        for field in ('language', 'source-language'):
+            if field == 'language' or field in term:
+                code = term.get(field)
+                if not isinstance(code, str) or not re.fullmatch(r'[A-Za-z0-9-]+', code):
+                    raise ValueError('Invalid resolved term '+field)
     return result
 
 
