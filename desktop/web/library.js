@@ -1,5 +1,5 @@
 import {aliasIndexSourceKind,aliasTargetIndexKey,decode,decodeAlias} from './blob.js';
-import {legacyFragmentRank, ownsNoteFragment} from './heading-addresses.js';
+import {legacyFragmentRank, ownsNoteFragment, visitBlocks} from './heading-addresses.js';
 import {sha256} from '@noble/hashes/sha2.js';
 
 // Edition provenance is external to DAL1. Unnamed imports remain independent.
@@ -190,14 +190,27 @@ export async function exactWithFragment(views, args, read) {
   const matchesId = id => id === args.fragment || id === normalized;
   const ownsHeading = value =>
     [value.anchor, value.anchor_fallback, value.heading_content_destination].some(matchesId);
-  function ownsDestination(value) {
-    if (!value || typeof value !== 'object') return false;
-    if (ownsHeading(value) || value.inline_destinations?.some(destination => destination.id === args.fragment)) return true;
-    return Object.values(value).some(ownsDestination);
+  function ownsBody(entry) {
+    const sourceAnchors = entry.presentation_version === 'DPRa' ||
+      (entry.presentation_version === 'DPRb' && (entry.presentation_features & 0x08000000));
+    const inBlocks = owner => {
+      let found = false;
+      visitBlocks(owner.blocks, block => {
+        if (block.kind === 'heading') {
+          found ||= matchesId(block.anchor) || matchesId(block.anchor_fallback) ||
+            !!block.inline_destinations?.some(dest => dest.id === args.fragment);
+        } else if (sourceAnchors && (block.kind === 'definition' || block.kind === 'paragraph')) {
+          // Older bodies can store these fields without mounting any destination.
+          found ||= matchesId(block.anchor) || matchesId(block.anchor_fallback);
+        }
+      });
+      return found;
+    };
+    return entry.sections.some(inBlocks) || !!entry.references?.some(inBlocks);
   }
   const rank = (entry, needBody) => {
     if (entry.sections.some(ownsHeading)) return 2;
-    return legacyFragmentRank(entry,matchesId) || Number(needBody && (ownsNoteFragment(entry,args.fragment) || ownsDestination(entry.sections) || ownsDestination(entry.references)));
+    return legacyFragmentRank(entry,matchesId) || Number(needBody && (ownsNoteFragment(entry,args.fragment) || ownsBody(entry)));
   };
   const firstRank = rank(await read(first), true);
   // Without a hit in the originating member, first is just a sibling.
