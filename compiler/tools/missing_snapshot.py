@@ -5,6 +5,8 @@ that the input is still missing and not a license to fetch it or to infer nil.
 """
 import re
 
+from edition_publication import MISSING_EXPANSION_INPUT_ERRORS
+
 # Keep the exact terminal spellings used for source-defect waiver refusal.
 # Some Lua module titles themselves contain a colon.
 _DETAIL = re.compile(
@@ -20,6 +22,11 @@ def missing_snapshot(message):
         return None
     m = _DETAIL.search(message)
     if not m:
+        # A rendered native error can carry just the expansion error name,
+        # not the requested filename, message or language. Do not guess a key.
+        module, _, reason = message[len('Lua error in '):].partition(': ')
+        if module and reason in MISSING_EXPANSION_INPUT_ERRORS:
+            return reason, dict(operation='expansion', error=reason)
         return None
     if m['entity'] is not None:
         key = dict(operation=m['operation'], entity=m['entity'])

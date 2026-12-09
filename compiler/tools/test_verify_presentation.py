@@ -2750,6 +2750,20 @@ class PresentationDiagnosticTests(unittest.TestCase):
                 self.assertEqual(report['status'], 'failed')
                 self.assertTrue(report['scan_complete'])
 
+    def test_serbian_glyph_missing_file_input_has_no_invented_filename(self):
+        raw = (Path(__file__).resolve().parents[1] / 'src/encoder/testdata/sr-ji-mul210/chinese-reader.json').read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),
+                         '6931dcefa5d048090138106d16855d9348b8b34f2e2022b94fc453267a938090')
+        entry, = json.loads(raw)['entries']
+        self.assertEqual((entry['title'], entry['language']), ('日', 'Кинески'))
+        with Fixture() as fixture:
+            fixture.language(entry['language'], [entry])
+            report = audit.scan(fixture.root, fixture.query)
+        glyph = [r for r in report['issues'] if r.get('missing_input',{}).get('operation') == 'expansion']
+        self.assertEqual([(r['path'], r['missing_input'], r['nonwaivable']) for r in glyph],
+                         [('entry.sections[8].blocks[0].spans[0].text',
+                           dict(operation='expansion', error='FileMetadataSnapshotMissing'), True)])
+
     def test_input_witness_does_not_promote_nearby_prose_or_truncate_the_key(self):
         with Fixture() as f:
             e = f.entry('example','',language='English')
