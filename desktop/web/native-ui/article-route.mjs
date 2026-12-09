@@ -150,9 +150,12 @@ export function createArticleRoute(load = loadBindings) {
       const range = complete ? '' : `Rows ${first + 1}–${end} of ${count}.`;
       report('native', notice && range ? notice + ' ' + range : notice || range);
     }
+    let replacing = false;
     function show(w, h, row, turn = false) {
+      if (replacing) return false;
       const owner = article, revision = publication, focused = doc.activeElement;
       const formerAction = host.contains(focused) ? focused : null;
+      replacing = true;
       try { owner.showPage(w, h, row); }
       catch (error) {
         // The bridge commits a new page only on success. Keep the old one on
@@ -161,7 +164,7 @@ export function createArticleRoute(load = loadBindings) {
         if (!turn || w !== width || h !== height) throw error;
         report('page-error', `Native page unavailable: ${error.message}. Still showing rows ${first + 1}–${end} of ${count}.`);
         return false;
-      }
+      } finally { replacing = false; }
       // Removing the old subtree can synchronously run blur handlers.
       if (!live() || article !== owner || publication !== revision) return false;
       publish(w, h, row, formerAction);

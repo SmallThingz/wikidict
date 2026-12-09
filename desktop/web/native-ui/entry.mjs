@@ -11,13 +11,31 @@ function checkPage(width, height, firstRow) {
 
 // Keep the retained controller separate from the decoded record and JSON.
 function bindArticle(host, handle, onLink) {
+  let disposed = false, borrowing = false;
   function live() {
-    if (!handle) throw new Error('Article has been disposed.');
+    if (disposed) throw new Error('Article has been disposed.');
+    if (borrowing) throw new Error('Article is being updated.');
     return handle;
   }
+  function release() {
+    if (!handle || borrowing) return;
+    const owned = handle;
+    handle = null;
+    owned.free();
+  }
+  function use(fn) {
+    const owned = live();
+    borrowing = true;
+    try { return fn(owned); }
+    finally {
+      borrowing = false;
+      if (disposed) release();
+    }
+  }
   function click(event) {
-    const link = live().actionForClick(event);
-    if (link !== null) {
+    if (disposed || borrowing) return;
+    const link = use(h => h.actionForClick(event));
+    if (!disposed && link !== null) {
       event.preventDefault();
       onLink(link);
     }
@@ -25,7 +43,8 @@ function bindArticle(host, handle, onLink) {
   try {
     host.addEventListener('click', click);
   } catch (error) {
-    handle.free();
+    disposed = true;
+    release();
     throw error;
   }
   return {
@@ -35,17 +54,18 @@ function bindArticle(host, handle, onLink) {
     get rowCount() { return live().rowCount; },
     showPage(width, height, firstRow) {
       checkPage(width, height, firstRow);
-      live().showPage(width, height, firstRow);
+      // Dropping the focused old page can synchronously route away during
+      // Rust's mutable borrow. Detach immediately; free only after it unwinds.
+      use(h => h.showPage(width, height, firstRow));
     },
     dispose() {
-      if (!handle) return;
-      const owned = handle;
-      handle = null;
+      if (disposed) return;
+      disposed = true;
       try {
         host.removeEventListener('click', click);
       } finally {
         host = onLink = null;
-        owned.free();
+        release();
       }
     },
   };
