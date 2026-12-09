@@ -647,6 +647,16 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     checkCensusRows(rows, census.input_pages, 'producer index');
     for (const counts of [census.redirect_rows, census.rows_without_source])
       assert.ok(validRowSubset(counts, rows), 'Invalid producer index subset counts');
+    if (Object.hasOwn(census,'compressed_text_ranges')) {
+      // Ranges are relative to each decoded XML member, not to the compressed
+      // file. This is a native observation on the pinned index, not a Web decode.
+      const {nonempty_rows:n,members_with_text:m,text_bytes:b,largest_end:e}=census.compressed_text_ranges??{};
+      const available=census.input_pages-Object.values(census.rows_without_source).reduce((a,b)=>a+b,0);
+      assert.ok([n,m,b,e].every(v=>Number.isSafeInteger(v)&&v>=0) && m<=n && n<=available && b>=n &&
+        e<=128*1024*1024 && (n===0 ? m===0 && b===0 && e===0 :
+          m>0 && BigInt(b)<=BigInt(m)*BigInt(e)), 'Invalid native compressed text ranges');
+      scan.nativeProducerTextRanges={nonempty_rows:n,members_with_text:m,text_bytes:b,largest_end:e};
+    }
     if (Object.hasOwn(census,'distinct_revision_id_rows')) {
       const n = census.distinct_revision_id_rows;
       assert.ok(Number.isSafeInteger(n) && n >= 0 && n <= census.input_pages, 'Invalid distinct producer revision count');
