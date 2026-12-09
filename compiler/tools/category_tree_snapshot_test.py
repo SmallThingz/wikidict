@@ -1,4 +1,5 @@
 import argparse
+import bz2
 import contextlib
 import gzip
 import io
@@ -87,6 +88,39 @@ class CategorySnapshotTest(unittest.TestCase):
                 self.assertIn(['Élément_vide','main'],lines)
                 self.assertIn(['Élément_vide','pages'],lines)
 
+
+    def test_dump_member_and_retained_header_have_identical_localized_namespaces(self):
+        xml = ('<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/"><siteinfo>'
+               '<namespaces><namespace key="0" /><namespace key="14">শ্ৰেণী</namespace>'
+               '</namespaces></siteinfo></mediawiki>').encode()
+        with tempfile.TemporaryDirectory(dir=self.scratch) as directory:
+            for name, data in (("header.xml", xml), ("dump.xml.bz2", bz2.compress(xml)),
+                               ("retained.response", bz2.compress(xml))):
+                with self.subTest(name=name):
+                    path = Path(directory) / name
+                    path.write_bytes(data)
+                    self.assertEqual(snapshot.namespaces(path), {0: b"", 14: "শ্ৰেণী".encode()})
+
+    def test_provider_refuses_misidentified_sql_even_with_the_expected_columns(self):
+        schemas = {
+            "page": (("page_id", "page_namespace", "page_title"), [(1, 0, b"Word")]),
+            "linktarget": (("lt_id", "lt_namespace", "lt_title"), [(2, 14, b"Kind")]),
+            "categorylinks": (("cl_from", "cl_sortkey", "cl_type", "cl_target_id"),
+                              [(1, b"word", b"page", 2)]),
+        }
+        for role in schemas:
+            with self.subTest(role=role), tempfile.TemporaryDirectory(dir=self.scratch) as directory:
+                root = Path(directory)
+                args = argparse.Namespace(**{name: root / name for name in
+                                             ("xml", "database", "output", *schemas)})
+                args.xml.write_bytes(b"<mediawiki><siteinfo><namespaces><namespace key='0'/>"
+                                     b"</namespaces></siteinfo></mediawiki>")
+                for name, (columns, values) in schemas.items():
+                    sql_dump(getattr(args, name), "other" if name == role else name, columns, values)
+                with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(
+                        ValueError, "Unexpected SQL schema"):
+                    build(args)
+                self.assertFalse(args.output.exists())
 
     def test_quoted_run_patterns_preserve_row_and_field_match_boundaries(self):
         prior_row = re.compile(rb"\(((?:'(?:[^'\\]|\\.)*'|[^'()])*)\)")

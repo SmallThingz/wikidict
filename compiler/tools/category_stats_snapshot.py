@@ -67,7 +67,7 @@ def build(args):
     count = 0
     try:
         with staging.open("xb") as dest:
-            for title, all_count, subcats, files in rows(source, WANTED):
+            for title, all_count, subcats, files in rows(source, WANTED, table=b"category"):
                 if (not isinstance(title, bytes) or not title or
                         any(byte in title for byte in (b"\t", b"\r", b"\n"))):
                     raise ValueError("Invalid category title")
