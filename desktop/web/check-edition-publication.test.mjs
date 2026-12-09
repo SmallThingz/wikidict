@@ -4682,8 +4682,24 @@ test('dated Betawi source banner aliases preserve literal language ownership', a
     return review.finish(state,false);
   };
   const result=check(entries);
-  assert.deepEqual([result.titles,result.expected,result.matched,result.status],[345,345,3,'incomplete-scan']);
+  assert.deepEqual([result.titles,result.expected,result.matched,result.status],[1599,1599,3,'incomplete-scan']);
   assert.ok(entries.every(entry=>result.issues.every(issue=>issue.title!==entry.title)));
+  assert.deepEqual(result.directDefinitions,{expected:1273,matched:1});
+  // Preserve text, counts and language. An incorrect outgoing action (or
+  // an intact sense moved under a different language) cannot earn credit.
+  for(const mode of ['target','sibling','alias']){
+    const altered=structuredClone(entries[1]);
+    const child=altered.sections.find(s=>s.blocks.some(b=>b.kind==='definition'));
+    if(mode==='target')child.blocks.find(b=>b.kind==='definition').spans[0].target='gangsing';
+    else if(mode==='sibling')altered.sections.splice(altered.sections.indexOf(child),0,{title:'Other',level:2,blocks:[]});
+    else altered.redirect={followed:true};
+    const got=check([altered]);
+    assert.equal(got.directDefinitions.matched,0,mode);
+    assert.equal(got.matched,0,mode);
+  }
+  const xml={size:985638,sha1:'620644544efed6404de42ceae1b9ddec594edc99'};
+  assert.equal((await datedSourcePartitions('bewwiktionary','20261001',sha('changed SQL sidecar'),xml)).casesSha256,review.casesSha256);
+  assert.equal(await datedSourcePartitions('bewwiktionary','20261001',inventory,{...xml,size:1}),null);
   const shifted=check([{...entries[0],language_code:'bew'}]);
   assert.equal(shifted.matched,0);
   assert.equal(shifted.issues.find(issue=>issue.title==='pisany').unexpected,1);

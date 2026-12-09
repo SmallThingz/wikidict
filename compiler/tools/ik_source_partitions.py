@@ -3,6 +3,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from source_partition_review import SourcePartitions
+
 PROOF = Path(__file__).with_name('testdata') / 'ik-lexical-owners/source-partitions.json'
 PROOF_SHA256 = '7aba2c1caf4c481af960fe0e4366c56635145dd7878b0c8d198d2d8bcf80eb6b'
 EDITION = 'ikwiktionary'
@@ -54,66 +56,9 @@ def gloss_digest(section):
     return hashlib.sha256(raw).hexdigest()
 
 
-class Review:
+class Review(SourcePartitions):
     def __init__(self, doc):
         providers = doc['providers']
-        self.titles = {title: (page, revision, {code: (providers[code], digest) for code, digest in owners})
-                       for page, revision, title, *owners in doc['pages']}
-        self.expected = sum(len(owners) for _, _, owners in self.titles.values())
-
-    def observe(self, view, entry):
-        if entry['kind'] != 'language' or entry.get('redirect') is not None or entry.get('alias') is not None:
-            return
-        title = entry['title']
-        if title not in self.titles:
-            return
-        _, _, owners = self.titles[title]
-        code = entry.get('language_code')
-        names = {section for section, _ in owners.values()}
-        sections = [section for section in entry['sections'] if section['level'] == 2 and section['title'] in names]
-        if code not in owners:
-            if not sections:
-                return  # A record whose unrelated section belongs to another language is legal.
-            reason = 'unexpected-owner'
-        else:
-            label, digest = owners[code]
-            own = [section for section in sections if section['title'] == label]
-            if len(sections) != len(own):
-                reason = 'foreign-section'
-            elif len(own) != 1:
-                reason = 'missing-section' if not own else 'duplicate-section'
-            else:
-                reason = None if gloss_digest(own[0]) == digest else 'different-definitions'
-        # One export per search key per view. The summary is committed with
-        # the existing page cursor; followed aliases never seed evidence.
-        view.setdefault(VIEW_KEY, {})[title] = [code, reason]
-
-    def finish(self, views, issues):
-        by_title = {}
-        for view in views:
-            for title, (code, reason) in view.get(VIEW_KEY, {}).items():
-                by_title.setdefault(title, {}).setdefault(code, []).append((view['language'], reason))
-        matched = failures = 0
-        for title, (page, revision, owners) in self.titles.items():
-            observed = by_title.get(title, {})
-            for code in dict.fromkeys((*owners, *observed)):
-                rows = observed.get(code, [])
-                if code not in owners:
-                    reason = 'unexpected-owner'
-                elif len(rows) != 1:
-                    reason = 'missing-owner' if not rows else 'duplicate-owner'
-                else:
-                    reason = rows[0][1]
-                if reason is None:
-                    matched += 1
-                else:
-                    failures += 1
-                    issues.append(dict(kind='language', title=title, language_code=code, source_page=page,
-                                       source_revision=revision, reason=reason, observed=len(rows),
-                                       examples=[dict(heading=h, reason=r) for h, r in rows[:4]],
-                                       categories=['dated-ik-source-partition'], nonwaivable=True))
-        return dict(status='different' if failures else 'matched', expected=self.expected, matched=matched,
-                    titles=len(self.titles), direct_definitions=dict(expected=self.expected, matched=matched))
-
-    def incomplete(self):
-        return dict(status='incomplete-scan', titles=len(self.titles), expected=self.expected)
+        titles = {title: (page, revision, {code: (providers[code], digest) for code, digest in owners})
+                  for page, revision, title, *owners in doc['pages']}
+        super().__init__(titles, 'ik', PROOF, lambda entry, owner, digest: gloss_digest(owner) == digest)

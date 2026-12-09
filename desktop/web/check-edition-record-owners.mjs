@@ -778,7 +778,7 @@ const partitionInputs = new Map([
   ['zawiktionary', ['2b3bf6d319e35153067500c4c9cd48ee49aa71fb036f142cadb74ff86d392a24',
     'za-prefix-owner/source-partitions.json','57e54088353c841f42e4361feb75f77368b9c538a753a5c74c3a462660e8bea0']],
   ['bewwiktionary', ['e96fd1781c6126ab043c91754024db525b315da986abe9de2c1c06258ab279eb',
-    'bew-language-banners/source-partitions.json','208214e72fd26a116fda7966bd54367c99ed28a3f09b3499b48af56fa3b0da6b']],
+    'bew-language-banners/source-partitions.json','c1c76e0b8077a8dd04953e42c6a243c8e38d03c58578814e33bbe11eea049427']],
 ]);
 const cherokeeSenses='chr-terminal-doc/source-senses.json';
 export function datedPartitionInput(edition){
@@ -822,6 +822,20 @@ export async function datedSourcePartitions(edition,date,inventory,xmlCensus) {
     return sourcePartitionReview(cases);
   }
   const input=partitionInputs.get(edition);
+  if(edition==='bewwiktionary'){
+    // Same original XML, regardless of the verified SQL sidecars. The
+    // historical exact inventory also selects this XML for standalone callers.
+    if(xmlCensus){
+      if(!/^[0-9a-f]{64}$/.test(inventory??'') || xmlCensus.size!==985638 ||
+          xmlCensus.sha1!=='620644544efed6404de42ceae1b9ddec594edc99')return null;
+    }else if(inventory!==input[0])return null;
+    const doc=JSON.parse(await reviewedInput(input[1],input[2]));
+    assert.ok(doc.edition===edition && doc.date===date && (!xmlCensus ||
+      doc.xml_size===xmlCensus.size && doc.xml_sha1===xmlCensus.sha1));
+    return sourcePartitionReview(doc.pages.map(([, ,title,code,target])=>({title,owners:[{
+      ...doc.providers[code],...(target===undefined?{}:{definitions:{kind:'literal-sense-link',count:1,target}})
+    }]})));
+  }
   if(!input || inventory!==input[0])return null;
   const doc=JSON.parse(await reviewedInput(input[1],input[2]));
   assert.ok(doc.edition===edition && doc.date===date && doc.source_inventory_sha256===inventory);
@@ -977,8 +991,27 @@ function definitionDigest(runs) {
   return createHash('sha256').update(JSON.stringify(runs)).digest('hex');
 }
 
-function sectionDefinitionsMatch(section, proof) {
+function sectionDefinitionsMatch(section, proof, entry) {
   if (!proof) return true;
+  if(proof.kind==='literal-sense-link'){
+    // The authored language owns its child headword/POS sections, not the
+    // next language. A matching heading, paragraph or merely visible label
+    // cannot substitute for the actual first-level definition link.
+    let inside=false;
+    for(const current of entry.sections){
+      if(current===section)inside=true;
+      else if(inside && current.level<=section.level)break;
+      if(!inside)continue;
+      for(const b of current.blocks){
+        if(b.kind!=='definition'||b.depth!==1||(b.path??b.list_path)!=='#'||b.spans.length!==1)continue;
+        const [s]=b.spans;
+        if(s.kind==='link' && s.text===proof.target && s.target===proof.target && !s.trail &&
+            s.target_fragment==null && s.font_scale!==0 && !s.image && !s.ruby && !s.inline_action_group &&
+            !s.inline_box_group && !s.inline_padding_group && !s.clipped_absolute)return true;
+      }
+    }
+    return false;
+  }
   // The Cherokee witness is the literal [1] line, not every piece of
   // indented prose a template may also contribute to the section.
   const indented=proof.kind==='first-sense-indent';
@@ -1006,7 +1039,8 @@ export function sourcePartitionReview(cases) {
         assert.ok(nonblank(heading) && !headings.has(heading),'Invalid or repeated source partition heading');
         headings.add(heading);
       }
-      if (definitions!==undefined) assert.ok(definitions && (definitions.kind===undefined || definitions.kind==='first-sense-indent') && Number.isSafeInteger(definitions.count) && definitions.count>0 &&
+      if (definitions?.kind==='literal-sense-link') assert.ok(nonblank(definitions.target) && definitions.count===1, 'Invalid literal sense link');
+      else if (definitions!==undefined) assert.ok(definitions && (definitions.kind===undefined || definitions.kind==='first-sense-indent') && Number.isSafeInteger(definitions.count) && definitions.count>0 &&
         typeof definitions.sha256==='string' && /^[0-9a-f]{64}$/.test(definitions.sha256),'Invalid source definition proof');
       codes.set(code,i);labels.set(section,{index:i,level});
     }
@@ -1032,7 +1066,7 @@ export function sourcePartitionReview(cases) {
     },
     observe(state,entry,member) {
       const review=byTitle.get(entry.title);
-      if (!review || entry.kind!=='language') return;
+      if (!review || entry.kind!=='language' || entry.alias!=null || entry.redirect!=null) return;
       const {index,codes,labels,exhaustive}=review, row=state[index], own=codes.get(entry.language_code);
       let matching=0, foreign=0, ownSection;
       for (const section of entry.sections) {
@@ -1049,7 +1083,7 @@ export function sourcePartitionReview(cases) {
         const {heading,definitions}=cases[index].owners[own];
         const named=heading===undefined || entry.language===heading;
         const intactOwner=matching===1 && foreign===0 && named;
-        const intact=intactOwner && sectionDefinitionsMatch(ownSection,definitions);
+        const intact=intactOwner && sectionDefinitionsMatch(ownSection,definitions,entry);
         if (intact) ++stats.intact;
         if (stats.rows>1) reason='duplicate-owner';
         else if (!named) reason='different-heading';
