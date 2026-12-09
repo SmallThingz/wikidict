@@ -4391,3 +4391,41 @@ test('dated Zhuang source owners keep the authored levels, including every part 
   assert.equal(plan.finish(shifted,true).issues.find(x=>x.title==='Canton').unexpected,3);
   for(const level of [0,7,'1',null])assert.throws(()=>sourcePartitionReview([{title:'A',owners:[{code:'en',section:'A',level}]}]),/partition/);
 });
+
+test('source census rejects redistributed namespace rows even when the published total is unchanged',async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'edition-ns-census-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const {single_xml_members:cases}=JSON.parse(await readFile(new URL('../../compiler/tools/reviewed_source_page_counts.json',import.meta.url)));
+  const date='20261001';
+  for(const [name,{pages,namespace_rows,size,sha1}] of Object.entries(cases)){
+    const wiki=name.split('-')[0], xml=[wiki,date,name,size,sha1];
+    const page={version:1,start_page:0,index_byte_offset:0,requested_limit:null,pages_seen:pages,expected_input_pages:pages,
+      page_index_identity:{device_major:0,device_minor:0,inode:1,size:100,mtime_ns:0}};
+    async function verify(counts,inputs){
+      const namespaces=Object.entries(counts).map(([ns,n])=>({id:Number(ns),name:ns==='0'?'':'namespace '+ns,
+        kind:ns==='0'?'language':null,input_rows:n,compile_only_rows:ns==='0'?0:n,source_unavailable_rows:ns==='0'?n:0,
+        dispatched_rows:0,expanded_pages:0,fallback_pages:0,duplicate_rows:0}));
+      const totals=Object.fromEntries(Object.keys(namespaces[0]).slice(3).map(k=>[k,namespaces.reduce((s,r)=>s+r[k],0)]));
+      const files={};
+      for(const [filename,data] of [['page-coverage.json',page],['namespace-coverage.json',{version:1,namespaces}]]){
+        const bytes=Buffer.from(JSON.stringify(data));files[filename]={size:bytes.length,sha256:sha(bytes)};
+        await writeFile(path.join(root,filename),bytes);
+      }
+      const seal=JSON.stringify({edition:wiki,date,status:'empty',blobs:0,input_pages:pages,publication_files:files,
+        namespace_coverage_report:'namespace-coverage.json',namespace_coverage_totals:totals,build_inputs:{files:inputs}});
+      await writeFile(path.join(root,'complete.json'),seal);
+      return verifyPublicationEvidence(root,wiki,'empty',sha(seal),sha(JSON.stringify(inputs)),true);
+    }
+    const changed={...namespace_rows};
+    const donor=Object.keys(changed).find(k=>k!=='0' && changed[k]>0);assert.ok(donor);
+    --changed[donor]; changed['0']=(changed['0']??0)+1;
+    assert.equal((await verify(namespace_rows,[xml])).pageCounts.inputPages,pages);
+    await assert.rejects(verify(changed,[xml]),new RegExp('Namespace (0|'+donor+') differs from reviewed XML'));
+    // A different compressed member or extra XML cannot inherit the census.
+    if(wiki==='zawiktionary'){
+      assert.equal(namespace_rows[0],185);
+      for(const inputs of [[[...xml.slice(0,4),'0'.repeat(40)]],[[wiki,date,'extra.xml.bz2',1,'0'.repeat(40)],xml]])
+        assert.equal((await verify(changed,inputs)).sourcePageCoverage,undefined);
+    }
+  }
+});

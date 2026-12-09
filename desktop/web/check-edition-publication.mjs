@@ -245,6 +245,23 @@ function verifySourceFiles(manifest, rows, expected) {
   return names;
 }
 
+function reviewedXmlMember(manifest) {
+  const rows=manifest.build_inputs?.files;
+  if (!Array.isArray(rows)) return null;
+  let member;
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length!==5 || typeof row[2]!=='string') return null;
+    if (!row[2].endsWith('.sql.gz')) {
+      if (member) return null;
+      member=row;
+    }
+  }
+  const name=manifest.edition+'-'+manifest.date+'-pages-meta-current.xml.bz2';
+  if (!member || member[0]!==manifest.edition || member[1]!==manifest.date || member[2]!==name) return null;
+  const census=reviewedPageCounts.single_xml_members[name];
+  return census && member[3]===census.size && member[4]===census.sha1 ? census : null;
+}
+
 function verifySourceInventory(manifest, expected) {
   const rows = manifest.build_inputs?.files;
   const names = verifySourceFiles(manifest, rows, expected);
@@ -269,15 +286,6 @@ function verifySourceInventory(manifest, expected) {
     assert.ok(low <= high && low > previous, `Invalid or overlapping selected XML page ranges: ${low}..${high}`);
     previous = high;
   }
-  // Census-only archives bind the total, not a producer index or any records.
-  const current = prefix+'pages-meta-current.xml.bz2';
-  const census = reviewedPageCounts.single_xml_members[current];
-  if (census && Object.hasOwn(manifest,'input_pages')) {
-    const members = rows.filter(row=>!row[2].endsWith('.sql.gz'));
-    if (members.length === 1 && members[0][2] === current &&
-        members[0][3] === census.size && members[0][4] === census.sha1)
-      assert.equal(manifest.input_pages,census.pages,'Publication input pages differ from reviewed XML');
-  }
   const review = reviewedPageCounts[expected];
   if (review) {
     assert.ok(review.edition === manifest.edition && review.date === manifest.date,
@@ -297,6 +305,10 @@ function verifySourceInventory(manifest, expected) {
       assert.equal(manifest.input_pages,Object.values(review.namespace_rows).reduce((sum,n)=>sum+n,0),
         'Publication input pages differ from reviewed source index');
   }
+  // The census is not a producer index or a Reader record count.
+  const census = reviewedXmlMember(manifest);
+  if (census && Object.hasOwn(manifest,'input_pages'))
+    assert.equal(manifest.input_pages,census.pages,'Publication input pages differ from reviewed XML');
   return review;
 }
 
@@ -673,7 +685,8 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
       const report = publicationJson(bytes, name);
       evidence.namespaceCoverageTotals = checkNamespaceDispositions(report, manifest);
       namespaces = report.namespaces;
-      if (includePageCounts || sourceReview) {
+      const xmlCensus = reviewedXmlMember(manifest);
+      if (includePageCounts || sourceReview || xmlCensus) {
         const observed = Object.fromEntries(report.namespaces.map(row => [row.id, row.input_rows]));
         if (includePageCounts) {
           evidence.pageCounts.namespaceRows = observed;
@@ -681,6 +694,7 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
           evidence.pageCounts.dispositions = report.namespaces; // in-process input to the source-bound native summary check
         }
         if (sourceReview) compareNamespaceRows(observed, sourceReview.namespace_rows, 'reviewed source index');
+        if (xmlCensus) compareNamespaceRows(observed,xmlCensus.namespace_rows,'reviewed XML');
       }
       if (sourceReview) {
         if (sourceReview.redirect_rows)
