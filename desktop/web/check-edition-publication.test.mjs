@@ -4533,6 +4533,11 @@ test('dated Zhuang source owners keep the authored levels, including every part 
   const plan=await datedSourcePartitions(wiki,date,inventory);
   for(const args of [[wiki,date,undefined],[wiki,'20260901',inventory],['ikwiktionary',date,inventory],[wiki,date,'0'.repeat(64)]])
     assert.equal(await datedSourcePartitions(...args),null);
+  const xml={size:124384,sha1:'b6d3890d017732aa64121a18884e3abe6da0bf0c'};
+  const primaryOnly=await datedSourcePartitions(wiki,date,sha('other verified SQL selection'),xml);
+  assert.equal(primaryOnly.casesSha256,plan.casesSha256);
+  assert.equal(await datedSourcePartitions(wiki,date,inventory,{...xml,sha1:'0'.repeat(40)}),null);
+  assert.equal(await datedSourcePartitions(wiki,date,null,xml),null);
   const sample=JSON.parse(await readFile(new URL('./testdata/za-heading-destinations.json',import.meta.url)));
   const state=plan.start(), decoded=[];
   for(const {title,code,language,sha256,payload_b64} of sample.records){
@@ -4558,7 +4563,7 @@ test('dated Zhuang source owners keep the authored levels, including every part 
   assert.equal(wrong.issues.find(x=>x.title==='Canton').examples[0].reason,'missing-section');
   // Retain the exact title, heading, role, and visible definition; only change
   // the link target or move/duplicate its definition. None is a source match.
-  for(const change of ['wrong target','added fragment','nested definition','wrong section','extra definition']){
+  for(const change of ['wrong target','added fragment','nested definition','wrong depth','wrong section','extra definition']){
     const changed=plan.start();
     for(const e of decoded){
       const record=structuredClone(e);
@@ -4569,6 +4574,7 @@ test('dated Zhuang source owners keep the authored levels, including every part 
         if(change==='wrong target')block.spans[0].target='Elsewhere';
         if(change==='added fragment')block.spans[0].target_fragment='Other';
         if(change==='nested definition')block.path='##';
+        if(change==='wrong depth')block.depth=2;
         if(change==='wrong section')record.sections[0].blocks.push(...owner.blocks.splice(index,1));
         if(change==='extra definition')owner.blocks.push(structuredClone(block));
       }

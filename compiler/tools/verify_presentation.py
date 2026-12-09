@@ -2057,7 +2057,8 @@ def run_audit(args, report_files):
                 interlanguage_proof = dated_interlanguage_body_actions(publication)
                 census = reviewed_xml if reviewed_xml is not None else edition_publication.reviewed_xml_member(publication)
                 partition_review = (ik_source_partitions.load(publication, census) or
-                                    source_partition_review.load_betawi(publication, census))
+                                    source_partition_review.load_betawi(publication, census) or
+                                    source_partition_review.load_zhuang(publication, census))
                 direct_title_spec = (census or {}).get('required_direct_titles')
                 direct_title_proof = dated_direct_titles(census)
                 coverage = edition_publication.verify_whole_page_coverage(args.root, publication)
@@ -2435,7 +2436,7 @@ def run_audit(args, report_files):
             print(f'AUDIT_INDEX_CLEANUP error {type(error).__name__}: {error}', file=sys.stderr)
             cleanup_failed = True
     if args.summary_json:
-        summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'dated_direct_titles', 'dated_interlanguage_body_actions', 'dated_ik_source_partitions', 'dated_bew_source_partitions', 'error', 'attempted_xml_revision', 'records', 'empty_language_records',
+        summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'dated_direct_titles', 'dated_interlanguage_body_actions', 'dated_ik_source_partitions', 'dated_bew_source_partitions', 'dated_za_source_partitions', 'error', 'attempted_xml_revision', 'records', 'empty_language_records',
                                           'search_keys_sha256', 'redirect_edges_sha256', 'alias_view_counts_sha256', 'direct_language_redirects',
                                           'section_destinations_sha256', 'direct_body_destinations', 'direct_definition_runs', 'direct_tables', 'sense_owners', 'direct_noun_lists', 'reviewed_body_images', 'language_catalog_sha256', 'shared_redirect_edge_variants',
                                           'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
