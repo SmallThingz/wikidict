@@ -666,3 +666,71 @@ test('edition review checks every drawn same-member fragment of selected records
   const issues=(await readFile(path.join(out,'issues.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
   assert.ok(issues.some(i=>i.completeHash===seal && i.problems.memberFragmentSurvey?.unreached===6));
 });
+
+test('sibling lookup credits only a keyboard-selected Greek member from the sealed selection',async t=>{
+  const tmp=await mkdtemp(path.join(repo,'.tmp','sibling-'));
+  t.after(()=>rm(tmp,{recursive:true,force:true}));
+  const root=path.join(tmp,'selection'),edition='elwiktionary',files={},names={};
+  await mkdir(path.join(root,'languages'),{recursive:true});
+  for(const [code,heading,size] of [['de','Γερμανικά',2616],['en','Αγγλικά',3041],['nl','Ολλανδικά',3371]]){
+    const filename=hash(heading)+'.wikblb',name='languages/'+filename;
+    names[code]=name;files[name]={size,sha256:greek855Pins[code]};
+    await link(path.join(repo,'android/app/src/test/resources/el-p855',filename),path.join(root,name));
+  }
+  // Private test envelope; the historical per-language bytes are unchanged.
+  const input='<test-selection revision="5601861"/>',date='20261001';
+  const rowsIn=[[edition,date,'selection.xml',Buffer.byteLength(input),createHash('sha1').update(input).digest('hex')]];
+  const sourceHash=hash(JSON.stringify(rowsIn));
+  const manifest=JSON.stringify({edition,date,status:'built',blobs:3,publication_files:files,build_inputs:{files:rowsIn}}),seal=hash(manifest);
+  const inventory=path.join(tmp,'editions.tsv');
+  await writeFile(path.join(root,'complete.json'),manifest);
+  await writeFile(inventory,'edition\tstatus\toutput_directory\tcomplete_sha256\tsource_inventory_sha256\n'+[edition,'built',root,seal,sourceHash].join('\t')+'\n');
+  await writeFile(path.join(tmp,'local-edition-reader-checks.tsv'),'edition\tselected_complete_sha256\trecords\n');
+  const dest={member:names.en,ordinal:0,offset:40,length:3001,focusedId:'Αγγλικά_(en)'};
+  const witness={heading:'Γερμανικά',code:'de',section:'Ετυμολογία_2',name:'Wiktionary',
+    target:'Wiktionary',fragment:'Αγγλικά (en)',destination:dest};
+  const widths=[390,1000];
+  const run=async(id,destination,extra=[])=>{
+    const plan=path.join(tmp,id+'.json'),out=path.join(tmp,id);
+    const members={[names.de]:widths.map(width=>({ordinal:0,title:'Wiktionary',offset:44,length:2572,
+      width,siblingLookup:{...witness,destination}}))};
+    await writeFile(plan,JSON.stringify([{edition,completeHash:seal,members}]));
+    return promisify(execFile)(process.execPath,[path.join(web,'check-edition-layout.mjs'),inventory,out,edition,
+      '--scroll-review',plan,...(extra.length?extra:['--pause-after-members','1'])],{env:{...process.env,TMPDIR:tmp,
+        XDG_CONFIG_HOME:path.join(tmp,'c'),XDG_CACHE_HOME:path.join(tmp,'k'),XDG_DATA_HOME:path.join(tmp,'d')}})
+      .then(()=>({code:0}),e=>({code:e.code,stderr:e.stderr}));
+  };
+  for(const [id,override,message] of [
+    ['wrong-sibling',{member:names.nl},/Reader selected a different sibling/],
+    ['wrong-bytes',{offset:41},/Sibling lookup destination row differs/],
+    ['wrong-owner',{focusedId:'Κύριο_όνομα'},/Member lookup focused owner differs/],
+  ]){
+    const result=await run(id,{...dest,...override});assert.equal(result.code,1,result.stderr);
+    assert.match(result.stderr,message);
+    assert.equal(await readFile(path.join(tmp,id,'scroll-review.jsonl'),'utf8'),'');
+    assert.equal(JSON.parse(await readFile(path.join(tmp,id,'checkpoint.json'))).state.scrollDigest,null);
+  }
+  const result=await run('correct',dest);assert.equal(result.code,75,result.stderr);
+  const journal=await readFile(path.join(tmp,'correct','scroll-review.jsonl'),'utf8');
+  const checkpoint=path.join(tmp,'correct','checkpoint.json'),before=await readFile(checkpoint);
+  assert.equal(JSON.parse(before).state.scrollDigest,hash(journal));
+  const rows=journal.trimEnd().split('\n').map(s=>JSON.parse(s));
+  assert.deepEqual(rows.map(r=>r.width),widths);
+  for(const row of rows){
+    assert.equal(row.completeHash,seal);assert.equal(row.member,names.de);assert.equal(row.memberSha256,greek855Pins.de);
+    assert.deepEqual(row.seen,{lookup:{owner:'Γερμανικά',name:'Wiktionary',target:'Wiktionary',fragment:'Αγγλικά (en)'},
+      destination:{...dest,title:'Wiktionary',memberSha256:greek855Pins.en,heading:'Αγγλικά',code:'en',visible:true},matchedMembers:3});
+  }
+  // Even a third candidate is part of route selection. Replace only the test
+  // directory entry, never modify the retained fixture through its hard link.
+  const third=path.join(root,names.nl);await rm(third);await writeFile(third,Buffer.alloc(files[names.nl].size));
+  const resumed=await run('correct',dest,['--resume']);assert.equal(resumed.code,1,resumed.stderr);
+  assert.match(resumed.stderr,/digest|hash|SHA-256/i);
+  assert.deepEqual(await readFile(checkpoint),before);
+  assert.equal(await readFile(path.join(tmp,'correct','scroll-review.jsonl'),'utf8'),journal);
+  await rm(third);await link(path.join(repo,'android/app/src/test/resources/el-p855',path.basename(names.nl)),third);
+  const finished=await run('correct',dest,['--resume']);assert.equal(finished.code,2,finished.stderr);
+  const stat=JSON.parse(await readFile(path.join(tmp,'correct','editions.jsonl'),'utf8'));
+  assert.equal(stat.fullLayoutAtBothWidths,true);assert.equal(stat.nativeScanEvidenceMissing,true);assert.equal(stat.nativeComparison,'no-reader-row');
+  assert.equal(await readFile(path.join(tmp,'correct','scroll-review.jsonl'),'utf8'),journal);
+});
