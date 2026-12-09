@@ -1,6 +1,20 @@
 import {sectionHeadingCompanion} from './renderer.js';
 import {linkNameCandidate} from './check-edition-link-name.js';
 
+// Shared mount for bulk inspection and an actual fragment arrival. Leave disclosures
+// in their normal Reader state until the caller deliberately expands them.
+export function mountAuditEntry(main,entry,edition) {
+  main.replaceChildren();
+  window.auditActions = [];
+  const settings = {allowImages: false, allowAudio: false};
+  main.replaceChildren(Product.renderEntry(entry, (...args) => window.auditActions.push(args), settings,
+    (m, c) => Product.mediaView(m, settings, edition, c),
+    (el, img, occurrence) => Product.loadInlineImage(el, img, settings, edition, occurrence),
+    (target, fragment) => Product.inlineImageActionURL(target, edition, fragment)));
+  // Match the Reader's post-mount range check before audit-only expansion.
+  Product.validateInlineDestinationLayout(main);
+}
+
 const visibleText = span => span && typeof span === 'object' && ['text', 'link', 'external_link'].includes(span.kind) &&
   typeof span.text === 'string' && span.font_scale !== 0;
 

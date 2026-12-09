@@ -170,6 +170,12 @@ export function linkTargetParts(target,targetFragment){
  if(targetFragment!=null)return {title:target,fragment:targetFragment};
  const hash=target.indexOf('#');return {title:hash<0?target:target.slice(0,hash),fragment:hash<0?undefined:target.slice(hash+1)};
 }
+// A legacy lookup used underscores as spaces; a separately encoded fragment
+// identifies the literal title. Keep the authored title for labels and URLs.
+export function readingLinkParts(target,targetFragment){
+ const {title,fragment}=linkTargetParts(target,targetFragment);
+ return {title,fragment,lookupTitle:targetFragment==null?title.replaceAll('_',' '):title};
+}
 const sourceSpecialPages = ['Special:Booksources/', 'Special:BookSources/', 'Special:Prefixindex/'];
 export const isSourceSpecialPageTitle = title => typeof title === 'string' &&
   sourceSpecialPages.some(page => title.startsWith(page) && title.length > page.length);

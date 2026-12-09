@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-import {findRecord} from './library.js';
+import {findRecord,readEntry} from './library.js';
+import {isSourceSpecialPageTitle,readingLinkParts} from './validate.js';
 import {normalizeVisibleText} from './check-edition-text.js';
 import pageCounts from '../../compiler/tools/reviewed_source_page_counts.json' with {type:'json'};
 
@@ -355,9 +356,13 @@ export async function verifySourceSense(page, entry, witness) {
 // Match exactly one dictionary lookup in the named source section. The action
 // proves dispatch, not that the target edition has the requested destination.
 export async function verifySourceLookup(page,entry,witness) {
+  return (await activateSourceLookup(page,entry,witness)).lookup;
+}
+
+async function activateSourceLookup(page,entry,witness) {
   const {heading,code,section,target,name,tableCell,fragment}=witness ?? {};
   assert.ok([heading,section,target,name].every(s=>typeof s==='string' && s.trim()) &&
-    typeof code==='string' && !target.includes('#') &&
+    typeof code==='string' && (!target.includes('#') || fragment!==undefined) &&
     (fragment===undefined || (typeof fragment==='string' && fragment.trim())), 'Invalid source lookup witness');
   assert.ok(tableCell===undefined || (Array.isArray(tableCell) && tableCell.length===3 &&
     Array.from(tableCell).every(n=>Number.isSafeInteger(n) && n>0)),'Invalid source lookup table cell');
@@ -382,7 +387,49 @@ export async function verifySourceLookup(page,entry,witness) {
   const actions=await page.evaluate(n=>window.auditActions.slice(n),before);
   const expected=fragment===undefined ? [target] : seen.componentized ? [target,fragment] : [target+'#'+fragment];
   assert.deepEqual(actions,[expected],'Source lookup keyboard destination differs');
-  return {owner:seen.owner,name:seen.name,target,...(fragment===undefined?{}:{fragment})};
+  const parsed=readingLinkParts(...actions[0]);
+  assert.ok(parsed.title===target && parsed.fragment===fragment,'Source lookup keyboard address differs');
+  return {lookup:{owner:seen.owner,name:seen.name,target,...(fragment===undefined?{}:{fragment})},address:parsed};
+}
+
+// A compiled route witness does not certify a source generation or a lookup in
+// another member. Never substitute a sibling, alias, or a plain headword for
+// the reviewed target. readEntry consumes the same sealed index and byte source.
+export async function verifyMemberLookup(page,entry,member,witness) {
+  const dest=witness?.destination;
+  assert.ok(typeof witness?.fragment==='string' && witness.fragment.trim() && witness.target!==entry.title &&
+    typeof dest?.focusedId==='string' && dest.focusedId.length>0 &&
+    [dest.ordinal,dest.offset,dest.length].every(n=>Number.isSafeInteger(n) && n>=0) && dest.length>0,
+    'Invalid member lookup destination');
+  const {lookup,address:{title,fragment,lookupTitle}}=await activateSourceLookup(page,entry,witness);
+  assert.ok(!isSourceSpecialPageTitle(title) && lookupTitle!==entry.title && fragment===witness.fragment,
+    'Expected a dictionary lookup to a different entry');
+  const row=findRecord(member.rows,lookupTitle);
+  assert.ok(row && row===member.rows[dest.ordinal] && row.offset===dest.offset && row.length===dest.length &&
+    member.metadata.kind==='language','Member lookup destination row differs: '+lookup.target);
+  const hit={dictionary:member.id,context:member.id,raw_key:row.title,title:lookupTitle,kind:'language',language:entry.language};
+  const value=await readEntry([member],hit,(m,r)=>m.source.read(r.offset,r.length));
+  assert.ok(value.title===lookupTitle && value.language_code===entry.language_code && value.language===entry.language,
+    'Member lookup destination identity differs');
+  value.source_edition=entry.source_edition;
+  const seen=await page.evaluate(({value,fragment})=>{
+    const main=document.querySelector('main');
+    Product.mountAuditEntry(main,value,value.source_edition);
+    if (!Product.hasRenderedHeading(main,value,true)) throw Error('Member lookup destination heading differs');
+    const reached=Product.revealFragment(main,fragment), focus=document.activeElement;
+    const lead=focus?.matches('details') ? focus.querySelector(':scope > summary') :
+      focus?.matches('li') ? focus.querySelector(':scope > .definition') ?? focus : focus;
+    const box=lead?.getBoundingClientRect();
+    return {reached,focusedId:main.contains(focus)?focus.id:null,visible:!!(box && box.width && box.height &&
+      box.bottom>0 && box.top<innerHeight && box.right>0 && box.left<innerWidth &&
+      !lead.closest('[inert],[aria-hidden="true" i]') && lead.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))};
+  },{value,fragment});
+  const address=lookupTitle+'#'+fragment;
+  assert.ok(seen.reached,'Member lookup did not reach '+address);
+  assert.equal(seen.focusedId,dest.focusedId,'Member lookup focused owner differs: '+address);
+  assert.ok(seen.visible,'Member lookup focus not visible: '+address);
+  return {lookup,destination:{title:value.title,ordinal:dest.ordinal,offset:row.offset,length:row.length,
+    focusedId:seen.focusedId,visible:seen.visible}};
 }
 
 // The scroll-review selection supplies independently observed source spelling,
