@@ -674,6 +674,10 @@ class CompressedDigestReader:
         return data
 
 
+class RevisionMetadataMismatch(ValueError):
+    """A decoded current revision disagrees with a size or digest in its own export."""
+
+
 class SourcePageAudit:
     """Consume source page identities in place, independent of a Reader or sense database."""
     def __init__(self, producer_page_ids=None):
@@ -686,7 +690,24 @@ class SourcePageAudit:
         self.matched_revision_sha1_rows = 0
         self.xml_other_model_source_rows = 0 if producer_page_ids is not None else None
 
-    def read_member(self, xml, edition, bounds=None, id_masks=None, revision_bands=None, *, visit=None, original_slices=None, indexed_page=None):
+    def read_member(self, xml, edition, bounds=None, id_masks=None, revision_bands=None, *, visit=None, original_slices=None,
+                    indexed_page=None, on_revision_mismatch=None):
+        # A diagnostic census may finish reading an original input, but it
+        # still fails at EOF. Never feed questionable rows to a producer join,
+        # a publication source witness, or a Reader checkpoint.
+        if on_revision_mismatch is not None and any(x is not None for x in
+                (self._producer_page_ids, visit, original_slices, indexed_page)):
+            raise ValueError('Revision diagnostics require a standalone source census')
+        mismatches = 0
+
+        def mismatch(field, expected, observed, label):
+            nonlocal mismatches
+            if on_revision_mismatch is None:
+                raise RevisionMetadataMismatch(f'Stored {label} differs in selected XML: {title!r} '
+                    f'({edition} page {page_id}, revision {revision_id}; declared {expected}, observed {observed})')
+            mismatches += 1
+            on_revision_mismatch(page_id, revision_id, ns, field, expected, observed)
+
         slices = {} if original_slices is not None else None
         events = source_page_events(xml, slices)
         _, root = next(events)
@@ -830,16 +851,20 @@ class SourcePageAudit:
                     title = fields['title'].text if 'title' in fields else None
                     length = len(value) if payload is None else len(payload)
                     if (revision_proof or slot_size is not None) and slot_size != length:
-                        raise ValueError(f'Stored revision size differs in selected XML: {title!r}')
+                        mismatch('bytes', size, length, 'revision size')
                     if revision_proof:
                         measured_size = length
                     if slot_hash or revision_hash:
                         digest = int.from_bytes(hashlib.sha1(payload).digest(), 'big')
-                        for checksum, label in ((slot_hash, 'main text'), (revision_hash, 'revision')):
-                            if checksum and (not re.fullmatch('[0-9a-z]{1,31}', checksum) or int(checksum, 36) != digest):
-                                raise ValueError(f'Stored {label} SHA-1 differs in selected XML: {title!r}')
-                        self.matched_main_text_sha1_rows += bool(slot_hash)
-                        self.matched_revision_sha1_rows += bool(revision_hash)
+                        for checksum, field, label in ((slot_hash, 'slot_sha1', 'main text'), (revision_hash, 'revision_sha1', 'revision')):
+                            if not checksum:
+                                continue
+                            if not re.fullmatch('[0-9a-z]{1,31}', checksum) or int(checksum, 36) != digest:
+                                mismatch(field, checksum, f'{digest:040x}', label+' SHA-1')
+                            elif field == 'slot_sha1':
+                                self.matched_main_text_sha1_rows += 1
+                            else:
+                                self.matched_revision_sha1_rows += 1
                     del payload
                 # For a paired current export the Writer's has_source bit is
                 # model-independent, including CSS, JS and Scribunto inputs.
@@ -881,6 +906,8 @@ class SourcePageAudit:
                 visit(page, fields, ns, text, stored, eligible, case_sensitive_titles,
                       page_id if complete_export else None, revision_id if complete_export else None)
             root.remove(page)
+        if mismatches:
+            raise RevisionMetadataMismatch(f'{edition}: {mismatches} revision metadata fields disagree with the selected XML')
 
 
 class SourceDefinitions(SourcePageAudit):
