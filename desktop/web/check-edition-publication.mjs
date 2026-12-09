@@ -949,8 +949,26 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
   const bytes = await readFile(path.resolve(directory, row.summary));
   assert.equal(digest(bytes), row.summarySha, 'Reader summary changed');
   const report = publicationJson(bytes, row.summary);
-  if (report.scan_complete !== true || !['passed', 'failed'].includes(report.status))
-    return {nativeComparison: 'incomplete-native-scan'};
+  if (report.scan_complete !== true || !['passed', 'failed'].includes(report.status)) {
+    const incomplete={nativeComparison:'incomplete-native-scan'},p=report.attempted_xml_revision;
+    // Identify what was being read, not the unread tail of that file. Never
+    // grant positive Reader or XML coverage from a failure diagnostic.
+    if(report.status==='error' && report.scan_complete===false && p && sourceHash!==undefined &&
+      p.selected_manifest_sha256===selectedSha && p.selected_inventory_sha256===sourceHash &&
+      typeof p.member==='string' && /^[0-9a-f]{40}$/.test(p.selected_member_sha1) &&
+      Object.hasOwn(pageCounts?.xmlMemberSha1??{},p.member) && pageCounts.xmlMemberSha1[p.member]===p.selected_member_sha1 &&
+      Number.isSafeInteger(p.page_id) && p.page_id>0 && Number.isSafeInteger(p.revision_id) && p.revision_id>0 &&
+      Number.isInteger(p.namespace) && p.namespace>=0 && p.namespace<2**32 &&
+      (p.field==='bytes' ? typeof p.declared==='string' && /^(?:0|[1-9][0-9]{0,19})$/.test(p.declared) &&
+          Number.isSafeInteger(p.observed) && p.observed>=0 && String(p.observed)!==p.declared :
+        ['slot_sha1','revision_sha1'].includes(p.field) && typeof p.declared==='string' && /^[0-9a-z]{1,31}$/.test(p.declared) &&
+          typeof p.observed==='string' && /^[0-9a-f]{40}$/.test(p.observed) &&
+          BigInt('0x'+p.observed).toString(36)!==p.declared.replace(/^0+(?=.)/,''))){
+      incomplete.attemptedXmlRevision={member:p.member,selectedMemberSha1:p.selected_member_sha1,pageId:p.page_id,
+        revisionId:p.revision_id,namespace:p.namespace,field:p.field,declared:p.declared,observed:p.observed};
+    }
+    return incomplete;
+  }
   if (report.publication_manifest_sha256 !== selectedSha)
     return {nativeComparison: 'unbound-native-generation'};
   if (sourceHash !== undefined && report.source_inventory_sha256 !== sourceHash)

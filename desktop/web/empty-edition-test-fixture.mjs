@@ -8,10 +8,10 @@ const date='20261001';
 // The XML archive digests, counts, and historical revision tuples below come
 // from the original independent audit. The manifest and native replies are
 // constructed controls, never the historical generation or a fresh XML scan.
-export async function compare(root,r,mode='matched'){
+export async function compare(root,r,mode='matched',xmlSha1='a'.repeat(40)){
   const edition=r.edition,source=r.sources.find(s=>s.path.endsWith('xml.bz2')),name=path.basename(source.path);
   const [main,reviewed]=[r.matched_pages.filter(p=>p.namespace===0),r.matched_pages.filter(p=>p.retained_disposition==='reviewed_nonlexical')];
-  const xml={name,bytes:source.bytes,sha1:'a'.repeat(40),sha256:source.sha256};
+  const xml={name,bytes:source.bytes,sha1:xmlSha1,sha256:source.sha256};
   const inputs=[[edition,date,name,xml.bytes,xml.sha1]],sourceHash=sha(JSON.stringify(inputs));
   const census={...r.namespace_counts};
   if(mode==='wrong-census'){const other=Object.keys(census).filter(ns=>ns!=='0').sort((a,b)=>census[b]-census[a]);--census[other[0]];++census[other[1]];}

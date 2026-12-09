@@ -1899,6 +1899,7 @@ def run_audit(args, report_files):
     def query(*parts):
         return cli_query(args.binary, args.root, *parts)
 
+    attempted_xml_revision = None
     bound_publication = bool(args.publication_sha256 or args.source_inventory_sha256)
     try:
         qt_test = getattr(args, 'qt_layout_test', None)
@@ -2113,15 +2114,26 @@ def run_audit(args, report_files):
             if validated_coverage is None:
                 validated_coverage = scan_coverage(args.root)
             if args.definition_dump:
-                from source_definition_audit import SourceDefinitions
+                from source_definition_audit import RevisionMetadataMismatch, SourceDefinitions
                 exclusions = None
                 if verify_publication and nonlexical.NAME in publication['publication_files']:
                     exclusions = validated_coverage[1]
                     require(exclusions, 'No authenticated namespace coverage for reviewed exclusions')
                 track_main_redirects = bool(bound_publication and args.source_inventory_sha256 and 'input_pages' in publication)
-                review = SourceDefinitions('', args.root, args.definition_dump, args.definition_registry, checkpoint=checkpoint,
-                                           fallback_titles=fallback_titles, reviewed_exclusions=exclusions, track_main_redirects=track_main_redirects,
-                                           producer_page_ids=producer_ids)
+                try:
+                    review = SourceDefinitions('', args.root, args.definition_dump, args.definition_registry, checkpoint=checkpoint,
+                                               fallback_titles=fallback_titles, reviewed_exclusions=exclusions, track_main_redirects=track_main_redirects,
+                                               producer_page_ids=producer_ids)
+                except RevisionMetadataMismatch as error:
+                    # The selected manifest and source inventory matched on
+                    # entry. A failed XML read is NOT a completed native scan
+                    # or authentication of the remaining compressed bytes.
+                    if (args.source_inventory_sha256 and error.issue and
+                            error.member in publication['build_inputs']['files']):
+                        attempted_xml_revision = dict(selected_manifest_sha256=manifest_digest,
+                            selected_inventory_sha256=args.source_inventory_sha256, member=error.member[2],
+                            selected_member_sha1=error.member[4], **error.issue)
+                    raise
                 producer_ids = None  # A resumed XML audit no longer needs the membership bands.
                 resources.callback(review.close)
                 if verify_publication and 'input_pages' in publication:
@@ -2254,6 +2266,8 @@ def run_audit(args, report_files):
     except (OSError, subprocess.SubprocessError, sqlite3.Error, ValueError, KeyError, TypeError) as error:
         result = dict(status='error', scan_complete=False, diagnostic_only=True,
                       semantic_acceptance=False, error=f'{type(error).__name__}: {error}')
+        if attempted_xml_revision is not None:
+            result['attempted_xml_revision'] = attempted_xml_revision
     write_report(args.report, result, require_regular=bool(args.checkpoint or args.discard_new_indexes or bound_publication))
     cleanup_failed = False
     if disposable is not None and result.get('scan_complete') and result['status'] != 'error':
@@ -2268,7 +2282,7 @@ def run_audit(args, report_files):
             print(f'AUDIT_INDEX_CLEANUP error {type(error).__name__}: {error}', file=sys.stderr)
             cleanup_failed = True
     if args.summary_json:
-        summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'error', 'records', 'empty_language_records',
+        summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'error', 'attempted_xml_revision', 'records', 'empty_language_records',
                                           'search_keys_sha256', 'redirect_edges_sha256', 'alias_view_counts_sha256', 'direct_language_redirects',
                                           'section_destinations_sha256', 'direct_body_destinations', 'direct_definition_runs', 'direct_tables', 'sense_owners', 'direct_noun_lists', 'language_catalog_sha256', 'shared_redirect_edge_variants',
                                           'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',

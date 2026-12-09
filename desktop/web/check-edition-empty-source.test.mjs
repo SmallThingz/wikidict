@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import {mkdir,mkdtemp,rm} from 'node:fs/promises';
+import {mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import audit from '../../compiler/docs/empty-source-audit-2026-11-26.json' with {type:'json'};
-import {compare} from './empty-edition-test-fixture.mjs';
+import {compare,sha} from './empty-edition-test-fixture.mjs';
+import {nativeScan} from './check-edition-publication.mjs';
 
 test('dated empty intake distinguishes 21 archived source populations and binds reviewed exclusions to exact revisions',async t=>{
   const root=await mkdtemp(path.join(tmpdir(),'empty-revisions-'));t.after(()=>rm(root,{recursive:true,force:true}));
@@ -26,4 +27,25 @@ test('dated empty intake distinguishes 21 archived source populations and binds 
     if(['wrong-body','wrong-title','wrong-revision','wrong-disposition','wrong-census'].includes(mode))assert.equal(s.readerReviewPending,true);
   }
   const r=audit.editions[0];await assert.rejects(compare(path.join(root,r.edition),r,'wrong-selection'),/archive differs from selected source/);
+});
+
+test('source rejection receipts must name the selected XML and two genuinely different SHA-1 values',async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'source-rejection-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const manifest=sha('generation'),source=sha('inputs'),name='testwiktionary-20261001-pages-meta-current.xml.bz2',member='a'.repeat(40);
+  const observed='ffff00112233445566778899aabbccddeeff0011',actual=BigInt('0x'+observed);
+  const p={selected_manifest_sha256:manifest,selected_inventory_sha256:source,member:name,selected_member_sha1:member,
+    page_id:17,revision_id:23,namespace:3,field:'slot_sha1',declared:(actual-1n).toString(36),observed};
+  async function read(extra){
+    const bytes=JSON.stringify({status:'error',scan_complete:false,attempted_xml_revision:{...p,...extra}});
+    await writeFile(path.join(root,'failure.json'),bytes);
+    const s=await nativeScan({sha:manifest,count:'-',summary:'failure.json',summarySha:sha(bytes)},manifest,root,source,
+      undefined,{xmlMemberSha1:{[name]:member}});
+    assert.equal(s.nativeComparison,'incomplete-native-scan');assert.equal(s.nativeDistinctDestinations,undefined);
+    return s.attemptedXmlRevision;
+  }
+  assert.equal((await read({})).field,'slot_sha1');assert.equal((await read({field:'revision_sha1'})).observed,observed);
+  for(const invalid of [{declared:actual.toString(36)},{selected_inventory_sha256:sha('other')},{member:'other.xml.bz2'},
+    {selected_member_sha1:'b'.repeat(40)},{revision_id:0},{declared:'garbled!'}]){
+    assert.equal(await read(invalid),undefined);
+  }
 });
