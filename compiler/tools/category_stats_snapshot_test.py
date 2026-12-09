@@ -90,6 +90,13 @@ class AuxiliaryStatsReuseTest(unittest.TestCase):
             capture = root/'capture'
             capture.mkdir()
             args = fixture(capture)
+            if variant == 'empty-source':
+                sql = gzip.decompress(args.category_sql.read_bytes()).split(b'INSERT INTO', 1)[0]
+                args.category_sql.write_bytes(gzip.compress(sql))
+                inventory = json.loads(args.download_manifest.read_bytes())
+                content = args.category_sql.read_bytes()
+                inventory['files'][0].update(size=len(content),sha1=hashlib.sha1(content).hexdigest())
+                args.download_manifest.write_text(json.dumps(inventory))
             build(args)  # Controlled two-row auxiliary input, not a dictionary build.
             downloaded = root/args.wiki/args.date/args.category_sql.name
             downloaded.parent.mkdir(parents=True)
@@ -128,6 +135,15 @@ class AuxiliaryStatsReuseTest(unittest.TestCase):
                        'file':{'source':other['name']},'size':{'source_bytes':category['size']+1},
                        'sha1':{'source_sha1':'d'*40},'output':{'output':'other.tsv'},'outsize':{'output_bytes':0},
                        'rows':{'rows':1},'bool':{'rows':True},'columns':{'columns':list(reversed(manifest['columns']))}}
+            actual = args.output.read_bytes()
+            first, *rest = actual.splitlines(keepends=True) or [b'']
+            altered = {'cached-prefix':first, 'cached-empty':b'',
+                       'cached-extra':actual+first, 'cached-reordered':b''.join(rest)+first,
+                       'cached-count':actual.replace(b'17',b'18'), 'cached-title':actual.replace(b'A\'s',b'B\'s')}
+            if variant in altered:
+                data = altered[variant]
+                args.output.write_bytes(data)
+                manifest.update(rows=data.count(b'\n'), output_bytes=len(data), output_sha256=hashlib.sha256(data).hexdigest())
             manifest.update(changes.get(variant,{}))
             args.output_manifest.write_text(json.dumps(manifest))
             before = (args.output.read_bytes(),args.output_manifest.read_bytes())
@@ -144,13 +160,13 @@ class AuxiliaryStatsReuseTest(unittest.TestCase):
                     patch.object(prep.stats,'build',side_effect=AssertionError('rebuilt selected input')), \
                     patch.object(prep,'checked_category_stats',side_effect=measured), \
                     contextlib.redirect_stdout(io.StringIO()):
-                if variant in ('matched','legacy','different-producer'):
+                if variant in ('matched','empty-source','legacy','legacy-second','different-producer'):
                     prep.main()
-                    self.assertEqual(json.loads((scratch/'basic-results.json').read_bytes())['results'][0]['category_rows'],2)
+                    self.assertEqual(json.loads((scratch/'basic-results.json').read_bytes())['results'][0]['category_rows'],0 if variant=='empty-source' else 2)
                     self.assertEqual(json.loads(marker.read_bytes())['artifacts']['category-stats.tsv'],hashlib.sha256(before[0]).hexdigest())
-                    if variant!='matched':
+                    if variant in ('legacy','legacy-second','different-producer'):
                         prior=json.loads(marker.read_bytes())
-                        prior['producer']['prepare_auxiliary_snapshots.py']=prep._PREVIOUS_PREPARER
+                        prior['producer']['prepare_auxiliary_snapshots.py']=prep._PREVIOUS_PREPARERS[1 if variant=='legacy-second' else 0]
                         if variant=='different-producer':
                             prior['producer']['category_stats_snapshot.py']='f'*64
                         marker.write_text(json.dumps(prior,indent=2,sort_keys=True)+'\n')
@@ -195,7 +211,12 @@ class AuxiliaryStatsReuseTest(unittest.TestCase):
             prep.checked_header(header,dict(selected[0],wiki=selected[1]['wiki']))
 
     def test_resuming_category_stats_binds_source_and_measured_rows_without_regeneration(self):
-        for variant in ('matched','legacy','different-producer','wiki','date','url','file','size','sha1','output','outsize','rows','bool','columns','changed-sql'):
+        for variant in ('matched','legacy','legacy-second','different-producer','wiki','date','url','file','size','sha1','output','outsize','rows','bool','columns','changed-sql'):
+            with self.subTest(variant=variant): self.run_prepared(variant)
+
+    def test_self_consistent_cached_rows_must_match_each_selected_sql_tuple(self):
+        for variant in ('cached-prefix','cached-empty','cached-extra','cached-count','cached-title',
+                        'cached-reordered','empty-source'):
             with self.subTest(variant=variant): self.run_prepared(variant)
 
     def test_mixed_download_inventory_cannot_lend_a_different_capture_its_source_member(self):

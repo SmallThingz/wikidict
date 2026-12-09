@@ -94,26 +94,32 @@ def checked_header(path, record):
     return digest.hexdigest()
 
 
-def measured_lines(path):
-    """Measure the raw producer TSV without keeping rows or writing scratch."""
+def checked_stat_rows(output, sql):
+    """Prove completeness and counts against the selected source, without a second TSV."""
     digest = hashlib.sha256()
     rows = size = 0
-    terminated = True
-    with path.open('rb') as stream:
-        while chunk := stream.read(1024 * 1024):
-            digest.update(chunk)
-            size += len(chunk)
-            rows += chunk.count(b'\n')
-            terminated = chunk.endswith(b'\n')
-    if not terminated:
-        raise ValueError(f'Incomplete TSV record: {path}')
+    with output.open('rb') as stream:
+        for title, total, subcats, files in tree.rows(sql, stats.WANTED, table=b'category'):
+            rows += 1
+            if (not isinstance(title, bytes) or not title or any(c in title for c in (b'\t', b'\r', b'\n'))
+                    or not all(type(n) is int and 0 <= n <= stats.LIMIT for n in (total, subcats, files))
+                    or subcats + files > total):
+                raise ValueError(f'Invalid category stats source tuple at row {rows}')
+            expected = b'%s\t%d\t%d\t%d\n' % (title, total, subcats, files)
+            raw = stream.read(len(expected))
+            if raw != expected:
+                raise ValueError(f'Existing category stats differ from selected SQL at row {rows}')
+            digest.update(raw)
+            size += len(raw)
+        if stream.read(1):
+            raise ValueError(f'Existing category stats continue past selected SQL ({rows} rows)')
     return size, rows, digest.hexdigest()
 
 
-def checked_category_stats(output, provenance, source, producer):
+def checked_category_stats(output, provenance, sql, source, producer):
     raw = provenance.read_bytes()
     old = json.loads(raw)
-    size, rows, digest = measured_lines(output)
+    size, rows, digest = checked_stat_rows(output, sql)
     expected = dict(wiki=source['wiki'], date=source['date'], source=source['name'],
                     source_url=source['url'], source_bytes=source['size'], source_sha1=source['sha1'],
                     source_sha256=source['sha256'], output=output.name, output_bytes=size, rows=rows,
@@ -125,13 +131,14 @@ def checked_category_stats(output, provenance, source, producer):
     return rows, {output.name:digest, provenance.name:hashlib.sha256(raw).hexdigest()}
 
 
-# The immediately preceding preparer used the identical stats/tree writers.
+# These earlier preparers used the identical stats/tree writers.
 # Revalidate its input/output bytes; keep its original attribution on disk.
-_PREVIOUS_PREPARER = 'd7269c44f12e95f2f73768f5c53b203a14b400f6c0264dfd09665cb2ef04dc49'
+_PREVIOUS_PREPARERS = ('d7269c44f12e95f2f73768f5c53b203a14b400f6c0264dfd09665cb2ef04dc49',
+                       'dab7c7612924624089ce9b6fddef4509f75a54d21549c8c685f22585acd6a786')
 
 
 def compatible_producer(old, current):
-    return old == current or old == {**current, Path(__file__).name:_PREVIOUS_PREPARER}
+    return old == current or any(old == {**current, Path(__file__).name:version} for version in _PREVIOUS_PREPARERS)
 
 
 def interwiki(capture, record):
@@ -189,7 +196,7 @@ def main():
                 stats.build(SimpleNamespace(category_sql=category_source,download_manifest=args.manifest,wiki=wiki,date=date,output=output,output_manifest=provenance))
             stats_files = (output, provenance)
             bindings.update((path,file_binding(path)) for path in stats_files)
-            result['category_rows'], stats_artifacts = checked_category_stats(output, provenance, category_record, producer)
+            result['category_rows'], stats_artifacts = checked_category_stats(output, provenance, category_source, category_record, producer)
             result['interwiki_rows']=interwiki(capture,record)
             if args.category_tree:
                 sources={};paths={}
