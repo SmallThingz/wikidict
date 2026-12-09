@@ -6,7 +6,6 @@ verifier passes. Failed/interrupted builds remain in a marked staging directory.
 """
 
 import argparse
-import bz2
 import datetime
 import hashlib
 import json
@@ -24,7 +23,7 @@ from build_wiktionaries import (DUMP_STAGING_VERSION, dump_input_fingerprint, st
                                 read_namespace_routes, shard_blob_paths, validate_namespace_coverage_routes, validate_page_coverage)
 from edition_publication import (FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, check_language_member_names,
                                 fallback_record_counts, read_language_catalog, read_language_registry, registry_content_language, require_dated_member, verify_reviewed_namespaces)
-from page_index_audit import PageIdMembership, check_stream_table, selected_index_census, verify_source_page_sql
+from page_index_audit import PageIdMembership, check_stream_table, selected_index_census, staging_offset_chunks, verify_source_page_sql
 from raw_export_extents import OriginalTextSlices
 from reviewed_nonlexical import require_no_review_file, require_unreviewed_coverage
 
@@ -422,27 +421,13 @@ def selected_staging_offsets(path, record, frames, streams):
             not isinstance(record.get('index_sha256'), str) or not re.fullmatch('[a-f0-9]{64}', record['index_sha256'])):
         raise ValueError('Invalid staging offset index identity')
     packed, plain = hashlib.sha256(), hashlib.sha256()
-    decoder = bz2.BZ2Decompressor()
     decoded = 0
-    chunk = 64 * 1024
     with path.open('rb') as source:
-        while not decoder.eof:
-            data = b''
-            if decoder.needs_input:
-                data = source.read(chunk)
-                if not data:
-                    raise ValueError('Incomplete staging offset index')
-                packed.update(data)
-            try:
-                rows = decoder.decompress(data, max_length=chunk)
-            except OSError as error:
-                raise ValueError('Invalid compressed staging offset index') from error
+        for rows in staging_offset_chunks(source, packed):
             decoded += len(rows)
             if decoded > frames['offset_rows_bytes']:
                 raise ValueError('Oversized staging offset index rows')
             plain.update(rows)
-        if decoder.unused_data or source.read(1):
-            raise ValueError('Trailing data in staging offset index')
     if (packed.hexdigest() != record['index_sha256'] or decoded != frames['offset_rows_bytes']
             or plain.hexdigest() != frames['offset_rows_sha256']):
         raise ValueError('Selected staging offset index differs from marker or measured frames')

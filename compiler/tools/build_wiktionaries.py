@@ -7520,6 +7520,15 @@ def original_archive_args(record):
     return ['--bzip2-source-directory',record['source_directory']] if record is not None else []
 
 
+def reviewed_repack_census(items):
+    if len(items) != 1:
+        return None
+    item = items[0]
+    files = [[item[k] for k in ('wiki', 'date', 'name', 'size', 'sha1')]]
+    census = reviewed_xml_member(dict(edition=item['wiki'], date=item['date'], build_inputs=dict(files=files)))
+    return census if census and 'decoded_xml_sha256' in census else None
+
+
 def validated_staged_dump(items, cache):
     """Authenticate an existing repack; never create, repair or retire it."""
     cache=Path(cache)
@@ -7541,7 +7550,13 @@ def validated_staged_dump(items, cache):
     for label,path in (('dump',dump),('index',index)):
         valid=valid and type(record.get(label+'_size')) is int and record[label+'_size']>0
         valid=valid and before[path][3]==record[label+'_size']
-        valid=valid and sha256_file(path)==record.get(label+'_sha256')
+    if valid:
+        census = reviewed_repack_census(items)
+        if census is None:
+            valid = all(sha256_file(path)==record.get(key+'_sha256') for key,path in (('dump',dump),('index',index)))
+        else:
+            from page_index_audit import check_reviewed_repack
+            check_reviewed_repack(dump,index,record,census)
     if not valid or before!={path:stamp(path) for path in paths}:
         raise ValueError('Staged input identity or bytes differ')
     return record,before
@@ -7835,7 +7850,8 @@ def cached_shard_dump(items, downloads, workspace, workers=4, *, part_order=None
                     print(f'Reusing verified staged dump: {dump}',flush=True)
                     return dump
             except (OSError,ValueError,json.JSONDecodeError):
-                pass
+                if reviewed_repack_census(items) is not None and _repack_has_consumers(workspace):
+                    raise  # An existing consumer may depend on this exact repack.
         result['cache_hit']=False
     if sensitive and _repack_has_consumers(workspace):
         raise ValueError('Existing workspace requires its authenticated staged dump; restore it before replay (existing files preserved)')
@@ -7846,6 +7862,10 @@ def cached_shard_dump(items, downloads, workspace, workers=4, *, part_order=None
     metadata={}
     stage_seekable_dump(items,downloads,cache,metadata,workers,**({'part_order':part_order} if part_order is not None or sensitive else {}))
     record=dict(metadata,version=DUMP_STAGING_VERSION,input_sha256=input_hash)
+    census = reviewed_repack_census(items)
+    if census is not None:
+        from page_index_audit import check_reviewed_repack
+        check_reviewed_repack(dump,index,record,census)
     temp=marker.with_suffix('.part')
     temp.write_text(json.dumps(record,sort_keys=True)+'\n')
     os.replace(temp,marker)

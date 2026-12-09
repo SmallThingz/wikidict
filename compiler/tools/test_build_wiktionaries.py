@@ -36,6 +36,14 @@ def fixture_blob_tool(root, name='dict-blob-build'):
     return b.PreparedBlobTool(path)
 
 
+def fixture_compiler(root):
+    # Only used by host tests whose native dispatch is intercepted.
+    path=root/'mock-zig'
+    path.write_bytes(b'#!/bin/sh\nexit 1\n')
+    path.chmod(0o555)
+    return str(path)
+
+
 def blob_command(command, name):
     native={'build-blobs':'dict-blob-build','verify-blobs':'dict-blob-verify','merge-blobs':'dict-blob-merge'}
     return bool(command) and (Path(command[0]).name==native[name] or name in command)
@@ -1639,6 +1647,10 @@ def write_resume_merge_fixture(root, shards, compressed):
     # contents are not the subject of this orchestration test.
     count=sum(json.loads((Path(shard)/'page-coverage.json').read_text())['pages_seen'] for shard in shards)
     write_namespace_coverage(root,count)
+    return write_fixture_language_member(root, compressed)
+
+
+def write_fixture_language_member(root, compressed=False):
     book=Path(__file__).resolve().parents[2]/'desktop/tests/fixtures/bew-pisany'
     (root/'languages.tsv').write_bytes((book/'languages.tsv').read_bytes())
     member,=(book/'languages').glob('*.wikblb')
@@ -1647,6 +1659,7 @@ def write_resume_merge_fixture(root, shards, compressed):
         Path(str(dest)+'.xz').write_bytes(lzma.compress(member.read_bytes(),preset=1))
     else:
         dest.write_bytes(member.read_bytes())
+    return member
 
 
 def write_coverage(root, command=None):
@@ -3582,6 +3595,85 @@ class BuildTest(PreparedToolsFixture):
                         b.build_sharded(root/'dump',root/'staging',workspace,root/'registry','zig',1,[{'wiki':'test','date':'20260901'}],123)
                     run.assert_not_called()
 
+    def test_reviewed_repack_checks_contents_and_offset_rows_before_reuse_or_first_writer(self):
+        import edition_publication as publication
+        wiki, date = 'testwiktionary', '20260901'
+        name = f'{wiki}-{date}-pages-meta-current.xml.bz2'
+        bodies = [b'<mediawiki><page>red</page>', b'<page>blu</page></mediawiki>']
+        xml = b''.join(bodies)
+        packed = bz2.compress(xml)
+        item = dict(wiki=wiki,date=date,name=name,size=len(packed),sha1=hashlib.sha1(packed).hexdigest())
+        review = dict(size=len(packed),sha1=item['sha1'],pages=2,decoded_xml_sha256=hashlib.sha256(xml).hexdigest(),
+                      original_text_ranges=dict(xml_bytes=len(xml)))
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); original=root/wiki/date; original.mkdir(parents=True)
+            (original/name).write_bytes(packed)
+            manifest=root/'review.json'; manifest.write_text(json.dumps(dict(single_xml_members={name:review})))
+            workspace=root/'work'; workspace.mkdir()
+            cache=workspace/'input'; index=cache/'pages-index.txt.bz2'; marker=cache/'.complete.json'; dump=cache/'pages.xml.zst'
+            def write_parts(parts, offsets=None):
+                frames=[zstd.compress(part) for part in parts]; dump.write_bytes(b''.join(frames))
+                rows = offsets if offsets is not None else f'0:1:member0\n{len(frames[0])}:2:member1\n'.encode()
+                index.write_bytes(bz2.compress(rows))
+                return {k+s:v for k,path in [('index',index),('dump',dump)]
+                        for s,v in [('_size',path.stat().st_size),('_sha256',b.sha256_file(path))]}
+            with patch.object(publication,'REVIEWED_SOURCE_PAGE_COUNTS',manifest):
+                b.cached_shard_dump([item],root,workspace,1)  # freshly repacked
+                record, _=b.validated_staged_dump([item],cache)
+                def bind(parts, offsets=None):
+                    marker.write_text(json.dumps(dict(record,**write_parts(parts,offsets))))
+                bind(bodies)
+                self.assertEqual(b.validated_staged_dump([item],cache)[0]['source_pages'],2)
+                wrong=[bodies[0].replace(b'red',b'blu'),bodies[1].replace(b'blu',b'red')]
+                for parts, offsets, reason in [(wrong,None,'original XML'),(bodies,b'1:1:member0\n','frame offset'),
+                        (bodies,b'0:2:member0\n','offset row'),(bodies,b'0:1:member0','Incomplete staging'),
+                        (bodies,b'0:1:member0\n','frame bounds')]:
+                    with self.subTest(reason=reason):
+                        bind(parts,offsets)
+                        with self.assertRaisesRegex(ValueError,reason):b.validated_staged_dump([item],cache)
+                from page_index_audit import selected_index_census, ZSTD_HEADER
+                from raw_export_extents import TextRangeSum
+                pages=cache/'page-index.tsv'; table=cache/'dump-streams.tsv'
+                start=bodies[0].index(b'red'); stop=bodies[1].index(b'blu')
+                shape,absolute=TextRangeSum(),TextRangeSum()
+                for i,off in enumerate([start, len(bodies[0])+stop],1):
+                    shape.observe(i,i,0,3,True,False);absolute.observe(i,i,off,3,True,False)
+                selected=dict(review,original_text_ranges=dict(review['original_text_ranges'],
+                    shape_sum256=shape.hexdigest(),absolute_sum256=absolute.hexdigest()))
+                pages.write_bytes(ZSTD_HEADER+b'\n'+b''.join(
+                    f'{n}\t{off}\t3\tw{n}\t\t{n+1}\t{n+1}\tT\tu\twikitext\t0\t1\t0\n'.encode()
+                    for n,off in enumerate([start,stop])))
+                for parts in [bodies,wrong]:
+                    bind(parts)
+                    cut=len(zstd.compress(parts[0]))
+                    table.write_text(f'# dict-dump-streams-v1\n0\t0\t{cut}\n1\t{cut}\t{dump.stat().st_size-cut}\n')
+                    with dump.open('rb') as raw:
+                        def strict():
+                            return selected_index_census(pages,raw_dump=raw,dump_size=dump.stat().st_size,
+                                                         zstd_table=table,reviewed_xml=selected)
+                        if parts is wrong:
+                            with self.assertRaisesRegex(ValueError,'original XML'):strict()
+                        else:self.assertEqual(strict()['selected_stream_table']['zstd_frames']['decoded_xml_sha256'],
+                                              review['decoded_xml_sha256'])
+                bind(bodies); index.write_bytes(index.read_bytes()+bz2.compress(b''))
+                marker.write_text(json.dumps(dict(record,index_sha256=b.sha256_file(index),index_size=index.stat().st_size,
+                                                  dump_sha256=b.sha256_file(dump),dump_size=dump.stat().st_size)))
+                with self.assertRaisesRegex(ValueError,'Trailing data'):b.validated_staged_dump([item],cache)
+                # An existing extraction cache may depend on these exact bytes. Do not reset it.
+                bind(wrong); downstream=cache/'extraction-cache';downstream.mkdir()
+                with patch.object(b,'stage_seekable_dump') as stage, self.assertRaisesRegex(ValueError,'original XML'):
+                    b.cached_shard_dump([item],root,workspace,1)
+                stage.assert_not_called(); self.assertTrue(downstream.is_dir())
+                downstream.rmdir()
+                def bad_first(items, downloads, output, metadata, workers):
+                    metadata.update(write_parts(wrong),source_pages=2,dump_codec='zstd',dump_stream_kind='multistream-zstd')
+                # Without downstream consumers the bad cache is recoverable, but an invalid fresh result is never sealed.
+                with patch.object(b,'stage_seekable_dump',side_effect=bad_first), self.assertRaisesRegex(ValueError,'original XML'):
+                    b.cached_shard_dump([item],root,workspace,1)
+                self.assertFalse(marker.exists())
+                b.cached_shard_dump([item],root,workspace,1)
+                self.assertEqual(b.validated_staged_dump([item],cache)[0]['dump_sha256'],record['dump_sha256'])
+
     def test_cached_shard_dump_reuses_only_exact_verified_state_and_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);folder=root/'testwiktionary/20260901';folder.mkdir(parents=True);write_namespace_fixture(folder)
@@ -3685,7 +3777,7 @@ class BuildTest(PreparedToolsFixture):
                     if len(merges)==1:raise subprocess.CalledProcessError(1,command)
                     dest=Path(tool_arguments(command)[0]);dest.mkdir()
                     (dest/'fallback-pages.jsonl').write_text('')
-                    if blob_command(command,'merge-blobs'):write_namespace_coverage(dest,sum(json.loads((Path(x)/'page-coverage.json').read_text())['pages_seen'] for x in tool_arguments(command)[1:]))
+                    write_resume_merge_fixture(dest,tool_arguments(command)[1:],False)
             real_stage=b.stage_seekable_dump
             with patch.object(b,'PROJECT',root), \
                  patch.object(b,'SHARD_PAGES',1),patch.object(b,'source_fingerprint',return_value='source'), \
@@ -3705,6 +3797,7 @@ class BuildTest(PreparedToolsFixture):
     def test_large_edition_builds_verified_shards_then_merges(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);folder=root/'testwiktionary/20260901';folder.mkdir(parents=True);write_namespace_fixture(folder)
+            compiler=fixture_compiler(root)
             name='testwiktionary-20260901-pages-meta-current.xml.bz2'
             payload=b'<mediawiki><page></page><page></page></mediawiki>'
             data=bz2.compress(payload);(folder/name).write_bytes(data)
@@ -3712,7 +3805,7 @@ class BuildTest(PreparedToolsFixture):
             (folder/'language-registry.tsv').write_text('# content-language\ten\nen\tEnglish\n')
             interwiki=root/'interwiki-map.tsv';interwiki.write_text('en\t1\t1\t0\t0\thttps://en.example/$1\n')
             category=root/'category-stats.tsv';category.write_text('Category:English nouns\t42\t0\t0\n')
-            calls=[]
+            calls=[]; member=[]
             def run(command):
                 calls.append(command)
                 step=next((x for x in ('build-dictionary','build-blobs','verify-blobs','merge-blobs') if (x in command if x=='build-dictionary' else blob_command(command,x))),None)
@@ -3731,17 +3824,16 @@ class BuildTest(PreparedToolsFixture):
                     dest=Path(tool_arguments(command)[0]);dest.mkdir(parents=True)
                     (dest/'fallback-pages.jsonl').write_text('')
                     if blob_command(command,'merge-blobs'):write_namespace_coverage(dest,sum(json.loads((Path(x)/'page-coverage.json').read_text())['pages_seen'] for x in tool_arguments(command)[1:]))
-                    (dest/'languages.tsv').write_text('heading\n')
-                    (dest/'merged.wikblb').write_bytes(b'WIKBLB08merged')
+                    member.append(write_fixture_language_member(dest))
             with patch.object(b,'PROJECT',root),patch.object(b,'SHARD_PAGES',1),patch.object(b,'source_fingerprint',return_value='source'),patch.object(b.time,'time',return_value=123),patch.object(b,'run_checked',side_effect=run):
-                b.build([item],root,root/'output','zig',2,interwiki_snapshot=interwiki,
+                b.build([item],root,root/'output',compiler,2,interwiki_snapshot=interwiki,
                         auxiliary_snapshots={'category-stats':category})
             blob_calls=[c for c in calls if blob_command(c,'build-blobs')]
             expander_call=next(c for c in calls if 'build-dictionary' in c)
             self.assertTrue(calls)
             bound_prefix=root/'output/testwiktionary/20260901.shards/test-blob-tools'
             for command in calls:
-                if command[0]=='zig':
+                if command[0]==compiler:
                     self.assertEqual(command[1:4],['build','-j1','-Doptimize=fast'])
                     self.assertIn('build-dictionary',command)
                 else:
@@ -3768,7 +3860,7 @@ class BuildTest(PreparedToolsFixture):
             final=root/'output/testwiktionary/20260901'
             self.assertTrue((final/'complete.json').is_file())
             self.assertEqual(json.loads((final/'complete.json').read_text())['input_pages'],2)
-            self.assertEqual(lzma.open(final/'merged.wikblb.xz').read(),b'WIKBLB08merged')
+            self.assertEqual(lzma.open(final/'languages'/(member[0].name+'.xz')).read(),member[0].read_bytes())
             self.assertFalse((root/'output/testwiktionary/20260901.shards').exists())
 
     def test_in_and_out_aliases(self):
@@ -4008,12 +4100,13 @@ class BuildTest(PreparedToolsFixture):
     def test_build_verify_compress_publish(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);folder=root/'testwiktionary/20260901';folder.mkdir(parents=True);write_namespace_fixture(folder)
+            compiler=fixture_compiler(root)
             name='testwiktionary-20260901-pages-meta-current.xml.bz2'
             data=bz2.compress(b'<mediawiki><page></page><page></page></mediawiki>');(folder/name).write_bytes(data)
             item=dict(wiki='testwiktionary',date='20260901',name=name,url='https://dumps.wikimedia.org/testwiktionary/20260901/'+name,size=len(data),sha1=hashlib.sha1(data).hexdigest())
             registry=folder/'language-registry.tsv';registry.write_text('# content-language\ten\nen\tEnglish\n')
             interwiki=root/'interwiki-map.tsv';interwiki.write_text('en\t1\t1\t0\t0\thttps://en.example/$1\n')
-            calls=[]
+            calls=[]; member=[]
             real_run=subprocess.run
             def run(command,**kwargs):
                 if command[0]=='xz':
@@ -4021,18 +4114,19 @@ class BuildTest(PreparedToolsFixture):
                     return real_run(command,**kwargs)
                 calls.append(command)
                 if 'build-dictionary' in command:
-                    dest=Path(tool_arguments(command)[1]);dest.mkdir();(dest/'en.wikblb').write_bytes(b'WIKBLB08payload')
+                    dest=Path(tool_arguments(command)[1]);dest.mkdir()
                     write_coverage(dest)
                     coverage=json.loads((dest/'page-coverage.json').read_text());coverage.update(pages_seen=2,expected_input_pages=2)
                     (dest/'page-coverage.json').write_text(json.dumps(coverage))
                     write_namespace_coverage(dest,2)
+                    member.append(write_fixture_language_member(dest))
                     coverage=json.loads((dest/'namespace-coverage.json').read_text());coverage['namespaces'][0].update(expanded_pages=0,fallback_pages=2)
                     (dest/'namespace-coverage.json').write_text(json.dumps(coverage))
                     (dest/'fallback-pages.jsonl').write_text(
                         json.dumps({'namespace':0,'title':'quoted"title','reasons':['literal_markup']})+'\n'+
                         json.dumps({'namespace':0,'title':'failed expansion','reasons':['expansion_error','expansion_error:ExpansionFailed']})+'\n')
             with patch.object(b,'PROJECT',root),patch.object(b.subprocess,'run',side_effect=run):
-                b.build([item],root,root/'output','zig',2,interwiki_snapshot=interwiki,now_unix=1791072000)
+                b.build([item],root,root/'output',compiler,2,interwiki_snapshot=interwiki,now_unix=1791072000)
             self.assertIn('verify-blobs',calls[1]);self.assertTrue((root/'output/testwiktionary/20260901/complete.json').exists())
             self.assertTrue(all(command[1:4]==['build','-j1','-Doptimize=fast'] for command in calls))
             self.assertEqual(calls[0][calls[0].index('--now-unix')+1],'1791072000')
@@ -4046,16 +4140,17 @@ class BuildTest(PreparedToolsFixture):
             interwiki.write_text('w\t0\t0\t0\t0\thttps://en.example/$1\n')
             with patch.object(b,'PROJECT',root):
                 with self.assertRaisesRegex(ValueError,'different interwiki map'):
-                    b.build([item],root,root/'output','zig',2,interwiki_snapshot=interwiki)
+                    b.build([item],root,root/'output',compiler,2,interwiki_snapshot=interwiki)
             self.assertEqual(metadata['fallback_pages'],2)
             self.assertEqual(metadata['fallback_report'],'fallback-pages.jsonl')
             self.assertEqual(len((final/'fallback-pages.jsonl').read_text().splitlines()),2)
-            self.assertFalse((final/'en.wikblb').exists())
-            self.assertEqual(lzma.open(final/'en.wikblb.xz').read(),b'WIKBLB08payload')
+            self.assertFalse((final/'languages'/member[0].name).exists())
+            self.assertEqual(lzma.open(final/'languages'/(member[0].name+'.xz')).read(),member[0].read_bytes())
             self.assertTrue(not (root/'.tmp').exists() or not any((root/'.tmp').iterdir()))
     def test_verified_partial_compression_resumes_without_rebuilding(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);folder=root/'testwiktionary/20260901';folder.mkdir(parents=True);write_namespace_fixture(folder)
+            compiler=fixture_compiler(root)
             name='testwiktionary-20260901-pages-meta-current.xml.bz2'
             data=bz2.compress(b'<mediawiki/>');(folder/name).write_bytes(data)
             item=dict(wiki='testwiktionary',date='20260901',name=name,url='https://dumps.wikimedia.org/testwiktionary/20260901/'+name,size=len(data),sha1=hashlib.sha1(data).hexdigest())
@@ -4065,18 +4160,18 @@ class BuildTest(PreparedToolsFixture):
             (staging/'languages.tsv').write_text('heading\n')
             (staging/b.AUXILIARY_SHA_NAME).write_text(json.dumps({name:b.sha256_file(folder/(name+'.tsv')) for name in ('namespace-registry','language-registry')}))
             with patch.object(b,'PROJECT',root):write_coverage(staging)
-            first=staging/'first.wikblb';second=staging/'second.wikblb'
-            first.write_bytes(b'WIKBLB08first');second.write_bytes(b'WIKBLB08second')
+            first=staging/'thesaurus.wikblb';second=staging/'rhymes.wikblb'
+            for path in (first,second):path.write_bytes(b'WIKBLB08'+bytes([b.FEATURE_MEMBER_KINDS[path.name]]))
             real_run=subprocess.run
             def run(command,**kwargs):
                 if command[0]=='xz':return real_run(command,**kwargs)
                 raise AssertionError(f'unexpected rebuild command: {command}')
             with patch.object(b,'PROJECT',root),patch.object(b.subprocess,'run',side_effect=run):
-                b.persist_build_identity(staging,b.build_input_identity([item],'zig',b.verified_auxiliary_hashes(write_namespace_fixture(folder)),None,None))
+                b.persist_build_identity(staging,b.build_input_identity([item],compiler,b.verified_auxiliary_hashes(write_namespace_fixture(folder)),None,None))
                 b.seal_verified_publication_inventory(staging)
                 (staging/b.VERIFIED_MARKER).write_text(b.VERIFIED_CONTENT)
                 compress(first,64*1024,1)
-                b.build([item],root,root/'output','zig',1)
+                b.build([item],root,root/'output',compiler,1)
             final=root/'output/testwiktionary/20260901'
             meta=json.loads((final/'complete.json').read_text())
             self.assertEqual(meta['blobs'],2)
@@ -4084,13 +4179,14 @@ class BuildTest(PreparedToolsFixture):
             self.assertEqual(meta['dump_codec'],'zstd')
             self.assertEqual(meta['dump_stream_kind'],'multistream-zstd')
             self.assertFalse((final/b.VERIFIED_MARKER).exists())
-            self.assertFalse((final/'first.wikblb').exists());self.assertFalse((final/'second.wikblb').exists())
-            self.assertEqual(lzma.open(final/'first.wikblb.xz').read(),b'WIKBLB08first')
-            self.assertEqual(lzma.open(final/'second.wikblb.xz').read(),b'WIKBLB08second')
+            self.assertFalse((final/first.name).exists());self.assertFalse((final/second.name).exists())
+            self.assertEqual(lzma.open(final/(first.name+'.xz')).read(),b'WIKBLB08'+bytes([b.FEATURE_MEMBER_KINDS[first.name]]))
+            self.assertEqual(lzma.open(final/(second.name+'.xz')).read(),b'WIKBLB08'+bytes([b.FEATURE_MEMBER_KINDS[second.name]]))
 
     def test_old_complete_output_is_preserved_and_requires_new_output_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);folder=root/'testwiktionary/20260901';folder.mkdir(parents=True);write_namespace_fixture(folder)
+            compiler=fixture_compiler(root)
             name='testwiktionary-20260901-pages-meta-current.xml.bz2'
             data=bz2.compress(b'<mediawiki/>');(folder/name).write_bytes(data)
             item=dict(wiki='testwiktionary',date='20260901',name=name,url='https://dumps.wikimedia.org/testwiktionary/20260901/'+name,size=len(data),sha1=hashlib.sha1(data).hexdigest())
@@ -4098,13 +4194,14 @@ class BuildTest(PreparedToolsFixture):
             complete=target/'complete.json';complete.write_text(json.dumps({'edition':'testwiktionary','status':'built'})+'\n')
             with patch.object(b,'PROJECT',root),patch.object(b,'run_checked') as run:
                 with self.assertRaisesRegex(ValueError,'rebuild in a new output directory'):
-                    b.build([item],root,root/'output','zig',1)
+                    b.build([item],root,root/'output',compiler,1)
             run.assert_not_called()
             self.assertTrue(complete.is_file())
 
     def test_old_verified_staging_is_preserved_and_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);folder=root/'testwiktionary/20260901';folder.mkdir(parents=True);write_namespace_fixture(folder)
+            compiler=fixture_compiler(root)
             name='testwiktionary-20260901-pages-meta-current.xml.bz2'
             data=bz2.compress(b'<mediawiki/>');(folder/name).write_bytes(data)
             item=dict(wiki='testwiktionary',date='20260901',name=name,url='https://dumps.wikimedia.org/testwiktionary/20260901/'+name,size=len(data),sha1=hashlib.sha1(data).hexdigest())
@@ -4112,12 +4209,13 @@ class BuildTest(PreparedToolsFixture):
             marker=staging/b.VERIFIED_MARKER;marker.write_text('verified\n')
             with patch.object(b,'PROJECT',root),patch.object(b,'run_checked') as run:
                 with self.assertRaisesRegex(ValueError,'rebuild in a new output directory'):
-                    b.build([item],root,root/'output','zig',1)
+                    b.build([item],root,root/'output',compiler,1)
             run.assert_not_called()
             self.assertEqual(marker.read_text(),'verified\n')
     def test_empty_edition_retries_stale_build_and_is_published(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);folder=root/'testwiktionary/20260901';folder.mkdir(parents=True);write_namespace_fixture(folder)
+            compiler=fixture_compiler(root)
             name='testwiktionary-20260901-pages-meta-current.xml.bz2'
             data=bz2.compress(b'<mediawiki/>');(folder/name).write_bytes(data)
             item=dict(wiki='testwiktionary',date='20260901',name=name,url='https://dumps.wikimedia.org/testwiktionary/20260901/'+name,size=len(data),sha1=hashlib.sha1(data).hexdigest())
@@ -4129,7 +4227,7 @@ class BuildTest(PreparedToolsFixture):
                     dest=Path(tool_arguments(command)[1]);dest.mkdir();(dest/'fallback-pages.jsonl').write_text('')
                     write_coverage(dest)
             with patch.object(b,'PROJECT',root),patch.object(b.subprocess,'run',side_effect=run):
-                b.build([item],root,root/'output','zig',2)
+                b.build([item],root,root/'output',compiler,2)
             final=root/'output/testwiktionary/20260901'
             self.assertEqual(json.loads((final/'complete.json').read_text())['status'],'empty')
             self.assertFalse((final/'old').exists())

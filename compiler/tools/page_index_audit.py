@@ -1,6 +1,7 @@
 """Read the compiler's existing raw/bz2/zstd page index without copying its rows; optionally check raw source extents in place."""
 from array import array
 from contextlib import contextmanager
+import bz2
 import hashlib
 import os
 import re
@@ -580,10 +581,13 @@ def selected_index_census(path, *, page_ids=None, dump_size=None, raw_dump=None,
     selected_ranges = (reviewed_xml or {}).get('original_text_ranges')
     if ranges is not None and (selected_ranges is not None or original_slices is not None):
         text_frames = TextFrameMap(selected_ranges['xml_bytes'] if selected_ranges is not None else None)
+        pinned_digest = (reviewed_xml or {}).get('decoded_xml_sha256')
         checker = ZstdFrameCheck(raw_dump, ranges, stage_offsets=stage_offsets, text_frames=text_frames,
-                                 hash_xml=original_slices is not None)
+                                 hash_xml=original_slices is not None or pinned_digest is not None)
         stream_table = check_stream_table(zstd_table, dump_size, -1, frame_check=checker)
         text_frames.finish()
+        if pinned_digest is not None and checker.xml_hash.hexdigest() != pinned_digest:
+            raise ValueError('Decoded repack differs from reviewed original XML')
     result = _scan_producer_index(path, None, page_ids, None, dump_size, raw_dump, owners, templates, modules,
                                   module_redirects=module_redirects, zstd_ranges=ranges, original_slices=original_slices, reviewed_xml=reviewed_xml, text_frames=text_frames)
     if ranges is not None:
@@ -745,6 +749,71 @@ class ZstdFrameCheck:
                     **({'decoded_xml_sha256':self.xml_hash.hexdigest()} if self.xml_hash is not None else {}),
                     **(dict(offset_rows_bytes=self.offset_bytes,
                     offset_rows_sha256=self.offset_digest.hexdigest()) if self.offset_digest is not None else {}))
+
+
+def staging_offset_chunks(source, packed):
+    """The repacker writes exactly one bzip2 stream, with no trailing data."""
+    decoder = bz2.BZ2Decompressor()
+    while not decoder.eof:
+        data = b''
+        if decoder.needs_input:
+            data = source.read(64 * 1024)
+            if not data:
+                raise ValueError('Incomplete staging offset index')
+            packed.update(data)
+        try:
+            chunk = decoder.decompress(data, max_length=64 * 1024)
+        except OSError as exc:
+            raise ValueError('Invalid compressed staging offset index') from exc
+        yield chunk
+    if decoder.unused_data or source.read(1):
+        raise ValueError('Trailing data in staging offset index')
+
+
+def check_reviewed_repack(dump, index, record, census):
+    """Check actual frame bytes, not the repacker's self-reported hashes.
+
+    Only for a single exact reviewed archive. Inspect the normal physical
+    operands once; never write an inflated XML or a translated frame table.
+    """
+    pages = census['pages']
+    if record.get('source_pages') != pages or type(record['source_pages']) is not int:
+        raise ValueError('Repack page count differs from reviewed XML')
+    bounds = TextFrameMap(census['original_text_ranges']['xml_bytes'])
+    index_hash = hashlib.sha256()
+    with dump.open('rb') as source, index.open('rb') as offsets:
+        dump_size = os.fstat(source.fileno()).st_size
+        checker = ZstdFrameCheck(source, CompressedTextRanges(), text_frames=bounds, hash_xml=True)
+        previous, count, tail = None, 0, b''
+        for chunk in staging_offset_chunks(offsets, index_hash):
+            lines = (tail + chunk).split(b'\n')
+            tail = lines.pop()
+            # One frame per page at most, plus the trailing XML envelope.
+            # The first field is u64, followed by two copies of the ordinal.
+            if len(tail) > 80 or count + len(lines) > pages + 1:
+                raise ValueError('Oversized staging offset rows for reviewed XML')
+            for line in lines:
+                offset, sep, rest = line.partition(b':')
+                if (not sep or not 1 <= len(offset) <= 20 or not offset.isdigit() or
+                        rest != f'{count+1}:member{count}'.encode()):
+                    raise ValueError('Invalid staging offset row')
+                start = int(offset)
+                if (str(start).encode() != offset or start >= dump_size or
+                        (start != 0 if previous is None else start <= previous)):
+                    raise ValueError('Invalid staging frame offset')
+                if previous is not None:
+                    checker.member(count-1, previous, start-previous)
+                previous = start
+                count += 1
+        if tail or previous is None:
+            raise ValueError('Incomplete staging offset rows')
+        checker.member(count-1, previous, dump_size-previous)
+        bounds.finish()
+        if (checker.digest.hexdigest() != record.get('dump_sha256') or
+                index_hash.hexdigest() != record.get('index_sha256')):
+            raise ValueError('Staged input identity or bytes differ')
+        if checker.xml_hash.hexdigest() != census['decoded_xml_sha256']:
+            raise ValueError('Decoded repack differs from reviewed original XML')
 
 
 def check_stream_table(path, dump_size, highest_id, *, frame_check=None):
