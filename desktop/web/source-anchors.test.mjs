@@ -5,6 +5,7 @@ import {buildIndex,decode} from './blob.js';
 import {validateSourceAnchor,validateSourceAnchorDestinations} from './validate.js';
 import {at,indexMember,oracle,orderedActions,readAmerica} from './source-anchor-fixtures.mjs';
 import {openSource} from './xz.js';
+import {collections,publicationMemberStem,readingLink} from './library.js';
 
 test('original America scope retains separate nonheading owners and all 116 native actions',async()=>{
   const [previous,current]=await Promise.all([readAmerica('baseline'),readAmerica('candidate')]);
@@ -89,4 +90,23 @@ test('source-anchor owners and heading aliases are validated by physical context
   const collided=structuredClone(entry);
   collided.sections[0].anchor_fallback=ids[0];
   assert.throws(()=>validateSourceAnchorDestinations(collided),/collides with a heading/);
+});
+
+test('Serbian same-title lookup keeps the four real body owners local only on the branch that paints them',async()=>{
+  // The competing section is a ranking control, not a second published language
+  // or evidence of a Serbian generation. Local bytes come from the two pinned members.
+  for(const branch of ['baseline','candidate']){
+    const {entry,row,context}=await readAmerica(branch);
+    const member=(id,metadata)=>({id,metadata,rows:[row],name:'srwiktionary-20261001-'+publicationMemberStem(metadata)+'.wikblb'});
+    const views=collections([member('local',context),member('control',{kind:'language',language:'Control'})]);
+    for(const fragment of Object.keys(oracle.owners)){
+      const other={sections:[{anchor:fragment,blocks:[]}]},reads=[];
+      const hit=await readingLink(views,{context:'local',title:oracle.title,fragment},h=>{
+        reads.push(h.dictionary);return h.dictionary==='local'?entry:other;
+      });
+      const local=branch==='candidate';
+      assert.equal(hit.dictionary,local?'local':'control',branch+' '+fragment);
+      assert.deepEqual(reads,local?['local']:['local','control']);
+    }
+  }
 });

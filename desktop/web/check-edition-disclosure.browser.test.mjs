@@ -6825,6 +6825,24 @@ test('keyboard sample cannot credit a word lookup as a section jump or vice vers
   assert.equal(gate.fullLayoutAtBothWidths,true);assert.equal(gate.readerReviewPending,true);
 });
 
+async function compiledNavigationPage(t,members,views,read,settings={historyLimit:0,collapseOtherSections:false}){
+  return readerPage(t,{app:true,setup:async p=>{
+    await p.exposeFunction('memberRequest',async({type,args})=>{
+      if(type==='list')return members.map(m=>({id:m.id,name:m.name,count:m.rows.length,...m.metadata}));
+      if(type==='state')return {settings};
+      if(type==='search')return {hits:search(views,args.query),hasDictionaries:true};
+      if(type==='read')return read(args);
+      assert.equal(type,'exact');return readingLink(views,args,read);
+    });
+    await p.addInitScript(()=>{window.Worker=class{
+      async postMessage({id,type,args}){
+        try{this.onmessage({data:{id,value:await window.memberRequest({type,args})}});}
+        catch(e){this.onmessage({data:{id,error:e.message}});}
+      }
+    };});
+  }});
+}
+
 test('Reader follows the German heading past a competing first sibling body and returns to the Greek link',async t=>{
   const [nl,,de]=await greekMembers(), origin=await verifiedGreekMember();
   origin.name='elwiktionary-20261001-'+origin.name;
@@ -6846,21 +6864,7 @@ test('Reader follows the German heading past a competing first sibling body and 
     }
     return entry;
   };
-  const page=await readerPage(t,{app:true,setup:async p=>{
-    await p.exposeFunction('memberRequest',async({type,args})=>{
-      if(type==='list')return members.map(m=>({id:m.id,name:m.name,count:m.rows.length,...m.metadata}));
-      if(type==='state')return {settings:{historyLimit:0,collapseOtherSections:false}};
-      if(type==='search')return {hits:search(views,args.query),hasDictionaries:true};
-      if(type==='read')return read(args);
-      assert.equal(type,'exact');return readingLink(views,args,read);
-    });
-    await p.addInitScript(()=>{window.Worker=class{
-      async postMessage({id,type,args}){
-        try{this.onmessage({data:{id,value:await window.memberRequest({type,args})}});}
-        catch(e){this.onmessage({data:{id,error:e.message}});}
-      }
-    };});
-  }});
+  const page=await compiledNavigationPage(t,members,views,read);
   await page.setViewportSize({width:420,height:720});
   await page.getByRole('searchbox',{name:'Find a word'}).fill(start);
   await page.getByRole('button',{name:'Open '+start,exact:true}).press('Enter');
@@ -7472,18 +7476,8 @@ test('bulk review distinguishes same-spelling translation languages, lookup frag
 });
 
 test('dated Greek siblings open the addressed language, not a same-headword record with inert body metadata',async t=>{
-  const page=await readerPage(t),sha=b=>createHash('sha256').update(b).digest('hex');
-  const root=fileURLToPath(new URL('../../android/app/src/test/resources/el-p855/',import.meta.url));
-  const members=[];
-  for(const [heading,hash,size] of [
-    ['Γερμανικά','9fb88cc9a50ab5e9ef3de92e861222a8e8cecf24d0108ae5df05e816811e4bb2',2616],
-    ['Αγγλικά','def554892d541c98b58f51e6c64de548a0da00ff49b70649d7849311e708f266',3041],
-    ['Ολλανδικά','919e1c01698ceadf0e74eb930c22c0d997dfb568ed39dc73c89b42707e390736',3371],
-  ]){
-    const file=sha(heading)+'.wikblb',{index,source}=await openPublicationIndex(root,file,{size,sha256:hash});
-    assert.equal(index.metadata.language,heading);assert.deepEqual(index.rows.map(r=>r.title),['Wiktionary']);
-    members.push({...index,source,id:heading,name:'elwiktionary-20261001-'+file});
-  }
+  const page=await readerPage(t),members=await greekMembers();
+  const id=name=>members.find(m=>m.metadata.language===name).id;
   const views=collections(members),read=hit=>readEntry(members,hit,(m,r)=>m.source.read(r.offset,r.length));
   const follow=(context,fragment,fetch=read)=>readingLink(views,{context,fragment,title:'Wiktionary'},fetch);
   const mount=entry=>page.evaluate(async entry=>{
@@ -7496,13 +7490,13 @@ test('dated Greek siblings open the addressed language, not a same-headword reco
     const box=(focus.querySelector(':scope > summary')??focus).getBoundingClientRect();
     return {reached,id:focus.id,visible:main.contains(focus)&&box.height>0&&box.bottom>0&&box.top<innerHeight};
   },fragment);
-  const german=await read(exact(views,{context:'Γερμανικά',title:'Wiktionary'}));await mount(german);
+  const german=await read(exact(views,{context:id('Γερμανικά'),title:'Wiktionary'}));await mount(german);
   const link=page.locator('a[href="#'+encodeURIComponent('Wiktionary#Αγγλικά (en)')+'"]');
   assert.equal(await link.count(),1);await link.focus();
   assert.ok(await link.evaluate(a=>a===document.activeElement));assert.deepEqual(await page.evaluate(()=>window.jumps),[]);
   await page.keyboard.press('Enter');
   assert.deepEqual(await page.evaluate(()=>window.jumps),[['Wiktionary#Αγγλικά (en)']]);
-  const englishHit=await follow('Γερμανικά','Αγγλικά (en)');assert.equal(englishHit.context,'Αγγλικά');
+  const englishHit=await follow(id('Γερμανικά'),'Αγγλικά (en)');assert.equal(englishHit.context,id('Αγγλικά'));
   const english=await read(englishHit);await mount(english);
   assert.deepEqual(await reveal('Αγγλικά (en)'),{reached:true,id:'Αγγλικά_(en)',visible:true});
 
@@ -7512,7 +7506,93 @@ test('dated Greek siblings open the addressed language, not a same-headword reco
   const paragraph=english.sections.flatMap(s=>s.blocks).find(b=>b.kind==='paragraph');
   assert.ok(paragraph);paragraph.anchor='Γερμανικά_(de)';
   await mount(english);assert.equal((await reveal('Γερμανικά (de)')).reached,false);
-  const back=await follow('Αγγλικά','Γερμανικά (de)',h=>h.context==='Αγγλικά'?english:read(h));
-  assert.equal(back.context,'Γερμανικά');await mount(await read(back));
+  const back=await follow(id('Αγγλικά'),'Γερμανικά (de)',h=>h.context===id('Αγγλικά')?english:read(h));
+  assert.equal(back.context,id('Γερμανικά'));await mount(await read(back));
   assert.deepEqual(await reveal('Γερμανικά (de)'),{reached:true,id:'Γερμανικά_(de)',visible:true});
+});
+
+test('all ten EL855 source headings and their fallback IDs stay with their language after splitting the page',async t=>{
+  const page=await readerPage(t),reference=await greekReference(page);
+  const original=await reference.evaluate(()=>{
+    const editions=[];
+    for(const el of document.querySelectorAll('.mw-parser-output :is(h2,h3,h4,h5,h6)[id]')){
+      const level=Number(el.tagName[1]),title=el.textContent.trim();
+      if(level===2) editions.push({heading:title.replace(/ \([a-z]+\)$/u,''),sections:[]});
+      editions.at(-1).sections.push({level,title,id:el.id,fallback:el.querySelector('[typeof="mw:FallbackId"]')?.id});
+    }
+    return editions;
+  });
+  const originalLink=reference.locator('.mw-parser-output a.mw-selflink-fragment').and(reference.getByRole('link',{name:'Wiktionary',exact:true}));
+  assert.equal(await originalLink.count(),1);
+  const sourceRoute=await originalLink.evaluate(a=>({section:a.closest('section').getAttribute('aria-labelledby'),href:a.getAttribute('href')}));
+  assert.deepEqual(sourceRoute,{section:'Ετυμολογία_2',href:'#Αγγλικά_(en)'});
+  await originalLink.press('Enter');
+  await reference.waitForFunction(id=>decodeURIComponent(location.hash.slice(1))===id,sourceRoute.href.slice(1));
+  assert.equal(await reference.locator(':target').textContent(),'Αγγλικά (en)');
+  await reference.close();
+
+  const members=await greekMembers(),views=collections(members);
+  const read=hit=>readEntry(members,hit,(m,r)=>m.source.read(r.offset,r.length));
+  assert.deepEqual(original.map(v=>[v.heading,v.sections.length]),[['Αγγλικά',4],['Γερμανικά',3],['Ολλανδικά',3]]);
+  const unique=new Set();
+  for(const {heading,sections} of original){
+    const owner=members.find(m=>m.metadata.language===heading);assert.ok(owner,heading);
+    const value=await read(exact(views,{context:owner.id,title:'Wiktionary'}));
+    assert.deepEqual(value.sections.map(s=>({level:s.level,title:s.title,id:s.anchor,fallback:s.anchor_fallback})),sections);
+    for(const {id,fallback} of sections)for(const fragment of [id,fallback]){
+      assert.ok(fragment && !unique.has(fragment));unique.add(fragment);
+      for(const other of members.filter(m=>m!==owner)){
+        const hit=await readingLink(views,{context:other.id,title:'Wiktionary',fragment},read);
+        assert.equal(hit?.dictionary,owner.id,other.metadata.language+' -> '+fragment);
+      }
+    }
+    for(const width of [390,1000]){
+      await page.setViewportSize({width,height:760});
+      const observed=await page.evaluate(async({value,sections})=>{
+        const {renderEntry,revealFragment}=await import('/renderer.js'),main=document.querySelector('main');
+        return sections.flatMap(({id,fallback})=>[id,fallback].map(fragment=>{
+          main.replaceChildren(renderEntry(value,()=>{}));
+          const reached=revealFragment(main,fragment),focus=document.activeElement;
+          const label=focus.querySelector(':scope > summary')??focus,box=label.getBoundingClientRect();
+          return {fragment,reached,id:focus.id,section:focus.closest('details')?.id,visible:main.contains(focus)&&label.checkVisibility()&&box.width>0&&box.height>0&&
+            box.top<innerHeight&&box.bottom>0&&box.left<innerWidth&&box.right>0};
+        }));
+      },{value,sections});
+      assert.deepEqual(observed,sections.flatMap(({id,fallback})=>[id,fallback].map(fragment=>({fragment,reached:true,id:fragment,section:id,visible:true}))));
+    }
+  }
+  assert.equal(unique.size,20);
+});
+
+test('Back restores the German source link when the addressed English record has the identical headword',async t=>{
+  const members=await greekMembers(),views=collections(members);
+  const read=hit=>readEntry(members,hit,(m,r)=>m.source.read(r.offset,r.length));
+  const page=await compiledNavigationPage(t,members,views,read,{historyLimit:0,collapseEtymology:true,collapseOtherSections:true});
+  await page.setViewportSize({width:390,height:740});
+  const title='Wiktionary',german='Γερμανικά',english='Αγγλικά';
+  await page.getByRole('searchbox',{name:'Find a word'}).fill(title);
+  const result=page.getByRole('button',{name:'Open '+title,exact:true}).filter({has:page.getByText(german+' · el.wiktionary.org',{exact:true})});
+  await result.press('Enter',{timeout:5000});
+  const article=page.getByRole('article',{name:'Dictionary entry'}),source=article.locator('details[id="Ετυμολογία_2"]');
+  assert.equal(await article.locator('.entry-language').textContent(),german);
+  assert.equal(await source.evaluate(d=>d.open),false);
+  await source.locator(':scope > summary').press('Enter');
+  const href='#'+encodeURIComponent(title+'#Αγγλικά (en)');
+  const link=source.getByRole('link',{name:title,exact:true}).and(page.locator('a[href="'+href+'"]'));
+  await link.focus();assert.ok(await link.evaluate(a=>a===document.activeElement));
+  await link.press('Enter');
+  await page.waitForFunction(english=>document.querySelector('#entry .entry-language')?.textContent===english,english,{timeout:5000});
+  assert.equal(await article.locator('h1').textContent(),title);
+  assert.deepEqual(await article.evaluate(a=>[document.activeElement.id,a.contains(document.activeElement),document.activeElement.open]),
+    ['Αγγλικά_(en)',true,true]);
+  await page.setViewportSize({width:1000,height:740});
+  await article.getByRole('button',{name:'Back',exact:true}).press('Enter');
+  await page.waitForFunction(href=>document.activeElement?.getAttribute('href')===href,href,{timeout:5000});
+  assert.equal(await article.locator('h1').textContent(),title);
+  assert.equal(await article.locator('.entry-language').textContent(),german);
+  assert.ok(await link.evaluate(a=>{
+    const r=a.getBoundingClientRect();
+    return a===document.activeElement && a.closest('details').open && a.checkVisibility() &&
+      r.width>0&&r.height>0&&r.bottom>0&&r.top<innerHeight&&r.right>0&&r.left<innerWidth;
+  }));
 });
