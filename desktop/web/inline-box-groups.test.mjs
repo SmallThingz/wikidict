@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {decode,buildIndex,RawSource} from './blob.js';
-import {validateInlineBoxSpan} from './validate.js';
+import {inlineBoxEdgeFields,validateInlineBoxSpan} from './validate.js';
 import {spans} from './renderer.js';
 import {inlineText} from './preview.js';
 
@@ -283,3 +283,26 @@ test('fixed atomic matching line heights accept field order and reject snapshot 
     const invalid=decodeSpans(data)[0];mutate(invalid);assert.throws(()=>validateInlineBoxSpan(invalid));
   }
 }));
+
+test('native Reader border unions keep their declared paint and cannot combine alternative payloads',()=>{
+  const [owner]=decodeSpans(wire([swatch()]));
+  const width={unit:'px',value:1}, side=owner.inline_box_group.border;
+  for(const [input,expected] of [
+    [{none:{}},{kind:'none'}],[{hidden:{}},{kind:'hidden'}],
+    [{solid:{width,color:{current_color:{}}}},{kind:'solid',width,color:{kind:'current_color'}}],
+    [{dotted:{width,color:{transparent:{}}}},{kind:'dotted',width,color:{kind:'transparent'}}],
+    [{dashed:{width,color:{rgb:'#132435'}}},{kind:'dashed',width,color:{kind:'rgb',value:'#132435'}}],
+    [{solid:{width,color:{light_dark:{light:'#fafafa',dark:'#010101'}}}},
+      {kind:'solid',width,color:{kind:'light_dark',light:'#fafafa',dark:'#010101'}}],
+  ]){
+    side.top=input;const before=structuredClone(input);
+    validateInlineBoxSpan(owner);assert.deepEqual(inlineBoxEdgeFields(input),expected);
+    assert.deepEqual(input,before);
+  }
+  for(const bad of [null,[],{}, {none:{},solid:{}},{none:{width}},{hidden:null},{groove:{width,color:{rgb:'#132435'}}},
+    {kind:'solid',solid:{},width,color:{kind:'rgb',value:'#132435'}},
+    {solid:{width,color:{rgb:'#132435',transparent:{}}}}, {dashed:{width,color:{rgb:'red'}}},
+    {solid:{width,color:{light_dark:{light:'#fafafa'}}}}, {solid:{width,color:{transparent:{rgb:'#010101'}}}}]){
+    side.top=bad;assert.throws(()=>validateInlineBoxSpan(owner),/Invalid compiled inline box group/);
+  }
+});
