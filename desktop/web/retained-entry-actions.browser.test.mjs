@@ -65,9 +65,13 @@ test('a blank media caption names and draws the same keyboard disclosure as the 
   const web=fileURLToPath(new URL('./',import.meta.url));
   const bytes=await readFile(new URL('../../compiler/src/encoder/testdata/an-decimal-noun/badina-current-reader.json',import.meta.url));
   assert.equal(createHash('sha256').update(bytes).digest('hex'),'8f4649a91c20f85a22115d98fe7215e5ac1391512526447adfe001d7c08046fe');
+  const source=await readFile(new URL('../../compiler/src/encoder/testdata/an-decimal-noun/badina-source.wikitext',import.meta.url));
+  assert.equal(createHash('sha256').update(source).digest('hex'),'f46e1738a61857fe91d4700dfa51ca557f6c12a86d50a2dd91b980dae861d7fb');
+  const sense=source.toString().split('\n').find(line=>line.startsWith('1. '))
+    .replace('[[augua]]','augua').replace('[[tierra]]','tierra');
   const pkg=JSON.parse(bytes), file=pkg.entries[0].media[0].file;
   assert.equal(file,'Flag of Aragon.svg');assert.equal(pkg.entries[0].media[0].caption,file);
-  const js=await build({stdin:{resolveDir:web,contents:"import {renderEntry} from './renderer.js';import {mediaView} from './media.js';import {validate} from './validate.js';window.reader={renderEntry,mediaView,validate};"},
+  const js=await build({stdin:{resolveDir:web,contents:"import {renderEntry,revealFragment} from './renderer.js';import {mediaView} from './media.js';import {validate} from './validate.js';window.reader={renderEntry,revealFragment,mediaView,validate};"},
     bundle:true,format:'iife',write:false});
   const css=await readFile(new URL('./style.css',import.meta.url),'utf8');
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM||'/opt/brave-bin/brave',args:['--no-sandbox']});
@@ -84,9 +88,22 @@ test('a blank media caption names and draws the same keyboard disclosure as the 
         await page.evaluate(({pkg,caption})=>{
           pkg.entries[0].media[0].caption=caption;
           reader.validate(pkg);const settings={allowImages:false,allowAudio:false};
-          entry.replaceChildren(reader.renderEntry(pkg.entries[0],()=>{},settings,
+          window.arrivals=[];entry.replaceChildren(reader.renderEntry(pkg.entries[0],target=>arrivals.push(target),settings,
             (media,canonical)=>reader.mediaView(media,settings,'anwiktionary',canonical)));
         },{pkg,caption});
+        if(caption===file){
+          // The native record stores the numbered definition after an inline
+          // figure in the same paragraph. Neither its caption nor a translation
+          // table elsewhere on the page is the dictionary sense.
+          assert.equal(await page.evaluate(()=>reader.revealFragment(entry,'Sustantivo_femenín')),true);
+          const pos=page.locator('details[id="Sustantivo_femenín"]');
+          assert.ok((await pos.innerText()).replace(/\s+/g,' ').includes(sense),'lost original definition after the figure');
+          for(const target of ['augua','tierra']){
+            const action=pos.getByRole('link',{name:target,exact:true});
+            assert.equal(await action.count(),1);await action.focus();await action.press('Enter');
+          }
+          assert.deepEqual(await page.evaluate(()=>arrivals),['augua','tierra']);
+        }
         const group=page.locator('details').filter({has:page.locator(':scope > summary',{hasText:'Images & sound'})}).last();
         const card=group.locator(':scope > details').first(),summary=card.locator(':scope > summary');
         const expected=caption.trim()?caption:file;
