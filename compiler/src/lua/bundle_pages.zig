@@ -1184,7 +1184,16 @@ pub const Provider = struct {
                 return value.size;
             }
         }
-        return page.revision_size orelse error.PageSizeSnapshotMissing;
+        const size = page.revision_size orelse return error.PageSizeSnapshotMissing;
+        // Older v1 indexes can claim any size within an escaped extent. For
+        // an uncorroborated PAGESIZE lookup, check just the requested span.
+        // Literal proofs already matched their byte length in the row parser.
+        if (page.source_needs_decode) {
+            const raw = try self.readCorpusRaw(std.heap.smp_allocator, page);
+            defer std.heap.smp_allocator.free(raw);
+            if ((try wikimedia_dump.xmlTextByteCount(raw)) != size) return error.PageSizeAuthorityConflict;
+        }
+        return size;
     }
 
     fn pageSizeFormatted(ctx: ?*anyopaque, page_allocator: A, raw: u64, host: lua_program.WikitextProvider.PageSizeFormatContext) anyerror![]const u8 {
@@ -1433,8 +1442,7 @@ pub const Provider = struct {
         self.source_cache_admits +|= 1;
     }
 
-    fn readCorpusSource(self: *Provider, a: A, page: CorpusPage) ![]const u8 {
-        if (page.ns != 10) if (try self.cachedSource(a, page)) |cached| return cached;
+    fn readCorpusRaw(self: *Provider, a: A, page: CorpusPage) ![]const u8 {
         const reader = if (self.dump_reader) |*value| value else return error.MissingDump;
         var sidecar_raw: ?[]const u8 = null;
         if (page.ns == 10) {
@@ -1442,7 +1450,7 @@ pub const Provider = struct {
                 sidecar_raw = try source.lookup(@intCast(page.ordinal), page.page_id, page.revision_id);
             }
         }
-        const raw: []const u8 = if (sidecar_raw) |stored| blk: {
+        return if (sidecar_raw) |stored| blk: {
             if (stored.len != wikimedia_dump.sourceLen(page.source)) return error.TemplateSourceLengthMismatch;
             break :blk if (stored.len == 0) "" else try a.dupe(u8, stored);
         } else blk: {
@@ -1462,6 +1470,11 @@ pub const Provider = struct {
             }
             break :blk bytes;
         };
+    }
+
+    fn readCorpusSource(self: *Provider, a: A, page: CorpusPage) ![]const u8 {
+        if (page.ns != 10) if (try self.cachedSource(a, page)) |cached| return cached;
+        const raw = try self.readCorpusRaw(a, page);
         if (!page.source_needs_decode) {
             if (page.ns != 10) self.admitSource(page, raw);
             return raw;
@@ -3310,11 +3323,12 @@ test "normal PAGESIZE index authority preserves exact page identity redirects an
     const catalog = try lua_program.namespace_registry.englishTestRegistry();
     const proof = "\t" ++ wikimedia_dump.revision_size_proof;
     const index = "0\t3\tPage\t\t42\t420\t2026-10-01T00:00:00Z\tAuthor\twikitext\t0\t1\t0" ++ proof ++ "\t3\n" ++
-        "0\t3\tAlias\tPage\t43\t430\t2026-10-01T00:00:00Z\tAuthor\twikitext\t0\t1\t0" ++ proof ++ "\t17\n" ++
-        "0\t0\tEmpty\t\t44\t440\t2026-10-01T00:00:00Z\tAuthor\twikitext\t0\t1\t0" ++ proof ++ "\t0\n" ++
-        "0\t3\tUnknown\t\t45\t450\t2026-10-01T00:00:00Z\tAuthor\twikitext\t0\t1\t0\n" ++
-        "0\t3\tTemplate:Page\t\t46\t460\t2026-10-01T00:00:00Z\tAuthor\twikitext\t10\t1\t0" ++ proof ++ "\t23\n";
-    try tmp.dir.writeFile(io, .{ .sub_path = "dump.xml", .data = "abc" });
+        "3\t17\tAlias\tPage\t43\t430\t2026-10-01T00:00:00Z\tAuthor\twikitext\t0\t1\t0" ++ proof ++ "\t17\n" ++
+        "20\t0\tEmpty\t\t44\t440\t2026-10-01T00:00:00Z\tAuthor\twikitext\t0\t1\t0" ++ proof ++ "\t0\n" ++
+        "20\t7\tUnknown\t\t45\t450\t2026-10-01T00:00:00Z\tAuthor\twikitext\t0\t1\t0\n" ++
+        "27\t27\tTemplate:Page\t\t46\t460\t2026-10-01T00:00:00Z\tAuthor\twikitext\t10\t1\t1" ++ proof ++ "\t23\n" ++
+        "54\t7\tLegacy\t\t47\t470\t2026-10-01T00:00:00Z\tAuthor\twikitext\t0\t1\t1" ++ proof ++ "\t4\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "dump.xml", .data = "abc#REDIRECT[[Page]]unknowntemplate &amp; page contenté&amp;" });
     try tmp.dir.writeFile(io, .{ .sub_path = "page-index.tsv", .data = index });
     {
         var provider = try Provider.init(io, a, root, catalog, dump); defer provider.deinit();
@@ -3322,6 +3336,7 @@ test "normal PAGESIZE index authority preserves exact page identity redirects an
         try std.testing.expectEqual(@as(u64, 3), try api.page_size.?(api.ctx, "Page"));
         try std.testing.expectEqual(@as(u64, 17), try api.page_size.?(api.ctx, "Alias"));
         try std.testing.expectEqual(@as(u64, 23), try api.page_size.?(api.ctx, "Template:Page"));
+        try std.testing.expectError(error.PageSizeAuthorityConflict, api.page_size.?(api.ctx, "Legacy"));
         try std.testing.expectEqual(@as(u64, 0), try api.page_size.?(api.ctx, "Empty"));
         try std.testing.expectEqual(@as(u64, 0), try api.page_size.?(api.ctx, "Absent"));
         try std.testing.expectError(error.PageSizeSnapshotMissing, api.page_size.?(api.ctx, "Unknown"));
