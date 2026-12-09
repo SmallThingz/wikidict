@@ -708,12 +708,11 @@ class SourcePageAudit:
             raise ValueError('Revision diagnostics require a standalone source census')
         mismatches = 0
 
-        def mismatch(field, expected, observed, label, *, body_hashes=None):
+        def mismatch(field, expected, observed, label, **evidence):
             nonlocal mismatches
             issue = dict(page_id=page_id, revision_id=revision_id, namespace=int(ns), field=field,
                          declared=expected, observed=observed)
-            if body_hashes is not None:
-                issue['matching_body_sha1'] = body_hashes
+            issue.update((key, value) for key, value in evidence.items() if value is not None)
             if on_revision_mismatch is None:
                 error = RevisionMetadataMismatch(f'Stored {label} differs in selected XML: {title!r} '
                     f'({edition} page {page_id}, revision {revision_id}; declared {expected}, observed {observed})')
@@ -881,7 +880,7 @@ class SourcePageAudit:
                         if revision_proof and slot_size is not None and all(
                                 matches_export_sha1(h, digest) for h in (slot_hash, revision_hash)):
                             witness = dict(slot=slot_hash, revision=revision_hash, observed=f'{digest:040x}')
-                        mismatch('bytes', size, length, 'revision size', body_hashes=witness)
+                        mismatch('bytes', size, length, 'revision size', matching_body_sha1=witness)
                     if collect_sql_rows is not None and slot_size == length:
                         self.matched_main_text_size_rows += 1
                         self.matched_main_text_bytes += length
@@ -892,7 +891,18 @@ class SourcePageAudit:
                             if not checksum:
                                 continue
                             if not matches_export_sha1(checksum, digest):
-                                mismatch(field, checksum, f'{digest:040x}', label+' SHA-1')
+                                without_lf = None
+                                if (field == 'slot_sha1' and revision_proof and revision_hash and
+                                        slot_size == length and payload.endswith(b'\n')):
+                                    # Some original redirects count their final LF but both
+                                    # digests omit it. Explain the rejection, never use the
+                                    # shorter body. Hash a view, only on a contradictory row.
+                                    shortened = hashlib.sha1(memoryview(payload)[:-1]).digest()
+                                    alternate = int.from_bytes(shortened, 'big')
+                                    if matches_export_sha1(slot_hash, alternate) and matches_export_sha1(revision_hash, alternate):
+                                        without_lf = dict(slot=slot_hash, revision=revision_hash, observed=shortened.hex(),
+                                                          declared_bytes=size, delivered_bytes=length)
+                                mismatch(field, checksum, f'{digest:040x}', label+' SHA-1', without_final_lf_sha1=without_lf)
                             elif field == 'slot_sha1':
                                 self.matched_main_text_sha1_rows += 1
                             else:
