@@ -5054,3 +5054,38 @@ test('alternate Manx SQL inventory preserves XML lexical reviews but never lends
                         {direct_definitions:{expected:33,matched:4}}])
     await assert.rejects(fromReport({dated_gv_word_parts:{...scope,...corrupt}}),/Manx lexical/);
 });
+
+test('every declared compiler plan is authenticated, including legacy and nested metadata', async t => {
+  const root=await mkdtemp(path.join(tmpdir(),'edition-plans-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const plan='compile-plan.tsv', modulePlan='module-compile-plan.tsv', nested='reports/notes.tsv';
+  const rows=[[edition,'20261001','source.xml.bz2',1,'a'.repeat(40)]];
+  const data={[plan]:'ordinary\n',[modulePlan]:'compiled\n',[nested]:'\n'};
+  const pins=Object.fromEntries(Object.entries(data).map(([name,s])=>[name,{size:Buffer.byteLength(s),sha256:sha(s)}]));
+  const bytes=JSON.stringify({edition,date:'20261001',status:'empty',blobs:0,build_inputs:{files:rows},publication_files:pins});
+  const verify=(source,options)=>verifyPublicationEvidence(root,edition,'empty',sha(bytes),source,options);
+  await mkdir(path.join(root,'reports')); await writeFile(path.join(root,'complete.json'),bytes);
+  for (const [name,s] of Object.entries(data)) await writeFile(path.join(root,name),s);
+  for (const source of [undefined,sha(JSON.stringify(rows))]) {
+    assert.deepEqual((await verify(source)).verifiedMetadata,Object.keys(pins));
+    for (const [name,s] of Object.entries(data)) {
+      const file=path.join(root,name);
+      await writeFile(file,'X'.repeat(s.length));
+      await assert.rejects(verify(source),e=>e.message.includes('Publication metadata differs') && e.message.includes(name));
+      await rm(file);
+      await assert.rejects(verify(source),{code:'ENOENT'});
+      await writeFile(file,s);
+    }
+  }
+  // A later boundary must still refer to the original file even when the
+  // replacement has the same bytes. A new independent selection can read it.
+  const options={memberStamps:new Map()};
+  await verify(undefined,options);
+  await rename(path.join(root,plan),path.join(root,'replaced'));
+  await writeFile(path.join(root,plan),data[plan]);
+  await assert.rejects(verify(undefined,options),/Credited publication member changed/);
+  assert.deepEqual((await verify()).verifiedMetadata,Object.keys(pins));
+  await rename(path.join(root,'reports'),path.join(root,'other'));
+  await symlink('other',path.join(root,'reports'));
+  await assert.rejects(verify(),/Linked publication path/);
+});

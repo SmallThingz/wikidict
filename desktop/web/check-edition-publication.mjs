@@ -770,6 +770,17 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
       evidence.pageCounts.fallbackPages = {pages:manifest.fallback_pages, report_sha256:files[fallback.name].sha256};
     }
   }
+  // The Writer also seals compile plans and may declare metadata for which this
+  // Reader has no semantic check. Authenticate those bytes without interpreting
+  // them or counting them as Reader payloads. A source digest is not required
+  // to verify file integrity (nor does file integrity attest the source recipe).
+  const checked = new Set(evidence.verifiedMetadata);
+  for (const [name, expected] of Object.entries(files)) {
+    if (checked.has(name) || alternateRepresentation(name) !== null) continue;
+    await observeMember(root, name, memberStamps, filename =>
+      verifyPublishedFile(filename, expected, 'Publication metadata differs'));
+    evidence.verifiedMetadata.push(name);
+  }
   for (const [name] of members) {
     const parent = path.posix.dirname(name);
     if (parent !== '.' && parent !== 'languages') {
