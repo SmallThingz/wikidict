@@ -656,6 +656,15 @@ comparison but the command exits 2. The result is a check
 of the original sources, not evidence that an index, dictionary or rendering
 was produced.
 
+To check where those redirects point **before** compiling, also pass
+`--source-redirect-sql` with the selected dated redirect table and the pinned
+`--namespace-registry` / `--namespace-registry-sha256`. The verifier compares
+each XML redirect target to the SQL interwiki prefix, namespace and title.
+It counts SQL fragments separately, and distinguishes local target pages in
+reader namespaces from compile-only, unavailable and missing targets. These are
+one-hop source relationships, not evidence of a working Reader follow or a
+generated redirect provider.
+
 If only the dated XML files are on hand, use `--xml-only` instead of
 `--source-only` and omit `--source-page-sql`. Keep the same inventory pin,
 dump status and complete XML selection. For this mode an original captured

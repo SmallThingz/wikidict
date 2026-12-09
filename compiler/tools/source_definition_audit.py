@@ -967,7 +967,7 @@ class SourcePageAudit:
                     raise ValueError('XML page lacks a source title')
             if collect_sql_rows is not None:
                 collect_sql_rows.add(page_id, int(ns), title.text.encode(),
-                                     b'' if 'redirect' in fields else None, revision=revision_id,
+                                     fields['redirect'].get('title').encode() if 'redirect' in fields else None, revision=revision_id,
                                      content_model=content_model, timestamp=timestamp, has_source=stored, revision_size=measured_size)
             if self._producer_page_ids is not None:
                 title = fields.get('title')
