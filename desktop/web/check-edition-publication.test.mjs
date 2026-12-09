@@ -4931,3 +4931,43 @@ test('dated Cherokee body image review does not credit link-only records or thei
   assert.equal(sole([p],{sections:[{...section,title:'Other',blocks:[p]}]}),0);
   plan.observe(repaired,e);assert.equal(plan.finish(repaired,true).matched,17);
 });
+
+test('original Betawi caption state and button labels are independently bound to the table',async t=>{
+  const root=fileURLToPath(new URL('../tests/fixtures/bew-pisany/',import.meta.url));
+  const contract=JSON.parse(await readFile(path.join(root,'../bew-pisany-contract01.json')));
+  const name=contract.member_relative,member={size:contract.member.bytes,sha256:contract.member.sha256};
+  const {source,index}=await openPublicationIndex(root,name,member);
+  const [row]=index.rows;assert.equal(row.title,'pisany');
+  const entry=decode(await source.read(row.offset,row.length),{...index.metadata,title:row.title});
+  const tmp=await mkdtemp(path.join(tmpdir(),'table-control-'));t.after(()=>rm(tmp,{recursive:true,force:true}));
+  const selected=sha('retained Polish member control'),grid={count:1,sha256:'f79cb9f9fe4a4f169e5480b685d29925d91fbf2f1e2372d708a6d2557cb29693'};
+  const caption_disclosures={count:1,sha256:'879abd6ef904c9c4822c51754ba2f6948f2d20dcf2958a0d2cac7718bffcd067'};
+  async function reader(proof){
+    const body=JSON.stringify({status:'passed',scan_complete:true,records:1,publication_manifest_sha256:selected,direct_tables:proof});
+    await writeFile(path.join(tmp,'native.json'),body);
+    return nativeScan({sha:selected,count:'1',summary:'native.json',summarySha:sha(body)},selected,tmp);
+  }
+  const report=await reader({...grid,caption_disclosures});
+  function compare(r,extra={}){
+    const keys={ordinary:[],redirects:{}};
+    recordIndexSearchKeys(keys,index,false,false,false,false,r.nativeDirectTables);
+    const view=keys.ordinary[0];view[7]=extendDirectTables(view[7],entry);
+    return editionCoverage({members:1,completedMembers:1,indexFailures:0,indexed:1,decoded:1,views:[0,0],searchKeyIndexes:keys,...extra},r,[[name,member]]);
+  }
+  const ok=compare(report);
+  assert.equal(ok.nativeTableCaptionComparison,'matched');
+  assert.deepEqual(ok.webTableCaptions,caption_disclosures);
+  const table=entry.sections[1].blocks[5].table,policy=table.caption_disclosure;
+  for(const changed of [null,{...policy,initially_collapsed:false},{...policy,collapse_label:policy.expand_label,expand_label:policy.collapse_label}]){
+    table.caption_disclosure=changed;
+    const wrong=compare(report);
+    assert.equal(wrong.nativeDirectTableComparison,'matched');
+    assert.equal(wrong.nativeTableCaptionComparison,'different');assert.equal(wrong.readerReviewPending,true);
+  }
+  table.caption_disclosure=policy;
+  assert.equal(compare(report,{decoded:0}).nativeTableCaptionComparison,'incomplete-web-decode');
+  assert.equal(compare(report,{completedMembers:0}).nativeTableCaptionComparison,'incomplete-web-index');
+  const older=compare(await reader(grid));assert.ok(!older.webTableCaptions && older.nativeTableCaptionComparison==='unreported');
+  for(const bad of [null,{...caption_disclosures,count:-1},{...caption_disclosures,count:2},{...caption_disclosures,sha256:'bad'}])
+    await assert.rejects(reader({...grid,caption_disclosures:bad}),/Invalid native table caption disclosure/);
+});
