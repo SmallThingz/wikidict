@@ -6508,8 +6508,7 @@ test('viewport parity refuses a genuine retained reader failure instead of compa
   await assert.rejects(parityObservation(page,'elwiktionary',entry),/λεκάνη.*Invalid compiled container/u);
 });
 
-test('viewport proof distinguishes paint-only changes and blocked keyboard dispatch on a compiled member',async t=>{
-  const {parityObservation}=await import('./check-edition-viewport.mjs');
+async function retainedDutchPronunciation() {
   const root=fileURLToPath(new URL('../tests/fixtures/',import.meta.url)), name='el-wiktionary-p855-dutch.wikblb';
   const {source,index}=await openPublicationIndex(root,name,{
     size:3371,sha256:'919e1c01698ceadf0e74eb930c22c0d997dfb568ed39dc73c89b42707e390736'
@@ -6517,6 +6516,12 @@ test('viewport proof distinguishes paint-only changes and blocked keyboard dispa
   const member={source,...index,id:name,name};
   const hit=exact(collections([member]),{title:'Wiktionary',context:name});
   const entry=await readEntry([member],hit,(owner,row)=>owner.source.read(row.offset,row.length));
+  return {entry,name};
+}
+
+test('viewport proof distinguishes paint-only changes and blocked keyboard dispatch on a compiled member',async t=>{
+  const {parityObservation}=await import('./check-edition-viewport.mjs');
+  const {entry}=await retainedDutchPronunciation();
   const page=await auditReaderPage(t);
   const observe=()=>parityObservation(page,'elwiktionary',entry);
   await page.setViewportSize({width:1000,height:800});
@@ -6588,4 +6593,27 @@ test('an offscreen text edge can be reached inside the visible part of a partial
   assert.ok(seen.provenVisible && seen.initialRight>seen.window);
   assert.equal(seen.scroll,18);
   assert.equal(seen.measured.reachable,true);
+});
+
+test('a partially missing pronunciation row cannot pass whole-edition Reader review on body counts alone',async t=>{
+  const {entry,name}=await retainedDutchPronunciation();
+  const page=await auditReaderPage(t), views=[], categories={};
+  await page.addStyleTag({content:'@media(max-width:640px){main a[href^="https://el.wikipedia.org/wiki/"]{display:none!important}}'});
+  for(const width of [1000,640]) {
+    await page.setViewportSize({width,height:800});
+    const [row]=await page.evaluate(inspectBatch,{edition:'elwiktionary',entries:[entry]});
+    assert.ifError(row.error);
+    assert.ok(row.bodyNodes>0);
+    assert.equal(await page.getByRole('link',{name:'αρχείο',exact:true}).count(),1);
+    assert.equal(await page.getByRole('link',{name:'βοήθεια',exact:true}).count(),Number(width===1000));
+    if(width===1000) assert.deepEqual(row.problems,{});
+    else assert.deepEqual(row.problems,{missingTextCandidates:1,missingTextExamples:['βοήθεια']});
+    for(const key of Object.keys(row.problems)) categories[key]=(categories[key]??0)+1;
+    views.push(1);
+  }
+  const stat={indexed:1,decoded:1,views,selectedStatus:'built',members:1,completedMembers:1,indexFailures:0};
+  const finish=categories=>editionCoverage({...stat,categories},{nativeComparison:'no-reader-row'},[[name,{}]]);
+  assert.equal(finish({}).readerReviewPending,undefined);
+  assert.equal(finish(categories).fullLayoutAtBothWidths,true);
+  assert.equal(finish(categories).readerReviewPending,true);
 });
