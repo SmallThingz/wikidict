@@ -5850,6 +5850,52 @@ test('English Reader distinguishes installed sections from missing sense destina
   t.diagnostic('105 fragment-bearing mentions; 12 distinct reachable destinations and 7 absent sense destinations');
 });
 
+test('edition link evidence cannot credit the plain December action for a requested December sense',async t=>{
+  const {verifySourceLookup}=await import('./check-edition-record-owners.mjs');
+  const name='English.wikblb',root=fileURLToPath(new URL('../../android/app/src/debug/assets/',import.meta.url));
+  const {source,index}=await openPublicationIndex(root,name,{size:3365898,
+    sha256:'1388760245fdfc7aaadebe1770415f44cf26e391811abae8d62b4044528b4ee3'});
+  const member={source,...index,id:name,name},hit=exact(collections([member]),{context:name,title:'January'});
+  const entry=await readEntry([member],hit,(m,r)=>m.source.read(r.offset,r.length));
+  const plain={heading:'English',code:'en',section:'Proper_noun',name:'December',target:'December'};
+  const fragment='English: Q126',sense={...plain,fragment};
+  const page=await readerPage(t);
+  async function mount(componentized){
+    await page.evaluate(async({entry,fragment,componentized})=>{
+      const {renderEntry}=await import('/renderer.js');
+      window.Product=await import('/check-edition-text.js');window.auditActions=[];
+      if(componentized){
+        // Controlled alternate encoding of this one real legacy action.
+        let changes=0;
+        function convert(x){if(x&&typeof x==='object'){
+          if(x.kind==='link'&&x.target==='December#'+fragment){x.target='December';x.target_fragment=fragment;++changes;}
+          Object.values(x).forEach(convert);
+        }}
+        convert(entry.sections);if(changes!==1)throw Error('Expected one selected December sense');
+      }
+      const main=document.querySelector('main');
+      main.replaceChildren(renderEntry(entry,(...args)=>auditActions.push(args)));
+      Product.expandArticleForInspection(main);
+    },{entry,fragment,componentized});
+  }
+  for(const componentized of [false,true]){
+    await mount(componentized);
+    await assert.rejects(verifySourceLookup(page,entry,{...sense,fragment:'not recorded'}),/observed 0/);
+    assert.deepEqual(await page.evaluate(()=>auditActions),[]);
+    assert.deepEqual(await verifySourceLookup(page,entry,plain),{owner:'English',name:'December',target:'December'});
+    assert.deepEqual(await verifySourceLookup(page,entry,sense),{owner:'English',name:'December',target:'December',fragment});
+    assert.deepEqual(await page.evaluate(()=>auditActions),[['December'],componentized?['December',fragment]:['December#'+fragment]]);
+    // An authentic-looking href does not prove the keyboard callback preserved the destination.
+    await page.evaluate(()=>document.activeElement.addEventListener('click',event=>{
+      event.preventDefault();event.stopImmediatePropagation();auditActions.push(['December']);
+    },{capture:true,once:true}));
+    await assert.rejects(verifySourceLookup(page,entry,sense),/keyboard destination differs/);
+    await page.evaluate(()=>{const a=document.activeElement;a.after(a.cloneNode(true));});
+    await assert.rejects(verifySourceLookup(page,entry,sense),/observed 2/);
+    for(const fragment of [null,'',42])await assert.rejects(verifySourceLookup(page,entry,{...plain,fragment}),/Invalid source lookup/);
+  }
+});
+
 test('legacy language lookup stops at the visible owner in the retained English development dictionary',async t=>{
   const root=fileURLToPath(new URL('../../android/app/src/debug/assets/',import.meta.url));
   const {source,index}=await openPublicationIndex(root,'English.wikblb',{size:3365898,

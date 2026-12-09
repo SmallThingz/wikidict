@@ -352,21 +352,22 @@ export async function verifySourceSense(page, entry, witness) {
   return seen;
 }
 
-// A witness for exactly one ordinary dictionary lookup in a named source
-// section. A repeated href is not proof of one action (nor may we merge it).
+// Match exactly one dictionary lookup in the named source section. The action
+// proves dispatch, not that the target edition has the requested destination.
 export async function verifySourceLookup(page,entry,witness) {
-  const {heading,code,section,target,name,tableCell}=witness ?? {};
+  const {heading,code,section,target,name,tableCell,fragment}=witness ?? {};
   assert.ok([heading,section,target,name].every(s=>typeof s==='string' && s.trim()) &&
-    typeof code==='string' && !target.includes('#'),'Invalid source lookup witness');
+    typeof code==='string' && !target.includes('#') &&
+    (fragment===undefined || (typeof fragment==='string' && fragment.trim())), 'Invalid source lookup witness');
   assert.ok(tableCell===undefined || (Array.isArray(tableCell) && tableCell.length===3 &&
     Array.from(tableCell).every(n=>Number.isSafeInteger(n) && n>0)),'Invalid source lookup table cell');
   assert.ok(entry.kind==='language' && entry.language===heading && entry.language_code===code,
     'Source lookup belongs to a different language member');
-  const seen=await page.evaluate(({section,target,name,tableCell,title,display_title})=>{
-    const main=document.querySelector('main'),observed=Product.observeSourceLookup(main,section,target,tableCell);
+  const seen=await page.evaluate(({section,target,name,tableCell,fragment,title,display_title})=>{
+    const main=document.querySelector('main'),observed=Product.observeSourceLookup(main,section,target,tableCell,fragment);
     return {...observed,hasTitle:Product.hasRenderedHeading(main,{title,display_title},true),
       nameMatches:observed.name!==null && Product.normalizeVisibleText(observed.name)===Product.normalizeVisibleText(name)};
-  },{section,target,name,tableCell,title:entry.title,display_title:entry.display_title});
+  },{section,target,name,tableCell,fragment,title:entry.title,display_title:entry.display_title});
   assert.ok(seen.hasTitle && seen.owner===heading,'Rendered source lookup title or language differs');
   assert.equal(seen.targets,1,'Expected one lookup target in '+section+'; observed '+seen.targets);
   assert.ok(seen.nameMatches,'Visible source lookup name differs');
@@ -379,8 +380,9 @@ export async function verifySourceLookup(page,entry,witness) {
   assert.equal(await page.evaluate(()=>window.auditActions.length),before,'Source lookup activated on focus');
   await page.keyboard.press('Enter');
   const actions=await page.evaluate(n=>window.auditActions.slice(n),before);
-  assert.deepEqual(actions,[[target]],'Source lookup keyboard destination differs');
-  return {owner:seen.owner,name:seen.name,target:actions[0][0]};
+  const expected=fragment===undefined ? [target] : seen.componentized ? [target,fragment] : [target+'#'+fragment];
+  assert.deepEqual(actions,[expected],'Source lookup keyboard destination differs');
+  return {owner:seen.owner,name:seen.name,target,...(fragment===undefined?{}:{fragment})};
 }
 
 // The scroll-review selection supplies independently observed source spelling,
