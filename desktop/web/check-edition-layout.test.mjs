@@ -221,3 +221,31 @@ test('Serbian Reader dependency counts retain both sitelinks in one marked run l
   assert.equal(mixed.decodedScriptErrorFields,1);
   assert.deepEqual(mixed.missingBuildInputs,[{...requests[0],occurrences:1},{operation:'entity',entity:'Q190593',occurrences:1}]);
 });
+
+test('dated Aymara banner requires the direct headword, not a matching total, alias or other owner', async () => {
+  const {datedDirectTitles}=await import('./check-edition-record-owners.mjs');
+  const {reviewedXmlMember}=await import('./check-edition-publication.mjs');
+  const edition='aywiktionary',date='20261001',name=edition+'-'+date+'-pages-meta-current.xml.bz2';
+  const row=[edition,date,name,174446,'bac21a1a119e97734b6ed7bacf9c469aebfe16f9'];
+  const census=files=>reviewedXmlMember({edition,date,build_inputs:{files}});
+  for(const files of [[],[row,row],[[...row.slice(0,-1),'0'.repeat(40)]]])
+    assert.equal(await datedDirectTitles(census(files)),null);
+  const spec=census([row]),plan=await datedDirectTitles(spec);
+  const roster=(await readFile(new URL('../../compiler/tools/testdata/'+spec.required_direct_titles.file,import.meta.url),'utf8')).trimEnd().split('\n');
+  const state=plan.start(),entry={kind:'language',language_code:'ay',title:'achachila'};
+  for(const title of roster) if(title!==entry.title) plan.observe(state,{...entry,title});
+  for(const changed of [{title:'Portada'}, {kind:'alias'}, {redirect:{followed:true}}, {language_code:'ru'}])
+    plan.observe(state,{...entry,...changed});
+  const missing=plan.finish(state,true);
+  assert.deepEqual([missing.expected,missing.matched,missing.status,missing.issues],
+    [795,794,'different',[{title:'achachila',observed:0}]]);
+  const resumed=JSON.parse(JSON.stringify(state));
+  plan.validate(resumed,794);
+  assert.throws(()=>plan.validate([...resumed,795],800));
+  assert.throws(()=>plan.validate(resumed,793));
+  plan.observe(resumed,entry);
+  assert.equal(plan.finish(resumed,false).status,'incomplete-scan');
+  assert.equal(plan.finish(resumed,true).status,'matched');
+  plan.observe(resumed,entry);
+  assert.deepEqual(plan.finish(resumed,true).issues,[{title:'achachila',observed:2}]);
+});
