@@ -10,7 +10,7 @@ import struct
 
 from xml_frame_boundaries import RootTagBoundary
 from module_source_audit import match_indexed_module, verify_module_extent
-from raw_export_extents import TextRangeSum, ExtentOwners, decode_extent, observe_current_revision, read_extent_chunks
+from raw_export_extents import TextRangeSum, ExtentOwners, decode_extent, observe_current_revision
 
 ZSTD_HEADER = b'# dict-page-index-v3\tmultistream-zstd'
 HEADERS = {b'# dict-page-index-v2\tmultistream-bz2', ZSTD_HEADER}
@@ -945,7 +945,7 @@ def check_raw_extent(stream, offset, length, fields, ordinal, page_id):
     return check_indexed_payload(stream, length, fields, f'raw source at ordinal {ordinal} (page ID {page_id})')
 
 
-def check_indexed_payload(stream, length, fields, label, *, full_read=False):
+def check_indexed_payload(stream, length, fields, label):
     declared_escape = fields[11] == b'1'
     if declared_escape and len(fields) == 14:
         # A number within the encoded extent is not proof. Decode just once,
@@ -958,19 +958,11 @@ def check_indexed_payload(stream, length, fields, label, *, full_read=False):
         decode_extent(stream, length, count, label)
         if size != int(fields[13]):
             raise ValueError(f'Producer decoded revision size differs from {label}')
-    elif full_read:
-        # The selected template store already requires every byte for its digest.
-        # Validate even a legacy row without a decoded-size proof; never materialize its text.
-        decode_extent(stream, length, None, label, needs_decode=declared_escape)
     else:
-        # For a literal proof page_fields already matched size to length.
-        escaped = False
-        for block in read_extent_chunks(stream, length, label):
-            if b'&' in block:
-                escaped = True
-                break
-        if escaped != declared_escape:
-            raise ValueError(f'Producer XML decode flag differs from {label}')
+        # Length and the presence of '&' do not establish that the entire
+        # slice is character data. A shifted literal can include </text>;
+        # a legacy escaped row can be malformed long after its first entity.
+        decode_extent(stream, length, None, label, needs_decode=declared_escape)
     return declared_escape
 
 
