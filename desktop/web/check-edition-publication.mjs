@@ -1354,6 +1354,45 @@ export function extendMainTitleUnion(state,index){
   return {keys:[...seen],bytes};
 }
 
+// Only the exact-count fallback for an overflowed checkpoint needs another
+// index pass. Never put payloads, duplicate view keys, or the largest view
+// into the scratch database. SQLite owns and removes its unnamed temporary DB.
+export async function resolveMainTitleOverflow(stat,members,openIndex){
+  if(stat.mainTitleUnion!==null||stat.members!==stat.completedMembers||stat.indexFailures||
+      stat.decoded!==stat.indexed||stat.aliasOverlay?.collisions||members.some(([name])=>!isReaderMember(name)))return;
+  const counts=new Map(stat.languageCatalog.map(([name,,n])=>[name,n]));
+  const groups=new Map(),files=new Map(members);
+  for(const [kind,name,hash] of stat.searchKeyIndexes.ordinary){
+    if(kind!=='language'||groups.has(hash))continue;
+    const count=counts.get(name);
+    assert.ok(Number.isSafeInteger(count)&&count>=0,'Missing main-title member count');
+    if(!count)continue;
+    const stem='languages/'+digest(name)+'.wikblb',file=files.has(stem)?stem:stem+'.xz';
+    assert.ok(files.has(file),'Missing main-title member identity');
+    groups.set(hash,{name,file,count});
+  }
+  if(groups.size<=1)return; // the existing fingerprint bound is exact
+  const [largest,...smaller]=[...groups.values()].sort((a,b)=>b.count-a.count);
+  async function rowsFor({name,file,count}){
+    const {index}=await openIndex(file,files.get(file));
+    assert.ok(index.metadata.kind==='language'&&index.metadata.language===name&&index.rows.length===count,
+      'Main-title member changed during comparison');
+    return index.rows;
+  }
+  const {DatabaseSync}=await import('node:sqlite');
+  const db=new DatabaseSync('');
+  try {
+    db.exec('PRAGMA cache_size=-2048; PRAGMA journal_mode=OFF; CREATE TABLE titles(title TEXT PRIMARY KEY) WITHOUT ROWID; BEGIN');
+    const insert=db.prepare('INSERT INTO titles VALUES (?) ON CONFLICT(title) DO NOTHING');
+    for(const view of smaller)for(const row of await rowsFor(view))insert.run(row.title);
+    db.exec('COMMIT');
+    const largestRows=await rowsFor(largest);
+    let unique=largestRows.length;
+    for(const {title} of db.prepare('SELECT title FROM titles').iterate())if(!findRecord(largestRows,title))unique++;
+    return {ordinary:unique,distinctKeySets:groups.size};
+  }finally{db.close();}
+}
+
 const emptyKeys = Buffer.alloc(32);
 const emptyCounted = () => ({sha256:emptyKeys.toString('hex'),count:0});
 const extendKeys = (previous,title) => createHash('sha256').update(previous).update(title,'utf8').digest();
@@ -1818,6 +1857,7 @@ export function editionCoverage(stat, scan, members, mainSources) {
       if(ties>1)lower++; // different largest sets of equal size cannot coincide
       const aliases=Object.entries(stat.decodedAliasSources??{}).reduce((n,[key,count])=>n+(key.endsWith('/language')?count:0),0);
       if(stat.mainTitleUnion)lower=upper=stat.mainTitleUnion.keys.length;
+      else if(stat.mainTitleOverflow)lower=upper=stat.mainTitleOverflow.ordinary;
       if(includesAliases){lower+=aliases;upper+=aliases;}
       const credited=coverage.reviewedMainSources;
       if(credited)lower=upper=credited.indexed-(includesAliases?0:aliases);
