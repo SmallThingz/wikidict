@@ -75,6 +75,36 @@ export function directLanguageFollows(routes, keys) {
   };
 }
 
+// Frame the sorted heading exactly as the native view fingerprint does. Keep
+// per-view rows only while validating or localizing a mismatch; not in journals.
+function languageFollowProof(rows) {
+  const seen=new Set(),hash=createHash('sha256');let count=0;
+  const ordered=rows.map(([heading,n,chain])=>{
+    assert.ok(typeof heading==='string' && heading && heading.isWellFormed() && !heading.includes('\0') && !seen.has(heading) &&
+      Number.isSafeInteger(n) && n>=0 && validDigest(chain) && (n || chain===emptyKeys.toString('hex')),
+      'Invalid or duplicate language redirect view');
+    seen.add(heading);return [Buffer.from(heading),n,chain];
+  }).sort((a,b)=>Buffer.compare(a[0],b[0]));
+  for(const [heading,n,chain] of ordered){
+    hash.update('language\0').update(heading).update('\0').update(chain,'hex');count+=n;
+  }
+  assert.ok(Number.isSafeInteger(count),'Invalid language redirect total');
+  return {count,sha256:hash.digest('hex')};
+}
+
+function differentLanguageFollows(web,native) {
+  const remaining=new Map(native.map(([heading,count,sha256])=>[heading,{count,sha256}]));
+  const examples=[];let headings=0;
+  const record=(heading,web,native)=>{++headings;if(examples.length<8)examples.push({heading,web,native});};
+  for(const [heading,count,sha256] of web){
+    const expected=remaining.get(heading);
+    if(!expected || expected.count!==count || expected.sha256!==sha256)record(heading,{count,sha256},expected ?? null);
+    remaining.delete(heading);
+  }
+  for(const [heading,expected] of remaining)record(heading,null,expected);
+  return {headings,examples};
+}
+
 // All direct rows already occur in the destination set. Only returned alias
 // records can add identities. A shared main alias contributes its own title
 // if its direct target is missing in ANY language view (not once per view).
@@ -1361,6 +1391,23 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     assert.ok(proof && Number.isSafeInteger(proof.count) && proof.count>=0 &&
       proof.count<=scan.nativeAliasViews && validDigest(proof.sha256),'Invalid native direct language redirect comparison');
     scan.nativeDirectLanguageRedirects={count:proof.count,sha256:proof.sha256};
+    if(Object.hasOwn(report,'views')){
+      assert.ok(Array.isArray(report.views),'Invalid native redirect views');
+      const rows=[];
+      for(const v of report.views){
+        assert.ok(v && typeof v.kind==='string' && typeof v.neutral==='boolean','Invalid native redirect view');
+        if(v.kind==='language' && !v.neutral){
+          assert.ok(Number.isSafeInteger(v.alias_matches ?? 0) && v.direct_language_follows<=(v.alias_matches ?? 0),
+            'Invalid native redirect follows in language view');
+          rows.push([v.language,v.direct_language_follows,v.language_follows_sha256]);
+        }else{
+          assert.ok(v.direct_language_follows===0 && v.language_follows_sha256===emptyKeys.toString('hex'),
+            'Nonlanguage view claims a direct language redirect');
+        }
+      }
+      assert.deepEqual(languageFollowProof(rows),scan.nativeDirectLanguageRedirects,'Native redirect views disagree with the aggregate');
+      scan.nativeDirectLanguageRedirectViews=rows;
+    }
   }
   if (Object.hasOwn(report,'redirect_edges_sha256')) {
     assert.ok(validDigest(report.redirect_edges_sha256),'Invalid native redirect edge fingerprint');
@@ -2074,16 +2121,13 @@ export function editionCoverage(stat, scan, members, mainSources) {
         stat.aliasOverlay?.collisions || !Array.isArray(views) || views.length!==languageMembers ||
         new Set(views.map(v=>v[0])).size!==views.length)coverage.nativeDirectLanguageRedirectComparison='incomplete-web-index';
     else{
-      const hash=createHash('sha256');let count=0;
-      for(const [owner,n,chain] of views.map(([language,n,chain])=>[Buffer.from('language\0'+language+'\0'),n,chain])
-          .sort((a,b)=>Buffer.compare(a[0],b[0]))){
-        assert.ok(Number.isSafeInteger(n)&&n>=0&&validDigest(chain),'Invalid language redirect checkpoint');
-        hash.update(owner).update(chain,'hex');count+=n;
-      }
-      const sha256=hash.digest('hex');coverage.webDirectLanguageRedirects={count,sha256};
-      coverage.nativeDirectLanguageRedirectComparison=count===scan.nativeDirectLanguageRedirects.count &&
-        sha256===scan.nativeDirectLanguageRedirects.sha256 ? 'matched' : 'different';
+      const proof=languageFollowProof(views);coverage.webDirectLanguageRedirects=proof;
+      const matched=proof.count===scan.nativeDirectLanguageRedirects.count && proof.sha256===scan.nativeDirectLanguageRedirects.sha256;
+      coverage.nativeDirectLanguageRedirectComparison=matched?'matched':'different';
+      if(!matched && scan.nativeDirectLanguageRedirectViews)
+        coverage.directLanguageRedirectDifferences=differentLanguageFollows(views,scan.nativeDirectLanguageRedirectViews);
     }
+    delete coverage.nativeDirectLanguageRedirectViews;
     if(coverage.nativeDirectLanguageRedirectComparison!=='matched')coverage.readerReviewPending=true;
   }
   // A current paired intake needs a native scan bound to these same sources.

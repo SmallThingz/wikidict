@@ -780,6 +780,7 @@ test('edition intake distinguishes equal-count Cherokee redirects followed in di
   const proof={count:heads[0].count+heads[1].count,sha256:fingerprint('follows')};
   // Private test selection and compact receipts, not a new Writer generation
   // or native execution. Actual expected arrivals above came from readEntry.
+  t.diagnostic('Observed direct arrivals: '+heads.map(v=>v.heading+'='+v.count).join(', ')+' of '+aliasViews+' alias selections');
   const manifest=JSON.stringify({edition,date:'20261001',status:'built',blobs:3,publication_files:files}),seal=hash(manifest);
   const inventory=path.join(tmp,'inventory.tsv'),reader=path.join(tmp,'local-edition-reader-checks.tsv');
   await writeFile(path.join(root,'complete.json'),manifest);
@@ -790,7 +791,9 @@ test('edition intake distinguishes equal-count Cherokee redirects followed in di
   for(const swapped of [false,true]){
     const comparison={...proof,sha256:fingerprint('follows',swapped)},out=path.join(tmp,'out-'+swapped);
     const receipt=JSON.stringify({status:'passed',scan_complete:true,publication_manifest_sha256:seal,records:distinct.size,
-      alias_views:aliasViews,redirect_edges_sha256:fingerprint('edges'),direct_language_redirects:comparison});
+      alias_views:aliasViews,redirect_edges_sha256:fingerprint('edges'),direct_language_redirects:comparison,
+      ...(swapped && {views:heads.map((v,i)=>({kind:'language',language:v.heading,neutral:false,alias_matches:51,
+        direct_language_follows:heads[1-i].count,language_follows_sha256:heads[1-i].follows.toString('hex')}))})});
     await writeFile(path.join(tmp,'native.json'),receipt);
     await writeFile(reader,'edition\tselected_complete_sha256\trecords\tscan_summary\tscan_summary_sha256\n'+
       [edition,seal,distinct.size,'native.json',hash(receipt)].join('\t')+'\n');
@@ -809,7 +812,15 @@ test('edition intake distinguishes equal-count Cherokee redirects followed in di
     if(swapped){
       assert.equal(result.code,2);assert.equal(stat.readerReviewPending,true);
       const issues=(await readFile(path.join(out,'issues.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
-      assert.ok(issues.some(x=>x.completeHash===seal && x.problems.directLanguageRedirects?.comparison==='different'));
+      const issue=issues.find(x=>x.completeHash===seal && x.problems.directLanguageRedirects?.comparison==='different');
+      const diff=issue?.problems.directLanguageRedirects.differences;
+      assert.equal(diff?.headings,2);
+      for(const {heading,native,web} of diff.examples){
+        const i=heads.findIndex(h=>h.heading===heading);assert.ok(i>=0);
+        assert.deepEqual(native,{count:heads[1-i].count,sha256:heads[1-i].follows.toString('hex')});
+        assert.deepEqual(web,{count:heads[i].count,sha256:heads[i].follows.toString('hex')});
+      }
+      assert.equal(stat.nativeDirectLanguageRedirectViews,undefined);
     }
   }
 });
