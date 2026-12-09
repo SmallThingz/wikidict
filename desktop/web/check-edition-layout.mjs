@@ -14,7 +14,7 @@ import {emptyLanguageBody} from './entry-body.js';
 import {decode, decodeAlias} from './blob.js';
 import {activateLink,parityObservation} from './check-edition-viewport.mjs';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
-import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifySourceTableCell, verifyMemberLookup, verifySourceSense, reviewedBannerCheck, reviewedNativeLookup, sourcePartitionReview, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
+import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifySourceTableCell, verifyMemberLookup, verifyMemberFragments, verifySourceSense, reviewedBannerCheck, reviewedNativeLookup, sourcePartitionReview, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
 import {isAliasMember, isReaderMember, aliasDestinationJoin, aliasOverlayKeys, aliasOverlayCollisions, extendMainTitleUnion, resolveMainTitleOverflow, recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationInventory, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, extendDirectTables, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
@@ -30,6 +30,7 @@ if (process.argv.slice(2).join(' ') === '--help') {
   console.log('A sourceTableCell:{heading,code,section,tableCell:[table,row,cell],text,header,rowspan,colspan} checks the drawn text and shape of one physical cell, including unlinked forms. Indices are one-based; nested tables and neighboring cells cannot supply the text.');
   console.log('--source-partitions reads [{edition,completeHash,sourceInventorySha256,titles:[{title,owners:[{code,section}],exhaustive:false}]}]. Each code needs one direct record with its own literal level-2 section and no other reviewed owner’s section. Set exhaustive only if all source owners are known. Results are in editions.jsonl and issues.jsonl; not source derivation or layout evidence. An optional owner.heading also requires the exact Reader language name, which can differ from the authored H2. Reviewed Lithuanian and Tswana cases are in desktop/web/testdata/{lt,tn}-20261001-source-partitions.json; supply a matching private selection, not a guessed digest.');
   console.log('A standalone scroll-review row nativeLookup:{file,sha256,memberSha256} compares a pinned native exact-lookup JSON with the selected ordinary record at width. The group must bind sourceInventorySha256. file is relative to the review file (or absolute). Checks initial Web disclosures, accessibility and viewport pixels, then expanded text, inherited reading languages, paint, ordered links and visible internal keyboard actions; not a new native run or native UI parity.');
+  console.log('A standalone memberFragments:true scroll-review row checks distinct visible cross-record fragment links after expansion within that language member. It presses Enter and checks the actual addressed record and visible focus. Absent titles are counted separately, not attested; a miss in this member does not imply a sibling lacks the destination. No matching links or an unreached destination leaves the review incomplete.');
   console.log('A memberLookup uses the sourceLookup fields with a required fragment and destination:{ordinal,offset,length,focusedId}. It follows the keyboard dispatch to that exact direct record in the same selected language member, and verifies visible focus. This compiled-route check does not compare source pages or search sibling members.');
   console.log('A sourceHeadingFragment:{heading,code,section,label,fragment} requires the literal source destination to navigate to the visible, focused section heading in that entry.');
   console.log('A sourceBodyFragment:{heading,code,section,kind,fragment,text} checks one addressed direct definition or paragraph against its source and visible focus target.');
@@ -189,6 +190,11 @@ for (const group of scrollCases ?? []) {
     assert.equal(selectedSourceHash(group.edition),group.sourceInventorySha256,'Source-bound selection differs from discovery');
   }
   await bindReview(group.edition, group.completeHash, Object.keys(group.members));
+  for(const items of Object.values(group.members)) for(const j of items) if(Object.hasOwn(j,'memberFragments')){
+    assert.ok(j.memberFragments===true && Number.isSafeInteger(j.width) && j.width>0 && j.width<=2147483647 &&
+      Object.keys(j).every(k=>['ordinal','title','offset','length','width','memberFragments'].includes(k)),
+      'Member fragment survey requires a separate row with a valid width');
+  }
   for(const [member,items] of Object.entries(group.members)) for(const j of items) if(Object.hasOwn(j,'nativeLookup')){
     assert.ok(Object.keys(j).every(k=>['ordinal','title','offset','length','width','nativeLookup'].includes(k))&&
       Number.isSafeInteger(j.width)&&j.width>0&&j.width<=2147483647,'Native lookup requires a separate row with a valid viewport width');
@@ -435,6 +441,23 @@ try {
     return activePage;
   }
 
+  const fragmentSurveys=new Map();
+  function creditSurvey(edition,seen) {
+    const totals=fragmentSurveys.get(edition) ?? {rows:0,rowsWithoutTargets:0,destinations:0,reached:0,unreached:0};
+    ++totals.rows;
+    if(!seen.destinations) ++totals.rowsWithoutTargets;
+    for(const k of ['destinations','reached','unreached']) totals[k]+=seen[k];
+    fragmentSurveys.set(edition,totals);
+  }
+  if (saved?.scrollDigest && scrollCases.some(g=>Object.values(g.members).some(rows=>rows.some(j=>j.memberFragments)))) {
+    // The journal digest and original members have already been reauthenticated.
+    // Restore outcomes, not browser activations or decoded bodies.
+    const lines=createInterface({input:createReadStream(path.join(out,'scroll-review.jsonl')),crlfDelay:Infinity});
+    for await(const line of lines) {
+      const row=JSON.parse(line);
+      if(row.memberFragments===true) creditSurvey(row.edition,row.seen);
+    }
+  }
   await reopenPage();
   if (scrollCases && !saved?.scrollDigest) {
     const target=path.join(out,'scroll-review.jsonl');
@@ -473,6 +496,14 @@ try {
           }
           const page=await viewport(j.width);
           const [layout]=await page.evaluate(inspectBatch,{entries:[entry],edition:group.edition});
+          if (j.memberFragments) {
+            assert.equal(layout.error,undefined);
+            const seen=await verifyMemberFragments(page,entry,{source,...index,id:member,name:member});
+            await reviewed.writeFile(JSON.stringify({edition:group.edition,completeHash:group.completeHash,member,
+              memberSha256:members.get(member).sha256,...j,seen})+'\n');
+            creditSurvey(group.edition,seen);
+            continue;
+          }
           if (hasSourceCheck(j)) {
             assert.equal(layout.error,undefined);
             for(const [key,verify] of sourceChecks) {
@@ -887,6 +918,14 @@ try {
       if(exact)stat.mainTitleOverflow=exact;
     }
     Object.assign(stat, editionCoverage(stat, scan, members, reviewed ? mainSources : undefined));
+    const survey=fragmentSurveys.get(edition);
+    if(survey){
+      stat.memberFragmentSurvey=survey;
+      if(survey.rowsWithoutTargets || survey.unreached){
+        stat.readerReviewPending=true;
+        await issue({completeHash},{memberFragmentSurvey:survey});
+      }
+    }
     if (partitions) {
       const result=partitions.finish(stat.partitionRows,stat.enumerated && stat.indexed===stat.decoded);
       delete stat.partitionRows;
@@ -1006,7 +1045,7 @@ try {
     // Earlier editions (including fully resumed ones) and separate review
     // witnesses may have changed while later editions were being rendered.
     for (const edition of memberStamps.keys()) await finishPublication(edition);
-    await writeFile(path.join(out,'run.json'),JSON.stringify({editions,widths,requireSourcePages,...(partitionCases && {sourcePartitionsSha256:binding.sourcePartitionsSha256}),inventorySha256:digest(inventoryBytes),readerTableSha256:readerDigest,productBundleSha256:digest(js),cssSha256:digest(css),fontSha256:digest(font),browser:browser.version(),issues:issueCount,incompleteEditions})+'\n');
+    await writeFile(path.join(out,'run.json'),JSON.stringify({editions,widths,requireSourcePages,...(fragmentSurveys.size && {memberFragmentSurveys:Object.fromEntries(fragmentSurveys)}),...(partitionCases && {sourcePartitionsSha256:binding.sourcePartitionsSha256}),inventorySha256:digest(inventoryBytes),readerTableSha256:readerDigest,productBundleSha256:digest(js),cssSha256:digest(css),fontSha256:digest(font),browser:browser.version(),issues:issueCount,incompleteEditions})+'\n');
   }
-  if (process.exitCode !== 75 && incompleteEditions) process.exitCode = 2;
+  if (process.exitCode !== 75 && (incompleteEditions || [...fragmentSurveys.values()].some(s=>s.unreached || s.rowsWithoutTargets))) process.exitCode = 2;
 } finally {await browser.close(); await summary.close(); await failures.close(); await progress.close(); await directory.close();}
