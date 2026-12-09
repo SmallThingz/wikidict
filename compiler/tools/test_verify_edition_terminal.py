@@ -599,6 +599,34 @@ class EditionTerminalTests(unittest.TestCase):
                 stage.assert_called_once()
             self.assertFalse((destination / 'complete.json').exists())
 
+    def test_terminal_refuses_unfinished_compression_before_or_during_copy(self):
+        for declared, during_copy, name in [
+                (False, False, 'fallback-pages.jsonl.gz.part'),
+                (False, True, 'languages/candidate.wikblb.xz.part'),
+                (True, False, 'languages/candidate.wikblb.xz.part')]:
+            with self.subTest(name=name, declared=declared, during_copy=during_copy), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / 'edition'
+                (root / 'languages').mkdir(parents=True)
+                destination = Path(tmp) / 'stage'
+                destination.mkdir()
+                catalog = b'heading\n'
+                (root / 'languages.tsv').write_bytes(catalog)
+                files = {'languages.tsv': dict(size=len(catalog), sha256=hashlib.sha256(catalog).hexdigest())}
+                partial = root / name
+                payload = b'unfinished'
+                if declared:
+                    files[name] = dict(size=len(payload), sha256=hashlib.sha256(payload).hexdigest())
+                raw = json.dumps(dict(status='empty', blobs=0, publication_files=files)).encode()
+                (root / 'complete.json').write_bytes(raw)
+                if not during_copy:
+                    partial.write_bytes(payload)
+                with patch('verify_edition_terminal.copy_members', side_effect=lambda *a, **kw: partial.write_bytes(payload)) as stage:
+                    with self.assertRaisesRegex(CheckFailure, 'Unfinished publication compression'):
+                        copy_publication(root, destination, hashlib.sha256(raw).hexdigest(), expected_status='empty')
+                    self.assertEqual(stage.call_count, int(during_copy))
+                self.assertFalse((destination / 'complete.json').exists())
+                self.assertEqual(partial.read_bytes(), payload)
+
     def test_terminal_requires_a_regular_manifest_before_staging(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'edition'

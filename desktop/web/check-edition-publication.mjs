@@ -377,6 +377,11 @@ async function checkRoutingSidecars(root, manifest, files) {
   return checked;
 }
 
+function rejectCompressionPartial(name) {
+  if (name.endsWith('.wikblb.xz.part') || name==='fallback-pages.jsonl.gz.part')
+    throw Error('Unfinished publication compression: '+name);
+}
+
 export function publicationInventory(bytes, edition, status, sha, sourceHash) {
   assert.equal(digest(bytes), sha, `Published manifest changed for ${edition}`);
   const manifest = publicationJson(bytes, 'complete.json', sourceHash === undefined ? reviveBuildTime : reviveAuthority);
@@ -393,6 +398,7 @@ export function publicationInventory(bytes, edition, status, sha, sourceHash) {
   for (const [name, entry] of Object.entries(files)) {
     assert.ok(!name.includes('\0') && name.split('/').every(part => part && part !== '.' && part !== '..'),
       `Invalid publication member path: ${name}`);
+    rejectCompressionPartial(name);
     const alternate = alternateRepresentation(name);
     if (alternate === null) continue;
     assert.ok(!Object.hasOwn(files, alternate), `Publication declares both dictionary representations: ${name} and ${alternate}`);
@@ -416,6 +422,7 @@ async function checkReaderDirectory(directory, prefix, files, status) {
   for (const entry of entries) {
     const name = entry.name;
     const member = prefix + name;
+    rejectCompressionPartial(member);
     if (Object.hasOwn(files, member)) {
       assert.ok(entry.isFile(), `Expected regular publication file: ${member}`);
       continue;

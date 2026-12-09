@@ -1000,12 +1000,20 @@ WRITER_IDENTITY_FILES = frozenset(('.build-inputs.json', '.build-now-unix.json',
                                    NATIVE_ROLE_DETAILS_NAME))
 
 
+def _reject_compression_partial(member):
+    # Produced only during Writer publication. A digest can authenticate these
+    # bytes but cannot turn an unfinished representation into a finished one.
+    if member.endswith('.wikblb.xz.part') or member == 'fallback-pages.jsonl.gz.part':
+        raise ValueError(f'Unfinished publication compression: {member}')
+
+
 def _check_reader_directory(directory, prefix, files, empty):
     names = set()
     with os.scandir(directory) as entries:
         for entry in entries:
             names.add(entry.name)
             member = prefix + entry.name
+            _reject_compression_partial(member)
             if member in files or member == 'complete.json':
                 if not entry.is_file(follow_symlinks=False):
                     raise ValueError(f'Expected regular publication file: {member}')
@@ -1152,6 +1160,7 @@ def validate_publication_inventory(root, manifest, *, require_count=True):
     for name in files:
         if not isinstance(name, str) or '\x00' in name or any(part in ('', '.', '..') for part in name.split('/')):
             raise ValueError(f'Invalid publication member path: {name!r}')
+        _reject_compression_partial(name)
         nested = name.rpartition('/')[0] not in ('', 'languages')
         if nested:
             path = physical_root / name

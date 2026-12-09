@@ -1724,6 +1724,29 @@ test('Web resume withholds empty edition credit for a retained dictionary member
   assert.equal(await readFile(journal, 'utf8'), 'retained\n');
 });
 
+test('Web refuses a compression partial even when its bytes are listed in a finished manifest', async t => {
+  const root=await mkdtemp(path.join(tmpdir(),'edition-compression-partial-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  await mkdir(path.join(root,'languages'));
+  const selected='aliases.wikblb.xz', original=files[selected];
+  await writeFile(path.join(root,selected),'one');
+  for (const name of ['fallback-pages.jsonl.gz.part','languages/candidate.wikblb.xz.part']) {
+    const part=path.join(root,name);
+    await writeFile(part,'unfinished');
+    for(const declared of [false,true]) {
+      const bytes=JSON.stringify({...manifest,publication_files:{
+        [selected]:original,...(declared?{[name]:{size:10,sha256:sha('unfinished')}}:{})}});
+      await writeFile(path.join(root,'complete.json'),bytes);
+      await assert.rejects(verifyPublicationMetadata(root,edition,'built',sha(bytes)),/Unfinished publication compression/);
+      assert.equal(await readFile(part,'utf8'),'unfinished');
+    }
+    await rm(part);
+  }
+  const bytes=JSON.stringify({...manifest,publication_files:{[selected]:original}});
+  await writeFile(path.join(root,'complete.json'),bytes);
+  assert.deepEqual(await verifyPublicationMetadata(root,edition,'built',sha(bytes)),[]);
+});
+
 test('built Web selection rejects a distinct dictionary omitted from Reader directories', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'edition-built-members-'));
   t.after(() => rm(root, {recursive:true, force:true}));
