@@ -291,7 +291,13 @@ export async function readEntry(dictionaries,hit,load,{restoreSelection=false}={
   };
   const source=await read(owner,row);
   source.entry.navigation_context=context.id;
-  if(!source.alias)return source.entry;
+  if(!source.alias){
+    // Saved and History rows carry list metadata. Return the index selection,
+    // not that decorated row, to the direct article receiver.
+    if(restoreSelection && owner.metadata.kind==='language' && (Object.hasOwn(hit,'clue') || Object.hasOwn(hit,'at')))
+      source.entry.selection_hit=selection;
+    return source.entry;
+  }
   const alias=source.alias;
   // The payload, not the cached index kind, decides the final routing.
   if(overlay&&context.metadata.kind!==alias.source_kind)throw Error('Alias selection belongs to a different dictionary');

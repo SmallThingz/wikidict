@@ -45,3 +45,21 @@ test('indexed Web reads match the plain and rich native bridge snapshots', async
     assert.deepEqual(await readEntry(dictionaries, hit, load), expected, title);
   }
 });
+
+
+test('direct reading uses the index owner, not Saved or History metadata', async () => {
+  const {retainedCherokeeMembers}=await import('../../cherokee-fixtures.mjs');
+  const members=await retainedCherokeeMembers(),hit=exact(collections(members),{context:'english',title:'abandon'});
+  const reads=[],load=(member,row)=>{reads.push([member.id,row.title]);return member.source.read(row.offset,row.length);};
+  for(const meta of [{clue:'retained clue'},{clue:'visit',at:1}]) {
+    const stored={...hit,...meta};
+    const result=await readEntry(members,stored,load,{restoreSelection:true});
+    assert.deepEqual(result.selection_hit,hit);
+    assert.equal(result.title,'abandon');
+    assert.deepEqual(stored,{...hit,...meta});
+  }
+  assert.deepEqual(reads,[['english','abandon'],['english','abandon']]);
+  await assert.rejects(readEntry(members,{...hit,clue:'stale',language:'different'},load,{restoreSelection:true}),
+    /differs from its dictionary index/);
+  assert.equal(reads.length,2);
+});

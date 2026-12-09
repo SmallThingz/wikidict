@@ -1309,7 +1309,7 @@ test('the compiled Cherokee article keeps both attribution links operable on the
   const entry=await readEntry(dictionaries,hit,(d,r)=>d.source.read(r.offset,r.length));
   assert.equal(entry.redirect.target_title,'abandon');
   const page=await readerPage(t);
-  for(const file of ['article-route.mjs','entry.mjs','bindings.mjs'])
+  for(const file of ['article-route.mjs','direct-entry.mjs','entry.mjs','bindings.mjs'])
     await page.route('https://reader.test/native-ui/'+file,route=>readFile(new URL('./native-ui/'+file,import.meta.url))
       .then(body=>route.fulfill({contentType:'text/javascript',body})));
   const license='https://creativecommons.org/licenses/by-sa/4.0/';
@@ -1363,7 +1363,7 @@ test('a refused native section retains the exact Cherokee redirect shown by the 
   assert.deepEqual(entry.redirect,{source_title:'Abandon',target_title:'abandon',fragment:'',followed:true});
   assert.ok(entry.sections.some(s=>s.anchor===anchor));
   const page=await readerPage(t);
-  for (const file of ['article-route.mjs','entry.mjs','bindings.mjs'])
+  for (const file of ['article-route.mjs','direct-entry.mjs','entry.mjs','bindings.mjs'])
     await page.route('https://reader.test/native-ui/'+file,route=>readFile(new URL('./native-ui/'+file,import.meta.url))
       .then(body=>route.fulfill({contentType:'text/javascript',body})));
   const cdp=await page.context().newCDPSession(page);
@@ -1441,7 +1441,7 @@ test('pending and failed native reads keep only the current Cherokee redirect no
   assert.equal(alias.redirect.source_title,'Abandon');
   assert.ok(!direct.redirect);
   const page=await readerPage(t);
-  for(const file of ['article-route.mjs','entry.mjs','bindings.mjs'])
+  for(const file of ['article-route.mjs','direct-entry.mjs','entry.mjs','bindings.mjs'])
     await page.route('https://reader.test/native-ui/'+file,route=>readFile(new URL('./native-ui/'+file,import.meta.url))
       .then(body=>route.fulfill({contentType:'text/javascript',body})));
   const cdp=await page.context().newCDPSession(page);
@@ -1496,11 +1496,11 @@ test('pending and failed native reads keep only the current Cherokee redirect no
   }
 });
 
-test('Manx source credit stays readable and focusable when the native route refuses a section', async t => {
+test('Manx source credit stays readable and focusable after a controlled native binding refusal', async t => {
   const page = await readerPage(t);
-  // Serve the maintained article controller directly. A fragment refusal owns
-  // real DOM and never needs a WASM mount or an installed dictionary.
-  for (const file of ['article-route.mjs','entry.mjs','bindings.mjs']) {
+  // The article and attribution are genuine. Control only the binding's
+  // rejection: a named fragment no longer short-circuits the article load.
+  for (const file of ['article-route.mjs','direct-entry.mjs','entry.mjs','bindings.mjs']) {
     await page.route('https://reader.test/native-ui/'+file, async route=>route.fulfill({contentType:'text/javascript',
       body:await readFile(new URL('./native-ui/'+file,import.meta.url))}));
   }
@@ -1524,7 +1524,10 @@ test('Manx source credit stays readable and focusable when the native route refu
         const view=document.querySelector('main');
         if (native) {
           const {createArticleRoute}=await import('/native-ui/article-route.mjs');
-          await createArticleRoute().mount({entryView:view,entry,actions:document.createElement('div'),fragment:anchor});
+          const route=createArticleRoute(async()=>({mountArticle(){
+            throw Object.assign(Error('controlled Manx layout refusal'),{name:'UnsupportedEntry'});
+          }}));
+          await route.mount({entryView:view,entry,actions:document.createElement('div'),fragment:anchor});
         } else {
           const {renderEntry,revealFragment}=await import('/renderer.js');
           view.append(renderEntry(entry,()=>{}));
@@ -1534,6 +1537,7 @@ test('Manx source credit stays readable and focusable when the native route refu
         return view.dataset.nativeArticle ?? 'stock';
       },{entry,anchor,native});
       assert.equal(state,native?'unsupported':'stock');
+      if(native)assert.match(await page.getByRole('status').innerText(),/controlled Manx layout refusal/);
       const link = page.getByRole('link',{name:'Wiktionary contributors',exact:true});
       assert.equal(await link.getAttribute('href'),'https://gv.wiktionary.org/wiki/'+encodeURIComponent(title));
       assert.equal(await link.getAttribute('target'),'_blank');
@@ -3157,7 +3161,7 @@ test('successful native article reflow does not strand a retired action’s keyb
   const member={source,...index,id:name,name};
   const entry=await readEntry([member],exact(collections([member]),{title:'ilmo',context:name}),(d,r)=>d.source.read(r.offset,r.length));
   const page=await readerPage(t);
-  for (const file of ['article-route.mjs','entry.mjs','bindings.mjs'])
+  for (const file of ['article-route.mjs','direct-entry.mjs','entry.mjs','bindings.mjs'])
     await page.route('https://reader.test/native-ui/'+file,route=>readFile(new URL('./native-ui/'+file,import.meta.url))
       .then(body=>route.fulfill({contentType:'text/javascript',body})));
   // Only the native page handle is controlled. ResizeObserver, actual DOM
@@ -3570,7 +3574,7 @@ test('the native article paints the current lookup heading while its body is sti
   const first=await read('chim'), current=await read('nước');
   assert.deepEqual(current.display_title,[]);
   const page=await readerPage(t);
-  for (const file of ['article-route.mjs','entry.mjs','bindings.mjs'])
+  for (const file of ['article-route.mjs','direct-entry.mjs','entry.mjs','bindings.mjs'])
     await page.route('https://reader.test/native-ui/'+file,route=>readFile(new URL('./native-ui/'+file,import.meta.url))
       .then(body=>route.fulfill({contentType:'text/javascript',body})));
   const cdp=await page.context().newCDPSession(page);
@@ -6085,7 +6089,7 @@ test('Arabic entry bodies keep punctuation with the source phrase and the IPA ru
 test('same-spelling headwords keep the selected language in the stock and native route headings',async t=>{
   const owners=await greekMembers(), views=collections(owners), page=await readerPage(t);
   await page.evaluate(()=>{document.documentElement.lang='en';});
-  for(const file of ['article-route.mjs','entry.mjs','bindings.mjs'])
+  for(const file of ['article-route.mjs','direct-entry.mjs','entry.mjs','bindings.mjs'])
     await page.route('https://reader.test/native-ui/'+file,route=>readFile(new URL('./native-ui/'+file,import.meta.url))
       .then(body=>route.fulfill({contentType:'text/javascript',body})));
   const seen=[];
@@ -6125,7 +6129,7 @@ test('native loading and error headers paint the retained Arabic title without r
     sha256:'e88272c938178f2a74a9c5ab0f96608bb6cb56d3524f27ae98d25c16545a016e'});
   const member={source,...index,id:name,name},views=collections([member]);
   const page=await readerPage(t);
-  for(const file of ['article-route.mjs','entry.mjs','bindings.mjs'])
+  for(const file of ['article-route.mjs','direct-entry.mjs','entry.mjs','bindings.mjs'])
     await page.route('https://reader.test/native-ui/'+file,route=>readFile(new URL('./native-ui/'+file,import.meta.url))
       .then(body=>route.fulfill({contentType:'text/javascript',body})));
   for(const width of [320,390]){

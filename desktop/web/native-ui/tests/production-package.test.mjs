@@ -25,7 +25,7 @@ test('production package selects exactly one article route and refuses a reachab
     if (name.endsWith('.js') || ['build.mjs', 'index.html', 'style.css', 'reader.ttf', 'Newsreader-OFL.txt', 'package.json'].includes(name))
       await copyFile(join(web, name), join(src, name));
   }
-  for (const name of ['article-route.mjs', 'entry.mjs', 'dock.mjs', 'bindings.mjs', 'dock.css', 'results-adapter.mjs', 'word-lists.mjs', 'settings.mjs', 'cards.mjs', 'dictionaries.mjs', 'catalogue.mjs'])
+  for (const name of ['article-route.mjs', 'direct-entry.mjs', 'entry.mjs', 'dock.mjs', 'bindings.mjs', 'dock.css', 'results-adapter.mjs', 'word-lists.mjs', 'settings.mjs', 'cards.mjs', 'dictionaries.mjs', 'catalogue.mjs'])
     await copyFile(join(web, 'native-ui', name), join(src, 'native-ui', name));
   for (const name of ['volumeUp.svg', 'NOTICE.txt'])
     await copyFile(resolve(web, '../..', phonos, name), join(root, phonos, name));
