@@ -1,3 +1,4 @@
+import {usesArticleFlowRoot} from '../entry-body.js';
 import {articleCredit} from '../article-credit.js';
 import {appendRedirectNotices} from '../redirect-notices.js';
 import {mountDecodedEntry} from './entry.mjs';
@@ -263,6 +264,8 @@ export function createArticleRoute(load = loadBindings) {
     entryView.append(root);
     report('pending', 'Opening native article…');
     try {
+      // Stock contains floats before its first paragraph only for these entries.
+      if (Array.isArray(entry.sections) && usesArticleFlowRoot(entry)) head.style.display = 'flow-root';
       if (!win?.ResizeObserver) {
         stop('unsupported', 'Native article sizing requires ResizeObserver.');
         return;
