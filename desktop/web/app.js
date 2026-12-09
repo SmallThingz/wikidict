@@ -1,3 +1,4 @@
+import {articleDefaults} from './article-defaults.js';
 import {readingLinkParts,sourceSpecialPageURL,isSourceSpecialPageTitle,safeURL} from './validate.js';
 import {renderEntry,revealFragment,revealReadingAncestors,readingDisclosureState,restoreReadingDisclosures,validateInlineDestinationLayout} from './renderer.js';
 import {entryClue as clue,hitKey as key,sameListedWord,refreshSavedClue} from './preview.js';
@@ -21,7 +22,7 @@ const call=(type,args={})=>new Promise((resolve,reject)=>{
  const id=++sequence;pending.set(id,{resolve,reject});
  try{worker.postMessage({id,type,args});}catch(error){pending.delete(id);reject(error);}
 });
-const defaults={darkMode:'system',historyLimit:100,mediaCacheMb:100,quizLength:10,collapsePronunciation:true,collapseEtymology:true,collapseOtherSections:true,allowImages:false,allowAudio:false,allowVideo:false,randomPool:'all'};
+const defaults={darkMode:'system',historyLimit:100,mediaCacheMb:100,quizLength:10,...articleDefaults,randomPool:'all'};
 let state={history:[],saved:[],scores:{},settings:{...defaults},sources:[]},page='search',current=null,currentHit=null,libraries=[],searchVersion=0,renderVersion=0,startupBlocked=false;
 const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
 const button=(text,label,action,cls)=>{const b=node('button',text,cls);b.type='button';b.setAttribute('aria-label',label||text);b.onclick=()=>performAction(action);return b;};

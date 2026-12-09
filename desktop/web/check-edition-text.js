@@ -1,3 +1,4 @@
+import {articleDefaults} from './article-defaults.js';
 import {sectionHeadingCompanion} from './renderer.js';
 import {linkNameCandidate} from './check-edition-link-name.js';
 
@@ -6,7 +7,7 @@ import {linkNameCandidate} from './check-edition-link-name.js';
 export function mountAuditEntry(main,entry,edition) {
   main.replaceChildren();
   window.auditActions = [];
-  const settings = {allowImages: false, allowAudio: false};
+  const settings = articleDefaults;
   main.replaceChildren(Product.renderEntry(entry, (...args) => window.auditActions.push(args), settings,
     (m, c) => Product.mediaView(m, settings, edition, c),
     (el, img, occurrence) => Product.loadInlineImage(el, img, settings, edition, occurrence),

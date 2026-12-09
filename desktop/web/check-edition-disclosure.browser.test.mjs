@@ -4230,12 +4230,12 @@ test('an unevaluated Hungarian E number cannot qualify an otherwise reviewed edi
   assert.equal(editionCoverage({...stat,categories:{}},{},[[name]]).readerReviewPending,undefined);
 });
 
-async function oneRecordBack(t,source,member,title){
+async function oneRecordBack(t,source,member,title,settings={historyLimit:0,collapseOtherSections:false}){
   const views=collections([member]),load=(_,r)=>source.read(r.offset,r.length),reads=[],lookups=[];
   assert.deepEqual(member.rows.map(r=>r.title),[title]);
   const page=await readerPage(t);
   await page.exposeFunction('tableReader',async({type,args})=>{
-    if(type==='state')return {settings:{historyLimit:0,collapseOtherSections:false}};
+    if(type==='state')return {settings};
     if(type==='list')return [{id:member.id,name:member.name,kind:member.metadata.kind,count:1}];
     if(type==='search')return {hits:search(views,args.query),hasDictionaries:true};
     if(type==='exact'){lookups.push([args.title,args.fragment]);return readingLink(views,args,h=>readEntry([member],h,load));}
@@ -4362,6 +4362,30 @@ test('Reader Back restores a mixed Marathi row category without overwriting the 
   assert.deepEqual(await states(),['false','true']);assert.equal(await group.textContent(),'Hide inflection');assert.equal(await pref(),'false');
   await group.press('Enter');assert.deepEqual(await states(),['false','false']);assert.equal(await pref(),'false');
   assert.deepEqual(reads,['समाज','समाज','समाज']);assert.deepEqual(lookups,[]);
+});
+
+test('edition intake starts the retained Italian article with the same visible sections as a new Reader',async t=>{
+  const base=new URL('../tests/fixtures/it-cediglia-disclosure/',import.meta.url);
+  const {files}=JSON.parse(await readFile(new URL('manifest.json',base)));
+  const [name]=Object.keys(files).filter(k=>k.endsWith('.wikblb'));
+  const {source,index}=await openPublicationIndex(fileURLToPath(base),name,{size:files[name].bytes,sha256:files[name].sha256});
+  const member={...index,id:name,name};
+  const {page,article}=await oneRecordBack(t,source,member,'cediglia',{historyLimit:0});
+  const entry=await readEntry([member],exact(collections([member]),{title:'cediglia',context:name}),(_,r)=>source.read(r.offset,r.length));
+  const folds=article.locator('details'),snapshot=()=>folds.evaluateAll(ds=>ds.map(d=>[d.id,
+    d.querySelector(':scope > summary').textContent,d.open]));
+  const initial=await snapshot(),visible=await folds.allInnerTexts();
+  assert.ok(initial.some(([, ,open])=>open) && initial.some(([, ,open])=>!open),'exercise both the definition and initially closed sections');
+  const before=await Promise.all((await folds.all()).map(el=>el.ariaSnapshot()));
+  await page.evaluate(async entry=>{
+    globalThis.Product=Object.assign({},await import('/renderer.js'),await import('/media.js'));
+    const {mountAuditEntry}=await import('/check-edition-text.js');
+    mountAuditEntry(document.querySelector('#entry'),entry,entry.source_edition);
+  },entry);
+  assert.deepEqual(await snapshot(),initial);
+  assert.deepEqual(await folds.allInnerTexts(),visible);
+  assert.deepEqual(await Promise.all((await folds.all()).map(el=>el.ariaSnapshot())),before);
+  t.diagnostic(initial.length+' sections; '+initial.filter(v=>v[2]).length+' initially open');
 });
 
 test('Reader Back preserves an independently revealed Italian translation container',async t=>{
