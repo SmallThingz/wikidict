@@ -2,23 +2,11 @@
 // retained Writer article payloads, not a full archive or an IndexedDB import.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {serveActions,indexURL} from './direct-reader.browser-fixture.mjs';
-import {publicationMemberStem} from '../../library.js';
+import {cases,members} from './zhuang-homographs.browser-fixture.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex');
-const raw=await readFile(new URL('../../testdata/za-heading-destinations.json',import.meta.url));
-assert.equal(sha(raw),'f004bb380e3c5a6eba70ff45e2ff610bd2bdf51b332ba96d17c14504e8e9e943');
-const fixture=JSON.parse(raw);
-const cases=fixture.records.filter(r=>r.title==='Canton');
-assert.deepEqual(cases.map(r=>r.code),['fr','en','nl']);
-const members=cases.map(({code:id,title,language,sha256,payload_b64})=>{
- const b=Buffer.from(payload_b64,'base64');assert.equal(sha(b),sha256);
- const metadata={language,kind:'language',language_code:id};
- return {id,name:'zawiktionary-20261001-'+publicationMemberStem(metadata)+'.wikblb',metadata,
-  rows:[{title,offset:0,length:b.length}],file:{size:b.length,id,source:{read(offset,len){assert.equal(offset,0);assert.equal(len,b.length);return b;}}}};
-});
 export async function compareSameTitleOwners(browser,stock,native){
  const results={};
  for(const width of [390,900])for(const [role,url] of [['stock',indexURL(stock)],['native',indexURL(native)]]){

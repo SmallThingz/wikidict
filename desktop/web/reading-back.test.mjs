@@ -15,7 +15,7 @@ const backSource=source.slice(backStart,backEnd);
 const renderer=await readFile(new URL('renderer.js',import.meta.url),'utf8');
 const validate=await readFile(new URL('validate.js',import.meta.url),'utf8');
 const cut=(s,a,b)=>{const i=s.indexOf(a),j=s.indexOf(b,i);assert.ok(i>=0&&j>i);return s.slice(i,j).replaceAll('export ','');};
-const localSource=cut(validate,'export function linkTargetParts','\nconst sourceSpecialPages')+'\n'+cut(renderer,'export function revealFragment','\nfunction destination(')+'\n'+cut(source,'const status=','\n// Invoke the action')+'\n'+cut(source,'async function performAction','\n// Only obsolete')+'\n'+cut(source,'async function openLink','\nfunction speak');
+const localSource=cut(validate,'export function linkTargetParts','\nconst sourceSpecialPages')+'\n'+cut(renderer,'function fragmentResolver','\nfunction destination(')+'\n'+cut(source,'const status=','\n// Invoke the action')+'\n'+cut(source,'async function performAction','\n// Only obsolete')+'\n'+cut(source,'async function openLink','\nfunction speak');
 const hit=title=>({dictionary:'controlled',context:'controlled',title});
 const entry=title=>({title,sections:[]});
 
@@ -108,7 +108,7 @@ bounded('real local-fragment intent owns focus during pending Back restoration',
   const run=fixture(),classes=new Set(),labels=[],owners=new WeakMap();
   const statusNode={textContent:'',classList:{toggle(n,v){if(v)classes.add(n);else classes.delete(n);},contains:n=>classes.has(n)}};
   const root={firstElementChild:null,querySelectorAll:s=>s==='[id]'?nodes:s==='.heading-label'?labels:[]};
-  const target={id:'New_target',tagName:'DIV',parentElement:root,hasAttribute:()=>false,matches:()=>false,closest:()=>null,
+  const target={nodeType:1,id:'New_target',tagName:'DIV',parentElement:root,hasAttribute:()=>false,matches:()=>false,closest:()=>null,
    scrollIntoView:()=>run.calls.push(['local-scroll']),focus:()=>run.calls.push(['local-focus'])},nodes=[target];
   Object.assign(run.context,{entryView:root,$:id=>{assert.equal(id,'status');return statusNode;},
    inlineDestinationOwners:owners,fallbackOwners:new WeakMap(),revealReadingPart:new WeakMap(),exteriorBoxes:new WeakMap(),

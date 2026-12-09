@@ -310,7 +310,7 @@ function renderWord(){
     }
     if(page==='saved'){
      // Reconcile this list without navigating: an admitted read still owns its reply.
-     try{await refreshWordList('saved');}
+     try{await refreshWordList('saved',updated);}
      catch(refreshError){throw new AggregateError([error,refreshError],error.message);}
     }
    }
@@ -518,14 +518,14 @@ function listedWordAction(which,hit,remove){
     // A newly entered list may already show the optimistic snapshot. The
     // original mount still has its row and its focus; leave it undisturbed.
     if(page===which && panel.firstElementChild!==heading){
-     try{await refreshWordList(which,{index:i,undo:true});}
+     try{await refreshWordList(which,next);}
      catch(refreshError){throw new AggregateError([error,refreshError],error.message);}
     }
    }
    throw error;
   }
   if(heading && heading.parentNode===panel && page===which)
-   await refreshWordList(which,{index:i});
+   await refreshWordList(which,live,i);
  }).finally(()=>queued.delete(selected));
  pendingListRemoval=edit.catch(()=>{});return edit;
 }
@@ -542,22 +542,25 @@ async function nativeWordList(which,heading){
   }));
  return wordListMount;
 }
-async function refreshWordList(which,removal){
+async function refreshWordList(which,shownRows,removedIndex){
  // Replace only this list, not the route: an admitted read still owns its
  // reply. Preserve a different surviving row if focus moved during the write.
- const active=document.activeElement,sourceRow=removal && active?.closest?.('.word-row');
+ const active=document.activeElement,sourceRow=active?.closest?.('.word-row');
+ const headingFocused=active===panel.firstElementChild;
  const row=sourceRow && panel.contains(sourceRow)?Array.from(panel.querySelectorAll('.word-row')).indexOf(sourceRow):-1;
  const col=row<0?-1:Array.from(sourceRow.querySelectorAll('button')).indexOf(active);
  const old=wordListMount;wordListMount=undefined;old?.dispose();panel.replaceChildren();
  const mounting=wordList(which),heading=panel.firstElementChild,mount=await mounting;
  if(!mount || page!==which || heading?.parentNode!==panel ||
     (document.activeElement?.isConnected && document.activeElement!==document.body))return;
- if(removal && col>=0 && (removal.undo || row!==removal.index)){
-  const offset=removal.undo?Number(row>=removal.index):-Number(row>removal.index);
-  const target=panel.querySelectorAll('.word-row')[row+offset]?.querySelectorAll('button')[col];
-  if(target){target.focus();return;}
- }
- if(removal && !removal.undo)mount.focusAfterRemoval(removal.index);
+ if(col>=0){
+  // Writes keep surviving hit objects, including homographs with different
+  // dictionary owners. Restore the same action, not merely the same slot.
+  const survivor=state[which].indexOf(shownRows[row]);
+  const target=survivor<0?null:panel.querySelectorAll('.word-row')[survivor]?.querySelectorAll('button')[col];
+  if(target)target.focus();else mount.focusAfterRemoval(row);
+ }else if(headingFocused){heading.tabIndex=-1;heading.focus();}
+ else if(removedIndex!==undefined)mount.focusAfterRemoval(removedIndex);
 }
 function wordList(which){title(which==='history'?'History':'Saved');
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)return nativeWordList(which,panel.lastElementChild);

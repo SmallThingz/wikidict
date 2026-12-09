@@ -68,17 +68,22 @@ test('history disabled does not write or wait before reading',{timeout:1000},asy
 test('after a saved-clue write error the mounted row still removes only its exact hit',{timeout:1000},async()=>{
  const mounted={...hit,context:'selected',clue:'old'},twin={...hit,context:'other',clue:'twin'};
  const {context,save,entered,calls}=fixture({saved:[mounted,twin]});
- const panel={},heading={parentElement:panel};
- let action,removals=0;
- Object.assign(context,{panel,page:'saved',location:{origin:'https://reader.example'},
-  sourceLabel:()=>'',save:()=>removals++,navigate:async()=>{heading.parentElement=null;},
+ const heading={},panel={firstElementChild:heading,replaceChildren(){
+  heading.parentNode=heading.parentElement=null;this.firstElementChild=null;
+ }};
+ heading.parentNode=heading.parentElement=panel;
+ let action,removals=0,disposed=0;
+ Object.assign(context,{panel,page:'saved',location:{origin:'https://reader.example'},document:{activeElement:null},
+  sourceLabel:()=>'',wordList:()=>{const h={parentNode:panel,parentElement:panel};panel.firstElementChild=h;return context.nativeWordList('saved',h);},
   performAction:async run=>{try{return await run();}catch(error){context.status(error.message,true);}},
   __WIKIDICT_WORD_LIST_API__:{loadBindings:async()=>({}),bindWordList(_wasm,_panel,_heading,_which,hits,_sources,activate){
-   assert.equal(hits[0],mounted);action=activate;return {};
+   if(!action){assert.equal(hits[0],mounted);action=activate;}
+   else assert.deepEqual(hits,[twin]);
+   return {dispose:()=>disposed++,focusAfterRemoval:()=>{}};
   }}});
- const begin=source.indexOf('async function nativeWordList('),end=source.indexOf('function wordList(',begin);
+ const begin=source.indexOf('const removingRows='),end=source.indexOf('function wordList(',begin);
  assert.ok(begin>=0&&end>begin);
- // Exercise the app's action boundary with the actual open and state-update code.
+ // Use the maintained serialized edit and real mount disposal; only storage and DOM are controlled.
  vm.runInContext('let wordListMount;'+source.slice(begin,end),context);
  await context.nativeWordList('saved',heading);
  const opening=action(mounted,0,false);
@@ -86,9 +91,11 @@ test('after a saved-clue write error the mounted row still removes only its exac
  save.reject(new Error('controlled write failure'));await opening;
  assert.notEqual(context.state.saved[0],mounted);
  assert.deepEqual(calls.at(-1),['status','controlled write failure',true]);
+ context.flushSave=async()=>{++removals;};
  await action(mounted,0,true);
  assert.equal(context.state.saved.length,1);
  assert.equal(context.state.saved[0],twin);
+ assert.equal(disposed,1);
  await action(twin,1,true); // stale event through the disposed route
  assert.equal(context.state.saved[0],twin);
  assert.equal(removals,1);
