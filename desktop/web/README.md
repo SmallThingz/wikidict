@@ -184,3 +184,10 @@ Set `WIKIDICT_LEARN_SCOPE=normalization` to run only the five Scramble answer
 checks: NFC/NFD equivalence, existing trim/case handling, accent distinctions and
 no compatibility folding. They also verify the original stored titles and score
 identities. The default `all` scope includes these checks.
+
+To compare Saved and History in served stock and native builds, run
+`node native-ui/tests/word-list-appearance.browser-case.mjs STOCK_INDEX_URL NATIVE_INDEX_URL`
+with two loopback index URLs. It compares the list panels at 390px and 1030px,
+including keyboard focus and right-to-left headwords with mixed-direction clues.
+It seeds only learning-list metadata from retained Reader results in disposable
+profiles; it does not import dictionaries or certify article rendering.
