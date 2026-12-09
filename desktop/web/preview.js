@@ -44,46 +44,79 @@ function previewText(block) {
     .filter(span => !(span.classes || '').split(/\s+/).some(token => mediaClasses.has(token)))).trim();
 }
 
-export function previewBlocks(values) {
-  // Each table wrapper adds at most one visit per decoded block/cell item.
+// The normal walk exposes blocks (including containers inside a table).
+// The last-resort walk exposes authored table runs, never their legacy shadows.
+function* previewContent(values,tableOnly=false) {
   let budget=2<<20;
   const spend=depth=>{if(depth>64||--budget<0)throw Error('Preview structure exceeds reader limit');};
-  const append=(target,values)=>{for(const value of values)target.push(value);};
-  const figure=(value,depth)=>descend(value.caption_blocks||[],true,depth+1);
-  const flow=(values,depth)=>values.flatMap(part=>{spend(depth);return part.figure?figure(part.figure,depth):part.scope?flow(part.scope.parts,depth+1):[];});
-  const table=(value,depth)=>{
-    spend(depth);const result=descend(value.caption_blocks||[],true,depth+1);
-    for(const row of value.rows||[]){spend(depth);for(const cell of row.cells||[]){spend(depth);append(result,cell.blocks!=null?descend(cell.blocks,true,depth+1):cell.nested_table?table(cell.nested_table,depth+1):[]);}}
-    return result;
-  };
-  const descend=(values,onlyContainers=false,depth=0)=>values.flatMap(block=>{
-    spend(depth);
-    const box=block.description_body?.box??block.container;
-    if(box)return descend(box.blocks,false,depth+1);
-    // Preserve the older opaque-table preview policy, but discover L owners in
-    // every supported host rather than losing their newly represented bodies.
-    const result=onlyContainers?[]:[block];
-    if(block.table)append(result,table(block.table,depth+1));
-    if(block.figure)append(result,figure(block.figure,depth+1));
-    if(block.flow)append(result,flow(block.flow,depth+1));
-    return result;
-  });
-  return descend(values);
-}
-
-export function entryClue(entry) {
-  const blocks = previewBlocks(entry.sections.flatMap(section=>section.blocks));
-  for (const block of blocks) {
-    if (block.kind === 'definition') {
-      const text = previewText(block);
-      if (text) return text;
+  function* figure(value,depth){
+    if(value.caption_blocks!=null)yield* descend(value.caption_blocks,true,depth+1);
+    else if(tableOnly&&value.caption)yield {spans:value.caption};
+  }
+  function* flow(parts,depth){
+    for(const part of parts){
+      spend(depth);
+      if(part.figure)yield* figure(part.figure,depth);
+      else if(part.scope)yield* flow(part.scope.parts,depth+1);
+      else if(tableOnly&&part.spans)yield part;
     }
   }
-  for (const block of blocks) {
-    const text = previewText(block);
-    if (text) return text;
+  function* table(value,depth){
+    spend(depth);
+    if(value.caption_blocks!=null)yield* descend(value.caption_blocks,true,depth+1);
+    else if(tableOnly&&value.caption)yield {spans:value.caption};
+    for(const row of value.rows||[]){
+      spend(depth);
+      for(const cell of row.cells||[]){
+        spend(depth);
+        if(cell.blocks!=null)yield* descend(cell.blocks,true,depth+1);
+        else if(cell.nested_table)yield* table(cell.nested_table,depth+1);
+        else if(tableOnly)yield cell;
+      }
+    }
   }
-  return entry.title;
+  function* descend(blocks,onlyContainers,depth){
+    for(const block of blocks){
+      spend(depth);
+      const box=block.description_body?.box??block.container;
+      if(box){yield* descend(box.blocks,false,depth+1);continue;}
+      if(tableOnly ? !block.table&&!block.figure&&block.flow==null&&block.kind!=='rule' : !onlyContainers)yield block;
+      if(block.table)yield* table(block.table,depth+1);
+      if(block.figure)yield* figure(block.figure,depth+1);
+      if(block.flow)yield* flow(block.flow,depth+1);
+    }
+  }
+  if(tableOnly){
+    for(const block of values){spend(0);if(block.table)yield* table(block.table,1);}
+  }else yield* descend(values,false,0);
+}
+
+export const previewBlocks=values=>Array.from(previewContent(values));
+
+export function entryClue(entry) {
+  const blocks=entry.sections.flatMap(section=>section.blocks);
+  let first='';
+  for(const block of previewContent(blocks)){
+    if(block.kind==='definition'){
+      const meaning=previewText(block);
+      if(meaning)return meaning;
+    }else if(!first&&!block.table)first=previewText(block);
+  }
+  if(first)return first;
+  // Match the native table-only saved clue: caption, then cells in source
+  // order. Stop at 420 UTF-16 units, without cutting a surrogate pair.
+  let clue='';
+  for(const run of previewContent(blocks,true)){
+    const text=previewText(run).replace(/\s+/gu,' ');
+    if(!text)continue;
+    const separator=clue?' · ':'',room=420-clue.length-separator.length;
+    let n=Math.min(room,text.length);
+    if(n<text.length&&n>0&&/[\uD800-\uDBFF]/.test(text[n-1])&&/[\uDC00-\uDFFF]/.test(text[n]))n--;
+    if(n<=0)break;
+    clue+=separator+text.slice(0,n);
+    if(n<text.length||clue.length>=417)break;
+  }
+  return clue||entry.title;
 }
 
 export const hitKey = hit => JSON.stringify([hit.dictionary, hit.context || hit.dictionary, hit.raw_key ?? hit.title]);

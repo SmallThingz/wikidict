@@ -91,7 +91,7 @@ test('container clues retain authored order, nested meanings and immutable owner
  assert.equal(entryClue(entry(container([]))),'Fallback title');
 });
 
-test('L owners in table cells and rich captions participate without changing opaque legacy previews',()=>{
+test('L owners in table cells and rich captions keep priority over last-resort table text',()=>{
  const owner=text=>({kind:'container',spans:[],container:{style:{},blocks:[block('definition',span(text))]}});
  const table={kind:'table',table:{caption_blocks:[block('definition',span('Opaque caption'))],rows:[{cells:[{blocks:[block('definition',span('Opaque cell')),{kind:'table',table:{rows:[{cells:[{blocks:[owner('Cell meaning')]}]}]}}]}]}]}};
  const value=entry(block('paragraph',span('Earlier prose')),table);const before=structuredClone(value);
@@ -99,5 +99,18 @@ test('L owners in table cells and rich captions participate without changing opa
  table.table.caption_blocks.push(owner('Caption meaning'));assert.equal(entryClue(value),'Caption meaning');
  const figure={kind:'paragraph',spans:[],flow:[{kind:'scope',scope:{parts:[{kind:'figure',figure:{caption_blocks:[owner('Figure meaning')]}}]}}]};
  assert.equal(entryClue(entry(figure,table)),'Figure meaning');
- assert.equal(entryClue(entry({kind:'table',table:{rows:[{cells:[{blocks:[block('definition',span('Still opaque'))]}]}]}})),'Fallback title');
+ assert.equal(entryClue(entry({kind:'table',table:{rows:[{cells:[{blocks:[block('definition',span('Table-only meaning'))]}]}]}})),'Table-only meaning');
+});
+
+test('table-only saved clues respect authoritative body order, media filtering and the Unicode limit',()=>{
+ const table=(rows,options={})=>({kind:'table',spans:[span('Ignored table prefix')],table:{rows:rows.map(cells=>({cells})),...options}});
+ const value=entry(table([[{spans:[span('stale cell')],blocks:[
+   block('paragraph',span('first\nvalue')),table([[{spans:[span('hidden.wav','wikidict-media'),span('second')]}]])
+ ]},{spans:[span('legacy duplicate')],nested_table:{rows:[{cells:[{spans:[span('third')]}]}]}}]],
+ {caption:[span('stale flat caption')],caption_blocks:[block('paragraph',span('Caption'))]}));
+ assert.equal(entryClue(value),'Caption · first value · second · third');
+ assert.equal(entryClue(entry(...value.sections[0].blocks,block('paragraph',span('Usable prose')))),'Usable prose');
+ const early=table([[{spans:[span('x'.repeat(419)+'😀tail')]},{get spans(){throw Error('unneeded cell');}}]]);
+ assert.equal(entryClue(entry(early)),'x'.repeat(419));
+ assert.equal(entryClue(entry(table([[{spans:[span('ignore','audiotable')]}]]))),'Fallback title');
 });
