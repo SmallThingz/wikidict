@@ -39,7 +39,9 @@ function readingPosition(){
  // A page may be scrolled inside an inflection table, independently of the
  // window. Retain offsets only on the focused link's path, never DOM nodes.
  for(let el=link?.parentElement,depth=0;el&&el!==entryView;el=el.parentElement,++depth){
-  if(el.scrollLeft||el.scrollTop)ports.push({depth,tag:el.localName,cls:el.getAttribute('class'),x:el.scrollLeft,y:el.scrollTop});
+  const width=el.classList.contains('table-scroll')?el.clientWidth:undefined;
+  if(width!==undefined||el.scrollLeft||el.scrollTop)
+   ports.push({depth,tag:el.localName,cls:el.getAttribute('class'),x:el.scrollLeft,y:el.scrollTop,width});
  }
  return {hit:{...currentHit},details:[...entryView.querySelectorAll('details')].map(el=>el.open),
   scroll:[window.scrollX,window.scrollY],link:link&&{index,href:link.getAttribute('href'),ports}};
@@ -54,8 +56,18 @@ function restoreReadingPosition(previous){
   const ports=previous.link.ports||[];
   for(let el=link.parentElement,depth=0,i=0;el&&el!==entryView&&i<ports.length;el=el.parentElement,++depth){
    if(depth!==ports[i].depth)continue;
-   const {tag,cls,x,y}=ports[i++];
-   if(el.localName===tag&&el.getAttribute('class')===cls)el.scrollTo({left:x,top:y,behavior:'instant'});
+   const {tag,cls,x,y,width}=ports[i++];
+   if(el.localName!==tag||el.getAttribute('class')!==cls)continue;
+   el.scrollTo({left:x,top:y,behavior:'instant'});
+   // A saved offset can be valid but no longer expose the same cell after
+   // reflow. Adjust this table only, from the innermost scrollport out.
+   if(width!==undefined&&el.clientWidth!==width&&el.scrollWidth>el.clientWidth){
+    const left=el.getBoundingClientRect().left+el.clientLeft,right=left+el.clientWidth;
+    const r=link.getBoundingClientRect();
+    const dx=r.left<left&&r.right<right?Math.max(r.left-left,r.right-right):
+             r.right>right&&r.left>left?Math.min(r.left-left,r.right-right):0;
+    if(dx)el.scrollBy({left:dx,behavior:'instant'});
+   }
   }
   link.focus({preventScroll:true});
  }
