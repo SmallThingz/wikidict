@@ -57,6 +57,31 @@ test('Web intake rejects mixed or incomplete Wikibase capture pins before readin
   }
 });
 
+test('Web intake binds each captured role to its inventory and its published output',async t=>{
+  const data=new URL('../../compiler/tools/testdata/',import.meta.url);
+  const load=async f=>JSON.parse(await readFile(new URL(f,data)));
+  const own=await load('ab-site-statistics/normal-site-info/site-info.manifest.json');
+  const peer=await load('dv-site-statistics/site/site-info.manifest.json');
+  const role='site-info',outputs={ [role]:own.output_sha256, 'namespace-registry':own.namespace_registry_sha256 };
+  assert.notEqual(own.output_sha256,peer.output_sha256);
+  const c='auxiliary_capture_sha256',i='auxiliary_capture_artifact_sha256',k='auxiliary_snapshot_sha256';
+  const recipe={ [c]:{[role]:sha('manifest')},[i]:{[role]:sha('inventory')},[k]:outputs };
+  const root=await mkdtemp(path.join(tmpdir(),'publication-aux-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  async function inspect(inputs,published){
+    const bytes=JSON.stringify({edition:own.wiki,date:own.date,status:'empty',blobs:0,publication_files:{},
+      [k]:published,build_inputs:inputs});
+    await writeFile(path.join(root,'complete.json'),bytes);
+    return verifyPublicationMetadata(root,own.wiki,'empty',sha(bytes));
+  }
+  assert.deepEqual(await inspect(recipe,outputs),[]);
+  assert.deepEqual(await inspect({[k]:outputs},outputs),[]); // legacy, output hashes only
+  for(const [inputs,published] of [
+    [recipe,{...outputs,[role]:peer.output_sha256}],[{[k]:outputs},{...outputs,[role]:peer.output_sha256}],
+    [{...recipe,[k]:{}},{}],[{...recipe,[c]:{}},outputs],[{...recipe,[i]:{}},outputs],
+    [{...recipe,[i]:{[role]:true}},outputs],[{[k]:outputs,[c]:recipe[c]},outputs],
+  ])await assert.rejects(inspect(inputs,published),/auxiliary/i);
+});
+
 test('Web intake compares the exact Writer build clock including adjacent i64 seconds',async t=>{
   const root=await mkdtemp(path.join(tmpdir(),'edition-clock-'));
   t.after(()=>rm(root,{recursive:true,force:true}));

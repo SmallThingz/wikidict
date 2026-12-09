@@ -997,6 +997,26 @@ def _check_published_wikibase_capture(manifest):
         require_matching_wikibase_captures(inventories)
 
 
+def _check_auxiliary_identity(manifest):
+    inputs = manifest.get('build_inputs')
+    if not isinstance(inputs, dict):
+        return
+    outputs_key = 'auxiliary_snapshot_sha256'
+    outputs = inputs.get(outputs_key)
+    captures, inventories = 'auxiliary_capture_sha256', 'auxiliary_capture_artifact_sha256'
+    if captures in inputs or inventories in inputs:
+        # The Writer projects both maps in one loop over verified captures.
+        # Some selected outputs have no capture, but never the reverse.
+        _check_published_wikibase_capture(manifest)
+        manifests, artifacts = inputs.get(captures), inputs.get(inventories)
+        if (not all(valid_auxiliary_digests(t) for t in (manifests, artifacts, outputs))
+                or manifests.keys() != artifacts.keys() or not manifests.keys() <= outputs.keys()):
+            raise ValueError('Incomplete auxiliary capture identity')
+    if outputs_key in inputs and outputs_key in manifest and (
+            not valid_auxiliary_digests(outputs) or outputs != manifest[outputs_key]):
+        raise ValueError('Published auxiliary routing inputs differ from build inputs')
+
+
 NOW_UNIX_NAME = '.build-now-unix.json'
 
 
@@ -1040,7 +1060,7 @@ def verify_publication_routing_inputs(root, manifest, files):
 
 
 def validate_publication_inventory(root, manifest, *, require_count=True):
-    _check_published_wikibase_capture(manifest)
+    _check_auxiliary_identity(manifest)
     files = manifest.get('publication_files')
     if not isinstance(files, dict) or '.incomplete' in files:
         raise ValueError('Invalid publication inventory')
