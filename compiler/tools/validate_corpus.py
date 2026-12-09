@@ -450,6 +450,11 @@ def validate(args):
             stream_table = args.expander_root / "dump-streams.tsv"
             stream_completion = args.expander_root / "extraction-completion.json"
             stream_binding = completion_binding = None
+            strict_frames = getattr(args, 'verify_zstd_frames', False)
+            if strict_frames:
+                stream_binding = optional_binding(stream_table)
+                if stream_binding is None:
+                    raise ValueError('Missing selected Zstd dump stream table')
             template_inputs = TemplateInputs(args.expander_root)
             manifest_path = args.expander_root / 'manifest.jsonl'
             manifest_binding = optional_binding(manifest_path)
@@ -497,7 +502,7 @@ def validate(args):
                 census = selected_index_census(index_path.resolve(strict=True), dump_size=args.dump.stat().st_size,
                                                raw_dump=raw_dump, whole_raw_export=whole_raw,
                                                expected_database=authority.wiki if whole_raw and authority else None, templates=templates, modules=modules,
-                                               module_redirects=redirects)
+                                               module_redirects=redirects, zstd_table=stream_table if strict_frames else None)
             if 'module_source' in census:
                 status['selected_module_manifest'] = dict(**census['module_source'], sha256=manifest_sha, **file_counts)
             if 'distinct_revision_id_rows' in census:
@@ -522,10 +527,13 @@ def validate(args):
                                                           sha256=authority.sha256)
             if 'highest_stream_id' in census:
                 status['compressed_text_ranges'] = census['compressed_text_ranges']
-                stream_binding = optional_binding(stream_table)
-                if stream_binding is None:
-                    raise ValueError('Missing selected dump stream table')
-                table = check_stream_table(stream_table, args.dump.stat().st_size, census['highest_stream_id'])
+                if strict_frames:
+                    table = census['selected_stream_table']
+                else:
+                    stream_binding = optional_binding(stream_table)
+                    if stream_binding is None:
+                        raise ValueError('Missing selected dump stream table')
+                    table = check_stream_table(stream_table, args.dump.stat().st_size, census['highest_stream_id'])
                 status['selected_stream_table'] = table
                 completion_binding = optional_binding(stream_completion)
                 if completion_binding is not None:
@@ -600,6 +608,8 @@ if __name__ == "__main__":
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--whole-raw-export", action="store_true",
                         help="Check every raw 0.11 page/revision and main-text range before encoding, including the site database when namespace routes are selected")
+    parser.add_argument("--verify-zstd-frames", action="store_true",
+                        help="Before encoding a v3 selection, bind every table member to one Zstd frame and check all page ranges against its declared size (no XML decoding)")
     parser.add_argument("--verify-module-files", action="store_true",
                         help="Check every manifest Lua file and require the compiler redirect map to match indexed module redirects; does not attest to machine code")
     parser.add_argument("--workers", type=int, default=4)

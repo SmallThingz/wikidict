@@ -820,6 +820,65 @@ class CorpusPublicationTest(unittest.TestCase):
             self.assertEqual(json.loads((args.report/'status.json').read_text())['state'],'failed')
             self.assertFalse(args.output.exists())
 
+    def test_selected_zstd_ranges_fit_the_actual_frames_including_pageless_footer(self):
+        try:
+            from compression import zstd
+        except ImportError:
+            self.skipTest('Selected Zstandard input requires Python compression.zstd')
+        # This is a retained Indonesian source *frame*, not a complete XML
+        # edition. A controlled table exercises the native selected-input route.
+        source = Path(__file__).with_name('testdata')/'id-frequency-201342/original.wikitext.zst'
+        frame = source.read_bytes()
+        self.assertEqual(hashlib.sha256(frame).hexdigest(),'87bc2e9bedbda661bb6687c9509297e92fac1e3b82ed65ea70998211f51fb2ae')
+        size = 950709
+        footer = zstd.compress(b'')
+        head = b'# dict-page-index-v3\tmultistream-zstd\n'
+        class AtEncoder(Exception): pass
+        for mode in ('past_end','empty_past_end','wrong_member','truncated','two_in_one','bad_footer',
+                     'unknown_size','skippable','over_limit','needs_dictionary','wrong_index','raw_index','ok','empty_at_end'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                offset,count = (size-1,1)
+                sid = 0
+                parts = [frame,footer]
+                if mode=='past_end': offset=size
+                if mode=='empty_past_end': offset,count=size+1,0
+                if mode=='wrong_member': sid,offset=1,0
+                if mode=='empty_at_end': offset,count=size,0
+                if mode=='truncated': parts[0]=frame[:-1]
+                if mode=='two_in_one': parts=[frame+footer]
+                if mode=='bad_footer': parts[1]=b'not a zstd frame'
+                if mode=='unknown_size': parts[1]=zstd.compress(b'footer',options={zstd.CompressionParameter.content_size_flag:0})
+                # Empty final block with either a declared 128MiB+1 output or
+                # a nonzero dictionary ID; no giant allocation/encoder needed.
+                if mode=='over_limit': parts[1]=bytes.fromhex('28b52ffda001000008010000')
+                if mode=='needs_dictionary': parts[1]=bytes.fromhex('28b52ffd210100010000')
+                if mode=='skippable': parts[1]=bytes.fromhex('502a4d1800000000')
+                prefix = b'lead'
+                path = root/'source'
+                path.write_bytes(prefix+b''.join(parts))
+                at = len(prefix)
+                rows = ['# dict-dump-streams-v1']
+                for i,part in enumerate(parts):
+                    rows.append(f'{i}\t{at}\t{len(part)}')
+                    at += len(part)
+                (root/'dump-streams.tsv').write_text('\n'.join(rows)+'\n')
+                page = f'{offset}\t{count}\tEntry\t\t12\t37\tT\tU\twikitext\t0\t1\t0\n'.encode()
+                (root/'page-index.tsv').write_bytes(page if mode=='raw_index' else
+                    (head if mode!='wrong_index' else b'# dict-page-index-v2\tmultistream-bz2\n')+f'{sid}\t'.encode()+page)
+                args = argparse.Namespace(builder='unused',verifier='unused',dump=path,expander_root=root,
+                    output=root/'edition',report=root/'report',workers=1, verify_zstd_frames=True)
+                with patch('validate_corpus.subprocess.run',side_effect=AtEncoder) as spawn:
+                    if mode in ('ok','empty_at_end'):
+                        with self.assertRaises(AtEncoder):validate(args)
+                        obs=json.loads((args.report/'status.json').read_bytes())['selected_stream_table']['zstd_frames']
+                        self.assertEqual(obs,dict(start=len(prefix),compressed_bytes=len(frame)+len(footer),
+                            declared_bytes=size,sha256=hashlib.sha256(frame+footer).hexdigest()))
+                    else:
+                        with self.assertRaisesRegex(ValueError,'Zstd'): validate(args)
+                        spawn.assert_not_called()
+                self.assertFalse(args.output.exists())
+
     def test_streamed_pages_require_their_selected_physical_stream_table_through_verification(self):
         from page_index_audit import selected_index_census
         from validate_corpus import index_identity
