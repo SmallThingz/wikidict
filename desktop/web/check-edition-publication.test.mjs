@@ -12,7 +12,7 @@ import {promisify} from 'node:util';
 import {dictionaryBlob, presentation} from './alias-fixtures.mjs';
 import {RawSource, buildIndex, decode, decodeAlias} from './blob.js';
 import {collections, exact, publicationGroup, readEntry, search} from './library.js';
-import {recordLanguageMember, openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendDefinitionRuns, extendSenseOwners, extendDirectTables, recordRedirectEdge, extendXmlMainTargets, editionCoverage, validViewportCounts} from './check-edition-publication.mjs';
+import {extendMainTitleUnion,recordLanguageMember, openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendDefinitionRuns, extendSenseOwners, extendDirectTables, recordRedirectEdge, extendXmlMainTargets, editionCoverage, validViewportCounts} from './check-edition-publication.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const edition = 'testwiktionary';
@@ -3858,15 +3858,17 @@ test('native lookup comparison rejects a partial, relabelled or differently vers
   assert.throws(()=>reviewedNativeLookup(bytes,'0'.repeat(64),idx,entry),/digest differs/);
 });
 
+const cherokeeMemberPins=[
+    ['1372a3810da5224a8d1007de41ff5f9bc16030f824f09ed65e954e00a1ade1a6',8928,'ce11146ae96dc59d247d4dbd36b9162eba77d40eb6bba52e936072f75ee3911a'],
+    ['a63b467cfe34b2b81bf4eda43f46823b638c6a991826756b803c86bb22eea3cf',4100,'02bf63c6f22891dd26b69fc71cfec79c8d5bd9dad7c805123d421dd72ddc0171'],
+    ['aliases',1088,'bcb8c77ae938fe9c95c4a43f22d259662bdac9ee6263bf89e7b7e3fd35a133e3']];
+
 test('an edition with shared aliases compares native selections, not stored rows or distinct destinations',async t=>{
   const {collections}=await import('./library.js'),dir=await mkdtemp(path.join(tmpdir(),'alias-counts-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
   const fixture=fileURLToPath(new URL('./testdata/chr-redirect/',import.meta.url)),dictionaries=[],members=[],counts={};
   const byKind={};let indexed=0;
-  for(const [stem,size,sha256] of [
-    ['1372a3810da5224a8d1007de41ff5f9bc16030f824f09ed65e954e00a1ade1a6',8928,'ce11146ae96dc59d247d4dbd36b9162eba77d40eb6bba52e936072f75ee3911a'],
-    ['a63b467cfe34b2b81bf4eda43f46823b638c6a991826756b803c86bb22eea3cf',4100,'02bf63c6f22891dd26b69fc71cfec79c8d5bd9dad7c805123d421dd72ddc0171'],
-    ['aliases',1088,'bcb8c77ae938fe9c95c4a43f22d259662bdac9ee6263bf89e7b7e3fd35a133e3']]){
+  for(const [stem,size,sha256] of cherokeeMemberPins){
     const file=stem+'.wikblb.xz',{index,source}=await openPublicationIndex(fixture,file,{size,sha256}),kind=index.metadata.kind;
     dictionaries.push({...index,id:stem,name:'chrwiktionary-20261001-'+file});
     members.push([kind==='alias'?file:'languages/'+file]);indexed+=index.rows.length;byKind[kind]=(byKind[kind]??0)+index.rows.length;
@@ -4029,5 +4031,79 @@ test('Reader count joins fixed, neutral and cross-kind aliases without counting 
       aliasDestinationState:state},{nativeComparison:'no-reader-table'},members);
     assert.deepEqual(row.invalidAliasTargets,{count:1,first:{ordinal:0,targetOrdinal:1}});
     assert.ok(row.readerReviewPending);assert.equal(row.webDistinctDestinations,undefined);
+  }
+});
+
+test('distinct main-title proof uses the selected namespace basis, not search hits across headings',async t=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'main-titles-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const generation='d'.repeat(64),source='e'.repeat(64),legacy={kind:'language',expanded_pages:5,fallback_pages:1};
+  async function receive(expected,observed,aliases,dispositions,extras={}){
+    const counts={expected_distinct:expected,observed_distinct:observed,...(aliases?{basis:'source_keys_including_aliases'}:{})};
+    const bytes=JSON.stringify({scan_complete:true,status:'passed',records:5,publication_manifest_sha256:generation,
+      source_inventory_sha256:source,main_title_counts:counts,main_title_count_mismatch:false,...extras});
+    await writeFile(path.join(dir,'summary'),bytes);
+    return nativeScan({sha:generation,count:'5',summary:'summary',summarySha:sha(bytes)},generation,dir,source,undefined,{dispositions});
+  }
+  const split=[{...legacy,alias_pages:2},{kind:'supplemental',expanded_pages:30,fallback_pages:0,alias_pages:1}];
+  const ordinary=await receive(4,4,false,split);
+  assert.deepEqual(ordinary.nativeMainTitles,{expected:4,observed:4,includesAliases:false});
+  await assert.rejects(receive(5,5,false,split),/expectation differs/);
+  await assert.rejects(receive(4,4,false,[legacy]),/basis differs/);
+  await assert.rejects(receive(4,3,false,split),/Invalid native distinct/);
+  await assert.rejects(receive(4,4,false,split,{main_title_count_mismatch:true}),/Invalid native distinct/);
+  const inclusive=await receive(6,6,true,[legacy]); // More source keys than returned destinations is legitimate.
+  const names=['English','French','Dutch'],members=names.map(n=>['languages/'+sha(n)+'.wikblb']).concat([['aliases.wikblb']]);
+  const keys={ordinary:[],redirects:{}},catalog=[];let union;
+  for(const [i,n] of names.entries()){
+    const index={metadata:{kind:'language',language:n,language_code:n[0]},rows:(i===2?['b','c','d']:['a','b','c']).map(title=>({title}))};
+    union=extendMainTitleUnion(union,index);
+    recordLanguageMember(catalog,index);recordIndexSearchKeys(keys,index);
+  }
+  const stat={selectedStatus:'built',completedMembers:4,members:4,indexFailures:0,indexed:11,decoded:11,views:[11,11],
+    byKind:{language:9,alias:2},aliasOverlay:{checked:9,collisions:0},decodedAliasSources:{'0/language':2},
+    searchKeyIndexes:keys,languageCatalog:catalog};
+  const evidence=(proof,s=stat)=>editionCoverage(s,proof,members);
+  // Identical English/French sets count once, partial Dutch overlap has no exact union witness.
+  assert.deepEqual(evidence(ordinary).webMainTitleBounds,{minimum:4,maximum:6});
+  assert.equal(evidence(ordinary).nativeMainTitleComparison,'within-bounds');
+  assert.deepEqual(evidence(inclusive).webMainTitleBounds,{minimum:6,maximum:8});
+  assert.equal(evidence(inclusive).nativeMainTitleComparison,'within-bounds');
+  assert.deepEqual(union.keys,['a','b','c','d']);
+  assert.equal(evidence(ordinary,{...stat,mainTitleUnion:union}).nativeMainTitleComparison,'matched');
+  const wrong=await receive(5,5,false,[{...legacy,alias_pages:1}]);
+  assert.equal(evidence(wrong,{...stat,mainTitleUnion:union}).nativeMainTitleComparison,'different');
+  assert.deepEqual(evidence(inclusive,{...stat,mainTitleUnion:union}).webMainTitleBounds,{minimum:6,maximum:6});
+  const overflow=extendMainTitleUnion(union,{metadata:{kind:'language'},rows:[{title:'é'.repeat(40000)}]});
+  assert.equal(overflow,null);assert.equal(extendMainTitleUnion(overflow,{metadata:{kind:'language'},rows:[]}),null);
+  assert.equal(evidence(ordinary,{...stat,decoded:10}).nativeMainTitleComparison,'incomplete-web-decode');
+});
+
+test('retained Cherokee has 209 ordinary main titles, not 213 language rows or 260 redirect-inclusive keys',async()=>{
+  const root=fileURLToPath(new URL('./testdata/chr-redirect/',import.meta.url));
+  const catalog=[],keys={ordinary:[],redirects:{}},members=[],counts={},inputs=[];let union;
+  for(const [stem,size,sha256] of cherokeeMemberPins){
+    const file=stem+'.wikblb.xz',{source,index}=await openPublicationIndex(root,file,{size,sha256});
+    const alias=index.metadata.kind==='alias';members.push([alias?file:'languages/'+file]);
+    recordLanguageMember(catalog,index);recordIndexSearchKeys(keys,index);union=extendMainTitleUnion(union,index);
+    if(alias)for(const row of index.rows){
+      const {alias:edge}=decodeAlias(await source.read(row.offset,row.length),row.raw_key);
+      countAliasSource(counts,edge.source_namespace,edge.source_kind);
+    }
+    else inputs.push(index.rows.map(r=>r.title));
+  }
+  // Independent sorted-list intersection; do not use the verifier's union as oracle.
+  let i=0,j=0,common=0;const [left,right]=inputs;
+  while(i<left.length&&j<right.length){
+    const cmp=Buffer.compare(Buffer.from(left[i]),Buffer.from(right[j]));
+    if(cmp<=0)i++;if(cmp>=0)j++;if(!cmp)common++;
+  }
+  assert.deepEqual([left.length,right.length,common,counts['0/language']],[144,69,4,51]);
+  const stat={members:3,completedMembers:3,indexFailures:0,indexed:264,decoded:264,views:[264,264],
+    byKind:{language:213,alias:51},aliasOverlay:{checked:213,collisions:0},languageCatalog:catalog,searchKeyIndexes:keys,
+    mainTitleUnion:JSON.parse(JSON.stringify(union)),decodedAliasSources:counts};
+  for(const [includesAliases,native,wanted] of [[false,209,'matched'],[false,213,'different'],[true,260,'matched'],[true,264,'different']]){
+    const result=editionCoverage(stat,{nativeMainTitles:{expected:native,observed:native,includesAliases}},members);
+    assert.equal(result.nativeMainTitleComparison,wanted);const n=includesAliases?260:209;
+    assert.deepEqual(result.webMainTitleBounds,{minimum:n,maximum:n});
   }
 });
