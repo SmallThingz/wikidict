@@ -3125,3 +3125,40 @@ test('strict page accounting rejects an unbound inventory before opening its out
     error=>error.code===1 && /needs a source-bound edition inventory/.test(error.stderr));
   assert.deepEqual(await readdir(dir),['local.tsv']);
 });
+
+test('generation-bound native text extents must fit the selected index and decoded members',async t=>{
+  const raw=await readFile(new URL('../../compiler/tools/testdata/hsb-figure242/page-index.tsv',import.meta.url));
+  const pin=sha(raw);
+  assert.equal(pin,'bd4d46438ae01d1d97392d0b4026f66b0a735bca2f5fbdaed3720c87ad9ab0ce');
+  const [header,...lines]=raw.toString('utf8').trimEnd().split('\n');
+  assert.equal(header,'# dict-page-index-v3\tmultistream-zstd');
+  const rows={},members=new Set(),proof={nonempty_rows:0,members_with_text:0,text_bytes:0,largest_end:0};
+  for(const line of lines){
+    const fields=line.split('\t'),[stream,start,size]=fields,ns=fields[10];
+    rows[ns]=(rows[ns]??0)+1;
+    if(+size){members.add(stream); proof.nonempty_rows++; proof.text_bytes+=+size; proof.largest_end=Math.max(proof.largest_end,+start + +size);}
+  }
+  proof.members_with_text=members.size;
+  assert.deepEqual(proof,{nonempty_rows:7006,members_with_text:109,text_bytes:26729754,largest_end:1132920});
+  const root=await mkdtemp(path.join(tmpdir(),'native-index-ranges-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const selected=sha('controlled generation');
+  async function examine(ranges,absent={},blank=false){
+    const source={inputPages:blank?0:lines.length,producerIndexSha256:blank?sha(header+'\n'):pin,namespaceRows:blank?{}:rows};
+    const census={input_pages:source.inputPages,page_index_sha256:source.producerIndexSha256,namespaces_checked:true,
+      namespace_rows:source.namespaceRows,redirect_rows:{},rows_without_source:absent};
+    if(ranges!==undefined)census.compressed_text_ranges=ranges;
+    const bytes=JSON.stringify({status:'passed',scan_complete:true,records:blank?0:1,publication_manifest_sha256:selected,producer_page_index:census});
+    await writeFile(path.join(root,'reader.json'),bytes);
+    return nativeScan({sha:selected,count:blank?'0':'1',summary:'reader.json',summarySha:sha(bytes)},selected,root,undefined,undefined,source);
+  }
+  assert.deepEqual((await examine(proof)).nativeProducerTextRanges,proof);
+  assert.equal((await examine(undefined)).nativeProducerTextRanges,undefined);
+  const empty={nonempty_rows:0,members_with_text:0,text_bytes:0,largest_end:0};
+  assert.deepEqual((await examine(empty,{},true)).nativeProducerTextRanges,empty);
+  for(const bad of [null,{},[],{...proof,text_bytes:1},{...proof,members_with_text:0},
+    {...proof,members_with_text:7010},{...proof,largest_end:128*1024*1024+1},
+    {...proof,largest_end:245227},{...proof,text_bytes:3.5},{...proof,largest_end:-1},{...empty,text_bytes:1},
+    {...empty,largest_end:1}])await assert.rejects(examine(bad),/compressed text ranges/);
+  await assert.rejects(examine(proof,{0:11}),/compressed text ranges/);
+});
