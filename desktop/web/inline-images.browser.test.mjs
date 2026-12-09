@@ -3,41 +3,63 @@ import {verifyMissingFigure} from './missing-figure-controls.mjs';
 import {chromium} from 'playwright';
 import {build} from 'esbuild';
 import assert from 'node:assert/strict';
+import {mkdir,writeFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {verifyInlinePhonosPair,verifyPhonos} from './phonos-controls.mjs';
 import {verifyIntrinsicRaster} from './intrinsic-raster-controls.mjs';
 const renderer=await build({entryPoints:[new URL('./renderer.js',import.meta.url).pathname],bundle:true,format:'iife',globalName:'Renderer',write:false});
 const media=await build({entryPoints:[new URL('./media.js',import.meta.url).pathname],bundle:true,format:'iife',globalName:'Media',write:false});
+const artifactDir=process.env.WIKIDICT_WEB_INLINE_ARTIFACTS||fileURLToPath(new URL('../artifacts/web/',import.meta.url));
+const artifact=name=>resolve(artifactDir,name);
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM||'/opt/brave-bin/brave',headless:true,args:['--no-sandbox']});
+async function offlinePage(){
+ const page=await browser.newPage({serviceWorkers:'block'});
+ await page.context().route('**/*',route=>route.abort());
+ return page;
+}
 try{
- const page=await browser.newPage();await page.route('**/*',r=>r.abort());await page.setContent('<main></main>');await page.addScriptTag({content:renderer.outputFiles[0].text});await page.addScriptTag({content:media.outputFiles[0].text});
+ await mkdir(artifactDir,{recursive:true});
+ const page=await offlinePage();await page.setContent('<main></main>');await page.addScriptTag({content:renderer.outputFiles[0].text});await page.addScriptTag({content:media.outputFiles[0].text});
+ // Serve canonical source-wiki imageinfo locally. Response identity must
+ // match the requested File: title even when several tests share pixel bytes.
+ await page.evaluate(()=>{
+  window.imageInfoFixture=(input,imageinfo,{thumbnail=false}={})=>{
+   const title=new URL(input).searchParams.get('titles');
+   if(!title?.startsWith('File:'))throw Error('Expected an image title');
+   const file=encodeURIComponent(title.slice(5).replaceAll(' ','_'));
+   const repository='https://upload.wikimedia.org/wikipedia/commons/';
+   const info={url:repository+'a/ab/'+file,...imageinfo};
+   if(thumbnail)info.thumburl=repository+'thumb/a/ab/'+file+'/120px-'+file+'.png';
+   return Response.json({query:{pages:[{ns:6,title,imagerepository:'shared',imageinfo:[info]}]}});
+  };
+ });
  if(process.argv.includes('--missing-figure-only')||process.argv.length===2){
-   const missingPage=await browser.newPage();
+   const missingPage=await offlinePage();
    try{
-     await missingPage.route('**/*',route=>route.abort());
      await missingPage.setContent('<main></main>');
      await missingPage.addScriptTag({content:renderer.outputFiles[0].text});
      await verifyMissingFigure(missingPage);
    }finally{await missingPage.close();}
  }
  if(process.argv.includes('--description-body-only')||process.argv.length===2){
-   const bodyPage=await browser.newPage();
+   const bodyPage=await offlinePage();
    try{await verifyPhonos(bodyPage,renderer.outputFiles[0].text,new URL('../../android/app/src/androidTest/assets/babua/description-body.wikblb.xz',import.meta.url),undefined,true);}
    finally{await bodyPage.close();}
  }
  if(process.argv.includes('--inline-phonos-only')||process.argv.length===2){
-   const pairPage=await browser.newPage();
+   const pairPage=await offlinePage();
    try{await verifyInlinePhonosPair(pairPage,renderer.outputFiles[0].text);}
    finally{await pairPage.close();}
  }
  if(process.argv.includes('--phonos-only')||process.argv.length===2){
-   const phonosPage=await browser.newPage();
+   const phonosPage=await offlinePage();
    try{await verifyPhonos(phonosPage,renderer.outputFiles[0].text,new URL('../../android/app/src/androidTest/assets/babua/phonos.wikblb.xz',import.meta.url));}
    finally{await phonosPage.close();}
  }
  if(process.argv.includes('--intrinsic-raster-only')||process.argv.length===2){
-   const rasterPage=await browser.newPage();
+   const rasterPage=await offlinePage();
    try{
-     await rasterPage.route('**/*',request=>request.abort());
      await rasterPage.setContent('<main></main>');
      await rasterPage.addScriptTag({content:renderer.outputFiles[0].text});
      await rasterPage.addScriptTag({content:media.outputFiles[0].text});
@@ -90,10 +112,15 @@ try{
   const png=window.controlPng=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZ0kAAAAASUVORK5CYII='),c=>c.charCodeAt(0));
   window.caches={open:async()=>({match:async()=>null})};
   window.assetCalls={metadata:0,blob:0};window.revoked=[];const revoke=URL.revokeObjectURL.bind(URL);URL.revokeObjectURL=url=>{window.revoked.push(url);revoke(url);};
-  window.fetch=async url=>{if(url.includes('/w/api.php')){window.assetCalls.metadata++;return new Response(JSON.stringify({query:{pages:[{imageinfo:[{url:'https://upload.wikimedia.org/control.png',width:1,height:1}]}]}}),{headers:{'Content-Type':'application/json'}});}window.assetCalls.blob++;return new Response(png,{headers:{'Content-Type':'image/png'}});};
+  window.fetch=async url=>{if(url.includes('/w/api.php')){window.assetCalls.metadata++;return imageInfoFixture(url,{width:1,height:1,mime:'image/svg+xml'},{thumbnail:true});}window.assetCalls.blob++;return new Response(png,{headers:{'Content-Type':'image/png'}});};
   document.querySelector('main').replaceChildren(window.renderImages(true));
  });
- await page.waitForFunction(()=>[...document.querySelectorAll('img')].every(e=>e.dataset.mediaState.startsWith('loaded')));
+ await page.waitForFunction(()=>{
+  const images=[...document.querySelectorAll('main img')];
+  return images.length===4&&images.every(e=>!['pending','loading'].includes(e.dataset.mediaState));
+ });
+ assert.deepEqual(await page.locator('main img').evaluateAll(images=>images.map(img=>img.dataset.mediaState)),
+   Array(4).fill('loaded'),'the canonical fixture must reach the loaded state');
  const sizes=await page.locator('img').evaluateAll(v=>v.map(e=>({w:e.getBoundingClientRect().width,h:e.getBoundingClientRect().height,src:e.src,display:getComputedStyle(e).display})));assert.ok(sizes.every(e=>e.w===15&&e.h===15&&e.src.startsWith('blob:')&&e.display==='inline'));
  assert.equal(await page.locator('.compiled-image-status').count(),0);assert.ok(!(await page.locator('main').textContent()).includes('איקס'));
  assert.equal(new Set(sizes.map(e=>e.src)).size,1);assert.deepEqual(await page.evaluate(()=>window.assetCalls),{metadata:1,blob:1});
@@ -128,31 +155,34 @@ try{
  await page.evaluate(()=>{
   // Original HE geometries supplied by the source owner; assets remain mocked.
   window.heOriginals={'File:Vraagteken-2.svg':{width:128,height:214,thumbwidth:15,thumbheight:26},'File:X mark.svg':{width:525,height:600,thumbwidth:15,thumbheight:18},'File:Yes check.svg':{width:600,height:600,thumbwidth:15,thumbheight:14}};
-  window.sizeQueries=[];window.fetch=async url=>{
-   if(url.includes('/w/api.php')){const q=new URL(url).searchParams;window.sizeQueries.push(q.get('iiprop'));const title=q.get('titles'),known=!title.startsWith('File:unknown');return new Response(JSON.stringify({query:{pages:[{imageinfo:[{url:'https://upload.wikimedia.org/one-pixel-thumbnail.png',...(known?(window.heOriginals[title]||(title==='File:tall.svg'?{width:100,height:300}:title==='File:rounding.svg'?{width:2001,height:1000}:{width:200,height:100})):{} )}]}]}}));}
-   return new Response(window.controlPng,{headers:{'Content-Type':'image/png'}});
+  window.sizeQueries=[];window.sizeAssets=[];window.fetch=async url=>{
+   if(url.includes('/w/api.php')){const q=new URL(url).searchParams;window.sizeQueries.push(q.get('iiprop'));const title=q.get('titles'),known=!title.startsWith('File:unknown');return imageInfoFixture(url,{mime:'image/svg+xml',...(known?(window.heOriginals[title]||(title==='File:tall.svg'?{width:100,height:300}:title==='File:rounding.svg'?{width:2001,height:1000}:{width:200,height:100})):{} )},{thumbnail:true});}
+   sizeAssets.push(url);return new Response(window.controlPng,{headers:{'Content-Type':'image/png'}});
   };
   const host=document.createElement('div');host.id='aspect-controls';
   window.hugeImage={file:'huge.svg',width_px:4294967295,height_px:4294967295};
   const images=[{width_px:15,height_px:20},{width_px:15},{height_px:20},{},{file:'tall.svg',width_px:15,height_px:20},{file:'unknown.svg'},{file:'unknown-width.svg',width_px:15},{file:'unknown-both.svg',width_px:15,height_px:20},{file:'rounding.svg',width_px:15},window.hugeImage,{file:'Vraagteken-2.svg',width_px:15},{file:'X mark.svg',width_px:15},{file:'Yes check.svg',width_px:15}].map(v=>({kind:'text',target:'',text:'',image:{file:'source.svg',...v}}));
   host.append(Renderer.spans(images,()=>{},false,{inlineImage:(el,image)=>Media.loadInlineImage(el,image,{allowImages:true,mediaCacheMb:0},'hewiktionary')}));document.body.append(host);
  });
- await page.waitForFunction(()=>[...document.querySelectorAll('#aspect-controls img')].every(e=>['loaded','intrinsic-unresolved','geometry-unresolved'].includes(e.dataset.mediaState)));
+ await page.waitForFunction(()=>[...document.querySelectorAll('#aspect-controls img')].every(e=>['loaded','error','geometry-unresolved'].includes(e.dataset.mediaState)));
  const geometry=await page.locator('#aspect-controls img').evaluateAll(v=>v.map(e=>({w:parseFloat(e.style.width),h:parseFloat(e.style.height),fit:getComputedStyle(e).objectFit,state:e.dataset.mediaState,hidden:e.hidden})));
- assert.deepEqual([0,1,3,4,8].map(i=>[geometry[i].w,geometry[i].h]),[[15,8],[15,8],[200,100],[6,20],[15,7]]);assert.equal(geometry[2].state,'geometry-unresolved');assert.equal(geometry[2].hidden,true);assert.equal(geometry[5].state,'intrinsic-unresolved');assert.equal(geometry[5].hidden,true);for(const i of [6,7]){assert.equal(geometry[i].state,'intrinsic-unresolved');assert.equal(geometry[i].hidden,true);}
+ assert.deepEqual([0,1,3,4,8].map(i=>[geometry[i].w,geometry[i].h]),[[15,8],[15,8],[200,100],[6,20],[15,7]]);assert.equal(geometry[2].state,'geometry-unresolved');assert.equal(geometry[2].hidden,true);assert.equal(geometry[5].state,'error');assert.equal(geometry[5].hidden,true);for(const i of [6,7]){assert.equal(geometry[i].state,'error');assert.equal(geometry[i].hidden,true);}
  // Client dimensions use original geometry, independently of API thumbnail pixels.
  assert.deepEqual(geometry.slice(10).map(({w,h})=>[w,h]),[[15,25],[15,17],[15,15]]);
  assert.deepEqual(await page.evaluate(()=>Object.values(window.heOriginals).map(v=>[v.thumbwidth,v.thumbheight])),[[15,26],[15,18],[15,14]]);
  assert.ok(geometry.every(v=>v.fit==='fill'));
  assert.ok(geometry[9].w<=10000&&geometry[9].h<=10000);assert.ok(Math.abs(geometry[9].w-10000)<.1&&Math.abs(geometry[9].h-5000)<.1);assert.deepEqual(await page.evaluate(()=>window.hugeImage),{file:'huge.svg',width_px:4294967295,height_px:4294967295});
  const status=await page.locator('#aspect-controls .compiled-image-status').evaluateAll(v=>v.map(e=>({role:e.getAttribute('role'),label:e.getAttribute('aria-label'),text:e.textContent,width:e.getBoundingClientRect().width})));
- assert.equal(status.length,4);assert.ok(status.every(e=>e.role==='img'&&e.label.includes('unavailable')&&e.text===''&&e.width===15));
+ assert.equal(status.length,4);assert.ok(status.every(e=>e.role==='img'&&(e.label==='Image layout is unavailable.'||e.label==='Image could not be loaded.')&&e.text===''&&e.width===15));
  assert.ok(!(await page.locator('#aspect-controls').ariaSnapshot()).includes('unknown.svg'));
  const pending=await page.evaluate(()=>{
   const host=document.createElement('div');const image={file:'pending.svg',width_px:4294967295,height_px:2147483647},before=JSON.stringify(image);host.append(Renderer.spans([{kind:'text',target:'',text:'',image}]));document.body.append(host);const el=host.querySelector('img');return {width:parseFloat(el.style.width),height:parseFloat(el.style.height),unchanged:before===JSON.stringify(image),maxWidth:el.style.maxWidth,maxHeight:el.style.maxHeight};
  });
  assert.equal(pending.width,10000);assert.ok(Math.abs(pending.height-5000)<.1);assert.equal(pending.unchanged,true);assert.equal(pending.maxWidth,'10000px');assert.equal(pending.maxHeight,'10000px');
- assert.ok((await page.evaluate(()=>window.sizeQueries)).every(v=>v==='url|size|mime|extmetadata'));
+ assert.ok((await page.evaluate(()=>window.sizeQueries)).every(v=>v==='url|size|mime|extmetadata|canonicaltitle'));
+ // An incomplete canonical response must fail before any image bytes are fetched.
+ assert.equal(await page.evaluate(()=>sizeAssets.length),7);
+ assert.ok(await page.evaluate(()=>sizeAssets.every(url=>!url.includes('unknown'))));
  await page.evaluate(()=>{
   window.mediaControl={running:0,peak:0,calls:0,pending:[]};window.fetch=()=>new Promise((resolve,reject)=>{const c=window.mediaControl;c.calls++;c.running++;c.peak=Math.max(c.peak,c.running);c.pending.push(()=>{c.running--;reject(Error('finite queue control'));});});
   const host=document.createElement('div');host.id='queue-controls';
@@ -163,7 +193,7 @@ try{
  assert.deepEqual(await page.evaluate(()=>({calls:window.mediaControl.calls,peak:window.mediaControl.peak,running:window.mediaControl.running})),{calls:9,peak:4,running:0});
  await page.evaluate(()=>{
   window.joinedCalls={titles:[],blobs:0,canonical:[]};window.fetch=async url=>{
-   if(url.includes('/w/api.php')){window.joinedCalls.titles.push(new URL(url).searchParams.get('titles'));return new Response(JSON.stringify({query:{pages:[{imageinfo:[{url:'https://upload.wikimedia.org/joined.png',width:1,height:1}]}]}}));}
+   if(url.includes('/w/api.php')){window.joinedCalls.titles.push(new URL(url).searchParams.get('titles'));return imageInfoFixture(url,{width:1,height:1,mime:'image/svg+xml'},{thumbnail:true});}
    window.joinedCalls.blobs++;return new Response(window.controlPng,{headers:{'Content-Type':'image/png'}});
   };
   const host=document.createElement('div');host.id='joined-catalog';
@@ -182,7 +212,7 @@ try{
   const raster=new Uint8Array(await (await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))).arrayBuffer());
   const svg='<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><path fill="red" d="M0 0h400v200H0z"/></svg>';
   window.fetch=async url=>{
-   if(url.includes('/w/api.php')){const file=new URL(url).searchParams.get('titles'),vector=file.endsWith('.svg');return new Response(JSON.stringify({query:{pages:[{imageinfo:[{url:'https://upload.wikimedia.org/'+(vector?'border-flag.svg':'border-book.png'),width:vector?400:4,height:vector?200:2}]}]}}));}
+   if(url.includes('/w/api.php')){const file=new URL(url).searchParams.get('titles'),vector=file.endsWith('.svg');return imageInfoFixture(url,{width:vector?400:4,height:vector?200:2,mime:vector?'image/svg+xml':'image/png'});}
    return url.endsWith('.svg')?new Response(svg,{headers:{'Content-Type':'image/svg+xml'}}):new Response(raster,{headers:{'Content-Type':'image/png'}});
   };
   const host=document.createElement('div');host.id='border-controls';window.borderFollowed=[];
@@ -208,20 +238,23 @@ try{
  assert.equal(await page.evaluate(()=>JSON.stringify(window.borderValues)===window.borderBefore),true);
  const badBorders=await page.evaluate(()=>[null,1,'true',{}].map(border=>{try{Renderer.spans([{kind:'text',target:'',text:'',image:{file:'Border flag.svg',border}}]);return false;}catch(error){return error.message==='Invalid inline image border';}}));
  assert.deepEqual(badBorders,[true,true,true,true]);
- await page.locator('#border-controls').screenshot({path:new URL('../artifacts/web/inline-image-border-controls.png',import.meta.url).pathname});
+ await page.locator('#border-controls').screenshot({path:artifact('inline-image-border-controls.png')});
   const heightCases=await page.evaluate(async()=>{
    const canvas=document.createElement('canvas');canvas.width=100;canvas.height=50;canvas.getContext('2d').fillRect(0,0,100,50);const png=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
    const cases=[{name:'raster-limited',mime:'image/png',height:25,expected:[52,27]},{name:'raster-native-bound',mime:'image/png',height:100,expected:[102,52]},{name:'svg-png-thumbnail',mime:'image/svg+xml',height:25,expected:null},{name:'unknown-original',mime:null,height:25,expected:null}];
-   window.heightRequests=[];window.fetch=async url=>{if(url.includes('/w/api.php')){heightRequests.push(url);const title=new URL(url).searchParams.get('titles'),test=cases.find(row=>title==='File:'+row.name+'.png');return new Response(JSON.stringify({query:{pages:[{imageinfo:[{url:'https://upload.wikimedia.org/'+test.name+'.png',width:100,height:50,...(test.mime?{mime:test.mime}:{})}]}]}}));}return new Response(png,{headers:{'Content-Type':'image/png'}});};
-   const root=document.createElement('div');root.id='height-controls';document.body.append(root);window.heightModels=cases.map(test=>({file:test.name+'.png',height_px:test.height,alt:test.name,tooltip:'Height test '+test.name,border:true}));window.heightBefore=JSON.stringify(heightModels);
-   for(const image of heightModels){const link=document.createElement('a');link.href='https://example.test/';const el=document.createElement('img');el.alt=image.alt;el.title=image.tooltip;el.style.cssText='display:inline-block;margin:0;max-width:none;max-height:none;border:1px solid #eaecf0;box-sizing:content-box;padding:0';link.append(el);root.append(link);Media.loadInlineImage(el,image,{allowImages:true,mediaCacheMb:0},null);}
+   const heightFile=test=>test.name+(test.mime==='image/svg+xml'?'.svg':'.png');
+   window.heightRequests=[];window.heightAssets=[];window.fetch=async url=>{if(url.includes('/w/api.php')){heightRequests.push(url);const title=new URL(url).searchParams.get('titles'),test=cases.find(row=>title==='File:'+heightFile(row));return imageInfoFixture(url,{width:100,height:50,...(test.mime?{mime:test.mime}:{})},{thumbnail:test.mime==='image/svg+xml'});}heightAssets.push(url);return new Response(png,{headers:{'Content-Type':'image/png'}});};
+   const root=document.createElement('div');root.id='height-controls';document.body.append(root);window.heightModels=cases.map(test=>({file:heightFile(test),height_px:test.height,alt:test.name,tooltip:'Height test '+test.name,border:true}));window.heightBefore=JSON.stringify(heightModels);
+   for(const image of heightModels){const link=document.createElement('a');link.href='https://example.test/';const el=document.createElement('img');el.alt=image.alt;el.title=image.tooltip;el.style.cssText='display:inline-block;margin:0;max-width:none;max-height:none;border:1px solid #eaecf0;box-sizing:content-box;padding:0';link.append(el);root.append(link);Media.loadInlineImage(el,image,{allowImages:true,mediaCacheMb:0},'hewiktionary');}
    return cases;
   });
-  await page.waitForFunction(()=>[...document.querySelectorAll('#height-controls img')].every(el=>['loaded','geometry-unresolved'].includes(el.dataset.mediaState)));
+  await page.waitForFunction(()=>[...document.querySelectorAll('#height-controls img')].every(el=>['loaded','geometry-unresolved','error'].includes(el.dataset.mediaState)));
   const heightObserved=await page.locator('#height-controls img').evaluateAll(images=>images.map(el=>{const box=el.getBoundingClientRect();return {state:el.dataset.mediaState,width:box.width,height:box.height,alt:el.alt,tooltip:el.title,target:el.closest('a').getAttribute('href')};}));
-  for(let i=0;i<heightCases.length;i++){const test=heightCases[i],observed=heightObserved[i];assert.equal(observed.state,test.expected?'loaded':'geometry-unresolved');if(test.expected)assert.deepEqual([observed.width,observed.height],test.expected);assert.equal(observed.alt,test.name);assert.equal(observed.tooltip,'Height test '+test.name);assert.equal(observed.target,'https://example.test/');}
+  for(let i=0;i<heightCases.length;i++){const test=heightCases[i],observed=heightObserved[i];assert.equal(observed.state,test.expected?'loaded':test.mime?'geometry-unresolved':'error');if(test.expected)assert.deepEqual([observed.width,observed.height],test.expected);assert.equal(observed.alt,test.name);assert.equal(observed.tooltip,'Height test '+test.name);assert.equal(observed.target,'https://example.test/');}
   assert.equal(await page.evaluate(()=>heightRequests.length===4&&heightRequests.every(url=>new URL(url).searchParams.get('iiprop').split('|').includes('mime'))&&JSON.stringify(heightModels)===heightBefore),true);
-  await page.screenshot({path:new URL('../artifacts/web/height-only-original-mime-360.png',import.meta.url).pathname,fullPage:true});assert.equal(heightObserved.length,4);
+  assert.equal(await page.evaluate(()=>heightAssets.length),3);
+  assert.ok(await page.evaluate(()=>heightAssets.every(url=>!url.includes('unknown-original'))));
+  await page.screenshot({path:artifact('height-only-original-mime-360.png'),fullPage:true});assert.equal(heightObserved.length,4);
  }
   // J is a real recursive DOM path, sharing the existing permission/cache owner.
   await page.addStyleTag({content:await (await import('node:fs/promises')).readFile(new URL('./style.css',import.meta.url),'utf8')});
@@ -229,7 +262,7 @@ try{
     document.body.replaceChildren(document.createElement('main'));window.richCalls={metadata:0,blob:0};window.richFollowed=[];
     window.caches={open:async()=>({match:async()=>null})};
     window.controlPng=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZ0kAAAAASUVORK5CYII='),c=>c.charCodeAt(0));
-    window.fetch=async url=>{if(url.includes('/w/api.php')){richCalls.metadata++;return new Response(JSON.stringify({query:{pages:[{imageinfo:[{url:'https://upload.wikimedia.org/rich-control.png',width:200,height:100,mime:'image/svg+xml'}]}]}}));}richCalls.blob++;return new Response(window.controlPng,{headers:{'Content-Type':'image/png'}});};
+    window.fetch=async url=>{if(url.includes('/w/api.php')){richCalls.metadata++;return imageInfoFixture(url,{width:200,height:100,mime:'image/svg+xml'},{thumbnail:true});}richCalls.blob++;return new Response(window.controlPng,{headers:{'Content-Type':'image/png'}});};
     const length=value=>({unit:'px',value}),edges=value=>Object.fromEntries(['top','right','bottom','left'].map(key=>[key,length(value)])),native={kind:'native_theme'},transparent={kind:'transparent'};
     const text=text=>({kind:'text',text}),link=(text,target)=>({kind:'link',text,target}),paragraph=spans=>({kind:'paragraph',spans});
     const figure=(sizing='requested_fit',format='thumbnail')=>({image_span:{kind:'text',text:'',image:{file:'rich-control.svg',width_px:80,alt:'controlled figure',tooltip:''}},caption:[],format,sizing,placement:'none',clear:'none',margins:edges(0),image_insets:edges(2),caption_padding:edges(3),caption_font_scale:.8,caption_line_height:length(18),frame_background:native,frame_border:{kind:'solid',width:length(1),color:{kind:'rgb',value:'#334455'}},image_background:transparent,image_border:{kind:'none'},caption_foreground:native,caption_background:native});
@@ -283,8 +316,8 @@ try{
       return {links,height:box.height,ownerHeight:owner.height,contained:box.top>=owner.top&&box.bottom<=owner.bottom,focusedVisible:active.top>=box.top&&active.bottom<=box.bottom,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight,geometry:{frame:rect(el.closest('figure')),imageBox:rect(el.closest('.compiled-figure-image')),map:rect(el.parentElement),image:rect(el.parentElement.querySelector('img'))}};
     });
     mapObservations.push(menu);
-    await (await import('node:fs/promises')).writeFile(new URL('../artifacts/web/rich-map08-'+index+'-'+width+'.json',import.meta.url),JSON.stringify(menu,null,2)+'\n');
-    await page.locator('main').screenshot({path:new URL('../artifacts/web/rich-flow-map08-'+index+'-'+width+'.png',import.meta.url).pathname});
+    await writeFile(artifact('rich-map08-'+index+'-'+width+'.json'),JSON.stringify(menu,null,2)+'\n');
+    await page.locator('main').screenshot({path:artifact('rich-flow-map08-'+index+'-'+width+'.png')});
     const text=await page.locator('main').textContent();for(const part of ['Caption action','Table caption','Cell content','After figure','Suffix'])assert.equal(text.split(part).length-1,1);
     await page.keyboard.press('Tab');assert.equal(await page.getByRole('link',{name:'Image description',exact:true}).evaluate(el=>el===document.activeElement),true);
     assert.equal(await page.locator('.compiled-image-map-actions').evaluate(el=>getComputedStyle(el).clipPath),'inset(50%)');
@@ -333,7 +366,7 @@ try{
     await page.waitForFunction(()=>[...document.querySelectorAll('main img')].every(el=>el.dataset.mediaState==='disabled'));
     assert.equal(await page.locator('main figure').count(),2);assert.equal(await page.locator('main table').count(),2);
     assert.deepEqual(await page.locator('main figcaption').allTextContents(),['Застава Србије','Положај Србије у Европи (црвено)']);
-    for(const [index,width] of [900,640,900].entries()){await page.setViewportSize({width,height:700});await page.locator('main').screenshot({path:new URL('../artifacts/web/genuine-sr-rich-'+index+'-'+width+'.png',import.meta.url).pathname});assert.equal(await page.locator('main figure').count(),2);}
+    for(const [index,width] of [900,640,900].entries()){await page.setViewportSize({width,height:700});await page.locator('main').screenshot({path:artifact('genuine-sr-rich-'+index+'-'+width+'.png')});assert.equal(await page.locator('main figure').count(),2);}
     assert.equal(await page.evaluate(()=>genuineFetches),0);assert.equal(await page.evaluate(()=>JSON.stringify(genuineEntry)===genuineBefore),true);
     // This optional data control earns offline composition only, never image pixels.
   }
@@ -364,7 +397,7 @@ try{
   document.body.replaceChildren(document.createElement('main'));window.themeEntry=entry;window.themeBefore=JSON.stringify(entry);window.themeActions=[];window.themeCalls={metadata:0,blob:0};window.themeRevoked=[];
   const revoke=URL.revokeObjectURL.bind(URL);URL.revokeObjectURL=url=>{themeRevoked.push(url);revoke(url);};window.caches={open:async()=>({match:async()=>null})};
   const svg='<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40"><style>@media(prefers-color-scheme:dark){.scheme{fill:red}}</style><path fill="white" d="M0 0h20v40H0z"/><path fill="black" d="M20 0h20v40H20z"/><path fill="red" d="M40 0h20v40H40z"/><path class="scheme" fill="black" d="M60 0h20v40H60z"/><path fill="red" fill-opacity=".5" d="M80 0h20v40H80z"/></svg>';
-  window.fetch=async url=>{if(url.includes('/w/api.php')){themeCalls.metadata++;return new Response(JSON.stringify({query:{pages:[{imageinfo:[{url:'https://upload.wikimedia.org/theme-control.svg',width:120,height:40,mime:'image/svg+xml'}]}]}}));}themeCalls.blob++;return new Response(svg,{headers:{'Content-Type':'image/svg+xml'}});};
+  window.fetch=async url=>{if(url.includes('/w/api.php')){themeCalls.metadata++;return imageInfoFixture(url,{width:120,height:40,mime:'image/svg+xml'});}themeCalls.blob++;return new Response(svg,{headers:{'Content-Type':'image/svg+xml'}});};
   document.querySelector('main').append(Renderer.renderEntry(entry,(...v)=>themeActions.push(v),{},()=>null,(el,image,occurrence)=>Media.loadInlineImage(el,image,{allowImages:true,mediaCacheMb:0},'enwiktionary',occurrence),target=>Media.inlineImageActionURL(target,'enwiktionary')));
   for(const img of document.querySelectorAll('main img')){img.parentElement.style.background='#123456';img.parentElement.style.display='inline-block';}
  },themeEntry);
@@ -373,7 +406,7 @@ try{
  const urls=await images.evaluateAll(v=>v.map(el=>el.src));assert.equal(new Set(urls).size,1);
  const geometry=()=>images.evaluateAll(v=>v.map(el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};}));
  const screenshotPixels=async(locator,name)=>{
-  const bytes=await locator.screenshot({path:new URL('../artifacts/web/theme09-'+name+'.png',import.meta.url).pathname});
+  const bytes=await locator.screenshot({path:artifact('theme09-'+name+'.png')});
   return page.evaluate(async data=>{
    const image=new Image();image.src='data:image/png;base64,'+data;await image.decode();const canvas=document.createElement('canvas');canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;const context=canvas.getContext('2d');context.drawImage(image,0,0);
    return [10,30,50,70,90,110].map(x=>Array.from(context.getImageData(x,20,1,1).data));
@@ -389,17 +422,17 @@ try{
   assert.deepEqual(styles.map(v=>v.filter),effective==='dark'?['invert(1) hue-rotate(180deg)','none','invert(1) hue-rotate(180deg)']:['none','none','none']);
   assert.equal(styles[0].scheme,'light');assert.equal(styles[2].scheme,'light');assert.equal(styles[1].scheme,effective);
   const filtered=await screenshotPixels(images.nth(0),index+'-'+effective+'-filtered'),plain=await screenshotPixels(images.nth(1),index+'-'+effective+'-plain'),framed=await screenshotPixels(images.nth(2),index+'-'+effective+'-figure');
-  await (await import('node:fs/promises')).writeFile(new URL('../artifacts/web/theme09-observed-'+index+'.json',import.meta.url),JSON.stringify({index,effective,os,styles,geometry:current,filtered,plain,framed},null,2)+'\n');
+  await writeFile(artifact('theme09-observed-'+index+'.json'),JSON.stringify({index,effective,os,styles,geometry:current,filtered,plain,framed},null,2)+'\n');
   closePixels(filtered,effective==='dark'?dark:light);closePixels(framed,effective==='dark'?dark:light);
   const unfiltered=structuredClone(light);if(effective==='dark')unfiltered[3]=[255,0,0];closePixels(plain,unfiltered);
   const caption=await page.locator('figcaption').evaluate(el=>({filter:getComputedStyle(el).filter,color:getComputedStyle(el).color,background:getComputedStyle(el).backgroundColor,text:el.textContent}));assert.deepEqual(caption,{filter:'none',color:'rgb(18, 52, 86)',background:'rgb(171, 205, 239)',text:'Unaffected caption'});
   observations.push({index,effective,os,styles,geometry:current,filtered,plain,framed,caption});
-  await page.locator('main').screenshot({path:new URL('../artifacts/web/theme09-'+index+'-'+effective+'-900.png',import.meta.url).pathname});
+  await page.locator('main').screenshot({path:artifact('theme09-'+index+'-'+effective+'-900.png')});
   if(effective==='dark'){
    await page.locator('.compiled-image-map img').click({position:{x:10,y:20}});assert.deepEqual(await page.evaluate(()=>themeActions.at(-1)),['Theme target','']);
    await page.getByRole('link',{name:'Unaffected caption',exact:true}).focus();await page.keyboard.press('Enter');assert.deepEqual(await page.evaluate(()=>themeActions.at(-1)),['Caption target']);
    await page.setViewportSize({width:360,height:700});assert.deepEqual((await geometry()).map(v=>[v.width,v.height]),[[120,40],[120,40],[120,40]]);
-   await page.locator('main').screenshot({path:new URL('../artifacts/web/theme09-dark-360.png',import.meta.url).pathname});await page.setViewportSize({width:900,height:700});
+   await page.locator('main').screenshot({path:artifact('theme09-dark-360.png')});await page.setViewportSize({width:900,height:700});
   }
  }
  const badThemes=await page.evaluate(()=>[null,0,{},'invert','invert_hue_rotate_180 '].map(policy=>{
@@ -407,7 +440,7 @@ try{
   try{Renderer.renderEntry(entry,()=>{});}catch{entryRefused=true;}try{Renderer.spans([entry.sections[0].blocks[0].spans[0]],()=>{});}catch{spanRefused=true;}return entryRefused&&spanRefused;
  }));assert.ok(badThemes.every(Boolean));
  assert.equal(await page.evaluate(()=>JSON.stringify(themeEntry)===themeBefore),true);assert.deepEqual(await page.evaluate(()=>themeCalls),{metadata:1,blob:1});assert.deepEqual(await images.evaluateAll(v=>v.map(el=>el.src)),urls);
- await (await import('node:fs/promises')).writeFile(new URL('../artifacts/web/theme09-observations.json',import.meta.url),JSON.stringify({observations,badThemes,requests:{metadata:1,blob:1},sourceUnchanged:true},null,2)+'\n');
+ await writeFile(artifact('theme09-observations.json'),JSON.stringify({observations,badThemes,requests:{metadata:1,blob:1},sourceUnchanged:true},null,2)+'\n');
  await page.evaluate(()=>document.querySelector('main').replaceChildren());await page.waitForFunction(url=>themeRevoked.includes(url),urls[0]);assert.equal(await page.evaluate(url=>themeRevoked.filter(value=>value===url).length,urls[0]),1);
 
  }
@@ -429,7 +462,7 @@ try{
   window.captionEntry={presentation_version:'DPRK',title:'Caption surfaces',language:'English',sections:[{level:2,title:'Caption controls',blocks:figures.map(figure=>({kind:'paragraph',spans:[],figure}))}],references:[],media:[{kind:'image',file:'Caption.svg',caption:''}]};
   window.captionBefore=JSON.stringify(captionEntry);window.captionActions=[];window.captionCalls=0;
   window.caches={open:async()=>({match:async()=>null})};
-  window.fetch=async url=>{captionCalls++;if(url.includes('/w/api.php'))return new Response(JSON.stringify({query:{pages:[{imageinfo:[{url:'https://upload.wikimedia.org/caption-control.svg',width:240,height:16,mime:'image/svg+xml'}]}]}}));return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="16"><path fill="#808080" d="M0 0h240v16H0z"/></svg>',{headers:{'Content-Type':'image/svg+xml'}});};
+  window.fetch=async url=>{captionCalls++;if(url.includes('/w/api.php'))return imageInfoFixture(url,{width:240,height:16,mime:'image/svg+xml'});return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="16"><path fill="#808080" d="M0 0h240v16H0z"/></svg>',{headers:{'Content-Type':'image/svg+xml'}});};
   document.body.replaceChildren(document.createElement('main'));document.querySelector('main').append(Renderer.renderEntry(captionEntry,(...v)=>captionActions.push(v),{},()=>null,(el,image,occurrence)=>Media.loadInlineImage(el,image,{allowImages:true,mediaCacheMb:0},'enwiktionary',occurrence)));
  });
  await page.waitForFunction(()=>document.querySelectorAll('main img').length===6&&[...document.querySelectorAll('main img')].every(el=>el.dataset.mediaState==='loaded'));
@@ -439,7 +472,7 @@ try{
   await page.setViewportSize({width,height:700});await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);
   const rows=await page.locator('figcaption').evaluateAll(values=>values.map(el=>{const css=getComputedStyle(el),frame=getComputedStyle(el.parentElement),r=el.getBoundingClientRect();return {foreground:css.color,background:css.backgroundColor,frameBackground:frame.backgroundColor,filter:css.filter,rect:{x:r.x,y:r.y,width:r.width,height:r.height},links:[...el.querySelectorAll('a')].map(a=>({text:a.textContent,color:getComputedStyle(a.querySelector('span')).color,anchorColor:getComputedStyle(a).color,decoration:getComputedStyle(a.querySelector('span')).textDecorationLine,href:a.getAttribute('href')}))};}));
   captionObservations.push({index,theme,width,rows});
-  await (await import('node:fs/promises')).writeFile(new URL('../artifacts/web/caption10-observed-'+index+'.json',import.meta.url),JSON.stringify(captionObservations.at(-1),null,2)+'\n');
+  await writeFile(artifact('caption10-observed-'+index+'.json'),JSON.stringify(captionObservations.at(-1),null,2)+'\n');
   assert.equal(rows[0].foreground,'rgb(18, 52, 86)');assert.equal(rows[0].background,'rgb(171, 205, 239)');assert.equal(rows[0].links[0].color,'rgb(18, 52, 86)');
   assert.equal(rows[0].links[1].color,'rgb(221, 0, 0)'); // authored link remains exact even if low contrast
   assert.equal(rows[1].links[0].color,'rgb(0, 0, 0)');assert.equal(rows[2].links[0].color,'rgb(255, 255, 255)');assert.equal(rows[3].links[0].color,'rgb(255, 255, 255)');
@@ -449,10 +482,10 @@ try{
   if(width===900){const g=rows.map(row=>row.rect);if(captionGeometry)assert.deepEqual(g,captionGeometry);else captionGeometry=g;}
   await page.getByRole('link',{name:'Inherited caption',exact:true}).focus();await page.keyboard.press('Enter');assert.deepEqual(await page.evaluate(()=>captionActions.at(-1)),['Inherited caption target']);
   await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement.textContent),'Explicit authored');await page.keyboard.press('Enter');assert.deepEqual(await page.evaluate(()=>captionActions.at(-1)),['Explicit authored target']);
-  await page.locator('main').screenshot({path:new URL('../artifacts/web/caption10-'+index+'-'+theme+'-'+width+'.png',import.meta.url).pathname});
+  await page.locator('main').screenshot({path:artifact('caption10-'+index+'-'+theme+'-'+width+'.png')});
  }
  assert.equal(await page.evaluate(()=>JSON.stringify(captionEntry)===captionBefore),true);assert.equal(await page.evaluate(()=>captionCalls),2);
- await (await import('node:fs/promises')).writeFile(new URL('../artifacts/web/caption10-observations.json',import.meta.url),JSON.stringify({captionObservations,sourceUnchanged:true,metadataAndBlobRequests:2,explicitLowContrastColorPreserved:true},null,2)+'\n');
+ await writeFile(artifact('caption10-observations.json'),JSON.stringify({captionObservations,sourceUnchanged:true,metadataAndBlobRequests:2,explicitLowContrastColorPreserved:true},null,2)+'\n');
  }
 }
 }finally{await browser.close();}
