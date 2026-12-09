@@ -11,6 +11,7 @@ import unicodedata
 import xml.etree.ElementTree as ET
 from xml.parsers import expat
 
+from download_wiktionaries import CompressedDigestReader
 from edition_publication import REVIEWED_SOURCE_PAGE_COUNTS, language_headings, read_language_catalog, selected_page_ranges, validate_publication_inventory
 from page_index_audit import mark_page_id
 from raw_export_extents import EXPORT, canonical_slot_size, observe_current_revision, writer_newline
@@ -662,20 +663,6 @@ def check_site_namespaces(site, registry):
         seen.add(ns)
     if seen != registry.routes.keys():
         raise ValueError('XML namespace declarations omit selected registry IDs')
-
-
-class CompressedDigestReader:
-    def __init__(self, stream, *, sha256=False):
-        self.stream = stream
-        self.digest = hashlib.sha1()
-        self.strong = hashlib.sha256() if sha256 else None
-
-    def read(self, count=-1):
-        data = self.stream.read(count)
-        self.digest.update(data)
-        if self.strong is not None:
-            self.strong.update(data)
-        return data
 
 
 def matches_export_sha1(declared, observed):

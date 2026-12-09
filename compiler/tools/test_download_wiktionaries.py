@@ -308,7 +308,7 @@ class ReviewedRegistryDerivationTest(unittest.TestCase):
         # normal namespace and manifest checks remain in force.
         import build_wiktionaries as builder
         namespace=self.downloads/'testwiktionary/20261001/namespace-registry.tsv'
-        namespace.write_text('# wikidict-namespace-registry-v1\n# wiki\ttestwiktionary\n# dump-date\t20261001\n0\t\t\tcase-sensitive\t0\t1\t0\t\tmain\tentries\n')
+        namespace.write_text('# wikidict-namespace-registry-v1\n# wiki\ttestwiktionary\n# dump-date\t20261001\n# content-language\tur\n0\t\t\tcase-sensitive\t0\t1\t0\t\tmain\tentries\n')
         actual=builder.resolve_edition_snapshot_options(document,{('testwiktionary','20261001'):[]},self.downloads)
         self.assertEqual(actual[('testwiktionary','20261001')]['auxiliary_snapshots']['language-registry'],selected)
 

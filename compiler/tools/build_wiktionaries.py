@@ -400,20 +400,23 @@ def prepared_metadata_ref(path):
     return _read_prepared_metadata(Path(path).absolute())[0]
 
 
-def _publish_prepared_metadata_no_replace(temporary,path):
-    # This producer is Linux-only. Atomic no-clobber rename avoids both a
-    # partially visible JSON file and a post-publication hardlink/ctime change.
+def _atomic_rename(temporary,path,flags,unavailable):
+    # The producer uses Linux renameat2 for no-clobber publication and directory exchange.
     import ctypes
     import errno
     library=ctypes.CDLL(None,use_errno=True)
     rename=getattr(library,'renameat2',None)
     if rename is None:
-        raise OSError(errno.ENOSYS,'Atomic no-clobber metadata publication is unavailable',str(path))
+        raise OSError(errno.ENOSYS,unavailable,str(path))
     rename.argtypes=(ctypes.c_int,ctypes.c_char_p,ctypes.c_int,ctypes.c_char_p,ctypes.c_uint)
     rename.restype=ctypes.c_int
-    if rename(-100,os.fsencode(temporary),-100,os.fsencode(path),1)!=0:
+    if rename(-100,os.fsencode(temporary),-100,os.fsencode(path),flags)!=0:
         number=ctypes.get_errno()
         raise OSError(number,os.strerror(number),str(path))
+
+
+def _publish_prepared_metadata_no_replace(temporary,path):
+    _atomic_rename(temporary,path,1,'Atomic no-clobber metadata publication is unavailable')
 
 
 def write_prepared_metadata(path,value):
@@ -731,7 +734,7 @@ prepared_child_imports()
 from compress_blobs import SHARD_BATCH_BYTES, SHARD_BATCH_FILES, compress, compress_many, compress_small_batch_keep, default_workers, verify_round_trip
 from build_disk_limits import FEATURE_MEMBER_KINDS, BUILD_DISK_RESERVE_BYTES, XZ_LIST_BATCH, require_merge_disk_space, compressed_blob_sizes
 from build_artifact_root import configure_artifact_root, artifact_path, remove_artifact_tree, unlink_artifact, execution_paths, refuse_execution_destinations, PRODUCER_SOURCE_FILES, PRODUCER_SOURCE_DIRECTORIES, producer_source_inputs, producer_source_path, producer_relative_path, source_inventory_key
-from download_wiktionaries import digest, language_registry_snapshot, validate_item, write_language_registry, select_manifest_files, derived_registry_paths, load_input_manifest
+from download_wiktionaries import CompressedDigestReader, digest, language_registry_snapshot, validate_item, write_language_registry, select_manifest_files, derived_registry_paths, load_input_manifest
 from edition_publication import (BUILD_ENVELOPE_MAX_BYTES, NATIVE_ROLE_DETAILS_NAME, NATIVE_ROLE_DETAILS_KEY,
                                  _native_role_summary, restore_publication_build_identity, NOW_UNIX_NAME, validate_now_unix, verify_publication_build_time, verify_publication_routing_inputs,
                                  read_matching_build_inputs, same_build_value, WIKIBASE_PROVIDER_ROLES, require_matching_wikibase_captures, FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, MISSING_EXPANSION_INPUT_ERRORS,
@@ -3976,23 +3979,45 @@ STAGE_PART_QUEUE_BYTES=512*1024*1024
 STAGE_PARALLEL_BZIP2_MIN_BYTES = 8 * 1024 * 1024
 
 
+def _stage_input_parts(items, downloads, part_order):
+    return [(downloads/i['wiki']/i['date']/i['name'], i) for i in stage_part_items(items,part_order)]
+
+
 @contextmanager
-def _stage_archive_reader(path, decoder, threads):
-    if decoder is None:
-        with bz2.open(path, 'rb') as source:
-            yield source
-        return
-    # lbzip2 accepts options from these environment variables, including ones
-    # that change its mode or thread count. Only use the build's own arguments.
-    env = {k: v for k, v in os.environ.items() if k not in ('LBZIP2', 'BZIP2', 'BZIP')}
-    with path.open('rb') as archive, subprocess.Popen(
-        [decoder, '-dc', '-n', str(threads)], stdin=archive, stdout=subprocess.PIPE, env=env,
-    ) as process:
-        with process.stdout as source:
-            yield source
-        status = process.wait()
-        if status:
-            raise OSError(f'lbzip2 failed to decode {path} (exit {status})')
+def _stage_archive_reader(path, decoder, threads, item):
+    with path.open('rb') as archive:
+        if archive.read(3)!=b'BZh':
+            raise ValueError(f'Expected bzip2 dump part: {path}')
+        archive.seek(0)
+        # Hash exactly the compressed chunks consumed, not a separate opening
+        # or a stat of the download. A successful cache always has a manifest.
+        stream=CompressedDigestReader(archive) if 'sha1' in item else archive
+        if decoder is None:
+            with bz2.open(stream,'rb') as source:
+                yield source
+        else:
+            env={k:v for k,v in os.environ.items() if k not in ('LBZIP2','BZIP2','BZIP')}
+            # Feed and drain concurrently. Give lbzip2 the very same bytes
+            # measured above; no archive copy, uncompressed spool or full-file buffer.
+            with subprocess.Popen([decoder,'-dc','-n',str(threads)],stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE,env=env) as process, \
+                 concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                def feed():
+                    with process.stdin as sink:
+                        shutil.copyfileobj(stream,sink,1024*1024)
+                try:
+                    writer=pool.submit(feed)
+                    with process.stdout as source:
+                        yield source
+                    status=process.wait()
+                    if status:
+                        raise OSError(f'lbzip2 failed to decode {path} (exit {status})')
+                    writer.result()
+                finally:
+                    if process.poll() is None:process.kill()
+        if stream is not archive and (archive.tell()!=item['size'] or
+                                      stream.digest.hexdigest()!=item['sha1']):
+            raise ValueError(f'Original archive changed or differs from manifest during repack: {path}')
 
 
 class SplitXmlPage(ValueError):
@@ -4112,21 +4137,17 @@ def _stage_seekable_dump_serial(items, downloads, scratch, metadata=None, worker
     """
     if zstd is None:
         raise RuntimeError('Python 3.14 compression.zstd is required for staged Zstandard dumps')
-    parts=[]
-    for item in stage_part_items(items,part_order):
-        source=downloads/item['wiki']/item['date']/item['name']
-        with source.open('rb',buffering=0) as f:
-            if f.read(3)!=b'BZh': raise ValueError(f'Expected bzip2 dump part: {source}')
-        parts.append(source)
+    parts=_stage_input_parts(items,downloads,part_order)
     if not parts: raise ValueError('No dump parts')
+    first_source=parts[0][0]
     decoder = None
-    if len(parts) == 1 and workers >= 3 and parts[0].stat().st_size >= STAGE_PARALLEL_BZIP2_MIN_BYTES:
+    if len(parts) == 1 and workers >= 3 and first_source.stat().st_size >= STAGE_PARALLEL_BZIP2_MIN_BYTES:
         decoder = shutil.which('lbzip2')
     if decoder:
-        print(f'Decoding {parts[0].name} with {decoder} ({workers - 1} workers)', flush=True)
+        print(f'Decoding {first_source.name} with {decoder} ({workers - 1} workers)', flush=True)
     dump=scratch/'pages.xml.zst'
     index=scratch/'pages-index.txt.bz2'
-    framer = XmlFrames(STAGE_TARGET_BYTES, STAGE_MAX_MEMBER_BYTES, parts[0])
+    framer = XmlFrames(STAGE_TARGET_BYTES, STAGE_MAX_MEMBER_BYTES, first_source)
     started=time.monotonic()
     members=0
     dump_hash=hashlib.sha256()
@@ -4162,9 +4183,9 @@ def _stage_seekable_dump_serial(items, downloads, scratch, metadata=None, worker
             queued.append((pool.submit(zstd.compress,raw,level=1),len(raw)))
 
         # Split archives may continue the same XML page in the next part.
-        for source in parts:
+        for source,item in parts:
             framer.source = source
-            with _stage_archive_reader(source, decoder, workers - 1) as inp:
+            with _stage_archive_reader(source, decoder, workers - 1,item) as inp:
                 while chunk:=inp.read(1024*1024):
                     for raw in framer.feed(chunk):
                         submit(raw)
@@ -4277,17 +4298,13 @@ def _stage_seekable_dump_parallel(items, downloads, scratch, metadata=None, work
     """
     if zstd is None:
         raise RuntimeError('Python 3.14 compression.zstd is required for staged Zstandard dumps')
-    parts=[]
-    for item in stage_part_items(items,part_order):
-        source=downloads/item['wiki']/item['date']/item['name']
-        with source.open('rb',buffering=0) as stream:
-            if stream.read(3)!=b'BZh': raise ValueError(f'Expected bzip2 dump part: {source}')
-        parts.append(source)
+    parts=_stage_input_parts(items,downloads,part_order)
     if len(parts)<2: return _stage_seekable_dump_serial(items,downloads,scratch,metadata,workers,part_order=part_order)
     started=time.monotonic()
     dump=scratch/'pages.xml.zst'
     index=scratch/'pages-index.txt.bz2'
-    def stage_part(source, write):
+    def stage_part(part, write):
+        source,item=part
         framer = XmlFrames(STAGE_TARGET_BYTES, STAGE_MAX_MEMBER_BYTES, source, part_boundary=True)
 
         def emit(raw):
@@ -4297,7 +4314,7 @@ def _stage_seekable_dump_parallel(items, downloads, scratch, metadata=None, work
                 raise ValueError('Staged Zstandard member is not one known-size frame')
             write(frame)
 
-        with bz2.open(source, 'rb') as inp:
+        with _stage_archive_reader(source,None,0,item) as inp:
             while chunk := inp.read(1024 * 1024):
                 for raw in framer.feed(chunk):
                     emit(raw)
@@ -7600,13 +7617,16 @@ def current_xml_inputs(items):
 
 
 @contextmanager
-def borrowed_staged_input(items, root, output, raw_shard_root=None, extraction_cache_root=None):
+def borrowed_staged_input(items, root, output, raw_shard_root=None, extraction_cache_root=None, *, downloads=None):
     """Hold a selected external input read-only across success and failure."""
     root=selected_staged_input_root(items,root,output,raw_shard_root,extraction_cache_root)
     if root is None:
         yield None,None
         return
-    _,before=validated_staged_dump(current_xml_inputs(items),root)
+    xml=current_xml_inputs(items)
+    record,before=validated_staged_dump(xml,root)
+    if record['version']==DUMP_STAGING_VERSION:
+        _verify_repack_source(xml,downloads,root/'pages.xml.zst',record,owned=False)
     def check():
         for path,expected in before.items():
             info=path.lstat()
@@ -7823,6 +7843,32 @@ def _checked_repack(items,cache,checked):
     return record,before
 
 
+def _repack_stream_identity(record):
+    # A receipt for the owned producer's specific verified input and output
+    # pair; relabelling only input_sha256 must not carry this result forward.
+    return ['compressed-stream-sha1-v1',record['input_sha256'],record['dump_sha256'],record['index_sha256']]
+
+
+def _verify_repack_source(items,downloads,dump,record,*,owned):
+    # Reviewed editions already matched the original decoded SHA-256 in
+    # validated_staged_dump. Never trust a borrowed marker to vouch for its
+    # own source. Old owned seals are read without rewriting or copying them.
+    if reviewed_repack_census(items) is not None:
+        return
+    if owned and record.get('archive_verification')==_repack_stream_identity(record):
+        return
+    if downloads is None:
+        raise ValueError('Original downloads are required to verify a borrowed repack')
+    with zstd.open(dump,'rb') as staged:
+        for source,item in _stage_input_parts(items,downloads,stage_part_order(record)):
+            with _stage_archive_reader(source,None,0,item) as original:
+                while chunk:=original.read(1024*1024):
+                    if staged.read(len(chunk))!=chunk:
+                        raise ValueError(f'Verified repack differs from original XML: {source}')
+        if staged.read(1):
+            raise ValueError('Verified repack differs from original XML: trailing data')
+
+
 def cached_shard_dump(items, downloads, workspace, workers=4, *, part_order=None, _validated=None):
     """Reuse only a completed, content-verified repack for these XML inputs."""
     part_order=effective_stage_part_order(items,part_order)
@@ -7843,7 +7889,7 @@ def cached_shard_dump(items, downloads, workspace, workers=4, *, part_order=None
         if _validated is None and cache.is_dir() and not any(path.is_symlink() for path in (dump,index,marker)):
             try:
                 record,_=validated_staged_dump(items,cache)
-            except (OSError,ValueError,json.JSONDecodeError):
+            except (FileNotFoundError,ValueError):
                 if reviewed_repack_census(items) is not None and _repack_has_consumers(workspace):
                     raise  # An existing consumer may depend on this exact repack.
         if record is not None:
@@ -7851,6 +7897,7 @@ def cached_shard_dump(items, downloads, workspace, workers=4, *, part_order=None
             # this build. Never hand its offsets to the wrong workspace plan.
             if record['version']!=DUMP_STAGING_VERSION or record['input_sha256']!=input_hash:
                 raise ValueError('Verified repack differs from selected inputs or part order')
+            _verify_repack_source(items,downloads,dump,record,owned=True)
             result.update(cache_hit=True,compressed_bytes=record['dump_size'])
             print(f'Reusing verified staged dump: {dump}',flush=True)
             return dump
@@ -7859,20 +7906,53 @@ def cached_shard_dump(items, downloads, workspace, workers=4, *, part_order=None
         raise ValueError('Existing workspace requires its authenticated staged dump; restore it before replay (existing files preserved)')
     if os.path.lexists(cache/'extraction-cache'):
         raise ValueError('Replacing the staged dump would discard its extraction cache; existing files preserved')
-    if cache.exists():
-        if not cache.is_dir(): raise ValueError(f'Unsafe cached dump path: {cache}')
-        remove_artifact_tree(cache)
-    cache.mkdir()
-    metadata={}
-    stage_seekable_dump(items,downloads,cache,metadata,workers,**({'part_order':part_order} if part_order is not None or sensitive else {}))
-    record=dict(metadata,version=DUMP_STAGING_VERSION,input_sha256=input_hash)
-    census = reviewed_repack_census(items)
-    if census is not None:
-        from page_index_audit import check_reviewed_repack
-        check_reviewed_repack(dump,index,record,census)
-    temp=marker.with_suffix('.part')
-    temp.write_text(json.dumps(record,sort_keys=True)+'\n')
-    os.replace(temp,marker)
+    def populate(destination):
+        metadata={}
+        stage_seekable_dump(items,downloads,destination,metadata,workers,
+                            **({'part_order':part_order} if part_order is not None or sensitive else {}))
+        record=dict(metadata,version=DUMP_STAGING_VERSION,input_sha256=input_hash)
+        record['archive_verification']=_repack_stream_identity(record)
+        census=reviewed_repack_census(items)
+        if census is not None:
+            from page_index_audit import check_reviewed_repack
+            check_reviewed_repack(destination/dump.name,destination/index.name,record,census)
+        pending=destination/'.complete.part'
+        pending.write_text(json.dumps(record,sort_keys=True)+'\n')
+        os.replace(pending,destination/marker.name)
+
+    try:
+        prior=read_small_json(marker)
+    except FileNotFoundError:
+        replace_sealed=False
+    except ValueError:
+        replace_sealed=True  # Cannot establish the prior identity; preserve it on failure.
+    else:
+        replace_sealed=not isinstance(prior,dict) or prior.get('input_sha256')!=input_hash
+    if replace_sealed:
+        # Different selected inputs. Do not destroy an older generation if the
+        # new archive changes, disk fills, or decoding is interrupted. Stage
+        # once; exchange directory names only after the new marker is closed.
+        known={dump.name,index.name,marker.name}
+        if (_repack_has_consumers(workspace) or
+                any(p.name not in known or p.is_symlink() or not p.is_file() for p in cache.iterdir())):
+            raise ValueError('Cannot replace a repack with existing consumers or unknown files')
+        # Keep private candidates beside the workspace, not among the
+        # downstream consumers whose presence must block replacement. An
+        # interrupted attempt is never reused or removed by another build.
+        replacement=artifact_path(workspace.parent/('.repack-'+uuid.uuid4().hex))
+        artifact_path(cache)
+        replacement.mkdir()
+        try:
+            populate(replacement)
+            _atomic_rename(replacement,cache,2,'Atomic repack replacement is unavailable')
+        finally:
+            remove_artifact_tree(replacement)
+    else:
+        if cache.exists():
+            if not cache.is_dir(): raise ValueError(f'Unsafe cached dump path: {cache}')
+            remove_artifact_tree(cache)
+        cache.mkdir()
+        populate(cache)
     return dump
 
 
@@ -11441,7 +11521,7 @@ def build_locked(items, downloads, output, zig, compression_workers=None, expans
     if retained_roles is not None and not isinstance(retained_roles,RetainedNativeToolRoles):
         raise ValueError('Invalid retained native input guards')
     validate_presentation_audit_pages(presentation_audit_pages, continue_failed_shards)
-    with borrowed_staged_input(items,staged_input_root,output,raw_shard_root,extraction_cache_root) as (borrowed,check):
+    with borrowed_staged_input(items,staged_input_root,output,raw_shard_root,extraction_cache_root,downloads=downloads) as (borrowed,check):
         def input_guard():
             if check is not None:check()
             if retained_roles is not None:
