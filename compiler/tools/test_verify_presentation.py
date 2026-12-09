@@ -50,7 +50,7 @@ class PublicationSourceInventoryTests(unittest.TestCase):
             row = [wiki, date, name, census['size'], census['sha1']]
             ns = census['namespace_rows']
             def check(counts, files):
-                report = dict(namespaces=[dict(id=int(k),input_rows=v) for k,v in counts.items()])
+                report = dict(namespaces=[dict(id=int(k),input_rows=v,source_unavailable_rows=0) for k,v in counts.items()])
                 p.verify_namespace_inputs(report, {}, dict(edition=wiki,date=date,build_inputs=dict(files=files)))
             with self.subTest(edition=wiki):
                 self.assertEqual(sum(ns.values()), census['pages'])
@@ -71,7 +71,7 @@ class PublicationSourceInventoryTests(unittest.TestCase):
             wiki, date, _ = name.split('-', 2)
             xml = [wiki, date, name, census['size'], census['sha1']]
             def check(aliases, files, *, omitted=0):
-                rows = [dict(id=int(ns), input_rows=n, alias_pages=aliases if ns == '0' else 0,
+                rows = [dict(id=int(ns), input_rows=n, source_unavailable_rows=0, alias_pages=aliases if ns == '0' else 0,
                              expanded_pages=n-omitted if ns == '0' else 0, fallback_pages=0)
                         for ns,n in census['namespace_rows'].items()]
                 p.verify_namespace_inputs(dict(namespaces=rows), {}, dict(edition=wiki,date=date,build_inputs=dict(files=files)))
@@ -88,6 +88,30 @@ class PublicationSourceInventoryTests(unittest.TestCase):
                 if actual:
                     # If one source page did not complete, it may have been a redirect.
                     check(actual-1, [xml], omitted=1)
+
+    def test_main_wikitext_verified_in_the_selected_bytes_cannot_be_charged_as_unavailable(self):
+        p = audit.edition_publication
+        cases = json.loads(p.REVIEWED_SOURCE_PAGE_COUNTS.read_bytes())['single_xml_members']
+        main_total = 0
+        for name,census in cases.items():
+            wiki,date,_ = name.split('-',2)
+            present = census['verified_main_wikitext_pages']
+            main_total += present
+            if not present:
+                continue
+            xml = [wiki,date,name,census['size'],census['sha1']]
+            rows = [dict(id=int(ns),input_rows=n,source_unavailable_rows=0) for ns,n in census['namespace_rows'].items()]
+            main = next(row for row in rows if row['id'] == 0)
+            def verify(files):
+                p.verify_namespace_inputs(dict(namespaces=rows),{},dict(edition=wiki,date=date,build_inputs=dict(files=files)))
+            with self.subTest(edition=wiki):
+                main['source_unavailable_rows'] = main['input_rows']-present
+                verify([xml])
+                main['source_unavailable_rows'] += 1
+                with self.assertRaisesRegex(ValueError, 'main source availability differs from reviewed XML'):
+                    verify([xml])
+                verify([[*xml[:4],'0'*40]])
+        self.assertEqual(main_total,10706)
 
     def test_fallback_page_identity_from_authenticated_manx_source_index(self):
         import download_wiktionaries as discovery
@@ -270,7 +294,7 @@ class PublicationSourceInventoryTests(unittest.TestCase):
             shifted[3] += 1
             with self.assertRaisesRegex(ValueError,'Namespace 2 .*expected 335, got 334'):
                 compare(shifted)
-            with self.assertRaisesRegex(ValueError,'Namespace 0 source availability .*expected 0, got 1'):
+            with self.assertRaisesRegex(ValueError,'main source availability differs from reviewed XML: at most 0 unavailable, got 1'):
                 compare(counts,unavailable=1)
 
 

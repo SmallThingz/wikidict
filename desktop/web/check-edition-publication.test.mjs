@@ -2206,15 +2206,15 @@ test('whole-page and namespace claims agree with the independent Manx index even
   await assert.rejects(compareXml(rows,{matched_revision_id_rows:1560},producer),/revision identity comparison/);
   assert.equal((await compareXml(rows,{...ids,matched_revision_id_rows:1560},producer,sha('another discovery')))
     .nativeXmlIndexedRevisionRows,undefined);
-  const available = {...ids,source_availability:{0:[600,0]},matched_source_availability_rows:600};
-  assert.equal((await compareXml(rows,available,producer)).nativeXmlIndexedAvailabilityRows,600);
+  const available = {...ids,source_availability:{0:[613,0]},matched_source_availability_rows:613};
+  assert.equal((await compareXml(rows,available,producer)).nativeXmlIndexedAvailabilityRows,613);
   const partial = {...available,matched_revision_id_rows:17,matched_revision_sha1_rows:17};
   assert.equal((await compareXml(rows,partial,producer)).nativeXmlMatchedRevisionSha1Rows,17);
   await assert.rejects(compareXml(rows,{...partial,matched_revision_sha1_rows:18},producer),/exceed matched revision IDs/);
-  assert.equal((await compareXml(rows,{...ids,source_availability:{},matched_source_availability_rows:0},producer)).nativeXmlIndexedAvailabilityRows,0);
-  assert.equal((await compareXml(rows,{...ids,source_availability:{0:[600,0]}},producer)).nativeXmlIndexedAvailabilityRows,undefined);
-  for (const proof of [{...available,matched_source_availability_rows:601},{...available,matched_source_availability_rows:true},
-    {source_availability:{},matched_source_availability_rows:0},{...ids,matched_source_availability_rows:0}])
+  await assert.rejects(compareXml(rows,{...ids,source_availability:{},matched_source_availability_rows:0},producer),/lost verified main wikitext bodies/);
+  assert.equal((await compareXml(rows,{...ids,source_availability:{0:[613,0]}},producer)).nativeXmlIndexedAvailabilityRows,undefined);
+  for (const proof of [{...available,matched_source_availability_rows:614},{...available,matched_source_availability_rows:true},
+    {source_availability:available.source_availability,matched_source_availability_rows:613},{...ids,matched_source_availability_rows:0}])
     await assert.rejects(compareXml(rows,proof,producer),/source availability not matched to individual producer pages/);
   // Sizes are measured on a subset of stored, revision-matched XML rows.
   // A legacy receipt has neither this comparison nor an implied zero.
@@ -2254,7 +2254,7 @@ test('whole-page and namespace claims agree with the independent Manx index even
   assert.equal(sized.nativeXmlMatchedRevisionSizeRows,580);
   assert.equal(sized.nativeProducerRevisionSizeProofRows,1434);
   assert.equal(result.nativeXmlMatchedRevisionSizeRows,undefined);
-  for(const changed of [{...sizes,matched_revision_size_rows:601},{...sizes,matched_revision_id_rows:579},
+  for(const changed of [{...sizes,matched_revision_size_rows:614},{...sizes,matched_revision_id_rows:579},
                         {...ids,matched_revision_size_rows:0},{...sizes,matched_revision_size_rows:true}])
     await assert.rejects(compareXml(rows,changed,sizedIndex),/revision size comparison/);
   for(const n of [579,null,1561])
@@ -4401,10 +4401,10 @@ test('source census rejects redistributed namespace rows even when the published
     const wiki=name.split('-')[0], xml=[wiki,date,name,size,sha1];
     const page={version:1,start_page:0,index_byte_offset:0,requested_limit:null,pages_seen:pages,expected_input_pages:pages,
       page_index_identity:{device_major:0,device_minor:0,inode:1,size:100,mtime_ns:0}};
-    async function verify(counts,inputs,aliases){
+    async function verify(counts,inputs,aliases,unavailable=0){
       const namespaces=Object.entries(counts).map(([ns,n])=>({id:Number(ns),name:ns==='0'?'':'namespace '+ns,
-        kind:ns==='0'?'language':null,input_rows:n,compile_only_rows:ns==='0'?0:n,source_unavailable_rows:ns==='0'?n:0,
-        dispatched_rows:0,expanded_pages:0,fallback_pages:0,duplicate_rows:0}));
+        kind:ns==='0'?'language':null,input_rows:n,compile_only_rows:ns==='0'?0:n,source_unavailable_rows:ns==='0'?unavailable:0,
+        dispatched_rows:ns==='0'?n-unavailable:0,expanded_pages:ns==='0'?n-unavailable:0,fallback_pages:0,duplicate_rows:0}));
       if(aliases!==undefined) for(const row of namespaces){
         row.alias_pages=row.id===0?aliases:0;
         if(row.id===0){row.expanded_pages=row.dispatched_rows=row.input_rows;row.source_unavailable_rows=0;}
@@ -4419,6 +4419,10 @@ test('source census rejects redistributed namespace rows even when the published
         namespace_coverage_report:'namespace-coverage.json',namespace_coverage_totals:totals,build_inputs:{files:inputs}});
       await writeFile(path.join(root,'complete.json'),seal);
       return verifyPublicationEvidence(root,wiki,'empty',sha(seal),sha(JSON.stringify(inputs)),true);
+    }
+    if(namespace_rows[0]){
+      const limit=namespace_rows[0]-cases[name].verified_main_wikitext_pages;
+      await assert.rejects(verify(namespace_rows,[xml],undefined,limit+1),/main source availability differs from reviewed XML/);
     }
     const changed={...namespace_rows};
     const donor=Object.keys(changed).find(k=>k!=='0' && changed[k]>0);assert.ok(donor);
@@ -4436,14 +4440,16 @@ test('source census rejects redistributed namespace rows even when the published
       // census which silently moves a compile-only namespace redirect.
       const selected=sha(await readFile(path.join(root,'complete.json'))), source=sha(JSON.stringify([xml]));
       const redirects=cases[name].redirect_rows;
-      async function reader(redirect_rows){
+      async function reader(redirect_rows, source_availability){
         const body=JSON.stringify({records:0,status:'passed',scan_complete:true,publication_manifest_sha256:selected,
-          source_inventory_sha256:source,source_xml_page_coverage:{input_pages:pages,namespaces_checked:true,namespace_rows,redirect_rows}});
+          source_inventory_sha256:source,source_xml_page_coverage:{input_pages:pages,namespaces_checked:true,namespace_rows,redirect_rows,source_availability}});
         await writeFile(path.join(root,'reader.json'),body);
         return nativeScan({sha:selected,count:'0',summary:'reader.json',summarySha:sha(body)}, selected,root,source,
           actual.namespaceCoverageTotals,actual.pageCounts);
       }
-      assert.equal((await reader(redirects)).nativeComparison,'matched');
+      assert.equal((await reader(redirects)).nativeXmlSourceAvailability,undefined); // Optional in older receipts.
+      assert.deepEqual((await reader(redirects,{0:[8069,0]})).nativeXmlSourceAvailability,{0:[8069,0]});
+      await assert.rejects(reader(redirects,{0:[8068,0]}),/lost verified main wikitext bodies/);
       const donor=Object.keys(redirects).find(ns=>ns!=='0' && redirects[ns]>1);
       const other=Object.keys(namespace_rows).find(ns=>ns!=='0' && ns!==donor && (redirects[ns]??0)<namespace_rows[ns]);
       assert.ok(donor && other);

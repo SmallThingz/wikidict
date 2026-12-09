@@ -705,8 +705,10 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
           assert.equal(row.source_unavailable_rows, unavailable, `Namespace ${row.id} source availability differs from reviewed source index`);
         }
       }
-      if (xmlCensus)
+      if (xmlCensus) {
         evidence.reviewedXmlRedirectBounds = sourceRedirectBounds(namespaces,xmlCensus.redirect_rows,'reviewed XML');
+        checkMainSourceAvailability(xmlCensus,namespaces.find(row=>row.id===0)?.source_unavailable_rows??0);
+      }
       if (Object.hasOwn(evidence.namespaceCoverageTotals, 'alias_pages')) {
         // Each completed fixed-kind page produces one record. Language pages
         // can produce records for multiple headings. Redirects live in aliases.
@@ -830,6 +832,11 @@ function checkNamespaceInputs(report, totals, manifest) {
     if (usesSite && Object.hasOwn(pins, 'site-info'))
       assert.equal(pins['site-info'], site, 'Site metadata coverage authority differs');
   }
+}
+
+function checkMainSourceAvailability(census,unavailable) {
+  const limit=(census.namespace_rows[0]??0)-census.verified_main_wikitext_pages;
+  assert.ok(unavailable<=limit,`Published main source availability differs from reviewed XML: at most ${limit} unavailable, got ${unavailable}`);
 }
 
 function sourceRedirectBounds(rows, redirects, source, absentRedirects) {
@@ -1197,8 +1204,11 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     const review = reviewedPageCounts[sourceHash];
     if (review) for (const key of ['namespace_rows','redirect_rows','rows_without_source'])
       if (review[key]) assert.deepEqual(census[key], review[key], `Producer ${key} differs from reviewed source index`);
-    if (pageCounts.reviewedXmlCensus) for (const key of ['namespace_rows','redirect_rows'])
-      assert.deepEqual(census[key],pageCounts.reviewedXmlCensus[key],`Producer ${key} differs from reviewed XML`);
+    if (pageCounts.reviewedXmlCensus) {
+      for (const key of ['namespace_rows','redirect_rows'])
+        assert.deepEqual(census[key],pageCounts.reviewedXmlCensus[key],`Producer ${key} differs from reviewed XML`);
+      checkMainSourceAvailability(pageCounts.reviewedXmlCensus,census.rows_without_source[0]??0);
+    }
     scan.nativeProducerPageComparison = census.namespaces_checked ? 'matched-by-namespace' : 'matched-total';
     scan.nativeProducerIndexSha256 = census.page_index_sha256;
   }
@@ -1284,6 +1294,8 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
         const unavailable = index.rows_without_source[ns] ?? 0;
         assert.ok(absent <= unavailable && unavailable <= rows[ns]-stored, `Producer source availability differs from selected XML in namespace ${ns}`);
       }
+      if (pageCounts.reviewedXmlCensus) assert.ok((counts[0]?.[0]??0)>=pageCounts.reviewedXmlCensus.verified_main_wikitext_pages,
+        'Selected XML lost verified main wikitext bodies');
       if (pageCounts.dispositions) {
         for (const row of pageCounts.dispositions) {
           if (row.kind === null) continue;

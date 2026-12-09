@@ -1994,6 +1994,7 @@ def run_audit(args, report_files):
                     if reviewed_xml is not None:
                         for key in ('namespace_rows', 'redirect_rows'):
                             require(producer_index[key] == reviewed_xml[key], f'Producer {key} differs from reviewed XML')
+                        edition_publication.verify_main_source_availability(reviewed_xml, producer_index['rows_without_source'].get('0', 0))
                     if pending is not None:
                         producer_index['fallback_pages'] = dict(pages=publication['fallback_pages'],
                             report_sha256=publication['publication_files'][publication['fallback_report']]['sha256'])
@@ -2157,6 +2158,8 @@ def run_audit(args, report_files):
                     if reviewed_xml is not None:
                         require(review.namespace_rows == reviewed_xml['namespace_rows'] and review.redirect_rows == reviewed_xml['redirect_rows'],
                                 'Selected XML namespace or redirect census differs from reviewed XML')
+                        require(review.source_availability.get('0', (0,0))[0] >= reviewed_xml['verified_main_wikitext_pages'],
+                                'Selected XML lost verified main wikitext bodies')
                     require(publication['input_pages'] == xml_pages,
                             f"Publication input pages differ from selected XML dumps: expected {xml_pages}, got {publication['input_pages']}")
                 if checkpoint is not None:
