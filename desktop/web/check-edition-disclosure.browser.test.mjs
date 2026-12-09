@@ -6785,3 +6785,45 @@ test('Reader follows the German heading past a competing first sibling body and 
   await page.waitForFunction(href=>document.activeElement?.closest('#entry a')?.getAttribute('href')===href,href,{timeout:4000});
   assert.equal(await article.locator('h1').textContent(),start);assert.equal(reads.at(-1),origin.id);
 });
+
+test('bound native Reader exports paint the same inline boxes and dictionary articles as the retained member bytes',async t=>{
+  const {parityObservation}=await import('./check-edition-viewport.mjs'), page=await auditReaderPage(t);
+  const sha=v=>createHash('sha256').update(v).digest('hex');
+  const inputs=[
+    ['elwiktionary','Wiktionary','el-wiktionary-p855-dutch','c7f755f36fa76205419fb3d78e5bc20b1a47d1d87e61504b4479844cb58123e4',
+      '../tests/fixtures/','el-wiktionary-p855-dutch.wikblb',3371,'919e1c01698ceadf0e74eb930c22c0d997dfb568ed39dc73c89b42707e390736','DPRa'],
+    ['elwiktionary','λέξη','el-wiktionary-p866-greek','ce2a5a82f4daff5269b48640d9b5d562b9330c25f9bdc7e1182eaaecb7cc9939',
+      '../../android/app/src/test/resources/el-p866/','25d77ab928cd7341e3cc64455f93db51c365aeffb6b6558975b28dfac2010667.wikblb',136161,'0eb5dfd7d1f615bf1ff542402d913eb9a463616e999718fae64a24deda3433d9','DPRY'],
+    ['zhwiktionary','거익심조','zh-geoyigsimjo-reader','4bec0ea7ebf5c5c089d21f4be9e34c781314d417c3fbd3e3e2166d82cc47d4b7',
+      '../../android/app/src/test/resources/','zh-geoyigsimjo-c06.wikblb',935,'d52e17c8ce2d72029d3eedd6f77ac0d09f665f4906bcd8a2405ecdb6d85f5291','DPRY'],
+  ];
+  for(const [edition,title,stem,receiptSha,dir,name,size,sha256,version] of inputs){
+    const qz=await readFile(new URL('../tests/fixtures/'+stem+'.qz',import.meta.url));
+    assert.equal(sha(qz),receiptSha);
+    const raw=inflateSync(qz.subarray(4));assert.equal(raw.length,qz.readUInt32BE(0));
+    const ref=JSON.parse(raw);assert.equal(ref.schema,'dict.results.v1');assert.equal(ref.entries.length,1);
+    const {source,index}=await openPublicationIndex(fileURLToPath(new URL(dir,import.meta.url)),name,{size,sha256});
+    const row=index.rows.find(r=>r.title===title);assert.ok(row);
+    const wire=decode(await source.read(row.offset,row.length),{...index.metadata,title});
+    assert.equal(wire.presentation_version,version);const [receipt]=ref.entries;
+    for(const key of ['kind','language','language_code','title'])assert.equal(receipt[key],wire[key]);
+    // The native lookup JSON omits the wire tag. Bind it from the separately
+    // pinned matching record; don't relax the version gates for general input.
+    for(const width of [390,1000]){
+      await page.setViewportSize({width,height:800});let reference;
+      for(const entry of [wire,{...receipt,presentation_version:version}]){
+        await page.evaluate(()=>scrollTo({top:0,behavior:'instant'}));
+        const view=await parityObservation(page,edition,{...entry,source_edition:edition});
+        assert.deepEqual(view.metrics.problems,{});
+        const boxes=page.locator('main .compiled-inline-box');
+        const count=await boxes.count();assert.ok(count>0);
+        const paint=[];
+        for(let i=0;i<count;i++)paint.push(sha(await boxes.nth(i).screenshot({animations:'disabled'})));
+        const actions=await page.locator('main a').evaluateAll(nodes=>nodes.map(a=>[a.textContent,a.getAttribute('href')]));
+        const result={view,paint,actions};
+        if(reference)assert.deepEqual(result,reference,title+' at '+width);else reference=result;
+      }
+      t.diagnostic(title+' / '+width+'px / '+reference.paint.length+' inline boxes / '+reference.view.viewportPngSha256);
+    }
+  }
+});

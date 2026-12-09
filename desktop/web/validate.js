@@ -682,9 +682,42 @@ export function validateActionGroupSpan(span){
 const inlineBoxSides = ['top','right','bottom','left'];
 const inlineBoxRgb = value => typeof value === 'string' && /^#[0-9a-f]{6}$/.test(value);
 
+const invalidInlineBox=()=>{throw Error('Invalid compiled inline box group');};
+const boxRecord=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+const boxFields=(v,names)=>boxRecord(v)&&Object.keys(v).length===names.length&&names.every(k=>Object.hasOwn(v,k));
+function boxTag(v) {
+  if(!boxRecord(v))invalidInlineBox();
+  const keys=Object.keys(v);
+  if(keys.length!==1)invalidInlineBox();
+  return keys[0];
+}
+// Blob decoding supplies {kind, ...}; native Reader JSON serializes these
+// two compiled Zig unions as {tag: payload}. Read both without rewriting an
+// entry (lookup, reuse and the native bridge retain the original object).
+export function inlineBoxEdgeFields(edge) {
+  if(!boxRecord(edge))invalidInlineBox();
+  if(Object.hasOwn(edge,'kind')){
+    if(!boxFields(edge,edge.kind==='none'||edge.kind==='hidden'?['kind']:['kind','width','color']))invalidInlineBox();
+    return edge;
+  }
+  const kind=boxTag(edge),line=edge[kind];
+  if(kind==='none'||kind==='hidden'){
+    if(!boxFields(line,[]))invalidInlineBox();
+    return {kind};
+  }
+  if(!['solid','dotted','dashed'].includes(kind)||!boxFields(line,['width','color']))invalidInlineBox();
+  const ink=boxTag(line.color),v=line.color[ink];
+  let color;
+  if(ink==='rgb')color={kind:ink,value:v};
+  else if(ink==='light_dark'&&boxFields(v,['light','dark']))color={kind:ink,light:v.light,dark:v.dark};
+  else if((ink==='current_color'||ink==='transparent')&&boxFields(v,[]))color={kind:ink};
+  else invalidInlineBox();
+  return {kind,width:line.width,color};
+}
+
 export function validateInlineBoxSpan(owner,allowPhonos=false,allowAtomic=false) {
   let budget=1048576;
-  const invalid=()=>{throw Error('Invalid compiled inline box group');};
+  const invalid=invalidInlineBox;
   const check=(accept)=>{if(!accept)invalid();};
   const length=(value,units,signed=false)=>{
     check(value && units.includes(value.unit) && Number.isFinite(value.value) &&
@@ -692,7 +725,7 @@ export function validateInlineBoxSpan(owner,allowPhonos=false,allowAtomic=false)
   };
   const borders=value=>{
     for(const side of inlineBoxSides){
-      const edge=value?.[side];check(edge&&['none','hidden','solid','dotted','dashed'].includes(edge.kind));
+      const edge=inlineBoxEdgeFields(value?.[side]);check(['none','hidden','solid','dotted','dashed'].includes(edge.kind));
       if(edge.kind==='none'||edge.kind==='hidden')continue;
       length(edge.width,['px','em']);
       const color=edge.color;check(color&&['current_color','transparent','rgb','light_dark'].includes(color.kind));
@@ -780,11 +813,11 @@ export function validateInlineBoxSpan(owner,allowPhonos=false,allowAtomic=false)
         audioChild.text===''&&!audioChild.trail&&typeof audioChild.tooltip==='string'&&!!audioChild.tooltip&&
         !audioChild.image&&!audioChild.ruby&&!audioChild.inline_box_group&&!audioChild.inline_action_group&&
         !audioChild.inline_padding_group&&!audioChild.clipped_absolute&&!audioChild.citation_marker);
-      const edge=group.border.top;
+      const edge=inlineBoxEdgeFields(group.border.top);
       check((group.radius==null||group.radius.unit==='px')&&
         (edge.kind==='none'||edge.kind==='solid'&&edge.color?.kind==='rgb')&&
         inlineBoxSides.every(side=>{
-          const other=group.border[side];
+          const other=inlineBoxEdgeFields(group.border[side]);
           return other.kind===edge.kind&&(edge.kind==='none'||other.width.unit===edge.width.unit&&
             other.width.value===edge.width.value&&other.color.kind==='rgb'&&other.color.value===edge.color.value);
         }));
@@ -834,19 +867,19 @@ export function validateInlineBoxSpan(owner,allowPhonos=false,allowAtomic=false)
       }
     }
     if(group.spans.length===0){
-      const top=group.border.top;
+      const top=inlineBoxEdgeFields(group.border.top);
       check(depth===0&&!action&&!inAction&&value.tooltip==null&&value.inline_style==null&&!(value.explanation??'')&&
         group.overlays.length===0&&group.radius==null&&inlineBoxSides.every(side=>group.padding[side].value===0)&&
         top.kind==='solid'&&top.width.unit==='px'&&top.width.value===1&&top.color.kind==='current_color'&&
-        ['left','right','bottom'].every(side=>group.border[side].kind==='none'));
+        ['left','right','bottom'].every(side=>inlineBoxEdgeFields(group.border[side]).kind==='none'));
       return false;
     }
     if(group.radius!=null){
       length(group.radius,['px','percent']);
-      const edge=group.border.top;
+      const edge=inlineBoxEdgeFields(group.border.top);
       if(!audioChild||edge.kind!=='none'){
         check(group.overlays.length===0&&(edge.kind==='solid'||edge.kind==='dotted')&&edge.color.kind==='rgb');
-        for(const side of inlineBoxSides){const x=group.border[side];check(x.kind===edge.kind&&x.color.kind==='rgb'&&x.color.value===edge.color.value&&x.width.unit===edge.width.unit&&x.width.value===edge.width.value);}
+        for(const side of inlineBoxSides){const x=inlineBoxEdgeFields(group.border[side]);check(x.kind===edge.kind&&x.color.kind==='rgb'&&x.color.value===edge.color.value&&x.width.unit===edge.width.unit&&x.width.value===edge.width.value);}
       }
     }
     for(const overlay of group.overlays){

@@ -50,7 +50,7 @@ function darkReadingInk(foreground,background){
   return '#'+mix(low).map(channel=>channel.toString(16).padStart(2,'0')).join('');
 }
 import {pageCreationForm} from './page-creation.js';
-import {safeURL,linkTargetParts,sourceSpecialPageURL,validateDescriptionBody,validateDarkForeground,validateContainerBlock,validateCellMetrics,validateRuby,validateRubyOwner,validateRubySpan,validateActionGroupSpan,validateInlineBoxSpan,validateFigureIntrinsicSize,validateClippedSpan,validateAudioControl,validateWrappedHeading,validateTableDisclosure,validateTableCaptionDisclosure} from './validate.js';
+import {safeURL,linkTargetParts,sourceSpecialPageURL,validateDescriptionBody,validateDarkForeground,validateContainerBlock,validateCellMetrics,validateRuby,validateRubyOwner,validateRubySpan,validateActionGroupSpan,inlineBoxEdgeFields,validateInlineBoxSpan,validateFigureIntrinsicSize,validateClippedSpan,validateAudioControl,validateWrappedHeading,validateTableDisclosure,validateTableCaptionDisclosure} from './validate.js';
 import {validateColumnBreakInside,validateSourceAnchor,validateSourceAnchorDestinations,validateHeadingContentDestinations} from './validate.js';
 import {validateInlineDestinationList,validateInlineDestinationEntry} from './validate.js';
 import {validateResponsiveCaptionTable,validateCellBoxHeight,validateTablePrincipalViewport} from './validate.js';
@@ -228,7 +228,7 @@ function rubySpans(value,onLink,explanations,withinSummary,cellBackground,contex
 const inlineBoxEdges=['top','right','bottom','left'];
 function inlineBoxBorders(element,border,resolveLength=styleLength){
   for(const side of inlineBoxEdges){
-    const edge=border[side];
+    const edge=inlineBoxEdgeFields(border[side]);
     let value=edge.kind;
     if(edge.width){
       const color=edge.color;
