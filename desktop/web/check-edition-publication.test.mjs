@@ -4200,11 +4200,53 @@ test('full native redirect receipts cannot contradict their own named language v
     await writeFile(path.join(dir,'scan.json'),raw);
     return nativeScan({sha:generation,count:'2',summary:'scan.json',summarySha:sha(raw)},generation,dir);
   };
-  const neutral={kind:'language',language:null,neutral:true,direct_language_follows:0,language_follows_sha256:zero};
-  assert.deepEqual((await scan([neutral,v])).nativeDirectLanguageRedirectViews,[['日本語',1,frame]]);
+  const feature={kind:'sign-gloss',language:null,neutral:false,alias_matches:1,direct_language_follows:0,language_follows_sha256:zero};
+  assert.deepEqual((await scan([feature,v])).nativeDirectLanguageRedirectViews,[['日本語',1,frame]]);
   for(const [bad,message] of [
-    [[v,v],/duplicate language redirect view/],[[{...v,language:'\ud800'}],/language redirect view/],
+    [[v,v],/Duplicate native alias count owner/],[[{...v,language:'\ud800'}],/alias count owner/],
     [[{...v,alias_matches:0}],/redirect follows in language view/],[[{...v,language:'日本語2'}],/disagree with the aggregate/],
-    [[{...v,direct_language_follows:0}],/language redirect view/],[[v,{...neutral,direct_language_follows:1}],/Nonlanguage view/]
+    [[{...v,direct_language_follows:0}],/language redirect view/],[[v,{...feature,direct_language_follows:1}],/Nonlanguage view/],
+    [[v],/disagree with total selections/],[[v,{...feature,alias_matches:null}],/Invalid native per-view alias count/],
+    [[v,{...feature,matches:0}],/Invalid native per-view alias count/],
+    [[v,feature,feature],/Duplicate native alias count owner/],
+    [[v,{...feature,kind:'language',neutral:true}],/cannot coexist with named/]
   ])await assert.rejects(scan(bad),message);
+});
+
+test('compact alias count fingerprints include fixed, neutral and empty views, not just a global total',async t=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'view-counts-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const seal=sha('private selection');
+  const frame=(kind,n)=>Buffer.concat([Buffer.from(kind+'\0\0'),Buffer.from([0,0,0,0,0,0,0,n])]);
+  const expected=sha(Buffer.concat([frame('language',4),frame('sign_gloss',1),frame('thesaurus',0)]));
+  const stat={members:3,completedMembers:3,indexFailures:0,indexed:5,decoded:5,views:[5,5],
+    byKind:{alias:5},decodedAliasSources:{'0/language':4,'101/sign_gloss':1},aliasOverlay:{checked:0,collisions:0}};
+  const members=[['aliases.wikblb'],['thesaurus.wikblb'],['sign-gloss.wikblb.xz']];
+  const check=async(counts,extra={},overrides={},files=members)=>{
+    const raw=JSON.stringify({publication_manifest_sha256:seal,scan_complete:true,status:'passed',records:5,
+      alias_views:5,alias_view_counts_sha256:counts,...extra});
+    await writeFile(path.join(dir,'result.json'),raw);
+    const scan=await nativeScan({sha:seal,count:'5',summary:'result.json',summarySha:sha(raw)},seal,dir);
+    return editionCoverage({...stat,...overrides},scan,files);
+  };
+  const v=[
+    {kind:'thesaurus',neutral:false,language:null,matches:0},
+    {kind:'sign-gloss',neutral:false,language:null,alias_matches:1,matches:1},
+    {kind:'language',neutral:true,language:null,alias_matches:4,matches:4}];
+  for(const extra of [{},{views:v}]){
+    const r=await check(expected,extra);assert.equal(r.nativeAliasViewCountComparison,'matched');
+    assert.equal(r.webAliasViewCountsSha256,expected);assert.equal(r.nativeAliasViewCounts,undefined);
+  }
+  const withoutEmpty=sha(Buffer.concat([frame('language',4),frame('sign_gloss',1)]));
+  const bad=await check(withoutEmpty,{views:v.slice(1)});
+  assert.equal(bad.nativeAliasSelectionComparison,'matched');assert.equal(bad.nativeAliasViewCountComparison,'different');
+  assert.deepEqual(bad.aliasViewCountDifferences,{views:1,examples:[{kind:'thesaurus',heading:null,web:0,native:null}]});
+  assert.equal(bad.readerReviewPending,true);
+  await assert.rejects(check(withoutEmpty,{views:v}),/disagree with fingerprint/);
+  await assert.rejects(check('not a digest'),/Invalid native per-view alias count fingerprint/);
+  for(const [overrides,why] of [[{indexFailures:1},'incomplete-web-index'],[{decoded:4},'incomplete-web-decode'],
+    [{aliasOverlay:{checked:0,collisions:1}},'reader-key-collision']]){
+    const r=await check(expected,{},overrides);assert.equal(r.nativeAliasViewCountComparison,why);
+    assert.equal(r.webAliasViewCountsSha256,undefined);
+  }
+  const old=await check(undefined);assert.equal(old.nativeAliasSelectionComparison,'matched');assert.equal(old.nativeAliasViewCountComparison,undefined);
 });

@@ -3930,11 +3930,19 @@ class PresentationDiagnosticTests(unittest.TestCase):
                     if mode in ('ok', 'findings'):
                         self.assertEqual(rc, 0 if mode == 'ok' else 1)
                         self.assertEqual(summary['status'], 'passed' if mode == 'ok' else 'failed')
+                        # The paired Web intake reads the compact stdout receipt, not
+                        # the full report. Do not silently drop either view proof.
+                        counts = hashlib.sha256(b'language\0Test\0' + bytes(8)).hexdigest()
                         for result in (summary, full):
                             self.assertEqual((result['publication_manifest_sha256'], result['records']), (seal, 1))
+                            self.assertEqual(result['alias_view_counts_sha256'], counts)
+                            self.assertEqual(result['direct_language_redirects'], dict(count=0, sha256=hashlib.sha256(
+                                b'language\0Test\0' + bytes(32)).hexdigest()))
                     else:
                         self.assertNotEqual(rc, 0)
                         for result in (summary, full):
+                            self.assertNotIn('direct_language_redirects', result)
+                            self.assertNotIn('alias_view_counts_sha256', result)
                             self.assertEqual(result['status'], 'error')
                             self.assertNotIn('records', result)
                             self.assertNotIn('publication_manifest_sha256', result)
@@ -3967,6 +3975,8 @@ class PresentationDiagnosticTests(unittest.TestCase):
             if summary_json:
                 expected = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'error',
                     'records', 'empty_language_records', 'search_keys_sha256', 'redirect_edges_sha256',
+                    'alias_views', 'alias_view_counts_sha256', 'direct_language_redirects', 'section_destinations_sha256',
+                    'direct_body_destinations', 'direct_definition_runs', 'direct_tables', 'sense_owners',
                     'language_record_count_mismatches', 'language_destination_mismatches') if k in result}
                 if 'issues' in result:
                     expected['review_fields'] = len(result['issues'])
