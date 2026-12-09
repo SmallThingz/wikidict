@@ -1050,6 +1050,16 @@ function figureView(value,onLink,explanations,context={}){
   if(value.frame_min_width!=null)frame.style.minWidth=styleLength(value.frame_min_width);
   if(value.placement.startsWith('float_'))frame.style.cssFloat=value.placement.slice(6);
   const video=value.video_content!=null, missing=value.missing_content;
+  // An oversized right float overflows toward the inaccessible left edge.
+  // Bound the frame from its right anchor, and scroll without scaling the image.
+  // The left margin still separates the float from wrapping text; it need not
+  // take space away from a frame that fits on a line by itself.
+  const containImage=!video&&!missing&&value.placement==='float_right';
+  if(containImage){
+    frame.style.boxSizing='border-box';
+    frame.style.overflowX='auto';
+    frame.style.maxWidth=`calc(100% - ${frame.style.marginRight})`;
+  }
   let imageBox;
   if(missing){
     const label=missing.label;
@@ -1079,12 +1089,21 @@ function figureView(value,onLink,explanations,context={}){
       imageBox.style.width=knownWidth?image.style.width:'max-content';
     }
     const css=getComputedStyle(imageBox),box=imageBox.getBoundingClientRect();
-    frame.style.width=(box.width+parseFloat(css.marginLeft)+parseFloat(css.marginRight))+'px';
+    const width=box.width+parseFloat(css.marginLeft)+parseFloat(css.marginRight);
+    if(containImage){
+      const style=getComputedStyle(frame);
+      const border=parseFloat(style.borderLeftWidth)+parseFloat(style.borderRightWidth);
+      frame.style.width=(width+border)+'px';
+      if(value.frame_min_width!=null)
+        frame.style.minWidth=`min(${frame.style.maxWidth}, calc(${styleLength(value.frame_min_width)} + ${border}px))`;
+    }else frame.style.width=width+'px';
   };
   image?.addEventListener('wikidict-image-geometry',size);queueMicrotask(size);
   const hasCaption=value.caption_blocks!=null?value.caption_blocks.length>0:value.caption?.length>0;
   if(hasCaption||Object.values(value.caption_padding).some(v=>v.value!==0)){
     const caption=node('figcaption');caption.style.cssText='display:block;box-sizing:border-box;overflow-wrap:anywhere;';styleEdges(caption,'padding',value.caption_padding);caption.style.background=figureColor(value.caption_background,'var(--surface)');caption.style.color=figureColor(value.caption_foreground,'var(--fg)');caption.style.fontSize=`calc(var(--wikidict-normal-body-size) * ${value.caption_font_scale})`;caption.style.lineHeight=styleLength(value.caption_line_height);if(value.caption_text_align!=null)caption.style.textAlign=value.caption_text_align;
+    // Keep the caption in view when the image needs horizontal scrolling.
+    if(containImage){caption.style.position='sticky';caption.style.insetInlineStart='0';}
     // Keep inherited authored ink inside anchors, where the global link palette
     // would otherwise replace it. Only native ink may adapt to an authored surface.
     const surface=value.caption_background.kind==='rgb'?value.caption_background.value:value.caption_background.kind==='transparent'?(value.frame_background.kind==='rgb'?value.frame_background.value:value.frame_background.kind==='transparent'?context.background:null):null;
