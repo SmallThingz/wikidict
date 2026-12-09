@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check an existing producer page index against dated source SQL before a build.
+"""Check the original XML or an existing producer page index against dated page SQL before a build.
 
 Offline and read-only. Needs neither a Reader executable nor an output
 publication. A passing source comparison is not a compiled-edition result.
@@ -22,7 +22,7 @@ from download_wiktionaries import JOBS, files_from_status, read_saved_status, so
 from edition_publication import selected_page_ranges
 from source_definition_audit import SourcePageAudit, CompressedDigestReader, check_site_namespaces
 from raw_export_extents import EXPORT, OriginalTextSlices
-from page_index_audit import PageIdMembership, mark_page_id, selected_index_census, selected_sql_input, verify_source_page_sql
+from page_index_audit import ExportSqlRows, PageIdMembership, mark_page_id, selected_index_census, selected_sql_input, verify_source_page_sql
 
 
 def selected_source_files(edition, date, inventory_sha256, dumpstatus):
@@ -145,7 +145,7 @@ class RedirectDestinations:
         return dict(distinct_local_titles=len(self.local), **counts)
 
 
-def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_slices=None, writer_dump=None, redirect_destinations=None):
+def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_slices=None, writer_dump=None, redirect_destinations=None, collect_sql_rows=None):
     # Discovery has already validated every member name and role: only
     # metacurrentdump may end in .bz2. Do not infer completeness from a glob.
     selected = {name:(size, sha1) for _, _, name, size, sha1 in source_files if name.endswith('.bz2')}
@@ -161,8 +161,16 @@ def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_
         raise ValueError('A raw Writer dump comparison requires absolute original coordinates')
     if redirect_destinations is not None and page_ids is None:
         raise ValueError('Redirect destination comparison requires all XML/index pages')
+    if collect_sql_rows is not None and page_ids is not None:
+        raise ValueError('Original XML rows and producer index rows require separate comparisons')
     measured = OriginalTextSlices() if original_slices is not None else None
-    pages = SourcePageAudit(page_ids) if page_ids is not None else None
+    pages = SourcePageAudit(page_ids) if page_ids is not None or collect_sql_rows is not None else None
+    revision_bands = {} if collect_sql_rows is not None else None
+    if collect_sql_rows is not None:
+        pages.namespace_authority = registry
+    edition, = {wiki for wiki, _, _, _, _ in source_files}
+    if registry is not None and registry.wiki != edition:
+        raise ValueError('XML inventory and namespace registry select different editions')
     ranges = selected_page_ranges(selected)
     for path in paths:
         size, digest = selected[path.name]
@@ -184,7 +192,8 @@ def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_
                     reader = CompressedDigestReader(stream)
                     with bz2.BZ2File(reader) as xml, (writer_dump.open('rb') if writer_dump is not None else nullcontext()) as staged:
                         source = MatchedWriterStream(xml, staged) if staged is not None else xml
-                        pages.read_member(source, registry.wiki, ranges.get(path.name), original_slices=measured,
+                        pages.read_member(source, edition, ranges.get(path.name), original_slices=measured,
+                                          revision_bands=revision_bands, collect_sql_rows=collect_sql_rows,
                                           indexed_page=redirect_destinations.page if redirect_destinations is not None else None)
                         if measured is not None:
                             coordinates = measured.compare(original_slices, xml.tell())
@@ -196,11 +205,21 @@ def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_
                 raise ValueError(f'{path.name}: {error}') from error
             if file_binding(path) != before:
                 raise ValueError(f'XML member changed during comparison: {path.name}')
-    result = dict(source_xml_namespace_headers=dict(registry_sha256=registry.sha256,
-        namespaces_per_member=len(registry.routes), member_sha1={name:digest for name, (_, digest) in selected.items()}))
+    member_sha1 = {name:digest for name, (_, digest) in selected.items()}
+    result = {}
+    if registry is not None:
+        result['source_xml_namespace_headers'] = dict(registry_sha256=registry.sha256,
+            namespaces_per_member=len(registry.routes), member_sha1=member_sha1)
+    if collect_sql_rows is not None:
+        result['original_xml_revisions'] = dict(member_sha1=member_sha1, namespace_rows=pages.namespace_rows,
+            main_text_rows=pages.main_text_rows, all_main_bodies_stored=pages.main_text_rows.keys() <= {'stored'},
+            measured_main_size_rows=pages.matched_main_text_size_rows, measured_main_bytes=pages.matched_main_text_bytes,
+            redirect_rows=pages.redirect_rows, wikitext_availability=pages.source_availability,
+            distinct_current_revisions=sum(mask.bit_count() for mask in revision_bands.values()),
+            matched_main_text_sha1=pages.matched_main_text_sha1_rows, matched_revision_sha1=pages.matched_revision_sha1_rows)
     if measured is not None:
         result['source_xml_text_slices'] = coordinates
-    if pages is not None:
+    if page_ids is not None:
         result['source_xml_pages'] = dict(page_index_sha256=page_ids.finish(), namespace_rows=pages.namespace_rows,
             redirect_rows=pages.redirect_rows, matched_revision_ids=page_ids.matched_revisions,
             matched_models=page_ids.matched_models, matched_timestamps=page_ids.matched_timestamps,
@@ -307,17 +326,28 @@ def verify_source_redirect_sql(path, edition, date, files, page_ids, *, writer_w
 
 def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_sha256=None,
            *, namespace_registry=None, registry_sha256=None, source_xml=(), verify_xml_pages=False, verify_original_offsets=False,
-           redirect_sql=None, writer_redirects=None):
+           redirect_sql=None, writer_redirects=None, source_only=False):
     if index_sha256 is not None and not re.fullmatch(r'[a-f0-9]{64}', index_sha256):
         raise ValueError('Expected a lowercase SHA-256 pin')
     rows = selected_source_files(edition, date, inventory_sha256, dumpstatus)
-    before = file_binding(index)
     if (namespace_registry is None) != (registry_sha256 is None):
         raise ValueError('Select both namespace registry and its SHA-256 pin')
     registry = None
     if namespace_registry is not None:
         from build_wiktionaries import read_pinned_namespace_routes
         registry = read_pinned_namespace_routes(namespace_registry, registry_sha256, edition, date)
+    if source_only:
+        if (index is not None or index_sha256 is not None or verify_xml_pages or verify_original_offsets
+                or redirect_sql is not None or writer_redirects is not None):
+            raise ValueError('Source-only verification cannot attest a producer index, offsets or redirect provider')
+        export_rows = ExportSqlRows(registry)
+        xml = verify_source_xml(source_xml, rows, registry, collect_sql_rows=export_rows)
+        page_check = verify_source_page_sql(page_sql, edition, date, rows, export_rows)
+        return dict(scope='original-xml-vs-page-sql', edition=edition, date=date,
+                    source_inventory_sha256=inventory_sha256, source_page_sql=page_check, **xml)
+    if index is None:
+        raise ValueError('Producer verification requires the selected page index')
+    before = file_binding(index)
     if source_xml and registry is None:
         raise ValueError('XML header verification requires the pinned namespace registry')
     if redirect_sql is not None and registry is None:
@@ -357,7 +387,10 @@ def main(argv=None):
     parser.add_argument('--source-inventory-sha256', required=True, help='Original discovery inventory pin, not a hash of the index')
     parser.add_argument('--dumpstatus', type=Path, required=True, help='Saved dumpstatus.json or dumpstatus.json.gz')
     parser.add_argument('--source-page-sql', type=Path, required=True)
-    parser.add_argument('--producer-page-index', type=Path, required=True)
+    selection = parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument('--producer-page-index', type=Path)
+    selection.add_argument('--source-only', action='store_true',
+                           help='Before compilation, compare all selected original XML revisions with page SQL. Does not verify an index, compiled edition or Reader.')
     parser.add_argument('--page-index-sha256', help='Also require an independently retained exact index digest')
     parser.add_argument('--namespace-registry', type=Path, help='Compare literal non-main title prefixes with the dated Writer registry')
     parser.add_argument('--namespace-registry-sha256', help='Required independent pin with --namespace-registry')
@@ -374,11 +407,14 @@ def main(argv=None):
                         args.source_page_sql, args.producer_page_index, args.page_index_sha256,
                         namespace_registry=args.namespace_registry, registry_sha256=args.namespace_registry_sha256,
                         source_xml=args.source_xml, verify_xml_pages=args.verify_xml_pages, verify_original_offsets=args.verify_original_offsets,
-                        redirect_sql=args.source_redirect_sql, writer_redirects=args.writer_redirects)
+                        redirect_sql=args.source_redirect_sql, writer_redirects=args.writer_redirects, source_only=args.source_only)
     except (ValueError, OSError, EOFError, zlib.error, KeyError, TypeError) as error:
         parser.exit(1, f'Source comparison failed: {error}\n')
     print(json.dumps(result, sort_keys=True))
+    if args.source_only and not result['original_xml_revisions']['all_main_bodies_stored']:
+        return 2  # Metadata matched, but unavailable bodies cannot certify compile inputs.
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())

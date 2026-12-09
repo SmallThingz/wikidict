@@ -644,6 +644,18 @@ python3 compiler/tools/verify_source_index.py --edition "$WIKI" --date "$DATE" \
     --source-page-sql "$PAGE_SQL_GZ" --producer-page-index "$PAGE_INDEX"
 ```
 
+If the edition has not yet produced an index, replace
+`--producer-page-index "$PAGE_INDEX"` with `--source-only` and pass
+`--source-xml "$PART"` for **each** original XML member in the selected
+inventory. This streams the compressed inputs in place and compares their page
+IDs, namespaces, local titles, current revisions, redirect flags, explicit
+models and eligible single-slot byte lengths to page SQL. Text and revision
+hashes are counted only when present and applicable. If any main text is
+missing, suppressed, external or a stub, the report keeps the metadata
+comparison but the command exits 2. The result is a check
+of the original sources, not evidence that an index, dictionary or rendering
+was produced.
+
 This checks page IDs, numeric namespaces, local titles, latest revisions and
 redirect flags. Model and byte-length counts are limited to explicit SQL models
 and proved single-slot index rows, respectively. An optional

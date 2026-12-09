@@ -936,6 +936,98 @@ class PublicationPageCoverageTests(unittest.TestCase):
             pin = discovery.source_inventory_sha256(items)
             yield base, wiki, date, pin, status, sql, index
 
+    def test_source_only_joins_xml_to_sql_without_a_writer_index(self):
+        import download_wiktionaries as discovery
+        import verify_source_index as check
+        from raw_export_extents import EXPORT
+        with self.alpha_source() as (base,wiki,date,_,status,sql,index):
+            index.unlink()  # Absence is expected before the first alpha build.
+            jobs=json.loads(status.read_bytes())['jobs']
+            part=base/f'{wiki}-{date}-pages-meta-current.xml.bz2'
+            header=f'<mediawiki xmlns="{EXPORT}" version="0.11"><siteinfo><dbname>{wiki}</dbname></siteinfo>'
+            text='<text bytes="3" xml:space="preserve">é&amp;</text>'
+            page=('<page><title>A:B C</title><ns>0</ns><id>3</id><revision><id>7</id>'
+                  '<timestamp>date</timestamp><model>wikitext</model><format>text/x-wiki</format>'+
+                  text+'</revision></page>')
+            source_sql=gzip.decompress(sql.read_bytes()).replace(b',3,0,0);',b',3,0,3);')
+            def pin_files(parts):
+                for role,paths in [('metacurrentdump',parts),('pagetable',[sql])]:
+                    jobs[role]['files']={p.name:dict(size=p.stat().st_size,
+                        sha1=hashlib.sha1(p.read_bytes()).hexdigest(),url=f'/{wiki}/{date}/{p.name}') for p in paths}
+                status.write_text(json.dumps(dict(jobs=jobs)))
+                return discovery.source_inventory_sha256(discovery.files_from_status(wiki,date,discovery.JOBS,jobs))
+            def write(p,record,root=header):
+                p.write_bytes(bz2.compress((root+record+'</mediawiki>').encode()))
+            def compare(pin,parts,**kw):
+                return check.verify(wiki,date,pin,status,sql,None,source_only=True,source_xml=parts,**kw)
+            write(part,page)
+            sql.write_bytes(gzip.compress(source_sql))
+            pin=pin_files([part]); result=compare(pin,[part])
+            self.assertEqual(result['scope'],'original-xml-vs-page-sql')
+            self.assertNotIn('producer_page_index',result)
+            self.assertNotIn('page_index_sha256',result['source_page_sql'])
+            self.assertEqual(result['source_page_sql']['matched_single_slot_sizes'],1)
+            self.assertEqual(result['original_xml_revisions']['distinct_current_revisions'],1)
+            self.assertEqual(result['original_xml_revisions']['matched_revision_sha1'],0)
+            self.assertEqual(result['original_xml_revisions']['measured_main_bytes'],3)
+            with self.assertRaisesRegex(ValueError,'every selected XML'):
+                compare(pin,[])
+            with self.assertRaisesRegex(ValueError,'cannot attest'):
+                compare(pin,[part],verify_original_offsets=True)
+            for record,message in [
+                    (page.replace('bytes="3"','bytes="4"'),'revision size'),
+                    (page.replace('<title>A:B C','<title>A C:B'),'local titles differ'),
+                    (page.replace('<id>7','<id>8'),'latest revision'),
+                    (page.replace(text,text+text),'Ambiguous original main text'),
+                    (page+page.replace('<id>7','<id>8'),'Duplicate XML page ID')]:
+                write(part,record)
+                with self.subTest(message=message), self.assertRaisesRegex(ValueError,message):
+                    compare(pin_files([part]),[part])
+            write(part,page,header.replace('0.11','0.10'))
+            with self.assertRaisesRegex(ValueError,'complete 0.11'):
+                compare(pin_files([part]),[part])
+            sql.write_bytes(gzip.compress(source_sql.replace(b',3,0,3);',b',3,0,4);')))
+            write(part,page)
+            with self.assertRaisesRegex(ValueError,'single-slot size'):
+                compare(pin_files([part]),[part])
+            # An auxiliary slot makes page_len aggregate. The direct main
+            # slot's bytes still get checked, but never claim an SQL size match.
+            write(part,page.replace('</revision>','<content><role>aux</role></content></revision>'))
+            self.assertEqual(compare(pin_files([part]),[part])['source_page_sql']['matched_single_slot_sizes'],0)
+            for empty, disposition in [('', 'missing'), ('<text deleted="deleted"/>','suppressed'),
+                    ('<text location="tt:3" bytes="4"/>','external'), ('<text bytes="4"/>','stub')]:
+                write(part,page.replace(text,empty))
+                pin=pin_files([part])
+                result=compare(pin,[part])
+                self.assertEqual(result['original_xml_revisions']['main_text_rows'],{disposition:1})
+                self.assertFalse(result['original_xml_revisions']['all_main_bodies_stored'])
+                self.assertEqual(result['source_page_sql']['matched_single_slot_sizes'],0)
+            cli=subprocess.run([sys.executable,check.__file__,'--source-only','--edition',wiki,'--date',date,
+                '--source-inventory-sha256',pin,'--dumpstatus',str(status),'--source-page-sql',str(sql),
+                '--source-xml',str(part)],capture_output=True,text=True)
+            self.assertEqual(cli.returncode,2,cli.stderr)
+            self.assertFalse(json.loads(cli.stdout)['original_xml_revisions']['all_main_bodies_stored'])
+            parts=[base/f'{wiki}-{date}-pages-meta-current{i}.xml-p{i}p{i}.bz2' for i in (3,4)]
+            write(parts[0],page);write(parts[1],page.replace('<id>3','<id>4'))
+            with self.assertRaisesRegex(ValueError,'Duplicate XML current revision ID'):
+                compare(pin_files(parts),parts)
+            write(parts[1],page.replace('<id>3','<id>5').replace('<id>7','<id>8'))
+            with self.assertRaisesRegex(ValueError,'out-of-range XML page ID'):
+                compare(pin_files(parts),parts)
+            write(parts[1],page.replace('A:B C','D').replace('<id>3','<id>4').replace('<id>7','<id>8'))
+            sql.write_bytes(gzip.compress(source_sql.replace(b',3,0,3);',b",3,0,3),('D',0,8,'wikitext',4,0,3);")))
+            pin=pin_files(parts); joined=compare(pin,parts[::-1])
+            self.assertEqual(joined['source_page_sql']['matched_pages'],2)
+            self.assertEqual(joined['original_xml_revisions']['measured_main_bytes'],6)
+            self.assertEqual(joined['original_xml_revisions']['main_text_rows'],{'stored':2})
+            changed=parts[1].read_bytes()
+            # Same contents with a different legal compression level must
+            # still fail selection even when the byte size is unchanged.
+            parts[1].write_bytes(b'BZh1'+changed[4:])
+            with self.assertRaisesRegex(ValueError,'digest differs'):
+                compare(pin,parts)
+
+
     def test_alpha_index_check_needs_no_generation_tree_and_keeps_main_namespace_colons(self):
         import verify_source_index as source_check
         with self.alpha_source() as (base,wiki,date,pin,status,sql,index):
