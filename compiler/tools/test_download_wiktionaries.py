@@ -727,6 +727,65 @@ class SavedDiscoveryTests(unittest.TestCase):
                              [('igwiktionary-20261001-pages-meta-current.xml.bz2','6594377ad4508fb2156743483b017af5c1b1cf4b')])
             self.assertEqual(d.select_manifest_files({'files':rows}), rows)
 
+    def test_offline_payload_check_reads_retained_sql_without_staging_missing_members(self):
+        data=Path(__file__).parent/'testdata'
+        sources=[('gvwiktionary','gv-current-figure','27317010adfaee2635170159ef60c5f158ae47ae8bdba56f3630d9133c80d0a6'),
+                 ('igwiktionary','ig-selected-figure-png','88a013b337637e69be817052a2bda0e95d356e60f07997ffe837fef95cd80fca')]
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            args=['download','--resume','--plan','--output',tmp,'--wikis',*(wiki for wiki,_,_ in sources)]
+            files=[]
+            for wiki,folder,pin in sources:
+                status=data/folder/'dumpstatus.json.gz'
+                files+=d.files_from_status(wiki,'20261001',d.JOBS,json.loads(gzip.decompress(status.read_bytes()))['jobs'])
+                args+=['--check-dumpstatus',str(status),pin,'--check-input-directory',str(status.parent)]
+            saved=root/'manifest.json'
+            saved.write_text(json.dumps({'files':files}))
+            with patch.object(sys,'argv',args),patch.object(d,'download_all',side_effect=AssertionError('not a transfer')), \
+                 patch('builtins.print') as printed,self.assertRaises(SystemExit) as incomplete:
+                d.main()
+            result=str(incomplete.exception)
+            for wiki,total in [('gvwiktionary',50101),('igwiktionary',128794)]:
+                self.assertIn(f'{wiki}/20261001: 3/10 input files verified ({total} bytes)',result)
+                self.assertIn(wiki+'-20261001-pages-meta-current.xml.bz2: missing',result)
+            self.assertEqual(result.count(': missing'),14)
+            printed.assert_not_called()
+            self.assertEqual(list(root.iterdir()),[saved])
+
+    def test_offline_payload_check_distinguishes_good_corrupt_incomplete_and_linked_inputs(self):
+        wiki,date='igwiktionary','20261001'
+        name=f'{wiki}-{date}-pages-meta-current.xml.bz2'
+        original=b'controlled compressed-byte identity'
+        row=dict(wiki=wiki,date=date,name=name,url=f'{d.BASE}/{wiki}/{date}/{name}',
+                 size=len(original),sha1=hashlib.sha1(original).hexdigest())
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); directory=root/'selected'; directory.mkdir()
+            payload=directory/name; payload.write_bytes(original)
+            (root/'manifest.json').write_text(json.dumps({'files':[row]}))
+            status=root/'status.json'
+            status.write_text(json.dumps({'jobs':{'metacurrentdump':{'status':'done','files':{name:row}}}}))
+            args=['download','--resume','--plan','--xml-only','--output',tmp,'--wikis',wiki,
+                  '--check-dumpstatus',str(status),hashlib.sha256(status.read_bytes()).hexdigest(),
+                  '--check-input-directory',str(directory)]
+            with patch.object(sys,'argv',args),patch.object(d,'download_all',side_effect=AssertionError('not a transfer')):
+                with patch('builtins.print') as success:
+                    d.main()
+                success.assert_any_call(f'{wiki}/{date}: 1/1 input files verified ({len(original)} bytes)')
+                for why,changed in [('SHA-1 mismatch',b'X'+original[1:]),('size mismatch',original[:-1])]:
+                    payload.write_bytes(changed)
+                    with self.assertRaisesRegex(SystemExit,why):
+                        d.main()
+                    self.assertEqual(payload.read_bytes(),changed)
+                partial=directory/(name+'.part');payload.rename(partial)
+                partial.write_bytes(original)
+                with self.assertRaisesRegex(SystemExit,': missing'):
+                    d.main()
+                payload.symlink_to(partial)
+                with self.assertRaisesRegex(SystemExit,'regular file'):
+                    d.main()
+                self.assertTrue(payload.is_symlink())
+                self.assertEqual(partial.read_bytes(),original)
+
     def test_one_offline_resume_checks_every_selected_edition_against_its_own_status(self):
         data = Path(__file__).parent/'testdata'
         witnesses = [('gvwiktionary', data/'gv-current-figure/dumpstatus.json.gz',
