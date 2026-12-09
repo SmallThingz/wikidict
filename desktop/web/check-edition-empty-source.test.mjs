@@ -44,6 +44,14 @@ test('source rejection receipts must name the selected XML and two genuinely dif
     return s.attemptedXmlRevision;
   }
   assert.equal((await read({})).field,'slot_sha1');assert.equal((await read({field:'revision_sha1'})).observed,observed);
+  const verified={slot:actual.toString(36),revision:actual.toString(36),observed};
+  const size={field:'bytes',declared:'35',observed:36,matching_body_sha1:verified};
+  assert.equal((await read(size)).matchingBodySha1,observed);
+  for(const w of [null,{}, {...verified,slot:undefined}, {...verified,revision:'0'}, {...verified,observed:'1'.repeat(40)}]){
+    assert.equal((await read({...size,matching_body_sha1:w})).matchingBodySha1,undefined);
+  }
+  assert.equal((await read({...size,declared:'18446744073709551616'})).matchingBodySha1,undefined);
+  assert.equal((await read({matching_body_sha1:verified})).matchingBodySha1,undefined);
   for(const invalid of [{declared:actual.toString(36)},{selected_inventory_sha256:sha('other')},{member:'other.xml.bz2'},
     {selected_member_sha1:'b'.repeat(40)},{revision_id:0},{declared:'garbled!'}]){
     assert.equal(await read(invalid),undefined);

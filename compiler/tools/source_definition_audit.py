@@ -674,6 +674,10 @@ class CompressedDigestReader:
         return data
 
 
+def matches_export_sha1(declared, observed):
+    return bool(declared and re.fullmatch('[0-9a-z]{1,31}', declared) and int(declared, 36) == observed)
+
+
 class RevisionMetadataMismatch(ValueError):
     """A decoded current revision disagrees with a size or digest in its own export."""
     issue = None
@@ -702,16 +706,19 @@ class SourcePageAudit:
             raise ValueError('Revision diagnostics require a standalone source census')
         mismatches = 0
 
-        def mismatch(field, expected, observed, label):
+        def mismatch(field, expected, observed, label, *, body_hashes=None):
             nonlocal mismatches
+            issue = dict(page_id=page_id, revision_id=revision_id, namespace=int(ns), field=field,
+                         declared=expected, observed=observed)
+            if body_hashes is not None:
+                issue['matching_body_sha1'] = body_hashes
             if on_revision_mismatch is None:
                 error = RevisionMetadataMismatch(f'Stored {label} differs in selected XML: {title!r} '
                     f'({edition} page {page_id}, revision {revision_id}; declared {expected}, observed {observed})')
-                error.issue = dict(page_id=page_id, revision_id=revision_id, namespace=int(ns), field=field,
-                                   declared=expected, observed=observed)
+                error.issue = issue
                 raise error
             mismatches += 1
-            on_revision_mismatch(page_id, revision_id, ns, field, expected, observed)
+            on_revision_mismatch(issue)
 
         slices = {} if original_slices is not None else None
         events = source_page_events(xml, slices)
@@ -855,16 +862,22 @@ class SourcePageAudit:
                     payload = value.encode('utf-8') if slot_hash or revision_hash or not value.isascii() else None
                     title = fields['title'].text if 'title' in fields else None
                     length = len(value) if payload is None else len(payload)
+                    # Authenticate the two independent declarations against the
+                    # same delivered bytes even when the size check fails first.
+                    digest = int.from_bytes(hashlib.sha1(payload).digest(), 'big') if slot_hash or revision_hash else None
                     if (revision_proof or slot_size is not None) and slot_size != length:
-                        mismatch('bytes', size, length, 'revision size')
+                        witness = None
+                        if revision_proof and slot_size is not None and all(
+                                matches_export_sha1(h, digest) for h in (slot_hash, revision_hash)):
+                            witness = dict(slot=slot_hash, revision=revision_hash, observed=f'{digest:040x}')
+                        mismatch('bytes', size, length, 'revision size', body_hashes=witness)
                     if revision_proof:
                         measured_size = length
                     if slot_hash or revision_hash:
-                        digest = int.from_bytes(hashlib.sha1(payload).digest(), 'big')
                         for checksum, field, label in ((slot_hash, 'slot_sha1', 'main text'), (revision_hash, 'revision_sha1', 'revision')):
                             if not checksum:
                                 continue
-                            if not re.fullmatch('[0-9a-z]{1,31}', checksum) or int(checksum, 36) != digest:
+                            if not matches_export_sha1(checksum, digest):
                                 mismatch(field, checksum, f'{digest:040x}', label+' SHA-1')
                             elif field == 'slot_sha1':
                                 self.matched_main_text_sha1_rows += 1

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {mkdir,mkdtemp,readFile,rename,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -75,6 +76,8 @@ test('actual rejected XML prefix reaches the edition issue without native or who
     .then(()=>assert.fail('false native pass'),e=>{assert.equal(e.code,2,e.stderr);return JSON.parse(e.stdout);});
   const prefix=failure.attempted_xml_revision;
   assert.ok(prefix,failure.error);
+  const observed=createHash('sha1').update('#REDIRECT [[Template:All messages]]\n').digest('hex');
+  assert.deepEqual(prefix.matching_body_sha1,{slot:digest,revision:digest,observed});
   assert.deepEqual(prefix,(JSON.parse(await readFile(report))).attempted_xml_revision);
   assert.deepEqual([prefix.selected_manifest_sha256,prefix.selected_inventory_sha256,prefix.member,prefix.selected_member_sha1],
     [seal,source,name,memberSha]);
@@ -95,7 +98,7 @@ test('actual rejected XML prefix reaches the edition issue without native or who
     const emitted=findings.filter(i=>i.problems.attemptedXmlRevision);
     if(suffix==='bound'){
       assert.equal(emitted.length,1);assert.equal(emitted[0].completeHash,seal);assert.equal(emitted[0].sourceInventorySha256,source);
-      assert.deepEqual(record.attemptedXmlRevision,{member:name,selectedMemberSha1:memberSha,pageId:589,revisionId:4834,namespace:8,field:'bytes',declared:'35',observed:36});
+      assert.deepEqual(record.attemptedXmlRevision,{member:name,selectedMemberSha1:memberSha,pageId:589,revisionId:4834,namespace:8,field:'bytes',declared:'35',observed:36,matchingBodySha1:observed});
       assert.deepEqual(emitted[0].problems.attemptedXmlRevision,record.attemptedXmlRevision);
     } else {assert.equal(emitted.length,0);assert.equal(record.attemptedXmlRevision,undefined);}
     assert.equal(JSON.parse(await readFile(path.join(out,'run.json'))).incompleteEditions,1);
