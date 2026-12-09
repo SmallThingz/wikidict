@@ -128,3 +128,13 @@ test('a repeated title uses subsequent authored prose but neither controls nor c
  assert.equal(entryClue(entry(title,code)),'Fallback title');
  assert.equal(entryClue(entry(title,code,block('definition',span('A real definition')))),'A real definition');
 });
+
+test('native-sized definition cards retain whole supplementary characters at the cutoff',()=>{
+ const check=(prefix,expected)=>{
+   const text='a'.repeat(prefix)+'😀more',value=entry(block('definition',span(text)));
+   assert.equal(entryClue(value),expected);
+   assert.equal(value.sections[0].blocks[0].spans[0].text,text);
+ };
+ check(418,'a'.repeat(418)+'😀');
+ check(419,'a'.repeat(419));
+});
