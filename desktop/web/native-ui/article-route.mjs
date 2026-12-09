@@ -1,3 +1,4 @@
+import {articleCredit} from '../article-credit.js';
 import {appendRedirectNotices} from '../redirect-notices.js';
 import {mountDecodedEntry} from './entry.mjs';
 import {loadBindings} from './bindings.mjs';
@@ -40,18 +41,7 @@ export function createArticleRoute(load = loadBindings) {
     pager.hidden = true;
     feedback.setAttribute('role', 'status');
     feedback.setAttribute('aria-atomic', 'true');
-    const credit = node('footer'), source = node('a');
-    const edition = /^[a-z0-9_-]+wiktionary$/.test(entry.source_edition || '') ?
-      entry.source_edition.slice(0, -10).replaceAll('_', '-') : '';
-    source.href = edition ? 'https://' + edition + '.wiktionary.org/' +
-      (entry.source_title ? 'wiki/' + encodeURIComponent(entry.source_title) : '') : 'https://www.wiktionary.org/';
-    source.target = '_blank';
-    source.rel = 'noopener noreferrer';
-    source.textContent = 'Wiktionary contributors';
-    const license = node('span');
-    license.textContent = 'CC BY-SA 4.0';
-    credit.append(source, license);
-    root.append(head, host, pager, feedback, credit);
+    root.append(head, host, pager, feedback, articleCredit(doc, entry));
 
     let article, observer, frame, fontDirty = false, publication = 0;
     let width, height, first, end, count, step;

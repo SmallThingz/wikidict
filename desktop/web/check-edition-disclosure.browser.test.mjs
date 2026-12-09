@@ -1238,6 +1238,57 @@ async function cherokeeNavigationMembers() {
   return dictionaries;
 }
 
+test('the compiled Cherokee article keeps both attribution links operable on the stock and native Web routes',async t=>{
+  const dictionaries=await cherokeeNavigationMembers();
+  const hit=exact(collections(dictionaries),{title:'Abandon',context:'english'});
+  const entry=await readEntry(dictionaries,hit,(d,r)=>d.source.read(r.offset,r.length));
+  assert.equal(entry.redirect.target_title,'abandon');
+  const page=await readerPage(t);
+  for(const file of ['article-route.mjs','entry.mjs','bindings.mjs'])
+    await page.route('https://reader.test/native-ui/'+file,route=>readFile(new URL('./native-ui/'+file,import.meta.url))
+      .then(body=>route.fulfill({contentType:'text/javascript',body})));
+  const license='https://creativecommons.org/licenses/by-sa/4.0/';
+  for(const width of [360,900]){
+    await page.setViewportSize({width,height:780});
+    let reference;
+    for(const native of [false,true]){
+      await page.reload();
+      await page.evaluate(async({entry,native})=>{
+        const view=document.querySelector('main');
+        if(native){
+          const {createArticleRoute}=await import('/native-ui/article-route.mjs');
+          // The attribution belongs to the shell, including after a binding load failure.
+          const route=createArticleRoute(async()=>{throw Error('Local test: binding not loaded');});
+          await route.mount({entryView:view,entry,actions:document.createElement('div')});
+          if(view.dataset.nativeArticle!=='error')throw Error('Expected article load failure');
+        }else{
+          const {renderEntry}=await import('/renderer.js');
+          view.append(renderEntry(entry,()=>{}));
+        }
+        window.followed=[];
+        view.querySelector('footer').addEventListener('click',event=>{
+          event.preventDefault();window.followed.push(event.target.closest('a')?.href);
+        });
+        await document.fonts.ready;
+      },{entry,native});
+      const footer=page.locator('footer'), source=footer.getByRole('link',{name:'Wiktionary contributors',exact:true}),
+        terms=footer.getByRole('link',{name:'CC BY-SA 4.0',exact:true});
+      assert.equal(await source.getAttribute('href'),'https://chr.wiktionary.org/wiki/abandon');
+      assert.equal(await terms.count(),1,'license is an accessible link, not plain text');
+      assert.equal(await terms.getAttribute('href'),license);
+      await footer.scrollIntoViewIfNeeded();
+      // Align the two crops to painted pixels; the preceding articles have different heights.
+      const box=await footer.boundingBox(),clip=Object.fromEntries(Object.entries(box).map(([k,v])=>[k,Math.round(v)]));
+      const paint=await page.screenshot({clip,animations:'disabled'});
+      if(!native)reference=paint;else assert.ok(paint.equals(reference),'attribution pixels differ at '+width+'px');
+      await source.focus();await page.keyboard.press('Tab');
+      assert.ok(await terms.evaluate(el=>el===document.activeElement));
+      await page.keyboard.press('Enter');
+      assert.deepEqual(await page.evaluate(()=>window.followed),[license]);
+    }
+  }
+});
+
 test('a refused native section retains the exact Cherokee redirect shown by the reference reader',async t=>{
   const dictionaries=await cherokeeNavigationMembers();
   const hit=exact(collections(dictionaries),{title:'Abandon',context:'english'});

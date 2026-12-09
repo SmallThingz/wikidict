@@ -1,3 +1,4 @@
+import {articleCredit} from './article-credit.js';
 import {appendRedirectNotices} from './redirect-notices.js';
 import {validateMissingFigure} from './missing-figure.js';
 import {missingTableFigureView} from './missing-figure-view.js';
@@ -1899,9 +1900,7 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
     }
     details.append(list);root.append(details);
   }
-  const edition=/^[a-z0-9_-]+wiktionary$/.test(entry.source_edition||'')?entry.source_edition.slice(0,-10).replaceAll('_','-'):null;
-  const source=edition?'https://'+edition+'.wiktionary.org/':'https://www.wiktionary.org/';
-  const credit=node('footer');const link=node('a','Wiktionary contributors');link.href=source+(edition&&entry.source_title?'wiki/'+encodeURIComponent(entry.source_title):'');link.target='_blank';link.rel='noopener';credit.append(link,node('span','CC BY-SA 4.0'));root.append(credit);
+  root.append(articleCredit(root.ownerDocument,entry));
   if(explanations.exteriorBoxes.length)wrapExteriorBoxes(fragment,explanations.exteriorBoxes);
   return fragment;
 }
