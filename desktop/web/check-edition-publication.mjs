@@ -48,6 +48,33 @@ export function aliasOverlayCollisions(keys,index) {
   return {count,examples};
 }
 
+// A shared DAL1 edge can be followed in one language but remain an alias
+// page in another. Join only direct language targets, excluding one-hop
+// alias-to-alias selections. Do not retain any ordinary index or record body.
+export function directLanguageFollows(routes, keys) {
+  const targets=new Map(),frames=[];
+  for(const a of routes){
+    if(a.source_kind!=='language' || a.target_kind!=='language' || keys.get('language')?.has(a.target_key))continue;
+    let ordinals=targets.get(a.target_key);
+    if(!ordinals)targets.set(a.target_key,ordinals=[]);
+    ordinals.push(frames.length);
+    frames.push(a.source_title+'\0'+a.target_title+'\0'+a.fragment);
+  }
+  return index=>{
+    const found=[];
+    const add=ordinals=>{if(ordinals)for(const ordinal of ordinals)found.push(ordinal);};
+    if(index.rows.length<targets.size*Math.log2(index.rows.length+2)){
+      for(const row of index.rows)add(targets.get(row.title));
+    }else{
+      for(const [key,ordinals] of targets)if(findRecord(index.rows,key))add(ordinals);
+    }
+    // The native scan visits incoming source keys in order, not target order.
+    let chain=emptyKeys;
+    for(const i of found.sort((a,b)=>a-b))chain=createHash('sha256').update(chain).update(frames[i]).digest();
+    return [index.metadata.language,found.length,chain.toString('hex')];
+  };
+}
+
 // All direct rows already occur in the destination set. Only returned alias
 // records can add identities. A shared main alias contributes its own title
 // if its direct target is missing in ANY language view (not once per view).
@@ -1329,6 +1356,12 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     assert.ok(validDigest(report.section_destinations_sha256),'Invalid native section destination fingerprint');
     scan.nativeSectionDestinationsSha256 = report.section_destinations_sha256;
   }
+  if (Object.hasOwn(report,'direct_language_redirects')) {
+    const proof=report.direct_language_redirects;
+    assert.ok(proof && Number.isSafeInteger(proof.count) && proof.count>=0 &&
+      proof.count<=scan.nativeAliasViews && validDigest(proof.sha256),'Invalid native direct language redirect comparison');
+    scan.nativeDirectLanguageRedirects={count:proof.count,sha256:proof.sha256};
+  }
   if (Object.hasOwn(report,'redirect_edges_sha256')) {
     assert.ok(validDigest(report.redirect_edges_sha256),'Invalid native redirect edge fingerprint');
     scan.nativeRedirectEdgesSha256 = report.redirect_edges_sha256;
@@ -2032,6 +2065,26 @@ export function editionCoverage(stat, scan, members, mainSources) {
   if (scan.nativeSenseOwners && !['matched','no-organized-senses'].includes(coverage.nativeSenseOwnerComparison)) {
     coverage.nativeSenseOwnerComparison ??= coverage.nativeComparison;
     coverage.readerReviewPending = true;
+  }
+  if(scan.nativeDirectLanguageRedirects){
+    const languageMembers=members.filter(([name])=>name.startsWith('languages/')).length;
+    const views=stat.languageFollows;
+    if(coverage.nativeComparison!=='matched')coverage.nativeDirectLanguageRedirectComparison=coverage.nativeComparison;
+    else if(!enumerated || stat.decoded!==stat.indexed || !members.every(([name])=>isReaderMember(name)) ||
+        stat.aliasOverlay?.collisions || !Array.isArray(views) || views.length!==languageMembers ||
+        new Set(views.map(v=>v[0])).size!==views.length)coverage.nativeDirectLanguageRedirectComparison='incomplete-web-index';
+    else{
+      const hash=createHash('sha256');let count=0;
+      for(const [owner,n,chain] of views.map(([language,n,chain])=>[Buffer.from('language\0'+language+'\0'),n,chain])
+          .sort((a,b)=>Buffer.compare(a[0],b[0]))){
+        assert.ok(Number.isSafeInteger(n)&&n>=0&&validDigest(chain),'Invalid language redirect checkpoint');
+        hash.update(owner).update(chain,'hex');count+=n;
+      }
+      const sha256=hash.digest('hex');coverage.webDirectLanguageRedirects={count,sha256};
+      coverage.nativeDirectLanguageRedirectComparison=count===scan.nativeDirectLanguageRedirects.count &&
+        sha256===scan.nativeDirectLanguageRedirects.sha256 ? 'matched' : 'different';
+    }
+    if(coverage.nativeDirectLanguageRedirectComparison!=='matched')coverage.readerReviewPending=true;
   }
   // A current paired intake needs a native scan bound to these same sources.
   // Absence is incomplete evidence, not a failed native test or a lost Web view.

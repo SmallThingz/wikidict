@@ -372,7 +372,7 @@ def alias_count_mismatches(rows, views):
     return mismatches
 
 
-def extend_redirect_edges(previous, edge, kind, title):
+def redirect_edge_frame(edge, kind, title):
     source, target, fragment = edge['source_title'], edge.get('target_title'), edge.get('fragment')
     require(isinstance(target, str) and target and isinstance(fragment, str) and
             all('\0' not in field for field in (source, target, fragment)) and
@@ -387,7 +387,7 @@ def extend_redirect_edges(previous, edge, kind, title):
         require(kind == 'alias' and title == source, 'unfollowed redirect displayed a different source')
     # DAL1 forbids NUL in every field. The selected language can change
     # whether this edge is followed, but cannot change its stored destination.
-    return hashlib.sha256(previous + '\0'.join((source, target, fragment)).encode()).digest()
+    return '\0'.join((source, target, fragment)).encode()
 
 
 def check_source_redirect(entry, redirect, target, origin, reused):
@@ -683,6 +683,7 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                   scope=dict(record_kinds=list(SUPPORTED_KINDS),
                              inventory='native language accounting and emitted fixed-kind files',
                              aliases='selected CLI export view, including one-hop follows; not raw DAL1 coverage',
+                             direct_language_redirects='Per named language, incoming redirects whose selected export actually follows to an ordinary language record. Not unresolved redirects, alias-to-alias hops or feature destinations.',
                              section_destinations='Ordered explicit section IDs (primary, fallback, heading content) at ordinary keys; not block/inline IDs or proof against source markup.',
                              direct_tables='Section-root tables at ordinary record keys: owner, caption runs, ordered rows/cells, header and spans, direct runs and immediate child block kinds/runs including associated ruby bases/readings. Separate link_languages count and digest bind explicit link language tags to runs within those grids. Not nested tables, style or source/DOM agreement.',
                              sense_owners='Ordinary records only: compiled sense locations, form, parent, and ordered example/quotation/note paths and direct run fields; not rich layout or independent source agreement.',
@@ -750,6 +751,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
             ordinary_keys = bytes.fromhex(summary['ordinary_keys_sha256'])
             redirect_keys = bytes.fromhex(summary['redirect_keys_sha256'])
             redirect_edges = bytes.fromhex(summary['redirect_edges_sha256'])
+            language_follows = bytes.fromhex(summary['language_follows_sha256'])
+            follow_count = summary['direct_language_follows']
             section_destinations = bytes.fromhex(summary['section_destinations_sha256'])
             definition_runs = bytes.fromhex(summary['definition_runs_sha256'])
             sense_owners = bytes.fromhex(summary['sense_owners_sha256'])
@@ -764,6 +767,7 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
             summary = dict(view, matches=0, unique_records=0, duplicate_destinations=0, empty_language_records=0)
             result['views'].append(summary)
             ordinary_keys = redirect_keys = redirect_edges = section_destinations = definition_runs = bytes(32)
+            language_follows, follow_count = bytes(32), 0
             tables, table_count = bytes(32), 0
             table_languages, language_count = bytes(32), 0
             sense_owners, sense_count = bytes(32), 0
@@ -874,7 +878,12 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                     require(isinstance(redirect, dict) and
                             source_lookup_key(view['kind'], redirect.get('source_title')) == title,
                             'alias source/query mismatch')
-                    redirect_edges = extend_redirect_edges(redirect_edges, redirect, actual_kind, actual_title)
+                    frame = redirect_edge_frame(redirect, actual_kind, actual_title)
+                    redirect_edges = hashlib.sha256(redirect_edges + frame).digest()
+                    if actual_kind == 'language' and redirect['followed']:
+                        # The returned language owner was checked against this view above.
+                        language_follows = hashlib.sha256(language_follows + frame).digest()
+                        follow_count += 1
                     if main_sources is not None and view['kind'] == 'language':
                         check_source_redirect(entry, redirect, target, 'dated page index', reused)
                         if main_fragments is not None and title in main_fragments:
@@ -1062,6 +1071,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                 summary['ordinary_keys_sha256'] = ordinary_keys.hex()
                 summary['redirect_keys_sha256'] = redirect_keys.hex()
                 summary['redirect_edges_sha256'] = redirect_edges.hex()
+                summary['language_follows_sha256'] = language_follows.hex()
+                summary['direct_language_follows'] = follow_count
                 if source_redirects is not None and source_redirects.destinations is not None:
                     summary['source_namespace_routes_sha256'] = namespace_routes.hex()
                 summary['section_destinations_sha256'] = section_destinations.hex()
@@ -1109,6 +1120,9 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
     result['search_keys_sha256'] = view_fingerprint(result['views'], 'ordinary_keys_sha256', 'redirect_keys_sha256')
     if source_redirects is not None and source_redirects.destinations is not None:
         result['source_namespace_routes_sha256'] = view_fingerprint(result['views'], 'source_namespace_routes_sha256')
+    language_views = [v for v in result['views'] if v['kind'] == 'language' and not v['neutral']]
+    result['direct_language_redirects'] = dict(count=sum(v['direct_language_follows'] for v in language_views),
+                                               sha256=view_fingerprint(language_views, 'language_follows_sha256'))
     result['redirect_edges_sha256'] = view_fingerprint(result['views'], 'redirect_edges_sha256')
     result['section_destinations_sha256'] = view_fingerprint(result['views'], 'section_destinations_sha256')
     result['direct_tables'] = dict(count=sum(v['direct_table_count'] for v in result['views']),

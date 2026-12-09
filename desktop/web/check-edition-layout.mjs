@@ -15,7 +15,7 @@ import {decode, decodeAlias} from './blob.js';
 import {activateLink,parityObservation} from './check-edition-viewport.mjs';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
 import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifySourceTableCell, verifyMemberLookup, verifySiblingLookup, siblingCatalogFor, verifyMemberFragments, verifySourceSense, reviewedBannerCheck, reviewedNativeLookup, sourcePartitionReview, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
-import {isAliasMember, isReaderMember, aliasDestinationJoin, aliasOverlayKeys, aliasOverlayCollisions, extendMainTitleUnion, resolveMainTitleOverflow, recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationInventory, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, extendDirectTables, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
+import {isAliasMember, isReaderMember, directLanguageFollows, aliasDestinationJoin, aliasOverlayKeys, aliasOverlayCollisions, extendMainTitleUnion, resolveMainTitleOverflow, recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationInventory, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, extendDirectTables, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(web, '../..');
@@ -26,6 +26,7 @@ if (process.argv.slice(2).join(' ') === '--help') {
   console.log('--require-source-pages requires source-bound selections and a distinct page and revision ID for every selected XML page, matched to the sealed producer index by page and counted by namespace. This does not attest content fidelity.');
   console.log('A --scroll-review row may specify sourceSense:{heading,code,section,text} for one directly owned visible definition. Add etymology (a compiled section anchor or explicit null for no origin) to require its recorded lexical owner. Its group must also match sourceInventorySha256 in the inventory.');
   console.log('An optional sourceLookup:{heading,code,section,name,target} checks one visible and keyboard-accessible lookup against the same source selection. Add fragment to require the exact dispatched section or sense; this does not attest that the destination exists. Optional tableCell:[table,row,cell] uses one-based direct section table, physical row and cell positions (not expanded spans).');
+  console.log('When the native scan reports direct_language_redirects, compare the incoming redirects that actually arrive at ordinary records in each named language. Matching stored edges and total counts alone do not prove these per-language arrivals. Alias-to-alias and feature results are excluded.');
   console.log('When the native scan reports direct_tables.link_languages, the edition scan also compares explicit language tags on links in the covered tables, including ruby readings. Older grid fingerprints alone do not check these tags.');
   console.log('A sourceTableCell:{heading,code,section,tableCell:[table,row,cell],text,header,rowspan,colspan} checks the drawn text and shape of one physical cell, including unlinked forms. Indices are one-based; nested tables and neighboring cells cannot supply the text.');
   console.log('--source-partitions reads [{edition,completeHash,sourceInventorySha256,titles:[{title,owners:[{code,section}],exhaustive:false}]}]. Each code needs one direct record with its own literal level-2 section and no other reviewed owner’s section. Set exhaustive only if all source owners are known. Results are in editions.jsonl and issues.jsonl; not source derivation or layout evidence. An optional owner.heading also requires the exact Reader language name, which can differ from the authored H2. Reviewed Lithuanian and Tswana cases are in desktop/web/testdata/{lt,tn}-20261001-source-partitions.json; supply a matching private selection, not a guessed digest.');
@@ -669,13 +670,14 @@ try {
     const root = path.resolve(repo, relative);
     const {members,manifest:{date}} = publicationInventory(await readPublicationManifest(root),edition,selectedStatus,completeHash);
     aliasFirst(members);
-    let overlayKeys, destinations;
+    let overlayKeys, destinations, languageFollows;
     const canonical=members.every(([name])=>isReaderMember(name));
     async function openOverlay(name,pin){
       const routes=canonical ? [] : null;
       const opened=await openEditionIndex(edition,root,name,pin,routes ? a=>routes.push(a) : undefined);
       overlayKeys=aliasOverlayKeys(opened.index);
       if(routes){
+        if(scan.nativeDirectLanguageRedirects)languageFollows=directLanguageFollows(routes,overlayKeys);
         destinations=aliasDestinationJoin(routes,overlayKeys,members,stat.aliasDestinationState);
         stat.aliasDestinationState=destinations.state;
       }
@@ -696,6 +698,7 @@ try {
     if (reviewed) stat.reviewedMembers ??= [];
     if (directNouns.size) stat.directNounRows ??= {};
     const scan = scans.get(edition);
+    if(scan.nativeDirectLanguageRedirects)stat.languageFollows ??= [];
     for (const s of mainSources.values()) if (Object.hasOwn(s,'sqlPageId')) {
       stat.sqlMainRedirectIds ??= [];
       break;
@@ -749,6 +752,9 @@ try {
           stat.aliasOverlay.collisions+=result.count;
           if(result.count)await issue({completeHash,member,memberSha256:authority.sha256},{aliasOverlayCollision:result});
         }
+        if(!active && scan.nativeDirectLanguageRedirects && canonical && kind==='language' &&
+            (languageFollows || !isAliasMember(members[0][0])))
+          stat.languageFollows.push(languageFollows ? languageFollows(index) : [index.metadata.language,0,'00'.repeat(32)]);
         const memberIdentity = {member, size:authority.size, sha256:authority.sha256,
           sourceSize:source.size, indexSha256:indexDigest(index), rows:index.rows.length, kind};
         const firstOrdinal = active?.nextOrdinal ?? 0;
@@ -995,6 +1001,10 @@ try {
       await issue({completeHash},{nativeDestinationCountMismatch:{web:stat.webDistinctDestinations,native:scan.nativeDistinctDestinations}});
     if(stat.invalidAliasTargets)
       await issue({completeHash,member:stat.aliasOverlay.member,memberSha256:stat.aliasOverlay.sha256},{invalidAliasTargets:stat.invalidAliasTargets});
+    if(scan.nativeDirectLanguageRedirects && stat.nativeDirectLanguageRedirectComparison!=='matched')
+      await issue({completeHash},{directLanguageRedirects:{comparison:stat.nativeDirectLanguageRedirectComparison,
+        native:scan.nativeDirectLanguageRedirects,web:stat.webDirectLanguageRedirects}});
+    delete stat.languageFollows;
     delete stat.aliasDestinationState;
     if (stat.nativeDestinationBoundsMismatch)
       await issue({completeHash},{nativeDestinationBoundsMismatch:stat.nativeDestinationBoundsMismatch});

@@ -4551,6 +4551,54 @@ class RedirectAuditTests(unittest.TestCase):
                 with self.subTest(change=change), self.assertRaisesRegex(audit.ScanError, 'redirect'):
                     audit.scan(f.root, f.query)
 
+    def test_followed_language_redirects_are_bound_to_the_selected_heading(self):
+        # Same stored edges, headings, direct records and distinct destinations:
+        # only the view which actually follows the redirect changes.
+        with Fixture() as f:
+            edge = dict(source_title='Abandon', target_title='abandon', fragment='', followed=True)
+            unresolved = dict(f.entry('Abandon', 'link', kind='alias'), redirect=dict(edge, followed=False))
+            reports = []
+            for resolved in ('English', 'Other'):
+                for language in ('English', 'Other'):
+                    direct = f.entry('abandon', 'word', language=language)
+                    f.language(language, [direct], {'Abandon':dict(direct, redirect=edge) if resolved == language else unresolved})
+                reports.append(audit.scan(f.root, f.query))
+            a, b = reports
+            for field in ('search_keys_sha256', 'redirect_edges_sha256', 'alias_views', 'records'):
+                self.assertEqual(a[field], b[field])
+            self.assertEqual([r['direct_language_redirects']['count'] for r in reports], [1, 1])
+            self.assertNotEqual(a['direct_language_redirects']['sha256'], b['direct_language_redirects']['sha256'])
+            # Independently frame the one observed incoming edge in its original view.
+            edge_hash = hashlib.sha256(bytes(32) + b'Abandon\0abandon\0').digest()
+            self.assertEqual(a['direct_language_redirects']['sha256'], hashlib.sha256(
+                b'language\0English\0' + edge_hash + b'language\0Other\0' + bytes(32)).hexdigest())
+
+    def test_direct_language_redirect_digest_resumes_at_the_next_native_export(self):
+        with Fixture() as f:
+            record = f.entry('word', 'definition', language='English')
+            edge = dict(source_title='Alias', target_title='word', fragment='Sense', followed=True)
+            f.language('English', [record], {'Alias':dict(record, redirect=edge)})
+            f.page_size = 1
+            offsets = []
+            def query(cmd, *parts):
+                if cmd == 'search':
+                    offsets.append(int(parts[parts.index('--offset') + 1]))
+                    if offsets == [0, 1]:
+                        raise RuntimeError('after redirect')
+                return f.query(cmd, *parts)
+            for paused in (True, False):
+                with ExitStack() as stack:
+                    cp = audit.AuditCheckpoint(stack, f.root/'follows.db', {'case':'followed routes'})
+                    if paused:
+                        with self.assertRaisesRegex(RuntimeError, 'after redirect'):
+                            audit.scan(f.root, query, checkpoint=cp, checkpoint_guard=lambda:None)
+                    else:
+                        resumed = audit.scan(f.root, query, checkpoint=cp, checkpoint_guard=lambda:None)
+            self.assertEqual(offsets, [0, 1, 1])
+            chain = hashlib.sha256(bytes(32) + b'Alias\0word\0Sense').digest()
+            self.assertEqual(resumed['direct_language_redirects'], dict(count=1,
+                sha256=hashlib.sha256(b'language\0English\0' + chain).hexdigest()))
+
     def test_shared_main_redirect_can_resolve_differently_but_cannot_change_its_fragment(self):
         with Fixture() as f:
             edge = dict(source_title='Abandon', target_title='abandon', fragment='', followed=True)

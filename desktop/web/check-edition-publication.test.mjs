@@ -4169,3 +4169,22 @@ test('a painted orphan table cell leaves an otherwise complete edition pending r
   assert.notEqual(assess({}).readerReviewPending,true);
   const bad=assess({visibleTableTailCandidates:2});assert.equal(bad.fullLayoutAtBothWidths,true);assert.equal(bad.readerReviewPending,true);
 });
+
+test('direct language redirect receipts distinguish empty, missing, malformed and wrong-generation scans',async t=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'language-follows-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const generation=sha('g'),source=sha('s'),zero={count:0,sha256:sha('')};
+  async function scan(extra,selection=generation){
+    const raw=JSON.stringify({status:'passed',scan_complete:true,records:0,alias_views:0,
+      publication_manifest_sha256:generation,source_inventory_sha256:source,...extra});
+    await writeFile(path.join(dir,'scan.json'),raw);
+    return nativeScan({sha:generation,count:'0',summary:'scan.json',summarySha:sha(raw)},selection,dir,source);
+  }
+  const stat={selectedStatus:'empty',members:0,completedMembers:0,indexFailures:0,indexed:0,decoded:0,views:[0,0],languageFollows:[]};
+  const accepted=editionCoverage(stat,await scan({direct_language_redirects:zero}),[]);
+  assert.equal(accepted.nativeDirectLanguageRedirectComparison,'matched');assert.deepEqual(accepted.webDirectLanguageRedirects,zero);
+  assert.equal(editionCoverage(stat,await scan({}),[]).nativeDirectLanguageRedirectComparison,undefined);
+  assert.deepEqual(await scan({direct_language_redirects:zero},sha('another generation')),{nativeComparison:'different-selection'});
+  for(const malformed of [null,[],{count:1,sha256:sha('')},{count:-1,sha256:sha('')},{count:0,sha256:'-'}]){
+    await assert.rejects(scan({direct_language_redirects:malformed}),/Invalid native direct language redirect comparison/);
+  }
+});
