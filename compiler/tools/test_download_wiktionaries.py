@@ -87,6 +87,43 @@ class DownloaderTest(unittest.TestCase):
             self.assertEqual(proof['raw_sha256'],hashlib.sha256(raw).hexdigest())
             self.assertEqual(proof['tsv_sha256'],hashlib.sha256((capture/'interwiki-map.tsv').read_bytes()).hexdigest())
 
+    def test_writer_replays_current_interwiki_flags_from_captured_response(self):
+        from build_wiktionaries import validate_interwiki_provenance
+        query = {'general':{'wikiid':'testwiktionary','interwikimagic':True}, 'interwikimap':[
+            {'prefix':'ko', 'language':'한국어', 'local':True, 'url':'https://ko.wiktionary.org/wiki/$1'},
+            {'prefix':'commons', 'url':'https://commons.wikimedia.org/wiki/$1'}]}
+        response = json.dumps(dict(query=query), ensure_ascii=False).encode()
+        now, count = d.render_interwiki_map(dict(query=query))
+        legacy = b'ko\t1\t0\t0\t0\thttps://ko.wiktionary.org/wiki/$1\ncommons\t0\t0\t0\t0\thttps://commons.wikimedia.org/wiki/$1\n'
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            tsv = root/'interwiki-map.tsv'
+            raw = root/'interwiki-map.raw.json'
+            raw.write_bytes(response)
+            def select(body, **overrides):
+                sha = hashlib.sha256(body).hexdigest()
+                tsv.write_bytes(body)
+                proof = dict(wiki='testwiktionary', kind='current-siteinfo-interwikimap', rows=count,
+                             tsv_bytes=len(body), tsv_sha256=sha, raw_bytes=len(response),
+                             raw_sha256=hashlib.sha256(response).hexdigest(), dump_date=None)
+                (root/'interwiki-map.provenance.json').write_text(json.dumps(proof | overrides))
+                validate_interwiki_provenance(tsv, 'testwiktionary', sha)
+            select(now)
+            select(legacy)  # Original six-field producer, no global magic or language tag.
+            for bad, options in [
+                (now.replace(b'magic\t1', b'magic\t0'), {}),
+                (now.replace(b'$1\t1\n', b'$1\t0\n'), {}),
+                (legacy.replace(b'ko\t1', b'ko\t0'), {}),
+                (now, {'rows':float(count)}), (now, {'tsv_bytes':len(now)-1}),
+                (now, {'raw_bytes':len(response)+1}),
+            ]:
+                with self.subTest(options=options, body=bad), self.assertRaises(ValueError):
+                    select(bad, **options)
+            swapped = response.replace(b'testwiktionary', b'elsewiktionary')
+            raw.write_bytes(swapped)
+            with self.assertRaisesRegex(ValueError, 'edition'):
+                select(now, raw_sha256=hashlib.sha256(swapped).hexdigest())
+
     def item(self):
         return dict(wiki='testwiktionary',date='20260901',name='test.bz2',url='https://dumps.wikimedia.org/testwiktionary/20260901/test.bz2',size=4,sha1=hashlib.sha1(b'data').hexdigest())
     def test_all_edition_discovery_rejects_an_incomplete_index_before_selecting_a_subset(self):

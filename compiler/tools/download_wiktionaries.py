@@ -141,7 +141,8 @@ def siteinfo(wiki, props, language=None):
 
 
 def render_interwiki_map(data):
-    rows = data.get("query", {}).get("interwikimap") if isinstance(data, dict) else None
+    query = data.get("query") if isinstance(data, dict) else None
+    rows = query.get("interwikimap") if isinstance(query, dict) else None
     if not isinstance(rows, list) or not rows or len(rows) > 10_000:
         raise ValueError("Missing or invalid interwiki map")
 
@@ -149,7 +150,6 @@ def render_interwiki_map(data):
         return value.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
 
     lines = []
-    query = data["query"]
     if "general" in query:
         general = query["general"]
         if not isinstance(general, dict):

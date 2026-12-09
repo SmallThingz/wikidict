@@ -7476,7 +7476,7 @@ class LoopMessageSelectionTests(unittest.TestCase):
         argv = ['build_wiktionaries.py', '--resource-mode=watchdog', '--downloads', str(self.downloads),
                 '--output', str(self.project / 'output'), '--threads', '1', '--jobs', '1']
         stdout = io.StringIO()
-        with patch.object(b, 'PROJECT', self.project), patch.object(sys, 'argv', argv), \
+        with contextlib.chdir(self.project), patch.object(b, 'PROJECT', self.project), patch.object(sys, 'argv', argv), \
              patch.object(b, 'safe_worker_budget', return_value=1), patch.object(b, 'build') as build, \
              contextlib.redirect_stdout(stdout), self.assertRaisesRegex(SystemExit, '1 editions failed'):
             b.main()

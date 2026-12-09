@@ -1174,10 +1174,42 @@ def validate_interwiki_provenance(snapshot, edition, expected_sha):
             record.get('tsv_sha256')!=expected_sha or record.get('dump_date') is not None):
         raise ValueError('Interwiki map provenance differs from requested edition or bytes')
     raw=snapshot.with_name('interwiki-map.raw.json')
-    if record.get('kind')=='current-siteinfo-interwikimap' and not raw.is_file():
+    if record.get('kind')!='current-siteinfo-interwikimap':
+        if raw.is_file() and sha256_file(raw)!=record.get('raw_sha256'):
+            raise ValueError('Interwiki map raw response differs from provenance')
+        return
+    if not raw.is_file():
         raise ValueError('Current interwiki map raw response is missing')
-    if raw.is_file() and sha256_file(raw)!=record.get('raw_sha256'):
+    from download_wiktionaries import render_interwiki_map
+    from site_info_snapshot import read_capture_bytes
+    body=read_capture_bytes(raw)
+    if hashlib.sha256(body).hexdigest()!=record.get('raw_sha256'):
         raise ValueError('Interwiki map raw response differs from provenance')
+    data=json.loads(body)
+    tsv,rows=render_interwiki_map(data)
+    wiki=data['query'].get('general',{}).get('wikiid')
+    if wiki is not None and wiki!=edition:
+        raise ValueError('Interwiki API response belongs to a different edition')
+    for key,expected in [('raw_bytes',len(body)),('rows',rows),('tsv_bytes',snapshot.stat().st_size)]:
+        if type(record.get(key)) is not int or record[key]!=expected:
+            raise ValueError(f'Interwiki map {key} differs from captured response or selected map')
+    if len(tsv)==record['tsv_bytes'] and hashlib.sha256(tsv).hexdigest()==expected_sha:
+        return
+    # Before language flags were captured the same producer emitted exactly
+    # the first six fields, with no magic header. Preserve those sealed
+    # bytes without permitting mixed rows or inventing a seventh field.
+    lines=tsv.split(b'\n')[:-1]
+    old_size=len(tsv)-2*rows
+    if len(lines)==rows+1:
+        old_size-=len(lines[0])+1
+        lines=lines[1:]
+    if old_size==record['tsv_bytes']:
+        legacy=hashlib.sha256()
+        for line in lines:
+            legacy.update(line[:-2]);legacy.update(b'\n')
+        if legacy.hexdigest()==expected_sha:
+            return
+    raise ValueError('Interwiki map rows differ from the captured API response')
 
 
 def auxiliary_snapshot_filename(name):

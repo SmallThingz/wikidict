@@ -60,7 +60,7 @@ def _json(data):
     return json.loads(data, object_pairs_hook=_object)
 
 
-def _read(path):
+def read_capture_bytes(path):
     if path.is_symlink():
         raise ValueError('Unsafe siteinfo evidence path: ' + str(path))
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -84,7 +84,7 @@ def validate_snapshot(path, wiki=None, date=None):
     path = Path(path)
     if path.name != SNAPSHOT_NAME or path.parent.is_symlink():
         raise ValueError('Unexpected siteinfo snapshot path')
-    blobs = {name: _read(path.with_name(name)) for name in _FILES}
+    blobs = {name: read_capture_bytes(path.with_name(name)) for name in _FILES}
     manifest = _json(blobs[MANIFEST_NAME])
     capture = _json(blobs['capture.complete.json'])
     raw = _json(blobs[SNAPSHOT_NAME])
