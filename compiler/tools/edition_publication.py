@@ -264,7 +264,8 @@ def verify_source_inventory(manifest, expected, *, root=None):
         raise ValueError('Publication source inventory has no current XML page input')
     selected_page_ranges(names)
     review = reviewed_page_index(manifest, expected)
-    for key, label in [('source_marker_cohort','source marker cohort'), ('direct_noun_lists','direct noun lists')]:
+    for key, label in [('source_marker_cohort','source marker cohort'), ('direct_noun_lists','direct noun lists'),
+                       ('word_class_senses','word class senses')]:
         if review and (scope := review.get(key)):
             current = f"{manifest['edition']}-{manifest['date']}-pages-meta-current.xml.bz2"
             if not any(name == current and sha1 == scope['xml_sha1'] for _, _, name, _, sha1 in rows):

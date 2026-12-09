@@ -3177,6 +3177,61 @@ test('source-owned Manx noun lists require a full ordered decoded definition und
 });
 
 
+test('dated Manx word classes own their ordered glosses, not equivalent text elsewhere',async()=>{
+  const {reviewedLanguageRecords,observeWordPart,wordPartCoverage}=await import('./check-edition-record-owners.mjs');
+  const required=new Map(), nouns=new Map(), pin='e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0';
+  for(const [edition,hash] of [['viwiktionary',pin],['gvwiktionary',sha('new inputs')]]) {
+    assert.equal(await reviewedLanguageRecords(edition,hash,{wordParts:required}),null);
+    assert.equal(required.size,0);
+  }
+  await reviewedLanguageRecords('gvwiktionary',pin,{wordParts:required,directNouns:nouns});
+  assert.equal(required.size,32);
+  assert.ok([...required.keys()].every(title=>!nouns.has(title)));
+  const observe=(e,seen={})=>{observeWordPart(required,seen,e);return seen;};
+  const root=fileURLToPath(new URL('../../renderer/src/frontend/testdata/manx-plain-links/',import.meta.url));
+  let seen={};
+  for(const [name,size,sha256] of [
+    ['welsh.wikblb.xz',2984,'2d3da53de557484de90d1ac65ee99b1de4c563be8e69d5483111d5fbdc937cae'],
+    ['vietnamese.wikblb',3114,'dfd5ab1337218111936d98bd38a737be2635374fe66c964940a322d6e4995446']]){
+    const {source,index}=await openPublicationIndex(root,name,{size,sha256});
+    for(const row of index.rows){
+      if(!required.has(row.title))continue;
+      const bytes=await source.read(row.offset,row.length);
+      observe(decode(bytes,{...index.metadata,title:row.title}),seen);
+    }
+    seen=JSON.parse(JSON.stringify(seen));
+  }
+  const old=wordPartCoverage(required,seen);
+  assert.deepEqual([old.expected,old.matched,old.definitions,old.matchedDefinitions],[32,0,33,0]);
+  assert.equal(old.missing.filter(x=>x.reason==='lexical-owner').length,23);
+  assert.deepEqual(old.missing.filter(x=>x.reason==='no-language-record').map(x=>x.title).sort(),
+    ['barf','bitw','blodyn','ceffyl','dŵr','llaeth','llwynog','pili-pala','teisen']);
+  assert.deepEqual(required.get('bitw').senses,[['feer veg',[[0,4,'feer'],[5,8,'beg']],[]]]);
+  const bytes=await readFile(new URL('../../compiler/tools/testdata/gv-vietnamese-etymology/cases.json',import.meta.url));
+  assert.equal(sha(bytes),'860a28ea82f07a3fa32b0cce47cd638fa7eb61f00965c49fd343e552dd976a9d');
+  const c=JSON.parse(bytes).find(x=>x.title==='mặt trời');
+  const entry=decode(Buffer.from(c.expected_hex,'hex'),{title:c.title,kind:'language',language:'Vietnamese',language_code:'vi'});
+  const id=required.get(c.title).page;
+  assert.equal(observe(entry)[id],'matched'); // later Writer frame, NOT a whole generation
+  for(const [change,why] of [
+    [(e)=>e.language_code='cy','language-member'],
+    [(e)=>e.sections[0].title='Other','language-section'],
+    [(e,l)=>{e.sections.splice(2,0,{level:2,title:'Other',blocks:[]});++l.section;},'language-section'],
+    [(_,l)=>l.kind='Verb','lexical-owner'],
+    [(e,l)=>e.sections[l.section].title='Breear','part-of-speech-section'],
+    [(_,l)=>l.definitions.length=0,'sense-count'],
+    [(_,l)=>l.definitions[0].notes.push(1),'sense-owner'],
+    [(_,l)=>l.definitions[0].block=0,'sense-owner'],
+    [(e,l)=>e.sections[l.section].blocks[1].spans[0].target='not grian','sense-content'],
+  ]){
+    const x=structuredClone(entry);change(x,x.organization.lexemes[0]);assert.equal(observe(x)[id],why);
+  }
+  const foreign=structuredClone(entry);foreign.language_code='en';foreign.language='English';foreign.sections[0].title='Baarle';
+  assert.deepEqual(observe(foreign),{});
+  const saved=observe(foreign,observe(entry));assert.equal(saved[id],'matched');
+  assert.equal(observe(entry,JSON.parse(JSON.stringify(saved)))[id],'duplicate-record');
+});
+
 test('reviewed native Writer frames distinguish correct noun bodies from missing or misdirected lexemes',async()=>{
   const {reviewedLanguageRecords,observeDirectNoun,directNounCoverage}=await import('./check-edition-record-owners.mjs');
   const required=new Map(), pin='e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0';

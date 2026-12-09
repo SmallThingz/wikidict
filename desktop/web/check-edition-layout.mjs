@@ -14,7 +14,7 @@ import {emptyLanguageBody} from './entry-body.js';
 import {decode, decodeAlias} from './blob.js';
 import {activateLink,parityObservation} from './check-edition-viewport.mjs';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
-import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifySourceTableCell, verifyMemberLookup, verifySiblingLookup, siblingCatalogFor, verifyMemberFragments, verifySourceSense, reviewedBannerCheck, reviewedNativeLookup, sourcePartitionReview, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
+import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifySourceTableCell, verifyMemberLookup, verifySiblingLookup, siblingCatalogFor, verifyMemberFragments, verifySourceSense, reviewedBannerCheck, reviewedNativeLookup, sourcePartitionReview, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage, observeWordPart, wordPartCoverage} from './check-edition-record-owners.mjs';
 import {isAliasMember, isReaderMember, directLanguageFollows, aliasDestinationJoin, aliasOverlayKeys, aliasOverlayCollisions, extendMainTitleUnion, resolveMainTitleOverflow, recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationInventory, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, extendDirectTables, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
@@ -694,10 +694,11 @@ try {
     if (checkBanner) stat.reviewedLanguageBanners ??= {checked:0,conflicts:0};
     stat.members = members.length;
     const sourceHash = selectedSourceHash(edition);
-    const mainSources = new Map(), directNouns = new Map();
-    const reviewed = await reviewedLanguageRecords(edition, sourceHash, {mainSources,includeSourceCohort:true,directNouns});
+    const mainSources = new Map(), directNouns = new Map(), wordParts = new Map();
+    const reviewed = await reviewedLanguageRecords(edition, sourceHash, {mainSources,includeSourceCohort:true,directNouns,wordParts});
     if (reviewed) stat.reviewedMembers ??= [];
     if (directNouns.size) stat.directNounRows ??= {};
+    if (wordParts.size) stat.wordPartRows ??= {};
     const scan = scans.get(edition);
     if(scan.nativeDirectLanguageRedirects)stat.languageFollows ??= [];
     for (const s of mainSources.values()) if (Object.hasOwn(s,'sqlPageId')) {
@@ -883,7 +884,10 @@ try {
               if (stat.redirectEdges) recordRedirectEdge(stat.redirectEdges, alias.alias, !!scan.nativeSourceRedirectSql, stat.namespaceRoutes);
             }
             const entry = alias ? alias.entry : decode(payload, {...index.metadata, title:row.title});
-            if (directNouns.size && member.startsWith('languages/')) observeDirectNoun(directNouns,stat.directNounRows,entry);
+            if (member.startsWith('languages/')) {
+              if (directNouns.size) observeDirectNoun(directNouns,stat.directNounRows,entry);
+              if (wordParts.size) observeWordPart(wordParts,stat.wordPartRows,entry);
+            }
             if (decodedView && scan.nativeSectionDestinationsSha256) decodedView[3] = extendSectionDestinations(decodedView[3],entry);
             if (decodedView && (scan.nativeDefinitionRuns || scan.nativeBodyDestinations)) {
               const [defs,ids] = extendDirectBlockProofs(decodedView[4],decodedView[6],entry);
@@ -971,6 +975,12 @@ try {
       if (stat.reviewedLanguageRecords.unexpectedOwnerCount)
         await issue({completeHash}, {unexpectedLanguageOwners:stat.reviewedLanguageRecords.unexpectedOwnerCount,
           examples:stat.reviewedLanguageRecords.unexpectedOwnerExamples});
+    }
+    if (wordParts.size) {
+      stat.wordPartCoverage=wordPartCoverage(wordParts,stat.wordPartRows);
+      delete stat.wordPartRows;
+      if (stat.wordPartCoverage.missing.length)
+        await issue({completeHash},{wordPartSourceMismatches:stat.wordPartCoverage.missing});
     }
     if (directNouns.size) {
       stat.directNounCoverage=directNounCoverage(directNouns,stat.directNounRows);
@@ -1074,7 +1084,7 @@ try {
     if (missingSourcePages) await issue({completeHash},{sourcePageIdentities:stat.sourcePageIdentities});
     if (missingSourcePages || !(stat.fullLayoutAtBothWidths || stat.emptyCatalog) || stat.nativeScanEvidenceMissing || stat.readerReviewPending || stat.categories.missingHeading ||
         stat.namespaceRecordMismatches?.length || stat.namespaceAliasMismatches?.length || stat.reviewedLanguageRecords?.status === 'missing' ||
-        stat.reviewedExclusionSources === 'not-verified' || stat.reviewedLanguageRecords?.unexpectedOwnerCount || nativeMissingRecords || pendingDefinitions || stat.directNounCoverage?.missing.length ||
+        stat.reviewedExclusionSources === 'not-verified' || stat.reviewedLanguageRecords?.unexpectedOwnerCount || nativeMissingRecords || pendingDefinitions || stat.directNounCoverage?.missing.length || stat.wordPartCoverage?.missing.length ||
         (stat.directNounCoverage && stat.nativeNounOrganization!=='matched') || stat.nativeLanguageDestinationMismatches?.length || keyMismatch || edgeMismatch || sectionMismatch) ++incompleteEditions;
     stat.elapsedSeconds = priorSeconds+(performance.now()-started)/1000;
     await summary.writeFile(JSON.stringify(stat)+'\n'); await summary.sync(); await failures.sync();

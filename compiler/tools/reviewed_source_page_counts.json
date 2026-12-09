@@ -51,6 +51,12 @@
       "pages": 206,
       "definitions": 212
     },
+    "word_class_senses": {
+      "table": "gv-noun-senses/welsh-vietnamese-parts.jsonl",
+      "table_sha256": "4ef48d666f917db851ac4edf4bbc0950508e048e6e11498517660e514e35a270",
+      "xml_sha1": "f624470195b8747f3bd499deed8eb619bafc277c",
+      "pages": 32, "definitions": 33
+    },
     "source_marker_cohort": {
       "heading": "Welsh",
       "code": "cy",
