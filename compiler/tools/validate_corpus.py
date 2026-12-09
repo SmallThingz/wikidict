@@ -493,6 +493,9 @@ def validate(args):
     pin = getattr(args, 'source_inventory_sha256', None)
     if any(arg is not None for arg in (sql, dumpstatus, pin)) and not all((sql, dumpstatus, pin)):
         raise ValueError('Dated SQL verification requires --source-page-sql, --dumpstatus and --source-inventory-sha256 together')
+    xml = getattr(args, 'source_xml', ())
+    if xml and sql is None:
+        raise ValueError('Source XML header verification requires the dated source inventory and page SQL')
     staging = args.output.with_name("." + args.output.name + ".building")
     if args.output.exists() or staging.exists():
         raise ValueError("Output and staging directories must not exist")
@@ -512,7 +515,7 @@ def validate(args):
         report()
         try:
             index_path = args.expander_root / "page-index.tsv"
-            inputs = (args.dump, index_path, sql, dumpstatus) if sql is not None else (args.dump, index_path)
+            inputs = (args.dump, index_path, sql, dumpstatus, *xml) if sql is not None else (args.dump, index_path)
             original = [file_binding(p) for p in inputs]
             # These are route and language inputs opened by the Writer under
             # --expander-root. Preserve absence as well as identity until rename.
@@ -575,10 +578,12 @@ def validate(args):
             authority = read_namespace_routes(registry) if registry is not None else None
             source_files = sql_ids = None
             if sql is not None:
-                from verify_source_index import selected_source_files
+                from verify_source_index import selected_source_files, verify_source_headers
                 if authority is None:
                     raise ValueError('Dated page SQL needs the selected namespace registry to identify the Writer edition')
                 source_files = selected_source_files(authority.wiki, authority.date, pin, dumpstatus)
+                if xml:
+                    status['source_xml_namespace_headers'] = verify_source_headers(xml, source_files, authority)
                 sql_ids = PageIdMembership(retain_xml=False, track_sql_titles=True, namespace_registry=authority)
             if authority is not None:
                 # Prepared dumps may use an undated local name. Neither a dated
@@ -712,6 +717,9 @@ if __name__ == "__main__":
                         help="Before launching the Writer, reconcile all page SQL rows with its selected index in the same index pass")
     parser.add_argument("--dumpstatus", type=Path, help="Original dated dump status for --source-page-sql")
     parser.add_argument("--source-inventory-sha256", help="Original discovery pin for --source-page-sql")
+    parser.add_argument("--source-xml", type=Path, action="append",
+                        help="Repeat for all original XML members to authenticate their namespace declarations against Writer routing before encoding",
+                        default=[])
     parser.add_argument("--whole-raw-export", action="store_true",
                         help="Check every raw 0.11 page/revision and main-text range before encoding, including the site database when namespace routes are selected")
     parser.add_argument("--verify-zstd-frames", action="store_true",

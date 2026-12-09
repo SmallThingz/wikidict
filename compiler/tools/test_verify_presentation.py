@@ -962,6 +962,100 @@ class PublicationPageCoverageTests(unittest.TestCase):
             '10\tTemplate\tTemplate\tfirst-letter\t0\t0\t0\t\tcompile_only\tstandard_build_input\n'
             '14\tCategory\tCategory\tfirst-letter\t0\t0\t0\t\tcompile_only\tstandard_build_input\n')
 
+    def test_every_selected_site_header_binds_the_writer_registry_even_in_empty_parts(self):
+        import argparse
+        import build_wiktionaries as build
+        import download_wiktionaries as discovery
+        import validate_corpus as corpus
+        import verify_source_index as check
+        from source_definition_audit import SourceDefinitions
+        from raw_export_extents import EXPORT
+        class WriterBoundary(Exception): pass
+        with self.alpha_source() as (base,wiki,date,_,status,sql,index):
+            self.alpha_namespace(base,wiki,date)
+            reg = base/'namespace-registry.tsv'
+            sha = audit.file_sha256(reg)
+            registry = build.read_pinned_namespace_routes(reg,sha,wiki,date)
+            cat = '<namespace key="14" case="first-letter">Category</namespace>'
+            table = ('<namespaces><namespace key="0" case="case-sensitive" />'
+                     '<namespace key="10" case="first-letter">Template</namespace>' + cat + '</namespaces>')
+            header = f'<mediawiki xmlns="{EXPORT}" version="0.11"><siteinfo><dbname>{wiki}</dbname>{table}</siteinfo></mediawiki>'
+            parts = [base/f'{wiki}-{date}-pages-meta-current{i}.xml-p{i}p{i}.bz2' for i in (1,2)]
+            jobs = json.loads(status.read_bytes())['jobs']
+            archive = jobs['metacurrentdump']['files']
+            archive.clear()
+            root = base/'selected'
+            root.mkdir()
+            (root/'languages.tsv').write_text('heading\n')
+            def select(second):
+                for path, text in zip(parts,(header,second)):
+                    data = bz2.compress(text.encode())
+                    path.write_bytes(data)
+                    archive[path.name] = dict(size=len(data),sha1=hashlib.sha1(data).hexdigest(),url=f'/{wiki}/{date}/{path.name}')
+                status.write_text(json.dumps(dict(jobs=jobs)))
+                items = discovery.files_from_status(wiki,date,discovery.JOBS,jobs)
+                rows = [(wiki,date,v['name'],v['size'],v['sha1']) for v in items]
+                (root/'complete.json').write_text(json.dumps(dict(edition=wiki,date=date,build_inputs=dict(files=rows))))
+                return discovery.source_inventory_sha256(items)
+            def compare(paths=parts):
+                return check.verify(wiki,date,pin,status,sql,index,namespace_registry=reg,registry_sha256=sha,
+                                    source_xml=paths)['source_xml_namespace_headers']
+            def definitions(cp=None):
+                ids = audit.page_index_audit.PageIdMembership(track_sql_titles=True,namespace_registry=registry)
+                ids.seal(hashlib.sha256(b'').hexdigest()) # these source members have no pages
+                return closing(SourceDefinitions('',root,parts,checkpoint=cp,producer_page_ids=ids))
+            pin = select(header)
+            expected = dict(registry_sha256=sha,namespaces_per_member=3,member_sha1={k:v['sha1'] for k,v in archive.items()})
+            self.assertEqual(compare(parts[::-1]),expected)
+            for paths in (parts[:1],[parts[0],parts[0]],[parts[0],parts[1].with_name(parts[1].name.replace(date,'20260901'))]):
+                with self.assertRaisesRegex(ValueError,'exactly once'): compare(paths)
+            with self.assertRaisesRegex(ValueError,'pinned namespace registry'):
+                check.verify(wiki,date,pin,status,sql,index,source_xml=parts)
+            for resume in (False,True):
+                with ExitStack() as stack:
+                    cp = audit.AuditCheckpoint(stack,base/'headers.db',{'test':'per-member headers'})
+                    cp.guard = lambda:None
+                    if resume:
+                        stack.enter_context(mock.patch.object(SourceDefinitions,'_read_pages',side_effect=AssertionError('replayed XML')))
+                    with definitions(cp) as defs:
+                        self.assertEqual(defs.namespace_headers,expected)
+            with ExitStack() as stack:
+                cp = audit.AuditCheckpoint(stack,base/'headers.db',{'test':'per-member headers'})
+                cp.put('source_xml_namespace_headers',None)
+                with self.assertRaisesRegex(ValueError,'checkpoint XML namespace declarations'): definitions(cp)
+            variants = [(header.replace(wiki,'otherwiki'),'site database'),
+                        (header.replace(cat,''),'omit selected'), (header.replace(cat,cat*2),'repeated'),
+                        (header.replace('Category<','category<'),'XML namespace 14'),
+                        (header.replace('14" case="first-letter','14" case="case-sensitive'),'XML namespace 14'),
+                        (header.replace('key="14"','key="014"'),'Invalid XML namespace'),
+                        (header.replace(cat,cat.replace('<namespace ', '<namespace xmlns="urn:other" ')),'Invalid XML namespace'),
+                        (header.replace(table,table*2),'ambiguous XML siteinfo namespaces')]
+            for second, error in variants:
+                with self.subTest(error=error):
+                    pin = select(second)
+                    with self.assertRaisesRegex(ValueError,error): compare()
+                    with self.assertRaisesRegex(ValueError,error): definitions()
+            # The full-corpus entry point checks the Writer's own registry,
+            # not an independent table supplied only to the source checker.
+            dump = base/'pages.xml'
+            dump.touch()
+            for i,second in enumerate((variants[2][0],header)):
+                pin = select(second)
+                args = argparse.Namespace(builder='writer',verifier='verifier',dump=dump,expander_root=base,
+                    output=base/f'edition{i}',report=base/f'report{i}',workers=1,source_page_sql=sql,dumpstatus=status,
+                    source_inventory_sha256=pin,source_xml=parts)
+                with mock.patch.object(corpus.subprocess,'run',side_effect=WriterBoundary) as writer:
+                    if i == 0:
+                        with self.assertRaisesRegex(ValueError,'repeated'): corpus.validate(args)
+                        writer.assert_not_called()
+                    else:
+                        with self.assertRaises(WriterBoundary): corpus.validate(args)
+                        writer.assert_called_once()
+                        self.assertEqual(json.loads((args.report/'status.json').read_bytes())['source_xml_namespace_headers'],expected)
+            data = parts[-1].read_bytes()
+            parts[-1].write_bytes(data[:-1] + bytes([data[-1]^1]))
+            with self.assertRaisesRegex(ValueError,'digest differs'): compare()
+
     def test_source_namespace_spelling_is_bound_before_writer_or_reader_work(self):
         import argparse
         import verify_source_index as source_check
@@ -999,7 +1093,13 @@ class PublicationPageCoverageTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError,'selected digest'): compare('1'*64)
 
     def test_reader_audit_requires_the_registry_from_sealed_namespace_coverage(self):
-        for variant in ('matching','swapped','changed-registry','absent-pin'):
+        self.check_reader_registry(('matching','swapped','changed-registry','absent-pin'))
+
+    def test_reader_refuses_misrouted_zero_page_namespaces_with_a_matching_registry_digest(self):
+        self.check_reader_registry(('wrong-route','wrong-label','unknown-id'))
+
+    def check_reader_registry(self, variants):
+        for variant in variants:
             title = 'Category:Example' if variant == 'swapped' else 'Vorlage:Example'
             with self.subTest(variant), self.alpha_source(ns=10,title=title,dbkey='Example') as (base,wiki,date,pin,status,sql,index):
                 root = base/'edition'
@@ -1011,6 +1111,9 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 counts = dict(input_rows=1,compile_only_rows=1,source_unavailable_rows=0,dispatched_rows=0,
                               expanded_pages=0,fallback_pages=0,duplicate_rows=0)
                 coverage = dict(version=1,namespaces=[dict(counts,id=10,name='Vorlage',kind=None)])
+                if variant in ('wrong-route','wrong-label','unknown-id'):
+                    coverage['namespaces'].append(dict(dict.fromkeys(counts,0),id=16 if variant=='unknown-id' else 14,
+                        name='Kategorie' if variant=='wrong-label' else 'Category',kind='supplemental' if variant=='wrong-route' else None))
                 if variant!='absent-pin': coverage['registry_sha256']=digest
                 (root/'namespace-coverage.json').write_text(json.dumps(coverage))
                 (root/'page-coverage.json').write_text(json.dumps(dict(version=1,start_page=0,requested_limit=None,
@@ -1040,7 +1143,8 @@ class PublicationPageCoverageTests(unittest.TestCase):
                     else:
                         self.assertEqual(rc,2,result)
                         self.assertIn({'swapped':'belongs to 14','absent-pin':'No selected namespace registry',
-                                       'changed-registry':'differs from selected digest'}[variant],result['error'])
+                                       'changed-registry':'differs from selected digest','wrong-route':'namespace 14 routing',
+                                       'wrong-label':'namespace 14 routing','unknown-id':'namespace 16 routing'}[variant],result['error'])
                         reader.assert_not_called()
 
     def test_staged_writer_checks_xml_inventory_recipe_not_just_frames_and_page_sql(self):
