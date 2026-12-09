@@ -769,34 +769,36 @@ class ZstdFrameCheck:
             row = f'{offset}:{sid+1}:member{sid}\n'.encode('ascii')
             self.offset_digest.update(row)
             self.offset_bytes += len(row)
-        if self.xml_hash is not None:
-            # Do not allocate a second whole decoded member, even for a large page.
-            decoder = self.zstd.ZstdDecompressor()
-            markers = FramePageMarkers() if self.pages is not None else None
-            data, decoded = frame, 0
-            try:
-                while not decoder.eof:
-                    chunk = decoder.decompress(data, 1024 * 1024)
-                    data = b''
+        # Frame bounds alone do not validate the compressed payload or its
+        # checksum. Decode even if there is no reviewed XML digest to compare.
+        # Do not allocate a second whole decoded member, even for a large page.
+        decoder = self.zstd.ZstdDecompressor()
+        markers = FramePageMarkers() if self.pages is not None else None
+        data, decoded = frame, 0
+        try:
+            while not decoder.eof:
+                chunk = decoder.decompress(data, 1024 * 1024)
+                data = b''
+                if self.xml_hash is not None:
                     self.xml_hash.update(chunk)
-                    if markers is not None:
-                        markers.feed(chunk)
-                        if not self.root_tags.feed(chunk, self.declared):
-                            raise ValueError(f'Staged Zstd stream {sid} splits an XML root tag')
-                    decoded += len(chunk)
-                    if decoded > size or (not decoder.eof and decoder.needs_input):
-                        raise ValueError(f'Incomplete or oversized Zstd XML frame at stream {sid}')
-            except self.zstd.ZstdError as exc:
-                raise ValueError(f'Cannot decode selected Zstd XML frame at stream {sid}') from exc
-            if decoded != size or decoder.unused_data:
-                raise ValueError(f'Zstd XML frame length differs at stream {sid}')
-            if markers is not None:
-                self.pages += markers.finish(sid)
+                if markers is not None:
+                    markers.feed(chunk)
+                    if not self.root_tags.feed(chunk, self.declared):
+                        raise ValueError(f'Staged Zstd stream {sid} splits an XML root tag')
+                decoded += len(chunk)
+                if decoded > size or (not decoder.eof and decoder.needs_input):
+                    raise ValueError(f'Incomplete or oversized Zstd XML frame at stream {sid}')
+        except self.zstd.ZstdError as exc:
+            raise ValueError(f'Cannot decode selected Zstd XML frame at stream {sid}') from exc
+        if decoded != size or decoder.unused_data:
+            raise ValueError(f'Zstd XML frame length differs at stream {sid}')
+        if markers is not None:
+            self.pages += markers.finish(sid)
         if self.frame_sizes is not None:
             self.frame_sizes.update(size.to_bytes(8, 'big'))
         self.digest.update(frame)
         self.compressed += length
-        self.declared += size
+        self.declared += decoded  # measured and matched to the frame declaration
 
     def verify_original(self, census):
         if self.xml_hash.hexdigest() != census['decoded_xml_sha256']:
@@ -805,7 +807,7 @@ class ZstdFrameCheck:
             raise ValueError('Frame-local page count differs from original XML')
 
     def summary(self):
-        return dict(start=self.start, compressed_bytes=self.compressed, declared_bytes=self.declared,
+        return dict(start=self.start, compressed_bytes=self.compressed, declared_bytes=self.declared, decoded_bytes=self.declared,
                     sha256=self.digest.hexdigest(),
                     **({'frame_local_pages':self.pages} if self.pages is not None else {}),
                     **({'decoded_xml_sha256':self.xml_hash.hexdigest()} if self.xml_hash is not None else {}),

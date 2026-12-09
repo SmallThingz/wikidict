@@ -742,7 +742,7 @@ if __name__ == "__main__":
     parser.add_argument("--whole-raw-export", action="store_true",
                         help="Check every raw 0.11 page/revision and main-text range before encoding, including the site database when namespace routes are selected")
     parser.add_argument("--verify-zstd-frames", action="store_true",
-                        help="Before encoding a v3 selection, bind every table member to one Zstd frame and check all page ranges against its declared size; check the staging marker and any retained repacker offset index against those frames. Only --verify-original-offsets also decodes the XML")
+                        help="Before encoding a v3 selection, decode every Zstd frame, check its declared size and page ranges, and verify the staging marker and any retained repacker offset index. Decodability alone does not attest to original XML content")
     parser.add_argument("--verify-module-files", action="store_true",
                         help="Check every manifest Lua file and require the compiler redirect map to match indexed module redirects; does not attest to machine code")
     parser.add_argument("--workers", type=int, default=4)
