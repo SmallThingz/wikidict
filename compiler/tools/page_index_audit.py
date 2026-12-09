@@ -158,7 +158,11 @@ class PageIdMembership:
     population in any traversal order, without retaining every title.
     This fingerprint supplements (does not replace) exact ID membership.
     """
-    def __init__(self, *, retain_xml=True, track_sql_titles=False):
+    def __init__(self, *, retain_xml=True, track_sql_titles=False, namespace_registry=None):
+        if namespace_registry is not None and not track_sql_titles:
+            raise ValueError('Namespace prefix comparison needs page SQL title identities')
+        self.registry = namespace_registry
+        self.registered_prefixes = self.other_prefixes = 0
         self.retain_xml = retain_xml
         self._sql_titles = 0 if track_sql_titles else None
         self.bands = {}
@@ -206,6 +210,19 @@ class PageIdMembership:
                 prefix, sep, local = title.partition(b':')
                 if not prefix or not sep or not local:
                     raise ValueError(f'Producer title has no local name in namespace {ns} at page ID {page_id}')
+                if self.registry is not None:
+                    if ns not in self.registry.routes:
+                        raise ValueError(f'Unregistered producer namespace {ns} at page ID {page_id}')
+                    owner = self.registry.prefix_ids.get(prefix)
+                    if owner is None:
+                        # Writer handles normalized/case variants. An unlisted
+                        # literal is neither exact spelling evidence nor proof
+                        # of a bad title; do not emulate its Unicode tables.
+                        self.other_prefixes += 1
+                    elif owner != ns:
+                        raise ValueError(f'Producer namespace prefix belongs to {owner}, not {ns}, at page ID {page_id}')
+                    else:
+                        self.registered_prefixes += 1
             self._sql_titles ^= _id_title_hash(page_id, local)
         if not self.retain_xml:
             # A SQL-only join needs the redirect flag, not either title, the
@@ -272,8 +289,12 @@ class PageIdMembership:
                 raise ValueError(f'Producer page ID {(band << 10) + missing.bit_length() - 1} absent from page SQL')
         if titles != self._sql_titles:
             raise ValueError('Page SQL local titles differ for matched producer page IDs')
-        return dict(page_index_sha256=self.index_sha256, matched_pages=matched, matched_local_titles=matched,
-                    matched_explicit_models=models, matched_single_slot_sizes=sizes)
+        proof = dict(page_index_sha256=self.index_sha256, matched_pages=matched, matched_local_titles=matched,
+                     matched_explicit_models=models, matched_single_slot_sizes=sizes)
+        if self.registry is not None:
+            proof['namespace_prefixes'] = dict(registry_sha256=self.registry.sha256,
+                                               exact=self.registered_prefixes, other=self.other_prefixes)
+        return proof
 
     def take(self, page_id, ns, title, target=None, *, revision=None, content_model=None, timestamp=None, contributor=None, verify_size=False, revision_size=None):
         """Consume this exact identity and return the row's producer has_source bit."""

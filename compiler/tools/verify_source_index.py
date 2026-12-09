@@ -28,12 +28,19 @@ def selected_source_files(edition, date, inventory_sha256, dumpstatus):
     return [(f['wiki'], f['date'], f['name'], f['size'], f['sha1']) for f in files]
 
 
-def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_sha256=None):
+def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_sha256=None,
+           *, namespace_registry=None, registry_sha256=None):
     if index_sha256 is not None and not re.fullmatch(r'[a-f0-9]{64}', index_sha256):
         raise ValueError('Expected a lowercase SHA-256 pin')
     rows = selected_source_files(edition, date, inventory_sha256, dumpstatus)
     before = file_binding(index)
-    membership = PageIdMembership(retain_xml=False, track_sql_titles=True)
+    if (namespace_registry is None) != (registry_sha256 is None):
+        raise ValueError('Select both namespace registry and its SHA-256 pin')
+    registry = None
+    if namespace_registry is not None:
+        from build_wiktionaries import read_pinned_namespace_routes
+        registry = read_pinned_namespace_routes(namespace_registry, registry_sha256, edition, date)
+    membership = PageIdMembership(retain_xml=False, track_sql_titles=True, namespace_registry=registry)
     census = selected_index_census(index, page_ids=membership)
     if index_sha256 is not None and census['page_index_sha256'] != index_sha256:
         raise ValueError('Producer index differs from selected digest')
@@ -53,10 +60,13 @@ def main(argv=None):
     parser.add_argument('--source-page-sql', type=Path, required=True)
     parser.add_argument('--producer-page-index', type=Path, required=True)
     parser.add_argument('--page-index-sha256', help='Also require an independently retained exact index digest')
+    parser.add_argument('--namespace-registry', type=Path, help='Compare literal non-main title prefixes with the dated Writer registry')
+    parser.add_argument('--namespace-registry-sha256', help='Required independent pin with --namespace-registry')
     args = parser.parse_args(argv)
     try:
         result = verify(args.edition, args.date, args.source_inventory_sha256, args.dumpstatus,
-                        args.source_page_sql, args.producer_page_index, args.page_index_sha256)
+                        args.source_page_sql, args.producer_page_index, args.page_index_sha256,
+                        namespace_registry=args.namespace_registry, registry_sha256=args.namespace_registry_sha256)
     except (ValueError, OSError, EOFError, zlib.error, KeyError, TypeError) as error:
         parser.exit(1, f'Source comparison failed: {error}\n')
     print(json.dumps(result, sort_keys=True))

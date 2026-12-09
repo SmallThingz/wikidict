@@ -3318,3 +3318,48 @@ test('complete layout counts cannot clear a visible unresolved positional parame
   assert.equal(flagged.fullLayoutAtBothWidths,true);
   assert.equal(flagged.readerReviewPending,true);
 });
+
+test('native namespace-prefix evidence belongs to this sealed registry and non-main population', async t => {
+  const root = await mkdtemp(path.join(tmpdir(),'edition-prefixes-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const registry = sha(await readFile(new URL('../../compiler/tools/testdata/gv-current-figure/namespace-registry.tsv',import.meta.url)));
+  const wiki='gvwiktionary', date='20261001', idx=sha('controlled producer index'), sqlSha='8'.repeat(40);
+  const files=[[wiki,date,wiki+'-'+date+'-page.sql.gz',80,sqlSha],[wiki,date,wiki+'-'+date+'-pages-meta-current.xml.bz2',90,'9'.repeat(40)]];
+  const pin=sha(JSON.stringify(files));
+  const counts=(n,compiled)=>({input_rows:n,compile_only_rows:compiled,source_unavailable_rows:n-compiled,
+    dispatched_rows:0,expanded_pages:0,fallback_pages:0,duplicate_rows:0});
+  const covered=[{id:0,name:'',kind:'language',...counts(3,0)},{id:10,name:'Clowan',kind:null,...counts(4,4)}];
+  const metadata={'page-coverage.json':{version:1,start_page:0,index_byte_offset:0,requested_limit:null,pages_seen:7,expected_input_pages:7,
+    page_index_identity:{device_major:0,device_minor:1,inode:1,size:99,mtime_ns:1},page_index_sha256:idx},
+    'namespace-coverage.json':{version:1,namespaces:covered,registry_sha256:registry}};
+  const inventory={};
+  for(const [name,data] of Object.entries(metadata)){
+    const bytes=Buffer.from(JSON.stringify(data));await writeFile(path.join(root,name),bytes);
+    inventory[name]={size:bytes.length,sha256:sha(bytes)};
+  }
+  const body=JSON.stringify({edition:wiki,date,status:'empty',blobs:0,input_pages:7,build_inputs:{files},
+    namespace_coverage_report:'namespace-coverage.json',namespace_coverage_totals:counts(7,4),publication_files:inventory});
+  const seal=sha(body);
+  await writeFile(path.join(root,'complete.json'),body);
+  const {pageCounts}=await verifyPublicationEvidence(root,wiki,'empty',seal,pin,true);
+  assert.equal(pageCounts.namespaceRegistrySha256,registry);
+  async function compare(prefixes,extra={}){
+    const sql={page_sql_sha1:sqlSha,page_index_sha256:idx,matched_pages:7,matched_local_titles:7,
+      matched_explicit_models:0,matched_single_slot_sizes:0,namespace_prefixes:prefixes,...extra};
+    const report=JSON.stringify({status:'passed',scan_complete:true,records:0,publication_manifest_sha256:seal,source_inventory_sha256:pin,
+      producer_page_index:{input_pages:7,page_index_sha256:idx,namespaces_checked:true,namespace_rows:{0:3,10:4},
+        redirect_rows:{},rows_without_source:{0:3},revision_size_proof_rows:0,source_page_sql:sql}});
+    await writeFile(path.join(root,'summary.json'),report);
+    const scan=await nativeScan({sha:seal,count:'0',summary:'summary.json',summarySha:sha(report)},seal,root,pin,undefined,pageCounts);
+    return scan.nativeProducerPageSql.namespacePrefixes;
+  }
+  const p={registry_sha256:registry,exact:3,other:1};
+  const measured=await compare(p);
+  assert.deepEqual(measured,{registrySha256:registry,exact:3,other:1});
+  const stat={sourceInventorySha256:pin,members:0,completedMembers:0,indexFailures:0,selectedStatus:'empty'};
+  assert.equal(editionCoverage(stat,{nativeProducerPageSql:{namespacePrefixes:measured}},[]).readerReviewPending,true);
+  assert.equal(await compare(undefined),undefined);
+  for(const patch of [{registry_sha256:sha('another registry')},{exact:7,other:0},{other:0},{exact:2.5,other:1.5}])
+    await assert.rejects(compare({...p,...patch}),/prefix comparison differs/);
+  await assert.rejects(compare(p,{matched_local_titles:undefined}),/prefix comparison differs/);
+});

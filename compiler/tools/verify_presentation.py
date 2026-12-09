@@ -1712,6 +1712,8 @@ def main():
                         help='Read the existing page index in place and reconcile its sealed bytes, namespace counts and declared fallback page titles; with --definition-dump, match every page ID and namespace exactly (requires --publication-sha256).')
     parser.add_argument('--source-page-sql', type=Path,
                         help='Compare every dated page SQL row to the sealed producer index; requires --producer-page-index and --source-inventory-sha256.')
+    parser.add_argument('--namespace-registry', type=Path,
+                        help='Compare literal producer namespace prefixes against the registry pinned by namespace coverage; requires --source-page-sql.')
     parser.add_argument('--source-inventory-sha256', help='Match the discovery digest for this edition against the published build inputs.')
     parser.add_argument('--summary-json', action='store_true', help='Print counts and status as JSON after writing the full report.')
     parser.add_argument('--qt-layout-test', type=Path,
@@ -1755,6 +1757,8 @@ def main():
         parser.error('--publication-sha256 requires a lowercase SHA-256 digest')
     if args.source_inventory_sha256 is not None and not re.fullmatch('[0-9a-f]{64}', args.source_inventory_sha256):
         parser.error('--source-inventory-sha256 requires a lowercase SHA-256 digest')
+    if args.namespace_registry and not args.source_page_sql:
+        parser.error('--namespace-registry requires --source-page-sql')
     if args.source_page_sql and not (args.producer_page_index and args.source_inventory_sha256):
         parser.error('--source-page-sql requires --producer-page-index and --source-inventory-sha256')
     if args.producer_page_index and not args.publication_sha256:
@@ -1768,6 +1772,8 @@ def main():
             inputs.append(args.producer_page_index)
         if args.source_page_sql:
             inputs.append(args.source_page_sql)
+        if args.namespace_registry:
+            inputs.append(args.namespace_registry)
         reserved = ({checkpoint_path, *(Path(str(checkpoint_path) + suffix) for suffix in ('-journal', '-wal', '-shm'))}
                     if checkpoint_path is not None else set())
         if ((checkpoint_path is not None and checkpoint_path.is_relative_to(stage)) or report_path.is_relative_to(stage)
@@ -1795,6 +1801,7 @@ def run_audit(args, report_files):
         producer_index = producer_ids = validated_coverage = None
         index_path = getattr(args, 'producer_page_index', None)
         sql_path = getattr(args, 'source_page_sql', None)
+        registry_path = getattr(args, 'namespace_registry', None)
         verify_publication = bool(args.checkpoint or bound_publication)
         if verify_publication:
             require('.incomplete' not in os.listdir(args.root), 'Unfinished publication')
@@ -1824,7 +1831,16 @@ def run_audit(args, report_files):
                 if index_path is not None:
                     pending = fallback_titles
                     if args.definition_dump or sql_path:
-                        producer_ids = page_index_audit.PageIdMembership(retain_xml=bool(args.definition_dump), track_sql_titles=sql_path is not None)
+                        registry = None
+                        if registry_path is not None:
+                            from build_wiktionaries import read_pinned_namespace_routes
+                            require(namespace_report and namespace_report.get('registry_sha256'),
+                                    'No selected namespace registry in publication coverage')
+                            registry_before = file_binding(registry_path)
+                            registry = read_pinned_namespace_routes(registry_path, namespace_report['registry_sha256'],
+                                                                    publication['edition'], publication['date'])
+                        producer_ids = page_index_audit.PageIdMembership(retain_xml=bool(args.definition_dump),
+                            track_sql_titles=sql_path is not None, namespace_registry=registry)
                         if pending and args.definition_dump:
                             # The XML must witness each title independently of the index.
                             pending = {ns: titles.copy() for ns, titles in pending.items()}
@@ -1859,6 +1875,8 @@ def run_audit(args, report_files):
                 require(dictionary_snapshot(args.binary) == binary_before, 'CLI binary changed during audit')
                 if sql_path is not None:
                     require(file_binding(sql_path) == sql_before, 'Page SQL changed during audit')
+                if registry_path is not None:
+                    require(file_binding(registry_path) == registry_before, 'Namespace registry changed during audit')
             if args.checkpoint:
                 import audit_checkpoint
                 import source_definition_audit
@@ -1872,11 +1890,16 @@ def run_audit(args, report_files):
                 if sql_path is not None:
                     import category_tree_snapshot
                     tooling.append(Path(category_tree_snapshot.__file__))
+                if registry_path is not None:
+                    import build_wiktionaries
+                    tooling.append(Path(build_wiktionaries.__file__))
                 inputs = [*(args.definition_dump or []), *([args.definition_registry] if args.definition_registry else []), *tooling]
                 if index_path is not None:
                     inputs.append(index_path)
                 if sql_path is not None:
                     inputs.append(sql_path)
+                if registry_path is not None:
+                    inputs.append(registry_path)
                 file_inputs = [file_binding(path) for path in inputs]
                 def checkpoint_guard():
                     unchanged()
