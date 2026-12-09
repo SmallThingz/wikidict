@@ -7045,3 +7045,62 @@ test('the historical Tswana French lookup paints a readable definition but expos
     assert.equal(failure.examples[0].reason,'unexpected-owner');
   }
 });
+
+test('Reader keeps the focused selection after a damaged alias and opens its intact case peer by keyboard',async t=>{
+  const {buildIndex,RawSource}=await import('./blob.js');
+  const alias='Annexe:École',direct='Annexe:école',members=[];
+  for(const [id,file,pin] of [
+    ['aliases','alias-cases/aliases.wikblb','6a612c395d676f87e66a3f7bfe1f71156f081cef4440607e9add1a875a9af6f6'],
+    ['supplemental','supplemental.wikblb','65b85eeaa867d0f2f6a55be2350ea1d0cbc8d8cbe58a11ef192a8bbf06dc2b9c']]){
+    const bytes=await readFile(new URL('../tests/fixtures/'+file,import.meta.url));
+    assert.equal(createHash('sha256').update(bytes).digest('hex'),pin);
+    if(id==='aliases'){
+      const original=new RawSource(new Blob([bytes]));
+      const row=(await buildIndex(original)).rows.find(r=>r.title===alias);
+      // Change only the DAL1 target in this in-memory copy. The index key,
+      // both original presentation bodies, and all neighboring rows survive.
+      const fields=[alias,alias,direct,direct,direct];
+      let offset=row.offset+15;
+      for(const [i,s] of fields.entries()){
+        const length=bytes[offset++];assert.equal(bytes.toString('utf8',offset,offset+length),s);
+        if(i>=2)assert.equal(bytes.write(alias,offset,length),length);
+        offset+=length;
+      }
+      assert.equal(bytes.readUInt32LE(row.offset+10),100);bytes.writeUInt32LE(101,row.offset+10);
+    }
+    const source=new RawSource(new Blob([bytes]));
+    members.push({id,name:'testwiktionary-20000101-'+id+'.wikblb',source,...await buildIndex(source)});
+  }
+  const views=collections(members),reads=[],writes=[];
+  const page=await readerPage(t,{app:true,setup:async p=>{
+    await p.exposeFunction('openLocalePeer',async({type,args})=>{
+      if(type==='state')return {settings:{historyLimit:8,collapseOtherSections:false}};
+      if(type==='list')return members.map(m=>({id:m.id,name:m.name,count:m.rows.length,...m.metadata}));
+      if(type==='search')return {hits:search(views,args.query),hasDictionaries:true};
+      if(type==='saveState'){writes.push(args.history.map(h=>h.raw_key));return;}
+      assert.equal(type,'read');reads.push([args.dictionary,args.context,args.raw_key]);
+      return readEntry(members,args,(m,r)=>m.source.read(r.offset,r.length));
+    });
+    await p.addInitScript(()=>{window.Worker=class{
+      async postMessage({id,type,args}){let value,error;try{value=await window.openLocalePeer({type,args});}catch(e){error=e.message;}
+        this.onmessage({data:{id,value,error}});}
+    };});
+  }});
+  const query=page.getByRole('searchbox',{name:'Find a word'}),status=page.getByRole('status');
+  await query.fill(alias);
+  const bad=page.getByRole('button',{name:'Open '+alias,exact:true}),good=page.getByRole('button',{name:'Open '+direct,exact:true});
+  await bad.waitFor({state:'visible'});await query.press('Tab');
+  const focused=control=>control.evaluate(el=>document.activeElement===el);
+  assert.equal(await focused(bad),true);await page.keyboard.press('Enter');
+  await status.filter({hasText:'Invalid compiled alias target identity'}).waitFor();
+  assert.equal(await query.inputValue(),alias);assert.equal(await focused(bad),true);
+  assert.deepEqual(reads,[['aliases','supplemental','7\t'+alias]]);assert.deepEqual(writes,[]);
+  const article=page.getByRole('article',{name:'Dictionary entry'});
+  assert.equal(await article.getByRole('heading').count(),0);
+  await page.keyboard.press('Tab');assert.equal(await focused(good),true);await page.keyboard.press('Enter');
+  await article.getByRole('heading',{name:direct,exact:true}).waitFor();
+  assert.equal(await article.locator('.block.paragraph').innerText(),direct);
+  assert.equal(await focused(article),true);assert.equal(await page.locator('#status').textContent(),'');
+  assert.deepEqual(reads[1],['supplemental','supplemental',direct]);assert.equal(reads.length,2);
+  assert.deepEqual(writes,[[direct]]);
+});
