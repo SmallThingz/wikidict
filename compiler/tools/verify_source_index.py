@@ -20,7 +20,7 @@ from pathlib import Path
 from audit_checkpoint import file_binding
 from download_wiktionaries import JOBS, files_from_status, read_saved_status, source_inventory_sha256
 from edition_publication import selected_page_ranges
-from source_definition_audit import SourcePageAudit, CompressedDigestReader, check_site_namespaces
+from source_definition_audit import SourcePageAudit, RevisionDifferences, RevisionMetadataMismatch, CompressedDigestReader, check_site_namespaces
 from raw_export_extents import EXPORT, OriginalTextSlices
 from page_index_audit import ExportSqlRows, PageIdMembership, mark_page_id, selected_index_census, selected_sql_input, verify_source_page_sql
 
@@ -145,7 +145,7 @@ class RedirectDestinations:
         return dict(distinct_local_titles=len(self.local), **counts)
 
 
-def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_slices=None, writer_dump=None, redirect_destinations=None, collect_sql_rows=None):
+def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_slices=None, writer_dump=None, redirect_destinations=None, collect_sql_rows=None, xml_only=False):
     # Discovery has already validated every member name and role: only
     # metacurrentdump may end in .bz2. Do not infer completeness from a glob.
     selected = {name:(size, sha1) for _, _, name, size, sha1 in source_files if name.endswith('.bz2')}
@@ -163,10 +163,15 @@ def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_
         raise ValueError('Redirect destination comparison requires all XML/index pages')
     if collect_sql_rows is not None and page_ids is not None:
         raise ValueError('Original XML rows and producer index rows require separate comparisons')
+    if xml_only and (page_ids is not None or collect_sql_rows is not None):
+        raise ValueError('XML-only diagnostics cannot attest an index or SQL comparison')
+    issues = RevisionDifferences() if xml_only else None
+    ids = {} if xml_only else None
+    measure_original = xml_only or collect_sql_rows is not None
     measured = OriginalTextSlices() if original_slices is not None else None
-    pages = SourcePageAudit(page_ids) if page_ids is not None or collect_sql_rows is not None else None
-    revision_bands = {} if collect_sql_rows is not None else None
-    if collect_sql_rows is not None:
+    pages = SourcePageAudit(page_ids) if page_ids is not None or measure_original else None
+    revision_bands = {} if measure_original else None
+    if measure_original:
         pages.namespace_authority = registry
     edition, = {wiki for wiki, _, _, _, _ in source_files}
     if registry is not None and registry.wiki != edition:
@@ -192,9 +197,16 @@ def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_
                     reader = CompressedDigestReader(stream)
                     with bz2.BZ2File(reader) as xml, (writer_dump.open('rb') if writer_dump is not None else nullcontext()) as staged:
                         source = MatchedWriterStream(xml, staged) if staged is not None else xml
-                        pages.read_member(source, edition, ranges.get(path.name), original_slices=measured,
-                                          revision_bands=revision_bands, collect_sql_rows=collect_sql_rows,
-                                          indexed_page=redirect_destinations.page if redirect_destinations is not None else None)
+                        try:
+                            pages.read_member(source, edition, ranges.get(path.name), id_masks=ids, original_slices=measured,
+                                revision_bands=revision_bands, collect_sql_rows=collect_sql_rows, measure_original=measure_original,
+                                on_revision_mismatch=issues.record if xml_only else None,
+                                indexed_page=redirect_destinations.page if redirect_destinations is not None else None)
+                        except RevisionMetadataMismatch as error:
+                            if not xml_only or error.issue is not None or not issues.pages:
+                                raise
+                            # The diagnostic callback saw every discrepancy; the member
+                            # still must reach EOF and match its selected compressed digest.
                         if measured is not None:
                             coordinates = measured.compare(original_slices, xml.tell())
                             if staged is not None:
@@ -210,9 +222,12 @@ def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_
     if registry is not None:
         result['source_xml_namespace_headers'] = dict(registry_sha256=registry.sha256,
             namespaces_per_member=len(registry.routes), member_sha1=member_sha1)
-    if collect_sql_rows is not None:
+    if xml_only:
+        result['revision_differences'] = issues.summary()
+    if measure_original:
         result['original_xml_revisions'] = dict(member_sha1=member_sha1, namespace_rows=pages.namespace_rows,
             main_text_rows=pages.main_text_rows, all_main_bodies_stored=pages.main_text_rows.keys() <= {'stored'},
+            stored_main_bytes=pages.stored_main_text_bytes,
             measured_main_size_rows=pages.matched_main_text_size_rows, measured_main_bytes=pages.matched_main_text_bytes,
             redirect_rows=pages.redirect_rows, wikitext_availability=pages.source_availability,
             distinct_current_revisions=sum(mask.bit_count() for mask in revision_bands.values()),
@@ -326,7 +341,7 @@ def verify_source_redirect_sql(path, edition, date, files, page_ids, *, writer_w
 
 def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_sha256=None,
            *, namespace_registry=None, registry_sha256=None, source_xml=(), verify_xml_pages=False, verify_original_offsets=False,
-           redirect_sql=None, writer_redirects=None, source_only=False):
+           redirect_sql=None, writer_redirects=None, source_only=False, xml_only=False):
     if index_sha256 is not None and not re.fullmatch(r'[a-f0-9]{64}', index_sha256):
         raise ValueError('Expected a lowercase SHA-256 pin')
     rows = selected_source_files(edition, date, inventory_sha256, dumpstatus)
@@ -336,10 +351,17 @@ def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_s
     if namespace_registry is not None:
         from build_wiktionaries import read_pinned_namespace_routes
         registry = read_pinned_namespace_routes(namespace_registry, registry_sha256, edition, date)
-    if source_only:
+    if xml_only and (source_only or page_sql is not None):
+        raise ValueError('XML-only verification cannot also compare page SQL')
+    if not xml_only and page_sql is None:
+        raise ValueError('Selected page SQL is required for a table comparison')
+    if source_only or xml_only:
         if (index is not None or index_sha256 is not None or verify_xml_pages or verify_original_offsets
                 or redirect_sql is not None or writer_redirects is not None):
             raise ValueError('Source-only verification cannot attest a producer index, offsets or redirect provider')
+        if xml_only:
+            return dict(scope='original-xml-only', edition=edition, date=date, source_inventory_sha256=inventory_sha256,
+                        **verify_source_xml(source_xml, rows, registry, xml_only=True))
         export_rows = ExportSqlRows(registry)
         xml = verify_source_xml(source_xml, rows, registry, collect_sql_rows=export_rows)
         page_check = verify_source_page_sql(page_sql, edition, date, rows, export_rows)
@@ -386,11 +408,12 @@ def main(argv=None):
     parser.add_argument('--date', required=True)
     parser.add_argument('--source-inventory-sha256', required=True, help='Original discovery inventory pin, not a hash of the index')
     parser.add_argument('--dumpstatus', type=Path, required=True, help='Saved dumpstatus.json or dumpstatus.json.gz')
-    parser.add_argument('--source-page-sql', type=Path, required=True)
+    parser.add_argument('--source-page-sql', type=Path, help='Required for producer and source-only table comparisons')
     selection = parser.add_mutually_exclusive_group(required=True)
     selection.add_argument('--producer-page-index', type=Path)
     selection.add_argument('--source-only', action='store_true',
                            help='Before compilation, compare all selected original XML revisions with page SQL. Does not verify an index, compiled edition or Reader.')
+    selection.add_argument('--xml-only', action='store_true', help='Audit every current revision against its original XML declarations without a local SQL table or index')
     parser.add_argument('--page-index-sha256', help='Also require an independently retained exact index digest')
     parser.add_argument('--namespace-registry', type=Path, help='Compare literal non-main title prefixes with the dated Writer registry')
     parser.add_argument('--namespace-registry-sha256', help='Required independent pin with --namespace-registry')
@@ -407,11 +430,13 @@ def main(argv=None):
                         args.source_page_sql, args.producer_page_index, args.page_index_sha256,
                         namespace_registry=args.namespace_registry, registry_sha256=args.namespace_registry_sha256,
                         source_xml=args.source_xml, verify_xml_pages=args.verify_xml_pages, verify_original_offsets=args.verify_original_offsets,
-                        redirect_sql=args.source_redirect_sql, writer_redirects=args.writer_redirects, source_only=args.source_only)
+                        redirect_sql=args.source_redirect_sql, writer_redirects=args.writer_redirects, source_only=args.source_only, xml_only=args.xml_only)
     except (ValueError, OSError, EOFError, zlib.error, KeyError, TypeError) as error:
         parser.exit(1, f'Source comparison failed: {error}\n')
     print(json.dumps(result, sort_keys=True))
-    if args.source_only and not result['original_xml_revisions']['all_main_bodies_stored']:
+    if args.xml_only and result['revision_differences']['mismatched_pages']:
+        return 2
+    if (args.source_only or args.xml_only) and not result['original_xml_revisions']['all_main_bodies_stored']:
         return 2  # Metadata matched, but unavailable bodies cannot certify compile inputs.
     return 0
 

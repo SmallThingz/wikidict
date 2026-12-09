@@ -12,7 +12,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 import zipfile
 
-from source_definition_audit import CompressedDigestReader, RevisionMetadataMismatch, SourcePageAudit
+from source_definition_audit import CompressedDigestReader, RevisionDifferences, RevisionMetadataMismatch, SourcePageAudit
 
 
 REVIEW = Path(__file__).resolve().parents[1] / 'docs/empty-source-audit-2026-11-26.json'
@@ -20,34 +20,13 @@ REVIEW = Path(__file__).resolve().parents[1] / 'docs/empty-source-audit-2026-11-
 
 def audit_member(stream, review, source):
     pages = SourcePageAudit()
-    fields, ids, revisions = Counter(), {}, {}
-    examples, previous, bad_pages = [], None, 0
-    witnesses = Counter()
-
-    def record(issue):
-        nonlocal previous, bad_pages
-        page, field = issue['page_id'], issue['field']
-        for key in ('matching_body_sha1','without_final_lf_sha1'):
-            if key in issue:
-                witnesses[key] += 1
-        fields[field] += 1
-        if page != previous:
-            previous = page
-            bad_pages += 1
-            if bad_pages <= 20:
-                examples.append(dict(page_id=page, revision_id=issue['revision_id'], namespace=issue['namespace'], differences={}))
-        if bad_pages <= 20:
-            examples[-1]['differences'][field] = dict(declared=issue['declared'], observed=issue['observed'])
-            for key in ('matching_body_sha1','without_final_lf_sha1'):
-                if key in issue:
-                    examples[-1][key] = issue[key]
-
+    issues, ids, revisions = RevisionDifferences(), {}, {}
     reader = CompressedDigestReader(stream, sha256=True)
     with bz2.BZ2File(reader) as xml:
         try:
-            pages.read_member(xml, review['edition'], id_masks=ids, revision_bands=revisions, on_revision_mismatch=record)
+            pages.read_member(xml, review['edition'], id_masks=ids, revision_bands=revisions, on_revision_mismatch=issues.record)
         except RevisionMetadataMismatch:
-            if not bad_pages:
+            if not issues.pages:
                 raise
     # Do not attribute any findings to this edition unless the full member
     # (including its last compressed block) matches the independent review.
@@ -57,13 +36,11 @@ def audit_member(stream, review, source):
     if (pages.namespace_rows != review['namespace_counts'] or n != review['total_pages'] or
             any(sum(bits.bit_count() for bits in bands.values()) != n for bands in (ids, revisions))):
         raise ValueError('XML page or current revision population differs from dated review')
-    return dict(edition=review['edition'], status='source-mismatch' if bad_pages else 'checked',
+    return dict(edition=review['edition'], status='source-mismatch' if issues.pages else 'checked',
                 xml_sha256=source['sha256'], xml_sha1=reader.digest.hexdigest(), compressed_bytes=source['bytes'],
                 pages=n, distinct_current_revisions=n, source_availability=pages.source_availability,
                 matched_slot_sha1=pages.matched_main_text_sha1_rows, matched_revision_sha1=pages.matched_revision_sha1_rows,
-                size_disagreements_with_both_hashes_matched=witnesses['matching_body_sha1'],
-                hash_disagreements_matching_without_final_lf=witnesses['without_final_lf_sha1'],
-                mismatched_pages=bad_pages, mismatched_fields=dict(fields), examples=examples)
+                **issues.summary())
 
 
 def audit_selection(path, reviews):
