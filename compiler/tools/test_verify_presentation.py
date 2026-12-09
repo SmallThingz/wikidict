@@ -6119,7 +6119,8 @@ class Fixture:
 
 
 class ZhuangInterlanguageAuditTests(unittest.TestCase):
-    def audit_export(self, entries, *, date='20261001', xml_sha1='b6d3890d017732aa64121a18884e3abe6da0bf0c', resume=False):
+    def audit_export(self, entries, *, date='20261001', xml_sha1='b6d3890d017732aa64121a18884e3abe6da0bf0c',
+                     resume=False, interrupt_after_dutch=False):
         with Fixture() as f, tempfile.TemporaryDirectory() as d:
             out = Path(d)
             for heading in sorted({entry['language'] for entry in entries}):
@@ -6140,7 +6141,21 @@ class ZhuangInterlanguageAuditTests(unittest.TestCase):
             if resume:
                 args += ['--checkpoint', str(out / 'checkpoint.sqlite')]
             with mock.patch('sys.argv', args), mock.patch('builtins.print'):
-                with mock.patch.object(audit, 'cli_query', side_effect=lambda _, __, *parts: f.query(*parts)):
+                def query(_, __, *parts):
+                    return f.query(*parts)
+                if interrupt_after_dutch:
+                    self.assertTrue(resume)
+                    def interrupted(_, __, *parts):
+                        if parts[0] == 'export' and 'English' in parts:
+                            raise InterruptedError('interrupted after the Dutch view')
+                        return f.query(*parts)
+                    with mock.patch.object(audit, 'cli_query', side_effect=interrupted):
+                        self.assertEqual(audit.main(), 2)
+                    self.assertFalse(json.loads(report.read_bytes())['scan_complete'])
+                    def query(_, __, *parts):
+                        self.assertFalse(parts[0] == 'export' and 'Dutch' in parts, 'repeated committed Dutch export')
+                        return f.query(*parts)
+                with mock.patch.object(audit, 'cli_query', side_effect=query):
                     code = audit.main()
                 if resume:
                     before = json.loads(report.read_bytes())
@@ -6150,6 +6165,10 @@ class ZhuangInterlanguageAuditTests(unittest.TestCase):
                     for key in ('dated_interlanguage_body_actions', 'issues'):
                         self.assertEqual(after[key], before[key])
             return code, json.loads(report.read_bytes())
+
+    @staticmethod
+    def clean_canton():
+        return dict(Fixture.entry('Canton', 'Body', language='Dutch'), language_code='nl')
 
     def test_dated_ordinary_export_rejects_exact_body_actions_only(self):
         title = 'Audaihleihya'
@@ -6162,7 +6181,7 @@ class ZhuangInterlanguageAuditTests(unittest.TestCase):
             dict(kind='external_link', text=title, target='https://lb.wiktionary.org/wiki/' + title),
         ]
         record['sections'] = [dict(blocks=[dict(kind='paragraph', spans=spans)])]
-        status, report = self.audit_export([record])
+        status, report = self.audit_export([record, self.clean_canton()])
         self.assertEqual(status, 1, report.get('error'))
         self.assertTrue(report['scan_complete'])
         self.assertEqual(report['status'], 'failed')
@@ -6176,21 +6195,21 @@ class ZhuangInterlanguageAuditTests(unittest.TestCase):
             status, report = self.audit_export(records, **selection)
             self.assertEqual((status, report.get('status')), (0, 'passed'), report.get('error'))
         del spans[-2:]
-        status, report = self.audit_export([record])
+        status, report = self.audit_export([record, self.clean_canton()])
         self.assertEqual((status, report.get('status')), (0, 'passed'), report.get('error'))
 
     def test_completed_exact_source_scan_requires_direct_audaihleihya(self):
         audai, cung = (dict(Fixture.entry(title, 'Body', language='Zhuang'), language_code='za')
                       for title in ('Audaihleihya', 'Cungzcoj'))
         for entries in ([cung], [cung, dict(audai, language_code='en')]):
-            status, report = self.audit_export(entries, resume=True)
+            status, report = self.audit_export([*entries, self.clean_canton()], resume=True)
             self.assertEqual((status, report.get('status'), report['scan_complete']), (1, 'failed', True))
             issue, = report['issues']
             self.assertEqual((issue['title'], issue['source_page'], issue['source_revision'], issue['categories']),
                              ('Audaihleihya', 8795, 12221, ['missing-source-interlanguage-record']))
-        status, report = self.audit_export([cung, audai], resume=True)
+        status, report = self.audit_export([cung, audai, self.clean_canton()], resume=True)
         self.assertEqual((status, report.get('status'), report['scan_complete']), (0, 'passed', True))
-        self.assertEqual(report['dated_interlanguage_body_actions'], dict(checked=1, status='matched'))
+        self.assertEqual(report['dated_interlanguage_body_actions'], dict(checked=2, status='matched'))
 
     def test_followed_alias_is_not_a_direct_witness(self):
         proof = json.loads(audit.ZA_INTERLANGUAGE_PROOF.read_bytes())
@@ -6204,7 +6223,26 @@ class ZhuangInterlanguageAuditTests(unittest.TestCase):
             f.language('Zhuang', [audai, cung], aliases={'A': alias})
             matched = audit.scan(f.root, f.query, interlanguage_proof=proof)
             self.assertEqual(matched['duplicate_destinations'], 1)
-            self.assertEqual(matched['dated_interlanguage_body_actions'], dict(checked=1, status='matched'))
+            self.assertEqual(matched['dated_interlanguage_body_actions'], dict(checked=1, status='missing'))
+
+    def test_canton_owner_witnesses_do_not_mix_on_checkpoint(self):
+        audai = dict(Fixture.entry('Audaihleihya', 'Body', language='Zhuang'), language_code='za')
+        nl = self.clean_canton()
+        nl['sections'] = [dict(blocks=[dict(kind='paragraph', spans=[dict(
+            kind='link', text='Canton', target='en:Canton')])])]
+        fr = dict(nl, language='French', language_code='fr')
+        en = dict(nl, language='English', language_code='en')
+        code, missing = self.audit_export([audai, en, fr], resume=True)
+        self.assertEqual((code, missing['dated_interlanguage_body_actions']), (1, dict(checked=1, status='missing')))
+        issue, = missing['issues']
+        self.assertEqual((issue['title'], issue['language_code'], issue['source_revision']), ('Canton', 'nl', 12108))
+        code, red = self.audit_export([audai, en, fr, nl], resume=True, interrupt_after_dutch=True)
+        self.assertEqual((code, red['dated_interlanguage_body_actions']), (1, dict(checked=2, status='different')))
+        issue, = red['issues']
+        self.assertEqual((issue['source_page'], issue['source_revision'], issue['language_code'], issue['text']),
+                         (8720, 12108, 'nl', 'en:Canton'))
+        code, green = self.audit_export([audai, en, fr, self.clean_canton()], resume=True)
+        self.assertEqual((code, green['dated_interlanguage_body_actions']), (0, dict(checked=2, status='matched')))
 
 
 class CherokeeBodyImageAuditTests(unittest.TestCase):

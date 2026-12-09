@@ -789,52 +789,71 @@ export async function datedSourcePartitions(edition,date,inventory,xmlCensus) {
   })})));
 }
 
-// This revision has only unescaped occurrences of these three destinations.
-// A matching action on another page (or another revision) has no such proof.
+// These source pages contain only unescaped occurrences of the listed
+// interlanguage destinations. Do not apply their obligations to other revisions.
 export const zaInterlanguageInput='za-prefix-owner/interlanguage-body-actions.json';
-const zaInterlanguageHash='504154272997b61a8e636bd9a6d2e973d175ff60bec3e0c2c7fb9415d0f33aa0';
+const zaInterlanguageHash='770fcd3a20cfee146e4021de271a6f5e2930f0044295f067bdcfada0ba5b6e31';
 export async function datedInterlanguageBodyActions(edition,date,xmlCensus) {
   if(edition!=='zawiktionary' || date!=='20261001' || !xmlCensus)return null;
   const proof=JSON.parse(await reviewedInput(zaInterlanguageInput,zaInterlanguageHash));
   assert.ok(proof.edition===edition && proof.date===date);
   if(proof.xml_size!==xmlCensus.size || proof.xml_sha1!==xmlCensus.sha1)return null;
-  const {page,revision,title,code,actions}=proof;
+  const key=(title,code)=>JSON.stringify([title,code]);
+  const cases=new Map(proof.cases.map(c=>[key(c.title,c.code),c]));
+  assert.equal(cases.size,proof.cases.length,'Duplicate interlanguage body action proof');
 
-  function *leaks(value,path) {
+  function *leaks(value,path,actions) {
     if(!value || typeof value!=='object')return;
     const {kind,target,text}=value;
     if((kind==='link' || kind==='external_link') && typeof text==='string' &&
         actions.some(dest=>dest[kind]===target))yield {path:path+'.target',kind,target};
     if(Array.isArray(value)){
-      for(const [i,child] of value.entries())yield *leaks(child,path+'['+i+']');
+      for(const [i,child] of value.entries())yield *leaks(child,path+'['+i+']',actions);
     }else{
-      for(const [key,child] of Object.entries(value))yield *leaks(child,path+'.'+key);
+      for(const [name,child] of Object.entries(value))yield *leaks(child,path+'.'+name,actions);
     }
   }
   return {
     casesSha256:zaInterlanguageHash,
-    start:()=>({checked:0,leaked:0,examples:[]}),
+    start:()=>Object.fromEntries(Array.from(cases.keys(),id=>[id,{rows:0,leaked:0,examples:[]}])),
     validate(state,decoded) {
-      assert.ok(state && Number.isSafeInteger(state.checked) && state.checked>=0 &&
-        state.checked<=decoded && Number.isSafeInteger(state.leaked) && state.leaked>=0 &&
-        Array.isArray(state.examples) && state.examples.length===Math.min(state.leaked,8),
-        'Invalid interlanguage body action checkpoint');
+      let total=0;
+      assert.ok(state && Object.keys(state).length===cases.size,'Invalid interlanguage body action checkpoint');
+      for(const id of cases.keys()){
+        const row=state[id];
+        assert.ok(row && Number.isSafeInteger(row.rows) && row.rows>=0 &&
+          Number.isSafeInteger(row.leaked) && row.leaked>=0 && (row.rows || !row.leaked) &&
+          Array.isArray(row.examples) && row.examples.length===Math.min(row.leaked,8),
+          'Invalid interlanguage body action checkpoint');
+        total+=row.rows;
+      }
+      assert.ok(total<=decoded,'Invalid interlanguage body action checkpoint');
     },
     observe(state,entry) {
-      if(entry.kind!=='language' || entry.redirect || entry.alias || entry.title!==title ||
-          entry.language_code!==code)return;
-      ++state.checked;
+      if(entry.kind!=='language' || entry.redirect || entry.alias)return;
+      const id=key(entry.title,entry.language_code), obligation=cases.get(id);
+      if(!obligation)return;
+      const row=state[id];
+      ++row.rows;
       for(const [i,section] of entry.sections.entries()){
-        for(const action of leaks(section.blocks,'entry.sections['+i+'].blocks')){
-          ++state.leaked;
-          if(state.examples.length<8)state.examples.push(action);
+        for(const action of leaks(section.blocks,'entry.sections['+i+'].blocks',obligation.actions)){
+          ++row.leaked;
+          if(row.examples.length<8)row.examples.push(action);
         }
       }
     },
-    finish({checked,leaked,examples},complete) {
-      const issues=leaked ? [{title,page,revision,leaked,examples}] :
-        complete && !checked ? [{title,page,revision,reason:'missing-direct-record'}] : [];
-      return {checked,leaked,status:!complete?'incomplete-scan':!checked?'missing':leaked?'different':'matched',issues};
+    finish(state,complete) {
+      let checked=0, leaked=0;
+      const issues=[];
+      for(const [id,{title,code,page,revision}] of cases){
+        const row=state[id], source={title,code,page,revision};
+        if(row.rows)++checked;
+        leaked+=row.leaked;
+        if(row.leaked)issues.push({...source,leaked:row.leaked,examples:row.examples});
+        if(complete && !row.rows)issues.push({...source,reason:'missing-direct-record'});
+        if(row.rows>1)issues.push({...source,reason:'duplicate-direct-record',rows:row.rows});
+      }
+      return {checked,leaked,status:!complete?'incomplete-scan':checked<cases.size?'missing':issues.length?'different':'matched',issues};
     }
   };
 }

@@ -4434,14 +4434,29 @@ test('dated Zhuang body-action audit rejects actual Audaihleihya leakage, not tr
   const rawCung=await readFile(new URL('../../android/app/src/test/resources/za-cungzcoj.dpra',import.meta.url));
   assert.equal(sha(rawCung),'22b6d17adefbdb2f10d9720fc37605eff4fe7d016834daa15046c3c51e5e6cde');
   const cung=decode(rawCung,{kind:'language',title:'Cungzcoj',language:'Vahcuengh',language_code:a.code});
-  validate({schema:'dict.results.v1',entries:[audai,cung]});
-  const state=plan.start();
-  plan.observe(state,audai);
-  plan.observe(state,cung);
+  // Retained heading-only document+codec exports (null namespace catalog).
+  const twins=JSON.parse(await readFile(new URL('../../renderer/src/frontend/za-heading-fragments-payloads.json',import.meta.url)));
+  const canton=sample.records.filter(r=>r.title==='Canton').map(r=>{
+    assert.equal(twins.payloads.find(t=>t.title===r.title && t.code===r.code).payload_b64,r.payload_b64);
+    const bytes=Buffer.from(r.payload_b64,'base64');
+    assert.equal(sha(bytes),r.sha256);
+    return decode(bytes,{kind:'language',title:r.title,language:r.language,language_code:r.code});
+  });
+  const dutch=canton.find(r=>r.language_code==='nl');
+  validate({schema:'dict.results.v1',entries:[audai,cung,...canton]});
+  const first=plan.start();
+  plan.observe(first,audai);
+  plan.observe(first,cung);
+  assert.equal(plan.finish(first,false).status,'incomplete-scan');
+  const state=JSON.parse(JSON.stringify(first));
   plan.validate(state,2);
+  for(const entry of canton)plan.observe(state,entry);
+  plan.validate(state,5);
   const red=plan.finish(state,true);
-  assert.deepEqual([red.status,red.checked,red.leaked],['different',1,3]);
-  const [issue]=red.issues;
+  assert.deepEqual([red.status,red.checked,red.leaked],['different',2,12]);
+  const [issue,nl]=red.issues;
+  assert.deepEqual([nl.title,nl.code,nl.page,nl.revision,nl.leaked],['Canton','nl',8720,12108,9]);
+  assert.deepEqual(nl.examples.map(x=>x.target),['en','et','fr','gl','hu','mg','ru','uk'].map(p=>p+':Canton'));
   assert.deepEqual([issue.title,issue.page,issue.revision],['Audaihleihya',8795,12221]);
   assert.deepEqual(issue.examples.map(x=>[x.path,x.target]),['ko','lb','sv'].map((p,i)=>
     [`entry.sections[1].blocks[9].spans[${i*2}].target`,p+':Audaihleihya']));
@@ -4456,7 +4471,30 @@ test('dated Zhuang body-action audit rejects actual Audaihleihya leakage, not tr
   const passed=plan.start();
   plan.observe(passed,cung);
   plan.observe(passed,green);
-  assert.deepEqual(plan.finish(passed,true),{status:'matched',checked:1,leaked:0,issues:[]});
+  const cleanDutch=structuredClone(dutch);
+  const pattern=/^(en|et|fr|gl|hu|mg|ru|uk|zh):Canton$/;
+  let removed=0;
+  for(const section of cleanDutch.sections){
+    section.blocks=section.blocks.filter(block=>{
+      const count=block.spans?.filter(span=>span.kind==='link' && pattern.test(span.target)).length ?? 0;
+      removed+=count;
+      return !count;
+    });
+  }
+  assert.equal(removed,9);
+  plan.observe(passed,cleanDutch);
+  const duplicate=structuredClone(passed);
+  plan.observe(duplicate,cleanDutch);
+  assert.deepEqual(plan.finish(duplicate,true).issues,[
+    {title:'Canton',code:'nl',page:8720,revision:12108,reason:'duplicate-direct-record',rows:2},
+  ]);
+  assert.equal(plan.finish(duplicate,true).checked,2);
+  const missingDutch=plan.start();
+  for(const entry of [green,...canton.filter(e=>e!==dutch),{...dutch,redirect:{followed:true}}])plan.observe(missingDutch,entry);
+  assert.deepEqual(plan.finish(missingDutch,true).issues,[
+    {title:'Canton',code:'nl',page:8720,revision:12108,reason:'missing-direct-record'},
+  ]);
+  assert.deepEqual(plan.finish(passed,true),{status:'matched',checked:2,leaked:0,issues:[]});
 
   // An explicitly visible link could have exactly these decoded bytes on a
   // different source page; do not generalize from the spelling of a prefix.
@@ -4464,19 +4502,23 @@ test('dated Zhuang body-action audit rejects actual Audaihleihya leakage, not tr
   for(const entry of [{...audai,title:'Unreviewed source'}, {...audai,language_code:'en'},
     {...audai,alias:{source_title:'Alias'}},{...audai,redirect:{followed:true}}])plan.observe(scoped,entry);
   plan.observe(scoped,cung);
-  assert.equal(scoped.checked,0);
+  assert.equal(plan.finish(scoped,false).checked,0);
   assert.equal(plan.finish(scoped,false).status,'incomplete-scan');
   assert.deepEqual(plan.finish(scoped,false).issues,[]);
   assert.equal(plan.finish(passed,false).status,'incomplete-scan');
   const missing=plan.finish(scoped,true);
   assert.equal(missing.status,'missing');
-  assert.deepEqual(missing.issues,[{title:'Audaihleihya',page:8795,revision:12221,reason:'missing-direct-record'}]);
+  assert.deepEqual(missing.issues,[
+    {title:'Audaihleihya',code:'za',page:8795,revision:12221,reason:'missing-direct-record'},
+    {title:'Canton',code:'nl',page:8720,revision:12108,reason:'missing-direct-record'},
+  ]);
   const escaped=structuredClone(green);
   escaped.sections[1].blocks.push({kind:'paragraph',spans:[
     {kind:'external_link',text:'Visible escaped link',target:'https://ko.wiktionary.org/wiki/Other'},
     {kind:'text',text:'ko:Audaihleihya'},
   ]});
   plan.observe(scoped,escaped);
+  plan.observe(scoped,cleanDutch);
   assert.equal(plan.finish(scoped,true).status,'matched');
   escaped.sections[1].blocks.at(-1).spans[0].target='https://ko.wiktionary.org/wiki/Audaihleihya';
   const external=plan.start();
