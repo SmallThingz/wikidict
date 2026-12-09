@@ -3923,3 +3923,33 @@ test('neutral and fixed redirect selections require their native kinds even when
   const none=check(stat,{nativeComparison:'no-reader-row'});
   assert.equal(none.webAliasSelections,5);assert.equal(none.nativeAliasSelectionComparison,undefined);
 });
+
+test('Tswana French selection must keep both the registry heading and the differently spelled source H2',async()=>{
+  const {sourcePartitionReview}=await import('./check-edition-record-owners.mjs');
+  const root=new URL('../../compiler/tools/testdata/tn-project-equals/',import.meta.url);
+  const [raw,provider,registry,receipt]=await Promise.all([
+    ['page.raw.wikitext','ddef7bf73a6a379426ea6e514d48a383eee0ef0ad711c1c7528b4cdaf3d1b81b'],
+    ['fr-template.wikitext','52d97a11c5c29bc4ddf6b1c80805d6d88a0a398cd0a8fd50fa7d0aaac6030c76'],
+    ['language-registry.tsv','9ebabbfb83fc0c8665671105119a41f4f1fe249ca04782d3efe4b3377b2df3b7'],
+    ['courant-reader.json','218046dc3b1e3c9b0a54d1da4e4ba0a76ab657458b9a6317f9865b07229b93e2']
+  ].map(async([file,pin])=>{const b=await readFile(new URL(file,root));assert.equal(sha(b),pin);return b.toString();}));
+  const cases=JSON.parse(await readFile(new URL('./testdata/tn-20261001-source-partitions.json',import.meta.url)));
+  const [{title,owners:[owner]}]=cases;
+  assert.equal(raw.match(/^==([^=]+)==$/mu)?.[1],owner.section);
+  assert.ok(raw.includes("'''"+title+"'''"));assert.ok(provider.includes('==[[Wiktionary:French|'+owner.section+']]=='));
+  assert.equal(registry.split('\n').find(line=>line.startsWith(owner.code+'\t')).split('\t')[1],owner.heading);
+  const [historical]=JSON.parse(receipt).entries,review=sourcePartitionReview(cases);
+  assert.deepEqual([historical.title,historical.language,historical.language_code,historical.sections[0].title],
+    [title,'Unclassified','',owner.section]);
+  function verdict(entry){
+    const state=review.start();review.observe(state,entry,'selected member');return review.finish(state,true);
+  }
+  assert.equal(verdict(historical).issues[0].examples[0].reason,'unexpected-owner');
+  // Changing the code alone must not repair the wrong Dictionary/Reader heading.
+  const bad=verdict({...historical,language_code:owner.code});
+  assert.equal(bad.status,'different');
+  assert.deepEqual([bad.issues[0].examples[0].reason,bad.issues[0].examples[0].heading],['different-heading','Unclassified']);
+  assert.equal(verdict({...historical,language:owner.heading,language_code:owner.code}).status,'matched',
+    'controlled header only, not a regenerated edition');
+  for(const heading of [null,'',3])assert.throws(()=>sourcePartitionReview([{title,owners:[{...owner,heading}]}]),/source partition/);
+});

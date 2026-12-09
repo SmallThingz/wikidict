@@ -7013,3 +7013,35 @@ test('native lookup comparison detects a different reading language on a single 
     await page.close();
   }
 });
+
+test('the historical Tswana French lookup paints a readable definition but exposes the wrong language selection',async t=>{
+  const {sourcePartitionReview}=await import('./check-edition-record-owners.mjs');
+  const root=new URL('../../compiler/tools/testdata/tn-project-equals/',import.meta.url);
+  const bytes=await readFile(new URL('courant-reader.json',root)),source=await readFile(new URL('page.raw.wikitext',root));
+  const pin=b=>createHash('sha256').update(b).digest('hex');
+  assert.equal(pin(bytes),'218046dc3b1e3c9b0a54d1da4e4ba0a76ab657458b9a6317f9865b07229b93e2');
+  assert.equal(pin(source),'ddef7bf73a6a379426ea6e514d48a383eee0ef0ad711c1c7528b4cdaf3d1b81b');
+  const [entry]=JSON.parse(bytes).entries,raw=source.toString(),entryTitle=raw.match(/'''([^']+)'''/u)[1];
+  const ipa=raw.match(/\/[^/]+\//u)[0],definition=raw.match(/^# (.+)$/mu)[1];
+  const plan=sourcePartitionReview(JSON.parse(await readFile(new URL('./testdata/tn-20261001-source-partitions.json',import.meta.url))));
+  const state=plan.start();plan.observe(state,entry,'retained native lookup');const failure=plan.finish(state,true).issues[0];
+  const page=await auditReaderPage(t);
+  for(const width of [640,1000]){
+    await page.setViewportSize({width,height:800});
+    await page.evaluate(({edition,entry})=>{
+      const root=document.querySelector('main');Product.mountAuditEntry(root,entry,edition);
+      Product.expandArticleForInspection(root);
+    },{edition:'tnwiktionary',entry:{...entry,source_edition:'tnwiktionary',source_title:entry.title}});
+    assert.ok(await page.getByRole('heading',{name:entryTitle,level:1,exact:true}).isVisible());
+    assert.ok((await page.locator('main').innerText()).includes(ipa));
+    const body=page.getByText(definition,{exact:true});assert.ok(await body.isVisible());
+    assert.match(await page.locator('main').ariaSnapshot(),/courant électrique/);
+    const label=page.locator('.entry-language');
+    assert.ok(await label.isVisible());assert.equal(await label.textContent(),'Unclassified');
+    const ink=await body.screenshot({animations:'disabled'}),masked=await body.screenshot({animations:'disabled',
+      style:'main,main *{color:transparent!important;text-shadow:none!important}'});
+    assert.ok(!ink.equals(masked),'the source definition itself must paint');
+    assert.equal(failure.unresolved[0].heading,'Se Fora');
+    assert.equal(failure.examples[0].reason,'unexpected-owner');
+  }
+});
