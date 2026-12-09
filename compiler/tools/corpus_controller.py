@@ -2581,6 +2581,18 @@ def history(state, context, cfg=None):
     return rows
 
 
+def _same_build_value(left, right):
+    # Do not coerce JSON booleans to integer counts or native option values.
+    # Walk once without rendering two potentially large canonical envelopes.
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(_same_build_value(value, right[key]) for key, value in left.items())
+    if isinstance(left, list):
+        return len(left) == len(right) and all(_same_build_value(a, b) for a, b in zip(left, right))
+    return left == right
+
+
 def accept(cfg, edition, folder, phase, log_ref):
     require(phase and phase['status'] == 'success', 'Actual edition completion event missing')
     root = Path(cfg['output']) / edition / cfg['date']
@@ -2591,6 +2603,17 @@ def accept(cfg, edition, folder, phase, log_ref):
     raw, live = _read_receipt_bytes(path, before)
     metadata = json.loads(raw)
     raw_identity = metadata.get('build_inputs')
+    # Compare the Writer's actual stored form: compact role summaries and their
+    # detail references have not yet been expanded or copied to the receipt.
+    envelope = root / builder.BUILD_IDENTITY_NAME
+    envelope_stamp = None
+    files = metadata.get('publication_files')
+    if isinstance(files, dict) and envelope.name in files:
+        envelope_stamp = _file_stamp(_receipt_stat(envelope))
+        stored = read_sealed_report(envelope, files[envelope.name], builder.BUILD_ENVELOPE_MAX_BYTES)
+        require(isinstance(stored, dict) and _same_build_value(stored, raw_identity),
+                'Publication differs from its stored build envelope')
+        del stored
     complete = builder.restore_publication_metadata(root, metadata)
     validate_publication_inventory(root, complete)
     require((complete['edition'], complete['date'], complete['now_unix']) == (edition, cfg['date'], cfg['now_unix']), 'Publication context mismatch')
@@ -2647,6 +2670,8 @@ def accept(cfg, edition, folder, phase, log_ref):
     require_finished_publication(root)
     validate_publication_inventory(root, complete)
     require_publication_sizes(root, complete['publication_files'])
+    if envelope_stamp is not None:
+        require(_file_stamp(_receipt_stat(envelope)) == envelope_stamp, 'Publication stored build envelope changed')
     snapshot = folder / 'complete.json'
     with snapshot.open('xb') as f:
         f.write(raw)
