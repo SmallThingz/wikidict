@@ -198,3 +198,9 @@ against the two served loopback builds. The worker replies use the retained
 two-entry Arabic excerpt without importing it. The check compares the result
 buttons in LTR and RTL layouts, opens the hyphenated headword with Enter, and
 compares the saved and history buttons, including the decoded article clue.
+
+To check keyboard focus across paged results, run
+`node native-ui/tests/paged-results.browser-case.mjs STOCK_INDEX_URL NATIVE_INDEX_URL`.
+It reads the two retained direct Cherokee members without importing them, changes
+focus while a reply is pending, compares the focused rows at 390px and 900px,
+and opens a result from the second page.
