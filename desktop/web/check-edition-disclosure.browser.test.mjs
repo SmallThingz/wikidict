@@ -7215,12 +7215,15 @@ test('Reader pages through all 315 retained Cherokee hits without decoding off-s
   assert.deepEqual(byteReads,[[row.offset,row.length]]);
 });
 
-test('edition review finds the escaped Esperanto accusative plural after the Ukrainian inflection table',async t=>{
+async function ukrainianTomatoEvidence(name,sha) {
   const root=new URL('../../compiler/src/encoder/testdata/uk-tomato/',import.meta.url);
-  async function pinned(name,sha){
-    const bytes=await readFile(new URL(name,root));assert.equal(createHash('sha256').update(bytes).digest('hex'),sha);return bytes.toString('utf8');
-  }
-  const template=await pinned('imen-eo.xmlencoded.wikitext','7a21f8f7da976ce0ddc8ecb8f02b3888f09ece11cc764f11d41f57005088f99b');
+  const bytes=await readFile(new URL(name,root));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),sha);
+  return bytes.toString('utf8');
+}
+
+test('edition review finds the escaped Esperanto accusative plural after the Ukrainian inflection table',async t=>{
+  const template=await ukrainianTomatoEvidence('imen-eo.xmlencoded.wikitext','7a21f8f7da976ce0ddc8ecb8f02b3888f09ece11cc764f11d41f57005088f99b');
   const lines=template.split('\n'),close=lines.indexOf('|}');
   assert.ok(close>0&&lines[close-2].includes('[[знахідний|З.]]'));
   assert.match(lines[close-1],/\|\| bgcolor=&quot;#FFFFFF&quot; \| .*\{\{PAGENAME\}\}.*jn$/u);
@@ -7228,7 +7231,7 @@ test('edition review finds the escaped Esperanto accusative plural after the Ukr
   const cases=[['english-reader123.json','3a250492b52fba2156e80159ad98f016e189ce190027bac76ef73800e3f75065','English'],
     ['esperanto-reader123.json','c42e29ba9bc919451b88e8161c6fe98fb48575866ff2666c17010043193b6419','Esperanto']];
   for(const [file,pin,language] of cases){
-    const reply=JSON.parse(await pinned(file,pin));assert.equal(reply.query,'tomato');assert.equal(reply.language,language);
+    const reply=JSON.parse(await ukrainianTomatoEvidence(file,pin));assert.equal(reply.query,'tomato');assert.equal(reply.language,language);
     for(const width of [390,1000]){
       await page.setViewportSize({width,height:780});
       const seen=await page.evaluate(async reply=>{
@@ -7261,4 +7264,31 @@ test('edition review finds the escaped Esperanto accusative plural after the Ukr
       }
     }
   }
+});
+
+test('an inflected word painted outside its Ukrainian dictionary cell cannot satisfy the source cell witness', async t=>{
+  const reply=JSON.parse(await ukrainianTomatoEvidence('esperanto-reader123.json','c42e29ba9bc919451b88e8161c6fe98fb48575866ff2666c17010043193b6419'));
+  const page=await readerPage(t);
+  const observed=await page.evaluate(async reply=>{
+    const {renderEntry}=await import('/renderer.js'),{validate}=await import('/validate.js');
+    const {observeSourceTableCell,expandArticleForInspection}=await import('/check-edition-text.js');
+    const main=document.querySelector('main'),entry=validate(reply).entries[0],section='Морфосинтаксичні_ознаки_2';
+    main.replaceChildren(renderEntry(entry,()=>{}));expandArticleForInspection(main);
+    const observe=(r,c)=>observeSourceTableCell(main,section,[1,r,c]);
+    const singular=observe(3,2),nominative=observe(2,3),accusative=observe(3,3);
+    const table=document.getElementById(section).querySelector('table');
+    // Distinguish a dropped cell from a complete table, even with the literal
+    // form elsewhere in the article and with no dangling Wiki markup to detect.
+    const leak=table.closest('.table-scroll').nextElementSibling;
+    leak.nextElementSibling.remove();leak.querySelector('.body').textContent='tomatojn';
+    const stillMissing=observe(3,3),cell=table.rows[2].insertCell(),child=document.createElement('table');
+    cell.append(child);child.insertRow().insertCell().textContent='tomatojn';
+    const nested=observe(3,3);const word=document.createElement('b');word.textContent='tomatojn';
+    word.style.opacity='0';cell.prepend(word);const transparent=observe(3,3);
+    word.style.opacity='1';const direct=observe(3,3);
+    return {owner:singular.owner,singular:singular.cell.text,nominative:nominative.cell.text,accusative:accusative.cell,
+      stillMissing:stillMissing.cell,nested:nested.cell.text,transparent:transparent.cell.text,direct:direct.cell};
+  },reply);
+  assert.deepEqual(observed,{owner:'Esperanto',singular:'tomaton',nominative:'tomatoj',accusative:null,stillMissing:null,
+    nested:'',transparent:'',direct:{text:'tomatojn',rowspan:1,colspan:1,header:false}});
 });

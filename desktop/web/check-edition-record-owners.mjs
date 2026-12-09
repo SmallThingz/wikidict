@@ -393,6 +393,29 @@ export async function verifySourceSense(page, entry, witness) {
   return seen;
 }
 
+function physicalCellAddress(value) {
+  return Array.isArray(value) && value.length===3 && Array.from(value).every(n=>Number.isSafeInteger(n) && n>0);
+}
+
+export async function verifySourceTableCell(page,entry,witness) {
+  const {heading,code,section,tableCell,text,header,rowspan,colspan}=witness ?? {};
+  assert.ok([heading,section,text].every(s=>typeof s==='string' && s.trim()) && typeof code==='string' &&
+    physicalCellAddress(tableCell) && typeof header==='boolean' &&
+    [rowspan,colspan].every(n=>Number.isSafeInteger(n) && n>0),'Invalid source table cell witness');
+  assert.ok(entry.kind==='language' && entry.language===heading && entry.language_code===code,
+    'Source table cell belongs to a different language member');
+  const seen=await page.evaluate(({title,display_title,section,tableCell})=>{
+    const main=document.querySelector('main');
+    return {...Product.observeSourceTableCell(main,section,tableCell),hasTitle:Product.hasRenderedHeading(main,{title,display_title},true)};
+  },{title:entry.title,display_title:entry.display_title,section,tableCell});
+  assert.ok(seen.hasTitle && seen.owner===heading,'Rendered source table cell title or language differs');
+  const where=entry.title+' / '+section+' ['+tableCell.join(',')+']';
+  assert.ok(seen.cell,'Missing drawn source table cell: '+where);
+  for(const [field,value] of Object.entries({text:normalizeVisibleText(text),header,rowspan,colspan}))
+    assert.equal(seen.cell[field],value,'Source table cell '+field+' differs: '+where);
+  return {owner:seen.owner,...seen.cell};
+}
+
 // Match exactly one dictionary lookup in the named source section. The action
 // proves dispatch, not that the target edition has the requested destination.
 export async function verifySourceLookup(page,entry,witness) {
@@ -404,8 +427,7 @@ async function activateSourceLookup(page,entry,witness) {
   assert.ok([heading,section,target,name].every(s=>typeof s==='string' && s.trim()) &&
     typeof code==='string' && (!target.includes('#') || fragment!==undefined) &&
     (fragment===undefined || (typeof fragment==='string' && fragment.trim())), 'Invalid source lookup witness');
-  assert.ok(tableCell===undefined || (Array.isArray(tableCell) && tableCell.length===3 &&
-    Array.from(tableCell).every(n=>Number.isSafeInteger(n) && n>0)),'Invalid source lookup table cell');
+  assert.ok(tableCell===undefined || physicalCellAddress(tableCell),'Invalid source lookup table cell');
   assert.ok(entry.kind==='language' && entry.language===heading && entry.language_code===code,
     'Source lookup belongs to a different language member');
   const seen=await page.evaluate(({section,target,name,tableCell,fragment,title,display_title})=>{

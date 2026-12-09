@@ -340,8 +340,8 @@ function checkSenseLinks(section, links, body, problems) {
   }
 }
 
-function drawnBodyText(body, firstOnly = false, hardBreaks = false) {
-  const walk = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT | (hardBreaks ? NodeFilter.SHOW_ELEMENT : 0));
+function drawnBodyText(body, firstOnly = false, hardBreaks = false, filter = null) {
+  const walk = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT | (hardBreaks || filter ? NodeFilter.SHOW_ELEMENT : 0), filter);
   const range = body.ownerDocument.createRange();
   let drawn = '', node, lastInk, pendingSpace = false;
   while ((node = walk.nextNode())) {
@@ -457,18 +457,28 @@ export function observeSourceBodyFragment(main, section, fragment, kind, reveal)
   }
 }
 
+function sectionTableCell(details,[tableNo,rowNo,cellNo]) {
+  const tables=Array.from(details.querySelectorAll('table')).filter(t=>
+    t.closest('details')===details && !details.contains(t.parentElement?.closest('table')));
+  return tables[tableNo-1]?.rows[rowNo-1]?.cells[cellNo-1];
+}
+
+// Spans occupy visual slots, not extra authored cells. Nested table contents
+// are owned by that table, even if the requested cell wraps the whole thing.
+export function observeSourceTableCell(main,section,address) {
+  const {owner,details}=sourceSection(main,section), cell=details && sectionTableCell(details,address);
+  if (!cell || !textCanPaint(cell) || !cell.getClientRects().length) return {owner,cell:null};
+  const text=drawnBodyText(cell,false,true,{acceptNode:node=>
+    node.nodeName==='TABLE' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT});
+  return {owner,cell:{text:normalizeVisibleText(text),header:cell.tagName==='TH',rowspan:cell.rowSpan,colspan:cell.colSpan}};
+}
+
 export function observeSourceLookup(main, section, target, tableCell, fragment) {
   const {owner,details}=sourceSection(main,section);
   const legacy='#'+encodeURIComponent(fragment===undefined?target:target+'#'+fragment);
   const component=fragment===undefined?null:'#'+encodeURIComponent(target)+'#'+encodeURIComponent(fragment);
   const links=main.querySelectorAll('a');
-  let cell;
-  if(details && tableCell) {
-    const [tableNo,rowNo,cellNo]=tableCell;
-    const tables=Array.from(details.querySelectorAll('table')).filter(t=>
-      t.closest('details')===details && !details.contains(t.parentElement?.closest('table')));
-    cell=tables[tableNo-1]?.rows[rowNo-1]?.cells[cellNo-1];
-  }
+  const cell=details && tableCell ? sectionTableCell(details,tableCell) : null;
   let targets=0,index=-1,name=null,componentized=false;
   if(details) for(const [i,a] of links.entries()) {
     const href=a.getAttribute('href');

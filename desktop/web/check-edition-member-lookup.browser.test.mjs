@@ -568,3 +568,26 @@ test('an overlapping main-title union beyond the checkpoint budget is counted ex
   assert.deepEqual(stat.webMainTitleBounds,{minimum:4,maximum:4});assert.equal(stat.nativeMainTitleComparison,'different');
   assert.equal(Object.hasOwn(stat,'mainTitleUnion'),false);assert.equal(stat.readerReviewPending,true);
 });
+
+test('source table review binds a plain inflection to its physical cell, not a repeated neighboring form', async t=>{
+  const {tmp,seal,sourceHash,member,files,run}=await nativePisanySelection(t);
+  const edition='bewwiktionary',base={ordinal:0,title:'pisany',offset:25,length:5591,width:390};
+  const expected={heading:'Pol',code:'pl',section:'pisany_[pl]',tableCell:[1,8,6],text:'pisanych',header:false,rowspan:1,colspan:2};
+  for(const [id,change,message] of [
+    ['owned',{},null],['neighbor',{text:'pisanym'},'Source table cell text differs'],
+    ['span-slot',{tableCell:[1,8,7]},'Missing drawn source table cell'],['shape',{colspan:1},'Source table cell colspan differs'],
+  ]){
+    const sourceTableCell={...expected,...change},selection={...base,sourceTableCell};
+    await writeFile(path.join(tmp,'review.json'),JSON.stringify([{edition,completeHash:seal,sourceInventorySha256:sourceHash,members:{[member]:[selection]}}]));
+    const result=await run(id);
+    if(message){
+      assert.notEqual(result.code,0);assert.ok(result.stderr?.includes(message),result.stderr);
+    }else{
+      // Real retained member, controlled source inventory. No complete native scan provided.
+      assert.equal(result.code,2,result.stderr);
+      const proof=JSON.parse(await readFile(path.join(tmp,id,'scroll-review.jsonl'),'utf8'));
+      assert.deepEqual(proof,{edition,completeHash:seal,sourceInventorySha256:sourceHash,member,memberSha256:files[member].sha256,
+        ...selection,seen:{owner:'Pol',text:'pisanych',header:false,rowspan:1,colspan:2}});
+    }
+  }
+});
