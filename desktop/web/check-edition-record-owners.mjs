@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {findRecord,readEntry} from './library.js';
-import {isSourceSpecialPageTitle,readingLinkParts} from './validate.js';
+import {isSourceSpecialPageTitle,readingLinkParts,validate} from './validate.js';
 import {normalizeVisibleText} from './check-edition-text.js';
 import pageCounts from '../../compiler/tools/reviewed_source_page_counts.json' with {type:'json'};
 
@@ -584,4 +584,26 @@ export function sourcePartitionReview(cases) {
       return {titles:cases.length,expected,matched,status:!complete?'incomplete-scan':issues.length?'different':'matched',issues};
     }
   };
+}
+
+// Compare the native exact-lookup response, not a search page, redirected
+// destination, or selected rows from a larger response. This doesn't attest
+// how the historical lookup was executed or authorize an unversioned feature.
+export function reviewedNativeLookup(bytes,expectedHash,index,entry){
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),expectedHash,'Native lookup receipt digest differs');
+  const r=JSON.parse(bytes);
+  assert.ok(r?.schema==='dict.results.v1'&&r.operation==='lookup'&&r.match_mode==='exact-utf8'&&
+    r.query===entry.title&&entry.kind==='language'&&r.kind===entry.kind&&r.language===entry.language&&
+    r.record_count===index.rows.length&&r.total_matches===1&&r.offset===0&&r.has_more===false&&
+    Array.isArray(r.entries)&&r.entries.length===1&&Array.isArray(r.matches)&&!r.matches.length,
+    'Native response is not the exact selected member lookup');
+  const [e]=r.entries;
+  assert.ok(e&&e.title===entry.title&&e.kind===entry.kind&&e.language===entry.language&&e.language_code===entry.language_code&&
+    e.alias==null&&e.redirect==null&&entry.alias==null&&entry.redirect==null,'Native lookup record owner differs');
+  for(const field of ['source_edition','source_title','presentation_version'])
+    if(Object.hasOwn(e,field))assert.equal(e[field],entry[field],'Native lookup differs: '+field);
+  assert.equal(e.presentation_features,entry.presentation_features,'Native lookup differs: presentation_features');
+  const bound={...e,source_edition:entry.source_edition,source_title:entry.source_title,presentation_version:entry.presentation_version};
+  validate({...r,entries:[bound]});
+  return bound;
 }

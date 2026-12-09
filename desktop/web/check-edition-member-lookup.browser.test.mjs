@@ -136,3 +136,59 @@ test('edition scan notices an absent language even when every supplied Greek rec
     }
   }
 });
+
+test('edition intake binds the native pisany lookup and rejects a retargeted duplicate table link',async t=>{
+  const base=path.join(repo,'desktop/tests/fixtures');
+  const contract=JSON.parse(await readFile(path.join(base,'bew-pisany-contract01.json')));
+  const tmp=await mkdtemp(path.join(repo,'.tmp','n-'));t.after(()=>rm(tmp,{recursive:true,force:true}));
+  const root=path.join(tmp,'generation');await mkdir(path.join(root,'languages'),{recursive:true});
+  const member=contract.member_relative, edition='bewwiktionary';
+  const files={};
+  for(const [name,pin] of [[member,contract.member],['languages.tsv',contract.catalogue]]){
+    await link(path.join(base,pin.path),path.join(root,name));
+    files[name]={size:pin.bytes,sha256:pin.sha256};
+  }
+  // Private test inventory. Only the member, catalogue and exact native
+  // response are genuine; no claim that this is a complete edition build.
+  const rows=[[edition,'20261001','selection.xml',1,createHash('sha1').update('x').digest('hex')]];
+  const manifest=JSON.stringify({edition,date:'20261001',status:'built',blobs:1,publication_files:files,build_inputs:{files:rows}});
+  const seal=hash(manifest),sourceHash=hash(JSON.stringify(rows));
+  await writeFile(path.join(root,'complete.json'),manifest);
+  const list=path.join(tmp,'editions.tsv'),review=path.join(tmp,'review.json'),receipt=path.join(tmp,'native.json');
+  await writeFile(list,'edition\tstatus\toutput_directory\tcomplete_sha256\tsource_inventory_sha256\n'+[edition,'built',root,seal,sourceHash].join('\t')+'\n');
+  await writeFile(path.join(tmp,'local-edition-reader-checks.tsv'),'edition\tselected_complete_sha256\trecords\n');
+  const native=await readFile(path.join(base,contract.reference_response.path));
+  assert.equal(hash(native),contract.reference_response.sha256);
+  const record={title:'pisany',ordinal:0,offset:25,length:5591};
+  async function select(sha256,widths=[640]){
+    await writeFile(review,JSON.stringify([{edition,completeHash:seal,sourceInventorySha256:sourceHash,members:{
+      [member]:widths.map(width=>({...record,width,nativeLookup:{file:'native.json',sha256,memberSha256:files[member].sha256}}))
+    }}]));
+  }
+  const run=(id,args=[])=>promisify(execFile)(process.execPath,[path.join(web,'check-edition-layout.mjs'),list,path.join(tmp,id),
+    edition,'--scroll-review',review,...args],{env:{...process.env,TMPDIR:tmp,XDG_CONFIG_HOME:path.join(tmp,'c'),
+      XDG_DATA_HOME:path.join(tmp,'d'),XDG_CACHE_HOME:path.join(tmp,'k')}}).then(()=>({code:0}),e=>({code:e.code,stderr:e.stderr}));
+  const bad=JSON.parse(native),links=bad.entries[0].sections[1].blocks[5].table.rows[2].cells[6].spans;
+  const word=links.find(s=>s.kind==='link');assert.deepEqual([word.text,word.target],['pisane','pisane']);
+  word.target='pisana';
+  const altered=JSON.stringify(bad);await writeFile(receipt,altered);await select(hash(altered));
+  const mismatch=await run('drift');assert.equal(mismatch.code,1,mismatch.stderr);
+  assert.match(mismatch.stderr,/Native lookup ordered link destinations or keyboard actions differ/);
+  assert.equal(JSON.parse(await readFile(path.join(tmp,'drift/checkpoint.json'))).state.scrollDigest,null);
+  await writeFile(receipt,native);await select(hash(native),[640,1000]);
+  const ok=await run('match',['--pause-after-members','1']);assert.equal(ok.code,75,ok.stderr);
+  const journal=await readFile(path.join(tmp,'match/scroll-review.jsonl'),'utf8'),check=path.join(tmp,'match/checkpoint.json');
+  const before=await readFile(check);assert.equal(JSON.parse(before).state.scrollDigest,hash(journal));
+  const seen=journal.trimEnd().split('\n').map(JSON.parse);assert.deepEqual(seen.map(r=>r.width),[640,1000]);
+  for(const r of seen){
+    assert.deepEqual([r.completeHash,r.sourceInventorySha256,r.memberSha256,r.nativeLookupSha256,r.member,r.ordinal,r.offset,r.length],
+      [seal,sourceHash,files[member].sha256,hash(native),member,0,25,5591]);
+    const v=r.webComparison;assert.ok(v.links>=4&&v.keyboardLinks>=4);assert.match(v.viewportPngSha256,/^[a-f0-9]{64}$/);
+    t.diagnostic(r.width+'px: '+v.links+' links, '+v.keyboardLinks+' internal keyboard actions, '+v.linksSha256);
+  }
+  await writeFile(receipt,altered);const stale=await run('match',['--resume']);
+  assert.equal(stale.code,1,stale.stderr);assert.match(stale.stderr,/Committed native lookup receipt changed/);
+  assert.deepEqual(await readFile(check),before);
+  await writeFile(receipt,native);const done=await run('match',['--resume']);
+  assert.equal(done.code,2,done.stderr); // no authenticated whole-edition native scan in this envelope
+});
