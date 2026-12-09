@@ -121,7 +121,7 @@ class PageLanguageStagingTests(unittest.TestCase):
 
     def test_ordinary_response_binds_selected_revision_not_current_latest(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp)/'page-language'
             main, _ = fixture(root, with_prefix=False)
             index = json.loads(main.read_bytes())
             original = (root / p.RAW).read_bytes()
@@ -165,8 +165,8 @@ class PageLanguageStagingTests(unittest.TestCase):
 
     def test_two_response_pages_cannot_own_one_selected_revision(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp)
-            main, _ = fixture(root,with_prefix=False)
+            root = Path(tmp)/'page-language'
+            main, _ = fixture(root, with_prefix=False)
             index = json.loads(main.read_bytes())
             response=json.loads((root/p.RAW).read_bytes())
             revision=index['records'][0]['page']['revision']
