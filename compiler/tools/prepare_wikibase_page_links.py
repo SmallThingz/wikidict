@@ -27,6 +27,8 @@ MAX_REQUESTS = 1024
 SOURCE_FIELDS = ('wiki', 'date', 'name', 'url', 'size', 'sha1')
 ENTITY = re.compile(r'Q[1-9][0-9]*')
 PRODUCER_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+# Prior producer, same wire format: require a full replay under current rules.
+PRIOR_PRODUCER_SHA256 = 'c74fe36e075a0070472d4340055e1b24712cde7395f95f80495904cf1c29fc14'
 
 
 def digest(raw):
@@ -133,21 +135,29 @@ def replay_request(request, response, receipt, wiki, date, namespace_sha):
         parsed = dt.datetime.fromisoformat(receipt[field].replace('Z', '+00:00'))
         if parsed.tzinfo is None:
             raise ValueError('Unzoned page-link observation time')
-    if (not isinstance(response, dict) or response.get('success') != 1 or 'error' in response
+    if (not isinstance(response, dict) or type(response.get('success')) is not int or response['success'] != 1
+            or any(key in response for key in ('error', 'errors', 'warnings', 'continue'))
             or not isinstance(response.get('entities'), dict) or len(response['entities']) != 1):
         raise ValueError('Incomplete or unsuccessful page-link API response')
     result_key, result = next(iter(response['entities'].items()))
     if not isinstance(result, dict):
         raise ValueError('Invalid page-link API entity')
     if 'missing' in result:
-        if result_key != '-1' or result.get('site') != wiki or result.get('title') != title or result['missing'] not in ('', True):
+        # An explicit absence may carry page identity, but not a live item
+        # or revision. In particular 1 is not JSON true.
+        if (result_key != '-1' or result.get('site') != wiki or result.get('title') != title
+                or not (result['missing'] is True or result['missing'] == '')
+                or 'id' in result and result['id'] != '-1'
+                or 'pageid' in result and (type(result['pageid']) is not int or result['pageid'] > 0)
+                or any(key in result for key in ('lastrevid', 'modified', 'redirects', 'sitelinks',
+                                                 'claims', 'labels', 'descriptions', 'aliases'))):
             raise ValueError('Negative page-link result lacks exact site/title coverage')
         value = None
     else:
         value = entity_id(result_key)
         if result.get('id') != value:
             raise ValueError('Page-link entity identity mismatch')
-    if receipt.get('result_entity_id') != value:
+    if 'result_entity_id' not in receipt or receipt['result_entity_id'] != value:
         raise ValueError('Page-link receipt disagrees with raw response')
     return key, title, value
 
@@ -156,8 +166,12 @@ def validate_snapshot(path, wiki=None, date=None):
     path = Path(path)
     root = path.parent
     manifest = parse(regular(root / (NAME + '.manifest.json')))
+    return _validate_manifest(root, manifest, wiki, date)
+
+
+def _validate_manifest(root, manifest, wiki, date):
     if (manifest.get('schema') != SCHEMA or manifest.get('profile') != 'repository-sitelink-supplement-v1'
-            or manifest.get('generator_sha256') != PRODUCER_SHA256
+            or manifest.get('generator_sha256') not in (PRODUCER_SHA256, PRIOR_PRODUCER_SHA256)
             or manifest.get('observation_kind') != 'current-repository-sitelink'
             or manifest.get('historical_dump_sitelink_claim') is not False
             or (wiki is not None and manifest.get('wiki') != wiki)
@@ -418,6 +432,14 @@ def create_supplement(observations, source_items, namespace, output):
                     namespace_registry_sha256=namespace_sha, source_dump_files=sources,
                     request_count=len(observations), row_count=len(records),
                     output_sha256=digest(raw), output_bytes=len(raw), artifacts=artifacts)
-    (output / (NAME + '.manifest.json')).write_bytes(document(manifest))
-    validate_snapshot(output / (NAME + '.tsv'), wiki, date)
+    # Verify saved bytes and receipts before exposing the completion marker.
+    # The output directory was created exclusively for this capture.
+    encoded = document(manifest)
+    if len(encoded) > MAX_PROOF_BYTES:
+        raise ValueError('Oversized page-link manifest')
+    _validate_manifest(output, manifest, wiki, date)
+    pending = output / (NAME + '.manifest.part')
+    with pending.open('xb') as stream:
+        stream.write(encoded)
+    os.replace(pending, output / (NAME + '.manifest.json'))
     return output / (NAME + '.tsv')
