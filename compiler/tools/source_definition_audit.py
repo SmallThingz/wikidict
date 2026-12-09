@@ -683,7 +683,7 @@ class SourcePageAudit:
         self.matched_revision_sha1_rows = 0
         self.xml_other_model_source_rows = 0 if producer_page_ids is not None else None
 
-    def read_member(self, xml, edition, bounds=None, id_masks=None, revision_bands=None, *, visit=None, original_slices=None):
+    def read_member(self, xml, edition, bounds=None, id_masks=None, revision_bands=None, *, visit=None, original_slices=None, indexed_page=None):
         slices = {} if original_slices is not None else None
         events = source_page_events(xml, slices)
         _, root = next(events)
@@ -858,10 +858,13 @@ class SourcePageAudit:
                 if title is None or not title.text:
                     raise ValueError('XML page lacks a source title for producer comparison')
                 target = fields['redirect'].get('title').encode('utf-8') if 'redirect' in fields else None
-                indexed_source = self._producer_page_ids.take(page_id, int(ns), title.text.encode('utf-8'), target, revision=revision_id,
+                title_bytes = title.text.encode('utf-8')
+                indexed_source = self._producer_page_ids.take(page_id, int(ns), title_bytes, target, revision=revision_id,
                                                              content_model=content_model, timestamp=timestamp, contributor=contributor, verify_size=complete_export, revision_size=measured_size)
                 if (slot is not None or other_slot) and indexed_source != stored:
                     raise ValueError(f'XML source availability differs from producer index at page ID {page_id} in namespace {ns}')
+                if indexed_page is not None:
+                    indexed_page(title_bytes, int(ns), indexed_source)
                 if other_slot:
                     self.xml_other_model_source_rows += 1
             if slot is not None:

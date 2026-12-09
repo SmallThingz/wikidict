@@ -962,6 +962,84 @@ class PublicationPageCoverageTests(unittest.TestCase):
             '10\tTemplate\tTemplate\tfirst-letter\t0\t0\t0\t\tcompile_only\tstandard_build_input\n'
             '14\tCategory\tCategory\tfirst-letter\t0\t0\t0\t\tcompile_only\tstandard_build_input\n')
 
+    def test_same_spelled_redirect_destination_must_belong_to_the_sql_namespace(self):
+        import argparse
+        import download_wiktionaries as discovery
+        import prepare_page_redirects as redirects
+        import validate_corpus as corpus
+        import verify_source_index as check
+        from raw_export_extents import EXPORT
+        with self.alpha_source(ns=10,title='Template:A B',dbkey='A_B') as (base,wiki,date,_,status,sql,index):
+            self.alpha_namespace(base,wiki,date)
+            registry=base/'namespace-registry.tsv'
+            jobs=json.loads(status.read_bytes())['jobs']
+            xml=base/f'{wiki}-{date}-pages-meta-current.xml.bz2'
+            redirect=base/f'{wiki}-{date}-redirect.sql.gz'
+            rows=[('Template:A B',10,3,7,''),('From',0,4,9,'Template:A B')]
+            pages=''.join(f'<page><title>{title}</title><ns>{ns}</ns><id>{pid}</id>'+
+                (f'<redirect title="{to}"/>' if to else '')+
+                f'<revision><id>{revision}</id><timestamp>date</timestamp><contributor><username>user</username></contributor>'
+                '<model>wikitext</model><format>text/x-wiki</format><text bytes="1">x</text></revision></page>'
+                for title,ns,pid,revision,to in rows)
+            header=(f'<mediawiki xmlns="{EXPORT}" version="0.11"><siteinfo><dbname>{wiki}</dbname><namespaces>'
+                '<namespace key="0" case="case-sensitive"/><namespace key="10" case="first-letter">Template</namespace>'
+                '<namespace key="14" case="first-letter">Category</namespace></namespaces></siteinfo>')
+            xml.write_bytes(bz2.compress((header+pages+'</mediawiki>').encode()))
+            index.write_bytes(b''.join(f'0\t1\t{title}\t{to}\t{pid}\t{revision}\tdate\tuser\twikitext\t{ns}\t1\t0\n'.encode()
+                                       for title,ns,pid,revision,to in rows))
+            sql.write_bytes(gzip.compress(gzip.decompress(sql.read_bytes()).replace(b',3,0,0);',b",3,0,1),('From',0,9,NULL,4,1,1);")))
+            def verify(ns,dbkey,writer=False):
+                schema=('CREATE TABLE `redirect` (\n  `rd_from` int,\n  `rd_namespace` int,\n  `rd_title` varbinary(255),\n'
+                        '  `rd_interwiki` varbinary(255),\n  `rd_fragment` varbinary(255)\n);\n')
+                redirect.write_bytes(gzip.compress((schema+f"INSERT INTO `redirect` VALUES (4,{ns},'{dbkey}',NULL,'S');\n").encode()))
+                for path in (sql,xml,redirect):
+                    data=path.read_bytes()
+                    next(role['files'][path.name] for role in jobs.values() if path.name in role['files']).update(
+                        size=len(data),sha1=hashlib.sha1(data).hexdigest())
+                status.write_text(json.dumps(dict(jobs=jobs)))
+                pin=discovery.source_inventory_sha256(discovery.files_from_status(wiki,date,discovery.JOBS,jobs))
+                if writer:
+                    wire = base/'page-redirects.tsv'
+                    identity = dict(source=dict(wiki=wiki,date=date), sql_sha256=audit.file_sha256(redirect))
+                    wire.write_bytes(redirects.header(identity)+redirects.wire_row((4,ns,dbkey.encode(),None,b'S'))+b'# end\t1\n')
+                    dump = base/'selected.xml'
+                    dump.write_bytes(b'x')
+                    args=argparse.Namespace(builder='writer',verifier='verifier',dump=dump,expander_root=base,
+                        output=base/f'out-{ns}',report=base/f'report-{ns}',workers=1,source_page_sql=sql,dumpstatus=status,
+                        source_inventory_sha256=pin,source_redirect_sql=redirect,source_xml=[xml],verify_xml_pages=True)
+                    class ReachedWriter(Exception): pass
+                    with mock.patch.object(corpus.subprocess,'run',side_effect=ReachedWriter) as run:
+                        try: corpus.validate(args)
+                        except ReachedWriter:
+                            run.assert_called_once()
+                            return json.loads((args.report/'status.json').read_bytes())
+                        finally:
+                            if ns==0: run.assert_not_called()
+                return check.verify(wiki,date,pin,status,sql,index,namespace_registry=registry,registry_sha256=audit.file_sha256(registry),
+                                    source_xml=[xml],verify_xml_pages=True,redirect_sql=redirect)
+            self.assertEqual(verify(10,'A_B')['source_xml_redirect_destinations'],
+                dict(distinct_local_titles=1,reader_kind_rows=0,compile_only_rows=1,unavailable_source_rows=0,
+                     missing_local_rows=0,ambiguous_availability_rows=0,interwiki_rows=0))
+            with self.assertRaisesRegex(ValueError,'namespace differs from local target page'):
+                verify(0,'Template:A_B')
+            self.assertEqual(verify(10,'A_B',writer=True)['source_xml_redirect_destinations']['compile_only_rows'],1)
+            with self.assertRaisesRegex(ValueError,'namespace differs from local target page'):
+                verify(0,'Template:A_B',writer=True)
+
+    def test_redirect_destination_partition_counts_edges_not_distinct_titles_or_fake_follows(self):
+        from types import SimpleNamespace
+        from verify_source_index import RedirectDestinations
+        facts=RedirectDestinations()
+        for title in (b'Hit',b'Hit',b'Missing',b'Ambiguous',b'Hidden'):
+            facts.mention(title,0,b'')
+        facts.mention(b'Hit',0,b'w')
+        for title,available in ((b'Hit',True),(b'Hidden',False),(b'Ambiguous',True),(b'Ambiguous',False),
+                                (b'Ambiguous',True),(b'Unrelated',True)):
+            facts.page(title,0,available)
+        self.assertEqual(facts.summary(SimpleNamespace(routes={0:('','language')})),dict(distinct_local_titles=4,
+            reader_kind_rows=2,compile_only_rows=0,unavailable_source_rows=1,missing_local_rows=1,
+            ambiguous_availability_rows=1,interwiki_rows=1))
+
     def test_ordered_writer_redirect_verification_inflates_sql_once_without_a_sorted_copy(self):
         from types import SimpleNamespace
         import prepare_page_redirects as redirects

@@ -589,7 +589,7 @@ def validate(args):
             authority = read_namespace_routes(registry) if registry is not None else None
             source_files = sql_ids = None
             if sql is not None:
-                from verify_source_index import selected_source_files, verify_source_xml, verify_source_redirect_sql
+                from verify_source_index import RedirectDestinations, selected_source_files, verify_source_xml, verify_source_redirect_sql
                 if authority is None:
                     raise ValueError('Dated page SQL needs the selected namespace registry to identify the Writer edition')
                 source_files = selected_source_files(authority.wiki, authority.date, pin, dumpstatus)
@@ -618,12 +618,14 @@ def validate(args):
             if sql_ids is not None:
                 proof = verify_source_page_sql(sql, authority.wiki, authority.date, source_files, sql_ids)
                 status['selected_page_sql'] = dict(proof, source_inventory_sha256=pin)
+                targets = RedirectDestinations() if verify_xml_pages and redirect_sql is not None else None
                 if redirect_sql is not None:
                     status['selected_redirect_sql'] = verify_source_redirect_sql(redirect_sql, authority.wiki, authority.date,
-                                                                                 source_files, sql_ids, writer_wire=redirect_wire)
+                                                                                 source_files, sql_ids, writer_wire=redirect_wire, destinations=targets)
                 if verify_xml_pages:
                     status.update(verify_source_xml(xml, source_files, authority, sql_ids, original_slices=original_slices,
-                                                    writer_dump=args.dump if original_slices is not None else None))
+                                                    writer_dump=args.dump if original_slices is not None else None, redirect_destinations=targets))
+                del targets
                 del sql_ids  # Never keep the join in memory across the Writer.
             if 'module_source' in census:
                 status['selected_module_manifest'] = dict(**census['module_source'], sha256=manifest_sha, **file_counts)
