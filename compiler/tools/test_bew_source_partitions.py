@@ -114,7 +114,7 @@ class BetawiPartitions(unittest.TestCase):
 
     def test_normal_audit_records_source_obligation_and_reuses_completed_checkpoint(self):
         # Real retained presentation; controlled CLI transport and member files.
-        entry=next(records())
+        entry=list(records())[-1]
         with Fixture() as fixture, tempfile.TemporaryDirectory() as tmp:
             fixture.language(entry['language'],[entry])
             files={p.relative_to(fixture.root).as_posix():dict(size=p.stat().st_size,sha256=audit.file_sha256(p))
@@ -129,8 +129,45 @@ class BetawiPartitions(unittest.TestCase):
                     self.assertEqual(audit.main(),1)
                 result=json.loads(report.read_bytes())
                 self.assertTrue(result['scan_complete'])
+                tables=result['dated_bew_literal_tables']
+                self.assertEqual((tables['expected'],tables['matched'],tables['status']), (6,1,'different'))
                 self.assertEqual(result['dated_bew_source_partitions']['matched'],0)
                 self.assertEqual(result['dated_bew_source_partitions']['direct_definitions']['matched'],0)
                 with mock.patch.object(audit,'cli_query',side_effect=AssertionError('already read')):
                     self.assertEqual(audit.main(),1)
                 self.assertEqual(result['dated_bew_source_partitions'],json.loads(report.read_bytes())['dated_bew_source_partitions'])
+                self.assertEqual(tables,json.loads(report.read_bytes())['dated_bew_literal_tables'])
+
+    def test_literal_grid_belongs_to_its_language_and_preserves_cases_and_self_links(self):
+        from source_partition_review import load_betawi_tables
+        publication = manifest([ARCHIVE])
+        census = edition_publication.reviewed_xml_member(publication)
+        plan = load_betawi_tables(publication, census)
+        self.assertIsNone(load_betawi_tables(publication, dict(census, size=1)))
+        for change, expected in [('intact', None), ('cases', 'different-table-grid'), ('self-link', 'different-table-grid'),
+                                 ('foreign', 'missing-table'), ('duplicate', 'duplicate-table'),
+                                 ('label', 'different-table-disclosure'), ('fold', 'different-table-grid')]:
+            with self.subTest(change=change):
+                entry = list(records())[-1]
+                section = entry['sections'][1]
+                b = section['blocks'][5]; t = b['table']; rows = t['rows']
+                if change == 'cases':
+                    a, z = [rows[i]['cells'][1] for i in (3, 4)]
+                    a['spans'], z['spans'] = z['spans'], a['spans']
+                elif change == 'self-link':
+                    rows[2]['cells'][1]['spans'][0].update(kind='link', target='pisany')
+                elif change == 'foreign':
+                    section['blocks'].remove(b)
+                    entry['sections'].append(dict(title='Another language', level=2, blocks=[b]))
+                elif change == 'duplicate':
+                    section['blocks'].append(b)
+                elif change == 'label':
+                    t['caption_disclosure']['expand_label'] = 'Expand'
+                elif change == 'fold':
+                    t['caption_disclosure']['initially_collapsed'] = False
+                view = dict(language='Pol')
+                plan.observe(view, entry)
+                issues = []; result = plan.finish([view], issues)
+                self.assertEqual((result['expected'],result['matched']), (6,int(expected is None)))
+                self.assertEqual([i['reason'] for i in issues if i['source_page']==5351], [expected] if expected else [])
+                self.assertEqual(sum(i['reason']=='missing-owner' for i in issues),5)

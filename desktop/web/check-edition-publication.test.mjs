@@ -4971,3 +4971,38 @@ test('original Betawi caption state and button labels are independently bound to
   for(const bad of [null,{...caption_disclosures,count:-1},{...caption_disclosures,count:2},{...caption_disclosures,sha256:'bad'}])
     await assert.rejects(reader({...grid,caption_disclosures:bad}),/Invalid native table caption disclosure/);
 });
+
+test('dated source distinguishes Betawi grammatical cells even when the Readers agree',async()=>{
+  const {datedBetawiLiteralTables}=await import('./check-edition-record-owners.mjs');
+  const {reviewedXmlMember}=await import('./check-edition-publication.mjs');
+  const root=fileURLToPath(new URL('../tests/fixtures/bew-pisany/',import.meta.url));
+  const c=JSON.parse(await readFile(path.join(root,'../bew-pisany-contract01.json')));
+  const {source,index}=await openPublicationIndex(root,c.member_relative,{size:c.member.bytes,sha256:c.member.sha256});
+  const [row]=index.rows, original=decode(await source.read(row.offset,row.length),{...index.metadata,title:row.title});
+  const select=xml=>datedBetawiLiteralTables('bewwiktionary','20261001',xml);
+  const xml={size:985638,sha1:'620644544efed6404de42ceae1b9ddec594edc99'};
+  assert.equal(await select({...xml,sha1:'0'.repeat(40)}),null);
+  assert.equal(await select(null),null);
+  const plan=await select(xml);
+  const edition='bewwiktionary',date='20261001',files=[
+    [edition,date,edition+'-'+date+'-pages-meta-current.xml.bz2',xml.size,xml.sha1],
+    [edition,date,edition+'-'+date+'-page.sql.gz',100,'1'.repeat(40)]];
+  assert.equal((await select(reviewedXmlMember({edition,date,build_inputs:{files}}))).casesSha256,plan.casesSha256);
+  for(const [reason,change] of [
+    [null,()=>{}],
+    ['different-table-grid',t=>{const a=t.rows[3].cells[1],b=t.rows[4].cells[1];[a.spans,b.spans]=[b.spans,a.spans];}],
+    ['different-table-grid',t=>t.rows[2].cells[1].spans[0].bold=false],
+    ['different-table-grid',t=>t.rows[2].cells[3].spans[0].target='pisani'],
+    ['different-table-disclosure',t=>t.caption_disclosure.collapse_label=t.caption_disclosure.expand_label],
+    ['missing-table',(_,s,e)=>e.sections.push({level:2,title:'Elsewhere',blocks:s.blocks.splice(5,1)})],
+    ['duplicate-table',(_,s)=>s.blocks.push(s.blocks[5])],
+  ]){
+    const entry=structuredClone(original),section=entry.sections[1];
+    change(section.blocks[5].table,section,entry);
+    const state=plan.start();plan.observe(state,entry,c.member_relative);plan.validate(state,1);
+    assert.equal(plan.finish(state,false).status,'incomplete-scan');
+    const {matched,expected,issues}=plan.finish(state,true);
+    assert.equal(expected,6);assert.equal(matched,reason?0:1);
+    assert.equal(issues.find(r=>r.title==='pisany')?.examples[0].reason??null,reason);
+  }
+});

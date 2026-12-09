@@ -730,7 +730,9 @@ def interlanguage_body_action_leaks(entry, proof):
 
 def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=None, audit_references=False, row_factory=list,
          catalog_page_size=None, audit_alias_references=False, checkpoint=None, checkpoint_guard=None, browse_page=None,
-         source_namespace_rows=None, source_redirect_rows=None, source_availability=None, reviewed_records=None, sole_owners=None, validated_coverage=None, main_sources=None, main_fragments=None, xml_redirect_target=None, publication=False, source_redirects=None, reviewed_main_redirects=None, interlanguage_proof=None, direct_title_proof=None, partition_review=None):
+         source_namespace_rows=None, source_redirect_rows=None, source_availability=None, reviewed_records=None, sole_owners=None, validated_coverage=None, main_sources=None, main_fragments=None, xml_redirect_target=None, publication=False, source_redirects=None, reviewed_main_redirects=None, interlanguage_proof=None, direct_title_proof=None, partition_review=None, partition_reviews=()):
+    if partition_review is not None:
+        partition_reviews = (partition_review, *partition_reviews)
     require(root.is_dir(), 'root does not exist')
     result = dict(records=0, issues=row_factory(), annotations=row_factory(), views=[], search_matches=0,
                   duplicate_destinations=0, alias_views=0, commands=0, image_alternatives=0,
@@ -1035,7 +1037,7 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                     is_witness = redirect is None if actual_kind == 'language' else prior_digest is None
                     if is_witness:
                         observe_record(entry)
-                if partition_review is not None:
+                for partition_review in partition_reviews:
                     partition_review.observe(summary, entry)
                 # A redirect may already have populated destinations. Check
                 # this obligation only on the direct source key, before dedup.
@@ -1235,7 +1237,7 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
     result['direct_definition_runs'] = dict(count=sum(v['direct_definitions'] for v in result['views']),
                                             sha256=view_fingerprint(result['views'], 'definition_runs_sha256'))
     result['scan_complete'] = True
-    if partition_review is not None:
+    for partition_review in partition_reviews:
         result[partition_review.report_key] = partition_review.finish(result['views'], result['issues'])
     if direct_title_proof:
         code, ordinals = direct_title_proof
@@ -2030,7 +2032,7 @@ def run_audit(args, report_files):
     def query(*parts):
         return cli_query(args.binary, args.root, *parts)
 
-    partition_review = None
+    partition_reviews = ()
     attempted_xml_revision = None
     bound_publication = bool(args.publication_sha256 or args.source_inventory_sha256)
     try:
@@ -2074,9 +2076,9 @@ def run_audit(args, report_files):
                     args.root, publication, require_count=bound_publication)
                 interlanguage_proof = dated_interlanguage_body_actions(publication)
                 census = reviewed_xml if reviewed_xml is not None else edition_publication.reviewed_xml_member(publication)
-                partition_review = (ik_source_partitions.load(publication, census) or
-                                    source_partition_review.load_betawi(publication, census) or
-                                    source_partition_review.load_zhuang(publication, census))
+                partition_reviews = tuple(plan for load in (
+                    ik_source_partitions.load, source_partition_review.load_betawi, source_partition_review.load_zhuang,
+                    source_partition_review.load_betawi_tables) if (plan := load(publication, census)) is not None)
                 direct_title_spec = (census or {}).get('required_direct_titles')
                 direct_title_proof = dated_direct_titles(census)
                 coverage = edition_publication.verify_whole_page_coverage(args.root, publication)
@@ -2167,9 +2169,9 @@ def run_audit(args, report_files):
                     tooling.append(Path(__file__).with_name('testdata') / direct_title_spec['file'])
                 if args.source_inventory_sha256 or args.definition_dump or interlanguage_proof or direct_title_proof:
                     tooling.append(edition_publication.REVIEWED_SOURCE_PAGE_COUNTS)
-                if partition_review is not None:
-                    tooling.extend([Path(source_partition_review.__file__), Path(ik_source_partitions.__file__),
-                                    partition_review.proof_path])
+                if partition_reviews:
+                    tooling.extend([Path(source_partition_review.__file__), Path(ik_source_partitions.__file__)])
+                    tooling.extend(plan.proof_path for plan in partition_reviews)
                     if edition_publication.REVIEWED_SOURCE_PAGE_COUNTS not in tooling:
                         tooling.append(edition_publication.REVIEWED_SOURCE_PAGE_COUNTS)
                 if index_path is not None or args.definition_dump:
@@ -2330,7 +2332,7 @@ def run_audit(args, report_files):
                           reviewed_records=records, sole_owners=sole_owners, validated_coverage=validated_coverage, main_sources=main_sources, main_fragments=main_fragments,
                           publication=verify_publication, source_redirects=source_redirects,
                           interlanguage_proof=interlanguage_proof, direct_title_proof=direct_title_proof,
-                          partition_review=partition_review,
+                          partition_reviews=partition_reviews,
                           reviewed_main_redirects=reviewed_xml.get('main_redirect_targets') if reviewed_xml else None,
                           source_namespace_rows=review.namespace_rows if xml_pages is not None and dispositions is not None else None,
                           source_redirect_rows=review.redirect_rows if xml_pages is not None else None,
@@ -2436,7 +2438,7 @@ def run_audit(args, report_files):
     except (OSError, subprocess.SubprocessError, sqlite3.Error, ValueError, KeyError, TypeError) as error:
         result = dict(status='error', scan_complete=False, diagnostic_only=True,
                       semantic_acceptance=False, error=f'{type(error).__name__}: {error}')
-        if partition_review is not None:
+        for partition_review in partition_reviews:
             result[partition_review.report_key] = partition_review.incomplete()
         if attempted_xml_revision is not None:
             result['attempted_xml_revision'] = attempted_xml_revision

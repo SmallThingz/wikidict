@@ -1,0 +1,82 @@
+{
+  "edition": "bewwiktionary",
+  "date": "20261001",
+  "xml_sha1": "620644544efed6404de42ceae1b9ddec594edc99",
+  "xml_size": 985638,
+  "xml_sha256": "4376a717238dfaaf548ce52822ffeffd4fbbedab0695e4fdde9ca5c5c3d01727",
+  "scope": "The six direct main-namespace literal grids in this XML. Within the source language banner match one table by visible caption. Compact UTF-8 JSON digest: [caption runs, initially collapsed, physical rows of [header,colspan,rowspan,cell runs]]. Runs are [text, [start,end,local title] links, [start,end,bold,italic] emphasis] with Unicode scalar offsets, LF for authored breaks, and bold non-action self-links. Not a claim about other generated tables or destination availability.",
+  "expand_label": "Tèmprakin",
+  "collapse_label": "Gulung",
+  "language_source": {
+    "title": "Modul:bahasa",
+    "page": 8193,
+    "revision": 62413,
+    "sha256": "b92ce28f293fcf20787638189ce825bcf042eac3914733b2bc206ca5ad56634d",
+    "codes": {
+      "pl": "Pol",
+      "th": "Siam"
+    }
+  },
+  "tables": [
+    {
+      "page": 5351,
+      "revision": 57725,
+      "title": "pisany",
+      "code": "pl",
+      "section": "Basa Pol",
+      "caption": "Pemblèngkokan pisany",
+      "source_sha256": "ef57b74892f0a9e0bdd6e9c0b98437aabd3231b0a7499f9c21af7149fc77be62",
+      "grid_sha256": "ecafaf1667e28a57089b96bcb628e1ae67df259464ad4d892caf0bd55a112082"
+    },
+    {
+      "page": 5353,
+      "revision": 57727,
+      "title": "pisać",
+      "code": "pl",
+      "section": "Basa Pol",
+      "caption": "Pemaléan pisać",
+      "source_sha256": "724351b716983f51c05710c06b9b0c4a1074980388382004f9db8e78daa62381",
+      "grid_sha256": "657289e6879604dfa7ccf528c7ed89271b1f8af1869f19c8f272b0e25c4105a1"
+    },
+    {
+      "page": 5388,
+      "revision": 57762,
+      "title": "piszący",
+      "code": "pl",
+      "section": "Basa Pol",
+      "caption": "Pemblèngkokan piszący",
+      "source_sha256": "57a20e36c4a63f828f6df6f63bf16124c92d18e206205bcd36723cb86bb24204",
+      "grid_sha256": "f45f532aa78da9d77199e521cacc2c39dc09af4816ee7b56b4263d5a0b54211c"
+    },
+    {
+      "page": 6961,
+      "revision": 59104,
+      "title": "wy",
+      "code": "pl",
+      "section": "Basa Pol",
+      "caption": "Pemblèngkokan wy",
+      "source_sha256": "fc9846198943dd7df2d210327fd134bd6a4ad2d6d01ef4e05a39ea3ae1b1a5db",
+      "grid_sha256": "1380eab7441bf7f60d12bb676dbddef6d92197f8a314b27b233ea0c12e7b5a48"
+    },
+    {
+      "page": 7169,
+      "revision": 27169,
+      "title": "งู",
+      "code": "th",
+      "section": "Basa Siam",
+      "caption": "Penglatènan",
+      "source_sha256": "8164fca59f21d834e261d2ce3a52dadd5f8eb85a2e55bc0d032cfb436a01edd1",
+      "grid_sha256": "d417ba7064e643b0e6d6fa2abfe5fbfd2de4b59a08f46c40a870516c137a2653"
+    },
+    {
+      "page": 7172,
+      "revision": 27177,
+      "title": "ไก่",
+      "code": "th",
+      "section": "Basa Siam",
+      "caption": "Penglatènan",
+      "source_sha256": "f8cb86e90862ba30e7804995c487ff4ecc3226ce1fd0f2eed1860e4c93e713e2",
+      "grid_sha256": "4c0590e7d3fbcde851cc37626f59def725cf1862b71605bd4722dcc297f4d3ff"
+    }
+  ]
+}
