@@ -490,6 +490,9 @@ def selected_stream_completion(path, streams, pages):
 
 def validate(args):
     sql = getattr(args, 'source_page_sql', None)
+    redirect_sql = getattr(args, 'source_redirect_sql', None)
+    if redirect_sql is not None and sql is None:
+        raise ValueError('Dated redirect SQL requires --source-page-sql and its original inventory')
     dumpstatus = getattr(args, 'dumpstatus', None)
     pin = getattr(args, 'source_inventory_sha256', None)
     if any(arg is not None for arg in (sql, dumpstatus, pin)) and not all((sql, dumpstatus, pin)):
@@ -521,6 +524,9 @@ def validate(args):
         try:
             index_path = args.expander_root / "page-index.tsv"
             inputs = (args.dump, index_path, sql, dumpstatus, *xml) if sql is not None else (args.dump, index_path)
+            if redirect_sql is not None:
+                redirect_wire = args.expander_root / 'page-redirects.tsv'
+                inputs += (redirect_sql, redirect_wire)
             original = [file_binding(p) for p in inputs]
             # These are route and language inputs opened by the Writer under
             # --expander-root. Preserve absence as well as identity until rename.
@@ -583,13 +589,14 @@ def validate(args):
             authority = read_namespace_routes(registry) if registry is not None else None
             source_files = sql_ids = None
             if sql is not None:
-                from verify_source_index import selected_source_files, verify_source_xml
+                from verify_source_index import selected_source_files, verify_source_xml, verify_source_redirect_sql
                 if authority is None:
                     raise ValueError('Dated page SQL needs the selected namespace registry to identify the Writer edition')
                 source_files = selected_source_files(authority.wiki, authority.date, pin, dumpstatus)
                 if xml and not verify_xml_pages:
                     status.update(verify_source_xml(xml, source_files, authority))
-                sql_ids = PageIdMembership(retain_xml=verify_xml_pages, track_sql_titles=True, namespace_registry=authority)
+                sql_ids = PageIdMembership(retain_xml=verify_xml_pages, track_sql_titles=True, namespace_registry=authority,
+                                           track_redirect_targets=redirect_sql is not None)
             if authority is not None:
                 # Prepared dumps may use an undated local name. Neither a dated
                 # operand nor its resolved original may contradict the registry.
@@ -611,6 +618,9 @@ def validate(args):
             if sql_ids is not None:
                 proof = verify_source_page_sql(sql, authority.wiki, authority.date, source_files, sql_ids)
                 status['selected_page_sql'] = dict(proof, source_inventory_sha256=pin)
+                if redirect_sql is not None:
+                    status['selected_redirect_sql'] = verify_source_redirect_sql(redirect_sql, authority.wiki, authority.date,
+                                                                                 source_files, sql_ids, writer_wire=redirect_wire)
                 if verify_xml_pages:
                     status.update(verify_source_xml(xml, source_files, authority, sql_ids, original_slices=original_slices,
                                                     writer_dump=args.dump if original_slices is not None else None))
@@ -721,6 +731,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("builder", "verifier", "dump", "expander-root", "output", "report"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--source-redirect-sql", type=Path,
+                        help="Bind all selected index redirects and the actual Writer page-redirects.tsv (including fragments) to the dated SQL")
     parser.add_argument("--source-page-sql", type=Path,
                         help="Before launching the Writer, reconcile all page SQL rows with its selected index in the same index pass")
     parser.add_argument("--dumpstatus", type=Path, help="Original dated dump status for --source-page-sql")
