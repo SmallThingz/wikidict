@@ -322,20 +322,66 @@ function searchFeedback(reply){
   throw Error('Invalid search response');
  return reply.hits.length?'':reply.hasDictionaries?'No matches.':'Add a dictionary in Settings.';
 }
+// Keep the editor and its composition alive while extending the current query.
+function searchPager(query,current,publish){
+ let more,next,shown=0,total,busy=false;
+ function dispose(){more?.remove();more=null;}
+ function accept(reply,append=false){
+  const feedback=searchFeedback(reply),reset=append&&reply.reset===true;
+  const first=reset?0:shown,end=first+reply.hits.length;
+  if((append&&!reset&&(!reply.hits.length||reply.total!==total))||
+     (reply.total!==undefined&&(!Number.isSafeInteger(reply.total)||reply.total<end||
+       (end<reply.total)!==!!reply.next))||
+     (reply.next&&(reply.total===undefined||reply.next.query!==query||reply.next.offset!==end||!Number.isSafeInteger(reply.next.revision))))
+   throw Error('Invalid search continuation');
+  const returnToNew=append&&document.activeElement===more;
+  publish(reply.hits,append&&!reset);
+  if(!current())return;
+  shown=end;total=reply.total;next=reply.next;
+  if(next){
+   if(!more)more=button('Load more','Load more search results',extend);
+   if(panel.lastElementChild!==more)panel.append(more);
+  }else dispose();
+  const progress=total!==undefined?shown+' of '+total+' suggestions':feedback;
+  status(reset?('Dictionary collection changed. '+progress).trimEnd():progress);
+  if(returnToNew&&current())(panel.querySelectorAll('#matches .word')[first]??document.getElementById('query'))?.focus();
+ }
+ async function extend(){
+  if(!current()||busy||!next)return;
+  busy=true;more.setAttribute('aria-disabled','true');renderVersion++;
+  try{
+   const reply=await readForView('search',{query,includeCollectionState:true,cursor:next},current);
+   if(current())accept(reply,true);
+  }finally{busy=false;if(current()&&more)more.removeAttribute('aria-disabled');}
+ }
+ return {accept,dispose};
+}
 async function nativeSearch(){
  const start=searchVersion, current=v=>page==='search'&&searchVersion===v;
- let published=-1,mount,initial;
+ let published=-1,mount,initial,pager;
  let wasm;
  try{wasm=await __WIKIDICT_SEARCH_API__.loadBindings(location.origin);}catch(error){if(current(start))throw error;return;}
  if(!current(start))return;
  const update=async(value,edited=false)=>{
   const v=++searchVersion;
+  pager?.dispose();if(!current(v))return;
   if(edited){mount.replace([],[]);if(!current(v))return;status('Searching…');}
-  const reply=await readForView('search',{query:trimSearchQuery(value),includeCollectionState:true},()=>current(v));
+  const query=trimSearchQuery(value);
+  const reply=await readForView('search',{query,includeCollectionState:true},()=>current(v));
   if(!current(v))return;
-  const feedback=searchFeedback(reply),hits=reply.hits;
-  mount.replace(hits,hits.map(sourceLabel));
-  if(!current(v))return;published=v;status(feedback);
+  let hits=[];
+  pager=searchPager(query,()=>current(v),(batch,append)=>{
+   // Existing native handles accept a complete ordered selection. Preserve a
+   // result focused during delivery as well as the original search editor.
+   const active=append&&document.activeElement?.closest('#matches .word');
+   const index=active?Array.prototype.indexOf.call(panel.querySelectorAll('#matches .word'),active):-1;
+   const next=append?hits.concat(batch):batch;mount.replace(next,next.map(sourceLabel));
+   hits=next;
+   if(!current(v))return;
+   published=v;
+   if(index>=0&&document.activeElement===document.getElementById('query'))panel.querySelectorAll('#matches .word')[index]?.focus();
+  });
+  pager.accept(reply);
  };
  try{
   mount=__WIKIDICT_SEARCH_API__.bindSearch(wasm,panel,{onQuery:value=>{
@@ -355,16 +401,20 @@ function search(){if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_N
 function legacySearch(){title('Find a word');const input=node('input');input.id='query';input.type='search';input.dir='auto';input.placeholder='Search your dictionaries';input.setAttribute('aria-label','Find a word');const matches=node('div',undefined,'word-list');matches.id='matches';panel.append(input,matches);
  const owns=()=>page==='search'&&input.parentNode===panel&&matches.parentNode===panel;
  try{input.focus();}catch(error){if(owns())throw error;return;}
+ let pager;
  const update=async(edited=false)=>{
   if(!owns())return;
   const version=++searchVersion,current=()=>owns()&&version===searchVersion;
+  pager?.dispose();if(!current())return;
   if(edited){matches.replaceChildren();if(!current())return;status('Searching…');}
-  const reply=await readForView('search',{query:trimSearchQuery(input.value),includeCollectionState:true},current);
+  const query=trimSearchQuery(input.value);
+  const reply=await readForView('search',{query,includeCollectionState:true},current);
   if(!current())return;
-  const feedback=searchFeedback(reply);
-  matches.replaceChildren(...reply.hits.map(h=>{
-   const row=wordButton(h,()=>current()&&row.parentNode===matches);return row;
-  }));if(current())status(feedback);
+  pager=searchPager(query,current,(hits,append)=>{
+   const rows=hits.map(h=>{const row=wordButton(h,()=>current()&&row.parentNode===matches);return row;});
+   if(append)matches.append(...rows);else matches.replaceChildren(...rows);
+  });
+  pager.accept(reply);
  };
  input.oninput=()=>{if(!owns())return;renderVersion++;return performAction(()=>update(true));};return update();
 }

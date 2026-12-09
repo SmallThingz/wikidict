@@ -7161,3 +7161,56 @@ test('Reader explains missing compiled language content without mistaking the ti
     await page.getByRole('button',{name:'Search',exact:true}).press('Enter');
   }
 });
+
+test('Reader pages through all 315 retained Cherokee hits without decoding off-screen articles',async t=>{
+  const vm=await import('node:vm'),{searchPage,publicationGroup}=await import('./library.js');
+  const members=await retainedCherokeeMembers(true),views=collections(members);
+  const expected=views.flatMap(v=>v.hits),requests=[],byteReads=[];
+  // Run the maintained worker action; only storage, message transport and the
+  // already-open compressed sources are ports. Never install a dictionary.
+  const catalog=members.map(m=>({...m,file:m.source}));
+  const source=await readFile(new URL('./import-worker.js',import.meta.url),'utf8');
+  const command=vm.runInNewContext(source.slice(source.indexOf('const loaded=new Map();'))+'\naction',{
+    self:{},collections,search,searchPage,publicationGroup,readEntry,
+    dbcall:async(store,mode,use)=>{
+      assert.equal(mode,'readonly');
+      if(store==='state')return {settings:{historyLimit:0}};
+      return use({getAll:()=>catalog,get:id=>catalog.find(m=>m.id===id)});
+    },
+    openSource:async file=>({read(offset,length){byteReads.push([offset,length]);return file.read(offset,length);}}),
+  });
+  const page=await readerPage(t,{app:true,setup:async p=>{
+    await p.exposeFunction('cherokeePage',async({type,args})=>{
+      requests.push({type,args});return command(type,args);
+    });
+    await p.addInitScript(()=>{window.Worker=class{
+      async postMessage({id,type,args}){let value,error;try{value=await window.cherokeePage({type,args});}catch(e){error=e.message;}
+        this.onmessage({data:{id,value,error}});}
+    };});
+  }});
+  const query=page.getByRole('searchbox',{name:'Find a word'}),rows=page.locator('#matches .word');
+  const more=page.getByRole('button',{name:'Load more search results'}),status=page.locator('#status');
+  await more.waitFor();assert.equal(expected.length,315);
+  await query.evaluate(el=>{window.originalEditor=el;window.originalFirst=document.querySelector('#matches .word');});
+  for(const shown of [80,160,240,315]){
+    if(shown!==80)await more.press('Enter');
+    await status.getByText(shown+' of 315 suggestions',{exact:true}).waitFor();
+    const labels=await rows.evaluateAll(rows=>rows.map(r=>[r.getAttribute('aria-label'),r.querySelector('small').textContent]));
+    assert.deepEqual(labels,expected.slice(0,shown).map(h=>['Open '+h.title,h.language+' · chr.wiktionary.org']));
+    if(shown!==80)assert.equal(await rows.nth(shown===315?240:shown-80).evaluate(el=>el===document.activeElement),true);
+    assert.equal(await query.evaluate(el=>el===window.originalEditor&&el.value===''&&window.originalFirst.isConnected),true);
+  }
+  assert.equal(await more.count(),0);assert.deepEqual(byteReads,[]);
+  assert.deepEqual(requests.filter(r=>r.type==='search').map(r=>r.args.cursor?.offset??0),[0,80,160,240]);
+  const i=expected.findIndex((h,n)=>n>=240&&h.dictionary===h.context);
+  assert.ok(i>=240);const wanted=expected[i];
+  await rows.nth(i).press('Enter');
+  const article=page.getByRole('article',{name:'Dictionary entry'});
+  await article.getByRole('heading',{level:1,name:wanted.title,exact:true}).waitFor();
+  assert.equal(await article.locator('.entry-language').textContent(),wanted.language);
+  assert.equal(await article.getByRole('link',{name:'Wiktionary contributors'}).getAttribute('href'),'https://chr.wiktionary.org/wiki/'+encodeURIComponent(wanted.title));
+  assert.ok(await article.evaluate(el=>el===document.activeElement));
+  assert.deepEqual(requests.filter(r=>r.type==='read').map(r=>[r.args.context,r.args.raw_key]),[[wanted.context,wanted.raw_key]]);
+  const row=members.find(m=>m.id===wanted.context).rows.find(r=>r.title===wanted.title);
+  assert.deepEqual(byteReads,[[row.offset,row.length]]);
+});
