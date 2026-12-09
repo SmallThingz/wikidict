@@ -85,12 +85,25 @@ export function expectedTextFragments(...roots) {
 const scriptError = span => typeof span?.text === 'string' && typeof span.classes === 'string' && span.classes.includes('scribunto-error') &&
   ['text','link','external_link'].includes(span.kind) && /(?:^|[ \t\r\n\f])scribunto-error(?:$|[ \t\r\n\f])/u.test(span.classes);
 
+// The same typed input failures can reach either the expansion fallback
+// report or a marked Reader span. Neither encoding establishes the operand.
+const missingExpansionInputs = new Set(['FileMetadataSnapshotMissing','FileMetadataMediaTypeMissing','FileMetadataCanonicalTitleMissing',
+  'InterfaceMessageSnapshotMissing','LanguageNameSnapshotMissing','CommonsDataSnapshotMissing']);
+export const isMissingExpansionInput = name => missingExpansionInputs.has(name);
+
 // Read only a complete runtime diagnostic in a marked Reader span. In particular,
 // page-link titles are literal source titles, not Wikidata entity or sitelink IDs.
 function requestedSnapshot(text) {
   if (!text.startsWith('Lua error in ')) return;
   const match = /: (?:Wikibase (?:(entity|entity-term|entity-text) snapshot missing entity=([QPL][0-9]+(?:-[FS][0-9]+)?)|sitelink snapshot missing entity=(\S+) site=(\S+)|page-link snapshot missing title=(.+))|Site statistics snapshot missing field=(\S+))$/u.exec(text);
-  if (!match) return;
+  if (!match) {
+    const start = text.indexOf(': ', 'Lua error in '.length);
+    if (start > 'Lua error in '.length) {
+      const error = text.slice(start + 2);
+      if (isMissingExpansionInput(error)) return {operation:'expansion',error};
+    }
+    return;
+  }
   const [,operation,entity,siteEntity,site,title,field] = match;
   if (entity) return {operation,entity};
   if (site) return {operation:'sitelink',entity:siteEntity,site};

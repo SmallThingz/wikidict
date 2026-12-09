@@ -7,6 +7,7 @@ import {lstat, open} from 'node:fs/promises';
 import path from 'node:path';
 import {pipeline} from 'node:stream/promises';
 import {createGunzip} from 'node:zlib';
+import {isMissingExpansionInput} from './check-edition-text.js';
 import {verifyFallbackSources} from './check-edition-record-owners.mjs';
 
 // At later audit boundaries a previously parsed report may be reused only in
@@ -21,8 +22,7 @@ const descriptor = d => d && Number.isSafeInteger(d.size) && d.size >= 0 &&
 
 // Match the compiler intake's operational failure policy. Ordinary content
 // diagnostics stay reportable; a failed worker or missing snapshot does not.
-const unusableErrors = new Set(['FileMetadataSnapshotMissing','FileMetadataMediaTypeMissing','FileMetadataCanonicalTitleMissing',
-  'InterfaceMessageSnapshotMissing','LanguageNameSnapshotMissing','CommonsDataSnapshotMissing',
+const unusableErrors = new Set([
   // Keep the expand-stage names in sync with bundle_expander.operationalFailure.
   'BundleRootChanged','BundleDumpChanged','BundleTimeChanged','InvalidPageIndex','InvalidPageTitleIndex',
   'NamespaceTitleCollision','NamespaceTitleMismatch','InvalidNamespace','UnsupportedStoredInterwikiNamespace',
@@ -34,7 +34,7 @@ function checkExpansion(reason, title) {
   if (parts.length !== 2 && parts.length !== 3) return;
   const error = parts.at(-1);
   assert.ok(error !== 'Timeout' && error !== 'OutOfMemory' && (parts.length !== 3 || parts[1] === 'expand') &&
-    !unusableErrors.has(error), 'Unusable expansion fallback for '+JSON.stringify(title)+': '+reason);
+    !isMissingExpansionInput(error) && !unusableErrors.has(error), 'Unusable expansion fallback for '+JSON.stringify(title)+': '+reason);
 }
 
 // These reason families cannot be waived by corpus_controller._review_fallbacks.

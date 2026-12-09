@@ -2980,6 +2980,20 @@ class SourceLuaDefectTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'Wikibase .* snapshot missing'):
                     f.seal().check()
 
+    def test_typed_missing_expansion_input_in_a_rendered_span_is_not_a_source_defect(self):
+        raw = (Path(__file__).resolve().parents[1] / 'src/encoder/testdata/sr-ji-mul210/chinese-reader.json').read_bytes()
+        entry, = json.loads(raw)['entries']
+        span = entry['sections'][8]['blocks'][0]['spans'][0]
+        prefix = 'Lua error in Модул:zh-glyph: '
+        self.assertEqual(span['text'], prefix + 'FileMetadataSnapshotMissing')
+        from edition_publication import MISSING_EXPANSION_INPUT_ERRORS
+        for reason in MISSING_EXPANSION_INPUT_ERRORS:
+            with self.subTest(reason=reason):
+                f = self.fixture()
+                f.message = prefix + reason
+                with self.assertRaisesRegex(ValueError, reason + '; cannot waive'):
+                    f.seal().check()
+
     def test_gaelic_support_page_and_citation_inputs_cannot_be_written_off_as_source_errors(self):
         raw = (Path(__file__).resolve().parents[1] / 'src/encoder/gd-cu-support-reader.json').read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(),

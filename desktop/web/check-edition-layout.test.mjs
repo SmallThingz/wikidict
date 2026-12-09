@@ -186,6 +186,22 @@ test('literal positional parameters are review candidates only within one visibl
     assert.equal(check(text,other).visiblePositionalParameterCandidates,undefined);
 });
 
+test('Serbian glyph demand identifies a missing expansion input without guessing the file',async()=>{
+  const raw=await readFile(new URL('../../compiler/src/encoder/testdata/sr-ji-mul210/chinese-reader.json',import.meta.url));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'6931dcefa5d048090138106d16855d9348b8b34f2e2022b94fc453267a938090');
+  const [entry]=JSON.parse(raw).entries;
+  assert.deepEqual([entry.title,entry.language],['日','Кинески']);
+  const glyph=entry.sections[8].blocks[0].spans[0];
+  const expected={operation:'expansion',error:'FileMetadataSnapshotMissing',occurrences:1};
+  assert.deepEqual(entryTextProblems(entry,'',1).missingBuildInputs.filter(n=>n.operation==='expansion'),[expected]);
+  const check=span=>entryTextProblems({preamble_spans:[span]},'',0).missingBuildInputs;
+  assert.equal(check({...glyph,classes:''}),undefined);
+  for(const suffix of [' (example)','Extra',' '])assert.equal(check({...glyph,text:glyph.text+suffix}),undefined);
+  const page='Example: FileMetadataSnapshotMissing';
+  assert.deepEqual(check({...glyph,text:'Lua error in Module:Example: Wikibase page-link snapshot missing title='+page}),
+    [{operation:'page-link',title:page,occurrences:1}]);
+});
+
 test('Serbian Reader dependency counts retain both sitelinks in one marked run list',async()=>{
   const raw=await readFile(new URL('../../compiler/src/encoder/testdata/sr-ji-affix210/reader.json',import.meta.url));
   assert.equal(createHash('sha256').update(raw).digest('hex'),'edc6a9c827c0e53c3bb27a749dd9571609a1e5ffeba34687704776cf426e09be');
