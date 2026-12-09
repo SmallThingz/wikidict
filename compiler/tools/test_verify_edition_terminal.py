@@ -96,6 +96,43 @@ class EditionTerminalTests(unittest.TestCase):
                             stage(label, *args)
                         self.assertFalse((base/label).exists())
 
+    def test_source_bound_reader_rejects_resealed_build_envelope_with_other_sql_inputs(self):
+        from download_wiktionaries import JOBS
+        archive = Path(__file__).parent/'testdata/gv-current-figure/dumpstatus.json.gz'
+        jobs = json.loads(gzip.decompress(archive.read_bytes()))['jobs']
+        rows = [['gvwiktionary','20261001',name,info['size'],info['sha1']]
+                for job in JOBS for name,info in jobs[job]['files'].items()]
+        pin = 'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0'
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base/'source'
+            write_intake_control(root,rows)
+            doc = json.loads((root/'complete.json').read_bytes())
+            name = '.build-inputs.json'
+            identity = dict(source='1'*64, zig_sha256='2'*64)
+            doc['build_inputs'].update(identity)
+            def stage(label, stored, **changes):
+                raw = json.dumps({**identity,'files':stored,**changes},sort_keys=True).encode()
+                (root/name).write_bytes(raw)
+                doc['publication_files'][name] = dict(size=len(raw),sha256=hashlib.sha256(raw).hexdigest())
+                manifest = json.dumps(doc).encode()
+                (root/'complete.json').write_bytes(manifest)
+                copy_publication(root,base/label,hashlib.sha256(manifest).hexdigest(),source_inventory_sha256=pin)
+            stage('reordered',rows[::-1])
+            prop = next(row for row in rows if row[2].endswith('-page_props.sql.gz'))
+            for label, altered in [('different-sql', [r if r is not prop else [*r[:4],'f'*40] for r in rows]),
+                                   ('missing-sql',[r for r in rows if r is not prop])]:
+                with self.subTest(label=label):
+                    with self.assertRaisesRegex(CheckFailure, 'source inventory'):
+                        stage(label,altered)
+                    self.assertFalse((base/label).exists())
+
+            for field in identity:
+                with self.subTest(field=field):
+                    with self.assertRaisesRegex(CheckFailure, 'compiler identity'):
+                        stage('different-'+field, rows, **{field:'f'*64})
+                    self.assertFalse((base/('different-'+field)).exists())
+
     def test_batch_rejects_other_source_inventory_before_staging_the_pinned_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

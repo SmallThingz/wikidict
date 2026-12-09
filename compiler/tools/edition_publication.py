@@ -124,8 +124,7 @@ def selected_page_ranges(names):
     return bounds
 
 
-def verify_source_inventory(manifest, expected):
-    inputs = manifest.get('build_inputs') if isinstance(manifest, dict) else None
+def _verify_source_files(manifest, inputs, expected):
     rows = inputs.get('files') if isinstance(inputs, dict) else None
     if not isinstance(rows, list) or not rows:
         raise ValueError('Publication has no source inventory')
@@ -140,6 +139,26 @@ def verify_source_inventory(manifest, expected):
         names.add(row[2])
     if _inventory_digest(rows) != expected:
         raise ValueError('Publication source inventory differs from discovery')
+    return names
+
+
+def verify_source_inventory(manifest, expected, *, root=None):
+    inputs = manifest.get('build_inputs') if isinstance(manifest, dict) else None
+    names = _verify_source_files(manifest, inputs, expected)
+    # The persisted compiler envelope and the embedded publication identity
+    # must independently describe the selected dump files. Native role detail
+    # compaction does not change the source inventory in either representation.
+    sidecar = '.build-inputs.json'
+    files = manifest.get('publication_files')
+    if root is not None and isinstance(files, dict) and sidecar in files:
+        saved = read_sealed_report(root/sidecar, files[sidecar], 64*1024*1024)
+        _verify_source_files(manifest, saved, expected)
+        for key in ('source', 'zig_sha256'):
+            if key in inputs or key in saved:
+                actual = saved.get(key)
+                if not isinstance(actual, str) or not re.fullmatch('[a-f0-9]{64}', actual) or inputs.get(key) != actual:
+                    raise ValueError('Saved compiler identity differs from publication: '+key)
+    rows = inputs['files']
     # Dated WMF inputs declare their roles; pages-articles, for example, is
     # not a full-namespace source. Legacy inventories can name an XML directly.
     prefix = f"{manifest['edition']}-{manifest['date']}-"

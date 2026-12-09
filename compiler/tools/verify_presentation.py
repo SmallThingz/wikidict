@@ -1894,7 +1894,7 @@ def run_audit(args, report_files):
                 publication = json.loads(manifest_bytes)
                 del manifest_bytes
                 if args.source_inventory_sha256:
-                    source_review = edition_publication.verify_source_inventory(publication, args.source_inventory_sha256)
+                    source_review = edition_publication.verify_source_inventory(publication, args.source_inventory_sha256, root=args.root)
                 edition_publication.validate_publication_inventory(
                     args.root, publication, require_count=bound_publication)
                 coverage = edition_publication.verify_whole_page_coverage(args.root, publication)

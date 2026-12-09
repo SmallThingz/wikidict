@@ -174,7 +174,7 @@ def copy_publication(source, destination, expected_digest=None, *, expected_stat
     check_inventory()
     if reader_stage or source_inventory_sha256 is not None:
         try:
-            review = verify_source_inventory(manifest, source_inventory_sha256) if source_inventory_sha256 is not None else None
+            review = verify_source_inventory(manifest, source_inventory_sha256, root=source) if source_inventory_sha256 is not None else None
             verify_whole_page_coverage(source, manifest)
             verify_namespace_dispositions(source, manifest, verify_execution_review=True, source_review=review)
         except (OSError, ValueError) as error:
