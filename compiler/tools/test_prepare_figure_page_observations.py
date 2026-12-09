@@ -1027,10 +1027,16 @@ class TigrinyaPlanetTableTests(unittest.TestCase):
             original, inventory = observed.validated_capture(path, 'tiwiktionary', '20261001')
             self.assertEqual(original, record)
             self.assertEqual(inventory, {p.name: observed.digest(p.read_bytes()) for p in path.parent.iterdir()})
+            # A caller-provided record cannot borrow the valid file inventory
+            # by supplying a numerically equal, differently typed descriptor.
+            caller_record = copy.deepcopy(record)
+            caller_record['artifacts'][observed.SNAPSHOT]['bytes'] += 0.0
+            with self.assertRaisesRegex(ValueError, 'manifest changed'):
+                observed.capture_artifacts(path, caller_record)
             # Exact predecessor manifests for the retained Sun capture. Reuse
             # only under the same full replay; the standalone pack CLI used to
             # emit both of these exact bytes for this input.
-            record = dict(record, generator_sha256=observed.PREVIOUS_PACKER)
+            record = dict(record, generator_sha256='84366ca6e1854caed3988118f1161554de2863275c9568a2800b6daf59108608')
             manifest = observed.encoded(record)
             marker = observed.encoded(dict(schema=record['schema'], manifest_sha256=observed.digest(manifest)))
             self.assertEqual(observed.digest(manifest), '5f3be56d3c771c7a289232e7a83b7876142d38cdd31b11bd9d1cd3848f7d7ecc')

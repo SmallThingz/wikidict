@@ -20,10 +20,12 @@ NAMESPACE = ROLE + '.namespace-registry.tsv'
 DEFAULTS = ROLE + '.figure-siteinfo.raw.json'
 MAX_INPUT = 16 * 1024 * 1024
 MAX_MANIFEST = 1024 * 1024
-# Last packer with the same manifest/contract and two-pass verification. It
-# was accepted before the verifier split; authenticate its bytes and replay
-# the full document under the stricter rules, without resealing old captures.
-PREVIOUS_PACKER = '84366ca6e1854caed3988118f1161554de2863275c9568a2800b6daf59108608'
+# These exact packers emitted this same contract before verification changed.
+# Keep their generator attribution and fully replay the unmodified captures.
+COMPATIBLE_PACKERS = (
+    '84366ca6e1854caed3988118f1161554de2863275c9568a2800b6daf59108608',
+    'd4fc1865f5897a855e9fb10c5aa0db47c4f55646b40b1c72aa016e2c03c25be6',
+)
 MAX_RESPONSE = 2 * 1024 * 1024
 MISSING_LINK_PROFILE = 'vector_new_link_v1'
 MISSING_LINK_SHA256 = 'ecbc7435843a302ddba3652426b60f876a56950eeebdd1b9df0332aefeabd5fb'
@@ -2557,7 +2559,7 @@ def validated_capture(path, edition=None, date=None):
     manifest = regular(root / MANIFEST, MAX_MANIFEST)
     record = decode(manifest)
     if (not isinstance(record, dict) or record.get('schema') != 'wikidict.figure-page-observation-capture.v1' or
-            record.get('generator_sha256') not in (producer()['generator_sha256'], PREVIOUS_PACKER) or
+            record.get('generator_sha256') not in (producer()['generator_sha256'], *COMPATIBLE_PACKERS) or
             (edition is not None and record.get('wiki') != edition) or
             (date is not None and record.get('date') != date)):
         raise ValueError('Observation capture identity mismatch')
@@ -2592,7 +2594,8 @@ def validate_snapshot(path, edition=None, date=None):
 
 def capture_artifacts(path, record):
     current, inventory = validated_capture(path)
-    if current != record:
+    # Python object equality equates integer, boolean and float fields.
+    if encoded(current) != encoded(record):
         raise ValueError('Observation manifest changed')
     return inventory
 
