@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {openPublicationIndex} from '../../check-edition-publication.mjs';
+import {comparePronunciationFailure} from './reading-pronunciation-error.browser-case.mjs';
 import {findRecord,publicationMemberStem} from '../../library.js';
 import {directMembers,serveActions,indexURL} from './direct-reader.browser-fixture.mjs';
 
@@ -114,6 +115,7 @@ if(process.argv[1] && pathToFileURL(resolve(process.argv[1])).href===import.meta
   assert.equal(process.argv.length,4,'usage: node reading-voice.browser-case.mjs STOCK_URL NATIVE_URL');
   const {chromium}=await import('playwright');
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM,headless:true});
-  try{console.log(await compareReadingVoice(browser,...process.argv.slice(2)));}
+  try{console.log(await compareReadingVoice(browser,...process.argv.slice(2)));
+    console.log(await comparePronunciationFailure(browser,...process.argv.slice(2)));}
   finally{await browser.close();}
 }

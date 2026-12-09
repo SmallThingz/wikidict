@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import {articleDefaults} from './article-defaults.js';
 
 const app=fs.readFileSync(new URL('./app.js',import.meta.url),'utf8');
 function slice(start,end){
@@ -34,7 +35,7 @@ function fixture({constructError}={}){
     terminate(){terminated++;}
   }
   const status={textContent:'',classList:{toggle(name,error){assert.equal(name,'error');statuses.push([status.textContent,error]);}}};
-  const context=vm.createContext({Worker,document:{getElementById:id=>id==='status'?status:{} }});
+  const context=vm.createContext({articleDefaults,Worker,document:{getElementById:id=>id==='status'?status:{} }});
   vm.runInContext(source,context,{timeout:1000});
   const api=vm.runInContext('({call,readForView,performAction,pending})',context,{timeout:1000});
   return {...api,sent,statuses,

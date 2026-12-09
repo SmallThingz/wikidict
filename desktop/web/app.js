@@ -31,7 +31,7 @@ const status=(text,error=false)=>{$('status').textContent=text;$('status').class
 async function performAction(action){try{return await action();}catch(error){status(error.message,true);}}
 // Only obsolete read failures belong to an abandoned view; mutation/save errors still surface.
 async function readForView(type,args,isCurrent){try{return await call(type,args);}catch(error){if(isCurrent())throw error;}}
-let readingTrail=[];
+let readingTrail=[],pronunciation;
 // A multiline dictionary link may have several disjoint boxes. A bounding
 // box or DOM focus alone cannot tell whether a visible box hits this link.
 function exposedReadingLink(link){
@@ -143,7 +143,7 @@ function navigate(next){return performAction(()=>{
   dictionariesMount?.dispose();dictionariesMount=undefined;
   __WIKIDICT_NATIVE_ARTICLE__.dispose();
  }
- page=next;renderVersion++;panel.replaceChildren();entryView.replaceChildren();status('');$('dock').classList.remove('away');if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)nativeDock.select(page);else document.querySelectorAll('[data-page]').forEach(b=>{const active=b.dataset.page===next||(next==='reading'&&b.dataset.page==='search')||(next==='dictionaries'&&b.dataset.page==='settings');b.setAttribute('aria-current',active?'page':'false');});window.scrollTo(0,0);globalThis.speechSynthesis?.cancel();
+ page=next;renderVersion++;panel.replaceChildren();entryView.replaceChildren();status('');$('dock').classList.remove('away');if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)nativeDock.select(page);else document.querySelectorAll('[data-page]').forEach(b=>{const active=b.dataset.page===next||(next==='reading'&&b.dataset.page==='search')||(next==='dictionaries'&&b.dataset.page==='settings');b.setAttribute('aria-current',active?'page':'false');});window.scrollTo(0,0);pronunciation=undefined;globalThis.speechSynthesis?.cancel();
  if(next==='search')return search();else if(next==='history'||next==='saved')return wordList(next);else if(next==='learn')return learn();else if(next==='settings')return settings();else if(next==='dictionaries')return dictionaries();else if(next==='reading'){
   if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)return renderWord(arguments[1]);
   return renderWord();
@@ -275,6 +275,7 @@ function offlineVoice(voices,requested,device){
 }
 function speak(){
  if(!current)return;
+ pronunciation=undefined;
  const lang=speechLocale(current.language_code);
  if(!lang?.language||lang.language==='und'){status('No language is identified for offline pronunciation.');return;}
  const synth=globalThis.speechSynthesis;
@@ -282,9 +283,21 @@ function speak(){
  const voice=offlineVoice(synth.getVoices(),lang,speechLocale(navigator.language));
  const unavailable='No offline voice for this language is installed.';
  if(!voice){status(unavailable);return;}
- synth.cancel();
- const speech=new SpeechSynthesisUtterance(current.title);speech.voice=voice;speech.lang=voice.lang;synth.speak(speech);
- if($('status').textContent===unavailable)status('');
+ const failure='Offline pronunciation failed. You can try again.';
+ const speech=new SpeechSynthesisUtterance(current.title);
+ speech.voice=voice;speech.lang=voice.lang;
+ // cancel() may deliver an old error synchronously or after navigation.
+ pronunciation=speech;
+ speech.onend=()=>{if(pronunciation===speech)pronunciation=undefined;};
+ speech.onerror=()=>{
+  if(pronunciation!==speech)return;
+  pronunciation=undefined;
+  // Don't erase an unrelated storage/Reader error with delayed voice feedback.
+  if(!$('status').classList.contains('error'))status(failure,true);
+ };
+ if([unavailable,failure].includes($('status').textContent))status('');
+ try{synth.cancel();synth.speak(speech);}
+ catch(error){if(pronunciation===speech)pronunciation=undefined;throw error;}
 }
 function setBookmarkState(button,saved){
  button.textContent=saved?'◆':'◇';button.setAttribute('aria-pressed',String(saved));
