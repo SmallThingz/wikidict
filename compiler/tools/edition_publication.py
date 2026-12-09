@@ -940,12 +940,12 @@ def read_language_catalog(path):
     return data
 
 
-def require_completed_page_members(totals, members, rows=None):
+def require_completed_page_members(totals, members, rows=None, *, empty_members=()):
     """Check necessary Reader files before accepting an edition or retiring its shards."""
     if not isinstance(totals, dict) or not all(type(n) is int and n >= 0 for n in
             (totals.get('expanded_pages'), totals.get('fallback_pages'), totals.get('alias_pages', 0))):
         raise ValueError('Invalid completed page counters')
-    has_aliases = 'aliases.wikblb' in members or 'aliases.wikblb.xz' in members
+    has_aliases = ('aliases.wikblb' in members or 'aliases.wikblb.xz' in members) and 'aliases.wikblb' not in empty_members
     aliases = totals.get('alias_pages')
     if aliases and not has_aliases:
         raise ValueError('Reported alias pages require aliases.wikblb in the publication inventory')
@@ -957,6 +957,8 @@ def require_completed_page_members(totals, members, rows=None):
     kinds = set()
     for name in members:
         raw = name.removesuffix('.xz')
+        if raw in empty_members:
+            continue
         if raw in FEATURE_MEMBER_KINDS and raw != 'aliases.wikblb':
             kinds.add(raw.removesuffix('.wikblb').replace('-', '_'))
         elif re.fullmatch(r'languages/[0-9a-f]{64}\.wikblb', raw):

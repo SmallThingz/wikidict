@@ -4592,6 +4592,84 @@ class PublicationResumeTests(PublicationCompilerFixture):
                             attempt()
                         self.assertTrue((workspace/'sentinel').exists())
 
+    def test_header_only_members_cannot_account_for_completed_pages(self):
+        for kind in ('citations', 'language'):
+            for state in ('raw', 'xz', 'published'):
+                with self.subTest(kind=kind,state=state), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    with patch.object(b,'PROJECT',root):
+                        item,target,workspace,stage,namespace,hashes,identity = self.fallback_namespace_fixture(root)
+                        def publish():
+                            return b._publish_verified_staging(stage,target,item['wiki'],item['date'],1,
+                                auxiliary_hashes=hashes,build_identity=identity,namespace_snapshot=namespace)
+                        logical = ('citations.wikblb' if kind == 'citations' else
+                                   'languages/'+hashlib.sha256(b'English').hexdigest()+'.wikblb')
+                        header = b'WIKBLB08'+(b'\x03' if kind == 'citations' else b'\x01en\0English\0')
+                        if state == 'published':
+                            publish()
+                            workspace.mkdir()
+                            (workspace/'sentinel').touch()
+                            (target/(logical+'.xz')).write_bytes(lzma.compress(header))
+                            complete = target/'complete.json'
+                            doc = json.loads(complete.read_bytes())
+                            doc['publication_files'] = b.publication_inventory(target)
+                            complete.write_text(json.dumps(doc))
+                            before = complete.read_bytes()
+                            attempt = lambda: b.build_locked([item],root,root/'output','zig',1)
+                        else:
+                            (stage/logical).write_bytes(header)
+                            (stage/b.VERIFIED_INVENTORY_NAME).unlink()
+                            b.seal_verified_publication_inventory(stage)
+                            if state == 'xz':
+                                (stage/(logical+'.xz')).write_bytes(lzma.compress(header))
+                                (stage/logical).unlink()
+                            attempt = publish
+                        with self.assertRaisesRegex(ValueError,'Completed pages require.*'+kind):
+                            attempt()
+                        self.assertTrue((workspace/'sentinel').is_file())
+                        if state == 'published':
+                            self.assertEqual(complete.read_bytes(),before)
+                        else:
+                            self.assertFalse(target.exists())
+                            self.assertTrue((stage/b.VERIFIED_MARKER).is_file())
+
+    def test_legacy_alias_only_claim_requires_more_than_an_alias_header(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(b,'PROJECT',Path(tmp)):
+            item,stage,target,_,publish = self.alias_publication_fixture(Path(tmp))
+            report_path = stage/'namespace-coverage.json'
+            report = json.loads(report_path.read_bytes())
+            for row in report['namespaces']:
+                del row['alias_pages']
+            report_path.write_text(json.dumps(report))
+            (stage/'aliases.wikblb').write_bytes(b'WIKBLB08\x08')
+            (stage/b.VERIFIED_INVENTORY_NAME).unlink()
+            b.seal_verified_publication_inventory(stage)
+            with self.assertRaisesRegex(ValueError,'Completed pages require'):
+                publish()
+            self.assertTrue((target.with_name(item['date']+'.shards')/'sentinel').is_file())
+
+    def test_empty_language_sibling_preserves_valid_publication_and_cached_xz_resume(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(b,'PROJECT', Path(tmp)):
+            root = Path(tmp)
+            item,target,workspace,stage,namespace,hashes,identity = self.fallback_namespace_fixture(root)
+            empty = 'languages/'+hashlib.sha256(b'Unclassified').hexdigest()+'.wikblb'
+            (stage/'languages.tsv').write_text('heading\nEnglish\nUnclassified\n')
+            header = b'WIKBLB08\x01\0Unclassified\0'
+            (stage/empty).write_bytes(header)
+            (stage/b.VERIFIED_INVENTORY_NAME).unlink()
+            b.seal_verified_publication_inventory(stage)
+            (stage/empty).unlink()
+            xz = stage/(empty+'.xz')
+            xz.write_bytes(lzma.compress(header) + bytes(4) + lzma.compress(b''))
+            cache = {empty+'.xz':dict(size=xz.stat().st_size,sha256=b.sha256_file(xz))}
+            empty_members = set()
+            with patch.object(b,'verified_xz_record',side_effect=AssertionError('cached member fully re-decoded')):
+                b.validate_verified_publication_inventory(stage,cache,empty_members=empty_members)
+            self.assertEqual(empty_members,{empty})
+            b._publish_verified_staging(stage,target,item['wiki'],item['date'],1,
+                auxiliary_hashes=hashes,build_identity=identity,namespace_snapshot=namespace)
+            self.assertEqual(b.build_locked([item],root,root/'output','zig',1),'existing_output')
+
     def test_publication_rejects_wrong_direct_kind_even_when_other_valid_members_exist(self):
         import shutil
         # Genuine Reader members of other kinds cannot satisfy a reported citation.
@@ -5594,11 +5672,13 @@ class VerifiedPublicationInventoryTests(PublicationCompilerFixture):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/'member.xz'
             path.write_bytes(packed)
+            empty_members = set()
             digest = hashlib.sha256()
-            self.assertEqual(b.verified_xz_record(path, len(raw), compressed_digest=digest, member=name),
+            self.assertEqual(b.verified_xz_record(path, len(raw), compressed_digest=digest, member=name, empty_members=empty_members),
                              dict(size=len(raw), sha256=hashlib.sha256(raw).hexdigest()))
             self.assertEqual(digest.hexdigest(), hashlib.sha256(packed).hexdigest())
-            self.assertEqual(b._hash_existing_publication_member(name + '.xz', path), digest.hexdigest())
+            self.assertEqual(b._hash_existing_publication_member(name + '.xz', path, empty_members=empty_members), digest.hexdigest())
+            self.assertEqual(empty_members,set())
             for prefix, reason in [(b'WIKBLB08\x01ja', 'Incomplete'), (b'WIKBLB08\x01ja\0', 'Incomplete'),
                                    (b'WIKBLB08\x01ja\0\0', 'compiled language heading'),
                                    (b'WIKBLB08\x01' + b'x'*(1024*1024), 'exceeds native Reader limit')]:
@@ -12665,7 +12745,7 @@ class InitialSealedGenerationTests(unittest.TestCase):
             self.assertFalse((f.workspace/'expander').exists())
             self.assertEqual(json.loads((f.workspace/'state.json').read_text()),dict(source='fresh',now_unix=123))
 
-class PublicationNativeRoleDetailsTests(unittest.TestCase):
+class PublicationNativeRoleDetailsTests(PublicationCompilerFixture):
     def identity(self):
         payloads = {('src/' + str(index) + '-source.zig'): dict(
             path='/retained/source/' + str(index) + '-source.zig', bytes=index,
