@@ -125,3 +125,53 @@ test('a blank media caption names and draws the same keyboard disclosure as the 
     }
   }finally{await browser.close();}
 });
+
+test('whitespace-only Cherokee records explain the current selection without hiding a sibling definition', async()=>{
+  const {openPublicationIndex}=await import('./check-edition-publication.mjs');
+  const {collections,exact,readEntry}=await import('./library.js');
+  const web=fileURLToPath(new URL('./',import.meta.url)),root=web+'testdata/chr-redirect/';
+  const members=[];
+  for(const [id,stem,size,sha256] of [
+    ['unclassified','1372a3810da5224a8d1007de41ff5f9bc16030f824f09ed65e954e00a1ade1a6',8928,'ce11146ae96dc59d247d4dbd36b9162eba77d40eb6bba52e936072f75ee3911a'],
+    ['english','a63b467cfe34b2b81bf4eda43f46823b638c6a991826756b803c86bb22eea3cf',4100,'02bf63c6f22891dd26b69fc71cfec79c8d5bd9dad7c805123d421dd72ddc0171']]){
+    const name=stem+'.wikblb.xz';
+    const {source,index}=await openPublicationIndex(root,name,{size,sha256});
+    members.push({...index,id,name:'chrwiktionary-20261001-'+name,source});
+  }
+  const views=collections(members),cases=[];
+  const add=async(id,title,blank)=>{
+    const hit=exact(views,{context:id,title});assert.equal(hit.dictionary,id);
+    const word=await readEntry(members,hit,(owner,row)=>owner.source.read(row.offset,row.length));
+    assert.equal(word.source_title,title);
+    if(blank){
+      const [section]=word.sections;assert.equal(word.sections.length,1);
+      assert.deepEqual(section.blocks.map(b=>b.spans.map(s=>[s.kind,s.text])),[[['text',' '],['line_break','\n']]]);
+    }
+    cases.push({word,blank});
+  };
+  for(const title of ['abstinence','book','fogo','gato','libro','pedra','poker','water'])await add('unclassified',title,true);
+  await add('unclassified','C',false);await add('english','book',false);
+  const js=await build({stdin:{resolveDir:web,contents:"import {renderEntry} from './renderer.js';import {articleGeometryText} from './check-edition-text.js';window.render=renderEntry;window.geometryText=articleGeometryText;"},bundle:true,format:'iife',write:false});
+  const css=await readFile(new URL('./style.css',import.meta.url),'utf8');
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM||'/opt/brave-bin/brave',args:['--no-sandbox']});
+  try{
+    for(const width of [390,900]){
+      const p=await browser.newPage({viewport:{width,height:760},offline:true});await p.setContent('<main id="entry" class="entry"></main>');
+      await p.addStyleTag({content:css});await p.addScriptTag({content:js.outputFiles[0].text});
+      for(const {word,blank} of cases){
+        await p.evaluate(word=>entry.replaceChildren(render(word,()=>{})),word);
+        assert.equal(await p.locator('h1[lang]').innerText(),word.title);
+        const notice=p.locator('.entry-empty-notice');assert.equal(await notice.count(),blank?1:0,word.title);
+        if(blank){
+          assert.equal(await notice.innerText(),'No visible entry content in this dictionary selection.');
+          assert.ok(await notice.isVisible());assert.equal(await p.locator('details').count(),0);
+          assert.deepEqual(await p.locator('#entry').evaluate(el=>[...geometryText(el)].map(n=>n.data)),[]);
+        }else{
+          assert.ok(await p.locator('details').count()>0);
+          assert.ok((await p.locator('#entry').innerText()).includes(word.title==='C'?'cow':'ᎪᏪᎵ'));
+        }
+      }
+      await p.close();
+    }
+  }finally{await browser.close();}
+});
