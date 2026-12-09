@@ -201,7 +201,8 @@ async function open(hit,fragment,{fromLink=false,restore=null,originPosition=nul
   // Back restores an actual presented row (including zero), not the alias's
   // default destination. A fresh visit still honors that stored fragment.
   const row=restore?.nativeRow,defaultFragment=row===undefined&&value.redirect?.followed?value.redirect.fragment:'';
-  const opening=navigate('reading',{fragment:fragment===undefined?defaultFragment:fragment,restore:row});
+  const anchor=fragment===undefined?defaultFragment:fragment;
+  const opening=navigate('reading',{fragment:anchor,restore:row});
   const owner=renderVersion;
   if(historyError)status(historyError,true);
   entryView.focus({preventScroll:true});
@@ -212,6 +213,12 @@ async function open(hit,fragment,{fromLink=false,restore=null,originPosition=nul
    if(restore.directDocument&&__WIKIDICT_NATIVE_ARTICLE__.hasDirectDocument()){
     restoreReadingPosition(restore,document.activeElement===entryView);
    }else window.scrollTo(...restore.scroll);
+  }else if(!restore&&anchor&&page==='reading'&&currentHit===hit&&renderVersion===owner&&
+           __WIKIDICT_NATIVE_ARTICLE__.hasDirectDocument()){
+   // Bindings load asynchronously. A section request must not reclaim focus
+   // from an action or dock control the user reached while it was loading.
+   if(!__WIKIDICT_NATIVE_ARTICLE__.revealFragment(anchor,document.activeElement===entryView)&&
+      !historyError&&!$('status').classList.contains('error'))status('Section could not be opened in this entry.');
   }
  }else{
   navigate('reading');
@@ -245,12 +252,14 @@ async function openLink(target,targetFragment,activatedAnchor){
   if(result.choices)chooseLinkLanguage(name,result.choices,isCurrent,originPosition);
   else await open(result,anchor,{fromLink:true,originPosition});
  }else if(anchor){++renderVersion;
-  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)status('Section navigation is unsupported in the native article view.');
-  else{
-   const message='Section could not be opened in this entry.';
-   if(!revealFragment(entryView,anchor))status(message);
-   else if($('status').textContent===message&&!$('status').classList.contains('error'))status('');
-  }
+  const message='Section could not be opened in this entry.';
+  let found;
+  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__){
+   if(!__WIKIDICT_NATIVE_ARTICLE__.hasDirectDocument()){status('Section navigation is unsupported in the native article view.');return;}
+   found=__WIKIDICT_NATIVE_ARTICLE__.revealFragment(anchor);
+  }else found=revealFragment(entryView,anchor);
+  if(!found)status(message);
+  else if($('status').textContent===message&&!$('status').classList.contains('error'))status('');
  }
 }
 function chooseLinkLanguage(title,choices,isCurrent,originPosition){

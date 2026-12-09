@@ -7996,3 +7996,44 @@ test('Cherokee symbol tables open the original template’s image destinations w
   }
   assert.equal(reads.length,callers.length+1);
 });
+
+test('direct native section requests use mounted IDs, not equal labels, empty aliases or a detached page', async t=>{
+  const page=await readerPage(t);
+  for(const file of ['article-route.mjs','direct-entry.mjs','entry.mjs','bindings.mjs'])
+    await page.route('https://reader.test/native-ui/'+file,r=>readFile(new URL('./native-ui/'+file,import.meta.url))
+      .then(body=>r.fulfill({contentType:'text/javascript',body})));
+  const read=name=>readFile(new URL('../../renderer/native-ui/tests/fixtures/chr-direct/'+name+'.json',import.meta.url),'utf8').then(JSON.parse);
+  const result=await page.evaluate(async ([entry,hit])=>{
+    const {createArticleRoute}=await import('/native-ui/article-route.mjs');
+    const view=document.querySelector('main'),action=document.createElement('button');
+    // Controlled document binding with the archive's two real, same-label
+    // section addresses. This tests route ownership, not WASM layout.
+    class MountedDirectLexical {free(){}}
+    const route=createArticleRoute(async()=>({MountedDirectLexical,mountDirectLexical(host,raw,selection){
+      const e=JSON.parse(raw);if(JSON.parse(selection).raw_key!==hit.raw_key)throw Error('changed selection');
+      const h=document.createElement('h1');h.textContent=e.title;host.append(h);
+      for(const s of e.sections.filter(s=>s.anchor)){
+        const d=document.createElement('details'),summary=document.createElement('summary'),alt=document.createElement('span');
+        d.id=s.anchor;summary.textContent=s.title;alt.id=s.anchor_fallback;alt.className='compiled-fragment-alias';
+        summary.append(alt);d.append(summary);host.append(d);
+      }
+      return new MountedDirectLexical();
+    }}));
+    const [one,two]=entry.sections.filter(s=>s.anchor);
+    await route.mount({entryView:view,entry,hit,actions:action,fragment:two.anchor});
+    const [first,second]=view.querySelectorAll('details');
+    action.focus();
+    const passive=route.revealFragment(two.anchor,false)&&second.open&&document.activeElement===action&&!first.open;
+    const fallback=route.revealFragment(two.anchor_fallback)&&document.activeElement===second.firstElementChild;
+    const primary=route.revealFragment(one.anchor.replaceAll('_',' '))&&first.open&&document.activeElement===first;
+    const unknown=route.revealFragment(one.title+'-not-authored');
+    const extra=document.createElement('div');extra.id=two.anchor;second.after(extra);
+    const ambiguous=route.revealFragment(two.anchor);
+    const moved=second.firstElementChild.firstElementChild;
+    first.firstElementChild.append(moved);
+    const foreign=route.revealFragment(two.anchor_fallback);
+    route.dispose();
+    return {passive,fallback,primary,unknown,ambiguous,foreign,retired:route.revealFragment(one.anchor)};
+  },await Promise.all([read('entry'),read('hit')]));
+  assert.deepEqual(result,{passive:true,fallback:true,primary:true,unknown:false,ambiguous:false,foreign:false,retired:false});
+});
