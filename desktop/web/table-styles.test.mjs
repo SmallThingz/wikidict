@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {decode,decodeAlias,buildIndex,RawSource} from './blob.js';
+import {validateMissingFigure} from './missing-figure.js';
 import {dictionaryBlob,aliasPayload} from './alias-fixtures.mjs';
 const u=n=>{const b=Buffer.alloc(4);b.writeUInt32LE(n);return b;};
 const f=n=>{const b=Buffer.alloc(4);b.writeFloatLE(n);return b;};
@@ -14,6 +15,26 @@ const edges=(unit,value)=>cat(...Array.from({length:4},()=>len(unit,value)));
 const solid=()=>cat([1],len(0,1),str('#aaaaaa'));
 const tableStyle=()=>cat([1,15],str('#f9f9f9'),solid(),[1],edges(0,10));
 const cellStyle=()=>cat([1,7],solid(),edges(1,.2),[1]);
+test('DPRK plain missing figure consumes its label and caption but no table-layout tail',()=>{
+  // Finite wire control for Encoder.figure discriminator 2; not an edition build.
+  const label='Missing.png',url='https://example.org/upload',caption='Original caption';
+  const span=(text,target='')=>cat([target?2:0,0,0],str(text),str(target),...Array.from({length:5},()=>str('')),[0,0,0,0,0,0]);
+  function payload(magic,tag,width=200){
+    const figure=cat([tag,0,3,2],edges(0,0),edges(0,3),edges(0,0),f(1),len(1,1),
+      [0,0,0,0,0,0],span(label,url),len(0,width),len(1,1.5),[1,0],u(1),span(caption),[0,0,0]);
+    const block=cat([0,0,0],u(0),[0],str(''),str(''),[0],str(''),str(''),[0,0],figure,[0]);
+    return cat(Buffer.from(magic),u(0),u(1),[2],str('Section'),str(''),str(''),u(1),block,u(0),u(0),u(0),u(0),u(0));
+  }
+  const parsed=decode(payload('DPRK',2),{}).sections[0].blocks[0].figure;
+  assert.deepEqual([parsed.missing_content.label.text,parsed.missing_content.label.target,parsed.missing_content.width,
+    parsed.missing_content.link_paint,parsed.caption[0].text],[label,url,{unit:'px',value:200},'vector_new_link_v1',caption]);
+  assert.ok(!Object.hasOwn(parsed,'table_caption_layout') && !Object.hasOwn(parsed,'image_span'));
+  assert.throws(()=>validateMissingFigure({...parsed,missing_content:{...parsed.missing_content,
+    label:{...parsed.missing_content.label,classes:'wikidict-media'}}}),/missing figure/);
+  for(const [magic,tag] of [['DPRJ',2],['DPRK',6]])assert.throws(()=>decode(payload(magic,tag),{}),/figure discriminator/);
+  assert.throws(()=>decode(payload('DPRK',2,0),{}),/missing figure/);
+});
+
 function wire({cell=cellStyle(),table=tableStyle(),magic='DPRC',paint=[0],contents=u(0)}={}){
  const c=cat([1,1,0,1,0],paint,contents,[0,0],cell);
  const t=cat([1,0],u(0),u(1),u(1),c,table);

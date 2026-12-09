@@ -41,15 +41,9 @@ function assignPaint(link,paint,legacy,length) {
   if(paint.underline_on_focus) link.classList.add('compiled-figure-focus-underline');
 }
 
-export function missingTableFigureView(value,labelFragment,captionFragment,{length,edges,color,border,labelSize}) {
+// Keep the whole observed label box inside its action, not just its text.
+export function prepareMissingLabel(value,labelFragment,{length,edges,color,border,labelSize}) {
   const layout=value.table_caption_layout,missing=value.missing_content;
-  const frame=document.createElement('figure');
-  frame.className='compiled-missing-figure';
-  frame.style.background=color(value.frame_background,'var(--surface)');
-  if(value.frame_min_width) frame.style.minWidth=length(value.frame_min_width);
-  const caption=document.createElement('figcaption');
-  const before=document.createElement('span');
-  before.setAttribute('aria-hidden','true');
   const label=document.createElement('span');
   label.className='compiled-missing-label';
   label.style.width=length(missing.width);
@@ -62,12 +56,25 @@ export function missingTableFigureView(value,labelFragment,captionFragment,{leng
   if(link) {
     label.append(...link.childNodes);
     link.append(label);
-    if(layout.missing_link_paint||missing.link_paint)
-      assignPaint(link,layout.missing_link_paint,missing.link_paint,length);
+    if(layout?.missing_link_paint||missing.link_paint)
+      assignPaint(link,layout?.missing_link_paint,missing.link_paint,length);
   }else {
     label.append(labelFragment);
     labelFragment.append(label);
   }
+  return label;
+}
+
+export function missingTableFigureView(value,labelFragment,captionFragment,{length,edges,color,border,labelSize}) {
+  const layout=value.table_caption_layout;
+  const frame=document.createElement('figure');
+  frame.className='compiled-missing-figure';
+  frame.style.background=color(value.frame_background,'var(--surface)');
+  if(value.frame_min_width) frame.style.minWidth=length(value.frame_min_width);
+  const caption=document.createElement('figcaption');
+  const before=document.createElement('span');
+  before.setAttribute('aria-hidden','true');
+  prepareMissingLabel(value,labelFragment,{length,edges,color,border,labelSize});
   for(const side of sides) {
     for(const [element,edge] of [[frame,layout.table_border[side]],[caption,layout.caption_border[side]]]) {
       const [kind]=Object.keys(edge),line=edge[kind];

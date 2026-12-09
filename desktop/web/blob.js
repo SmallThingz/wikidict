@@ -693,7 +693,9 @@ export function decode(bytes, metadata) {
       value.video_content={action,control,layout};
       validateVideoContent(value.video_content);validateVideoTableFigure(value);videoFigureCount++;return value;
     }
-    const missing=figureTag===6 && containerFonts;
+    // The Writer has two missing-media encodings: plain (K and later)
+    // and table-caption layout (container fonts). Only tag 6 has a layout tail.
+    const missing=(figureTag===2 && inlineTableStyles) || (figureTag===6 && containerFonts);
     require(missing||figureTag===1||figureTag===8||(figureTag===9&&videoFiguresEnabled),'Unsupported figure discriminator');
     require(bytes.length-p>=(missing?78:123));
     const value={format:tag(['thumbnail','framed']),placement:tag(['none','center','float_left','float_right']),clear:tag(['none','left','right','both']),margins:edges(),image_insets:edges(),caption_padding:edges(),caption_font_scale:f32(),caption_line_height:styleLength(),frame_background:figureColor(),frame_border:figureBorder(),image_background:figureColor(),image_border:figureBorder(),caption_foreground:figureColor(),caption_background:figureColor()};
@@ -710,7 +712,7 @@ export function decode(bytes, metadata) {
     if(!missing&&figureTag!==9)value.sizing=tag(['intrinsic','original_width_with_height_bound','requested_fit','requested_fit_cap_original_width']);
     if(presence()){value.frame_min_width=styleLength();require(value.frame_min_width.unit==='px');}
     if(missing){
-      value.table_caption_layout=readMissingTableLayout({tag,byte,u32,f32,string,presence,count,styleLength,signedLength,figureColor,
+      if(figureTag===6)value.table_caption_layout=readMissingTableLayout({tag,byte,u32,f32,string,presence,count,styleLength,signedLength,figureColor,
         containerStyle:()=>containerStyle(false,false,null,true)});
       validateMissingFigure(value);
       return value;
