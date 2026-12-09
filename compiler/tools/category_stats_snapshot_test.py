@@ -139,6 +139,43 @@ class AuxiliaryStatsReuseTest(unittest.TestCase):
                 artifacts={'dump-siteinfo.xml':hashlib.sha256(header).hexdigest(),
                            'namespace-siteinfo.raw.json':hashlib.sha256(raw).hexdigest()})
             (capture/'capture.complete.json').write_text(json.dumps(parent))
+            tree_case = variant.startswith('tree-')
+            if tree_case:
+                from category_tree_snapshot_test import sql_dump
+                tables = {
+                    'page': (('page_id','page_namespace','page_title'), [(1,0,b'Word')]),
+                    'linktarget': (('lt_id','lt_namespace','lt_title'), [(2,14,b'Glossary')]),
+                    'categorylinks': (('cl_from','cl_sortkey','cl_type','cl_target_id'), [(1,b'w',b'page',2)]),
+                }
+                sources = {}
+                for role,(columns,rows) in tables.items():
+                    path = downloaded.with_name(f'{args.wiki}-{args.date}-{role}.sql.gz')
+                    sql_dump(path, role, columns, rows)
+                    raw_sql = path.read_bytes()
+                    item = {**category, 'name':path.name, 'url':category['url'].replace(category['name'], path.name),
+                            'size':len(raw_sql), 'sha1':hashlib.sha1(raw_sql).hexdigest()}
+                    inventory['files'].append(item)
+                    sources[role] = {**item, 'sha256':hashlib.sha256(raw_sql).hexdigest()}
+                args.download_manifest.write_text(json.dumps(inventory))
+                tree = capture/'category-tree.tsv'
+                tree.write_bytes(prep._TREE_HEADER + b'Glossary\tmain\tWord\nGlossary\tpages\tWord\n')
+                producer = {path.name:prep.sha(path) for path in (
+                    Path(prep.__file__), Path(prep.tree.__file__), Path(prep.stats.__file__),
+                    Path(prep.__file__).with_name('download_wiktionaries.py'))}
+                metadata = dict(wiki=args.wiki, date=args.date, sources=sources, producer=producer,
+                    dump_siteinfo_sha256=parent['artifacts']['dump-siteinfo.xml'],
+                    ordering_policy='target,kind,sortkey,from_id; first 200 per main/pages scope',
+                    input_rows=dict(pages=1,targets=1,links=1), **prep.measure_category_tree(tree))
+                if variant == 'tree-legacy':
+                    producer[Path(prep.__file__).name] = prep._PREVIOUS_PREPARERS[-1]
+                    metadata.pop('scope_rows_format')
+                    metadata['scope_rows'] = 3
+                elif variant == 'tree-wrong-count':
+                    metadata['scope_rows'] = 3
+                tree_manifest = capture/'category-tree.manifest.json'
+                tree_manifest.write_text(json.dumps(metadata))
+                tree_original = tree_manifest.read_bytes()
+
             manifest = json.loads(args.output_manifest.read_bytes())
             changes = {'wiki':{'wiki':'frwiktionary'},'date':{'date':'20261001'},'url':{'source_url':other['url']},
                        'file':{'source':other['name']},'size':{'source_bytes':category['size']+1},
@@ -157,7 +194,7 @@ class AuxiliaryStatsReuseTest(unittest.TestCase):
             args.output_manifest.write_text(json.dumps(manifest))
             before = (args.output.read_bytes(),args.output_manifest.read_bytes())
             scratch = root/'scratch'
-            marker = capture/'auxiliary-basic.complete.json'
+            marker = capture/('auxiliary-all.complete.json' if tree_case else 'auxiliary-basic.complete.json')
             check = prep.checked_category_stats
             def measured(*args):
                 proof = check(*args)
@@ -165,11 +202,34 @@ class AuxiliaryStatsReuseTest(unittest.TestCase):
                     downloaded.write_bytes(downloaded.read_bytes()+b'!')
                 return proof
             with patch.object(sys,'argv',['prepare_auxiliary_snapshots','--project',str(root),'--downloads',str(root),
-                    '--manifest',str(args.download_manifest),'--scratch',str(scratch)]), \
+                    '--manifest',str(args.download_manifest),'--scratch',str(scratch)]+(['--category-tree'] if tree_case else [])), \
                     patch.object(prep.stats,'build',side_effect=AssertionError('rebuilt selected input')), \
                     patch.object(prep,'checked_category_stats',side_effect=measured), \
                     contextlib.redirect_stdout(io.StringIO()):
-                if variant in ('matched','empty-source','legacy','legacy-second','different-producer'):
+                if tree_case:
+                    check_tree = prep.checked_tree_receipt
+                    def checked_tree(*args):
+                        measurement = check_tree(*args)
+                        if variant == 'tree-changed':
+                            tree.write_bytes(tree.read_bytes().replace(b'Word', b'Bird'))
+                        return measurement
+                    with patch.object(prep.subprocess, 'run', side_effect=AssertionError('regenerated cached tree')), \
+                            patch.object(prep, 'checked_tree_receipt', side_effect=checked_tree):
+                        if variant in ('tree-wrong-count', 'tree-changed'):
+                            with self.assertRaises(SystemExit): prep.main()
+                            self.assertFalse(marker.exists())
+                        else:
+                            prep.main()
+                            self.assertEqual(json.loads(marker.read_bytes())['artifacts'][tree.name], prep.sha(tree))
+                    report = json.loads((scratch/'all-results.json').read_bytes())['results'][0]
+                    if variant in ('tree-wrong-count', 'tree-changed'):
+                        self.assertEqual(report['status'], 'failed')
+                        self.assertIn('scope_rows differs' if variant == 'tree-wrong-count'
+                                      else 'changed during preparation', report['error'])
+                    else:
+                        self.assertEqual((report['status'], report['category_tree_scope_rows']), ('complete', 2))
+                    self.assertEqual(tree_manifest.read_bytes(), tree_original)
+                elif variant in ('matched','empty-source','legacy','legacy-second','different-producer'):
                     prep.main()
                     self.assertEqual(json.loads((scratch/'basic-results.json').read_bytes())['results'][0]['category_rows'],0 if variant=='empty-source' else 2)
                     self.assertEqual(json.loads(marker.read_bytes())['artifacts']['category-stats.tsv'],hashlib.sha256(before[0]).hexdigest())
@@ -218,6 +278,10 @@ class AuxiliaryStatsReuseTest(unittest.TestCase):
         # A correct digest cannot turn the dated Chinese namespace header into Malayalam.
         with self.assertRaisesRegex(ValueError,'XML database'):
             prep.checked_header(header,dict(selected[0],wiki=selected[1]['wiki']))
+
+    def test_resumed_category_tree_reports_data_rows_and_preserves_both_manifest_formats(self):
+        for variant in ('tree-current', 'tree-legacy', 'tree-wrong-count', 'tree-changed'):
+            with self.subTest(variant=variant): self.run_prepared(variant)
 
     def test_resuming_category_stats_binds_source_and_measured_rows_without_regeneration(self):
         for variant in ('matched','legacy','legacy-second','different-producer','wiki','date','url','file','size','sha1','output','outsize','rows','bool','columns','changed-sql'):

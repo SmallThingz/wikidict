@@ -2,6 +2,8 @@ import argparse
 import bz2
 import contextlib
 import gzip
+import hashlib
+import json
 import io
 import itertools
 import re
@@ -14,6 +16,7 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True
 from category_tree_snapshot import build, rows
 import category_tree_snapshot as snapshot
+import prepare_auxiliary_snapshots as preparer
 
 
 def sql_dump(path, table, columns, records):
@@ -88,6 +91,56 @@ class CategorySnapshotTest(unittest.TestCase):
                 self.assertIn(['Élément_vide','main'],lines)
                 self.assertIn(['Élément_vide','pages'],lines)
 
+
+    def test_tree_receipts_count_scope_pairs_without_rewriting_older_provenance(self):
+        header = b"# CategoryTree v2: category_db_key\tscope(main|pages)\tmember_titles...\n"
+        producer = {p.name: preparer.sha(p) for p in map(Path, (preparer.__file__, snapshot.__file__))}
+        filename = Path(preparer.__file__).name
+        identity = dict(wiki='aswiktionary', date='20261001', producer=producer)
+        with tempfile.TemporaryDirectory(dir=self.scratch) as directory:
+            out = Path(directory)/'category-tree.tsv'
+            manifest = Path(directory)/'category-tree.manifest.json'
+            for records in [b'', 'শব্দ\tmain\nশব্দ\tpages\tনাম\n'.encode()]:
+                raw = header + records
+                out.write_bytes(raw)
+                rows = records.count(b'\n')
+                expected = dict(scope_rows=rows, scope_rows_format='data-records-v1',
+                                output_bytes=len(raw), output_sha256=hashlib.sha256(raw).hexdigest())
+                self.assertEqual(preparer.measure_category_tree(out), expected)
+                for legacy in [False, True]:
+                    receipt = {**identity, **expected}
+                    if legacy:
+                        receipt.pop('scope_rows_format')
+                        receipt['producer'] = {**producer, filename:preparer._PREVIOUS_PREPARERS[-1]}
+                        receipt['scope_rows'] = rows + 1
+                    encoded = json.dumps(receipt).encode()
+                    manifest.write_bytes(encoded)
+                    before = manifest.stat().st_mtime_ns
+                    self.assertEqual(preparer.checked_tree_receipt(out, manifest, identity), expected)
+                    self.assertEqual((manifest.read_bytes(), manifest.stat().st_mtime_ns), (encoded, before))
+                    for mutation in [dict(scope_rows=rows + (0 if legacy else 1)),
+                                     dict(scope_rows=bool(rows + legacy)), dict(output_bytes=len(raw) + 1),
+                                     dict(output_sha256='0'*64), dict(scope_rows_format='unrecognized'),
+                                     dict(producer={**receipt['producer'], 'category_tree_snapshot.py':'0'*64}),
+                                     dict(date='20260901')]:
+                        with self.subTest(legacy=legacy, rows=rows, mutation=mutation):
+                            manifest.write_text(json.dumps({**receipt, **mutation}))
+                            with self.assertRaisesRegex(ValueError, 'category tree'):
+                                preparer.checked_tree_receipt(out, manifest, identity)
+                self.assertEqual(out.read_bytes(), raw)
+
+    def test_tree_header_and_paired_scopes_are_required_even_with_matching_line_counts(self):
+        header = preparer._TREE_HEADER
+        with tempfile.TemporaryDirectory(dir=self.scratch) as directory:
+            path = Path(directory)/'category-tree.tsv'
+            for raw in [b'', b'# other\n', header+b'A\tmain\n', header+b'A\tmain\nB\tpages\n',
+                        header+b'A\tpages\nA\tmain\n', header+b'A\tmains\nA\tpages\n',
+                        header+b'A\tmain\nA\tpages', header+b'A\tmain\r\nA\tpages\n',
+                        header+b'\tmain\n\tpages\n']:
+                with self.subTest(raw=raw):
+                    path.write_bytes(raw)
+                    with self.assertRaisesRegex(ValueError, '(?i)category tree'):
+                        preparer.measure_category_tree(path)
 
     def test_dump_member_and_retained_header_have_identical_localized_namespaces(self):
         xml = ('<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/"><siteinfo>'
