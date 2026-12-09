@@ -8249,6 +8249,9 @@ class BorrowedStagedInputTests(PreparedToolsFixture):
                       url='https://dumps.wikimedia.org/testwiktionary/20260901/'+name,
                       size=len(data),sha1=hashlib.sha1(data).hexdigest())
             (folder/'language-registry.tsv').write_text('# content-language\ten\nen\tEnglish\n')
+            # All native commands below are intercepted. Bind the test's own
+            # launcher identity rather than depending on an installed compiler.
+            tool=root/'mock-launcher';tool.write_text('#!/bin/sh\nexit 1\n');tool.chmod(0o700)
             original=root/'original';original.mkdir()
             borrowed=b.cached_shard_dump([item],root,original).parent
             before=self.identities(borrowed)
@@ -8267,19 +8270,19 @@ class BorrowedStagedInputTests(PreparedToolsFixture):
                     if len(merges)==1:raise subprocess.CalledProcessError(1,command)
                     dest=Path(tool_arguments(command)[0]);dest.mkdir()
                     (dest/'fallback-pages.jsonl').write_text('')
-                    if blob_command(command,'merge-blobs'):write_namespace_coverage(dest,sum(json.loads((Path(x)/'page-coverage.json').read_text())['pages_seen'] for x in tool_arguments(command)[1:]))
+                    write_resume_merge_fixture(dest,tool_arguments(command)[1:],False)
             real_stage=b.stage_seekable_dump
             with patch.object(b,'PROJECT',root), \
                  patch.object(b,'SHARD_PAGES',1),patch.object(b,'source_fingerprint',return_value='source'), \
                  patch.object(b.time,'time',return_value=123),patch.object(b,'run_checked',side_effect=run), \
                  patch.object(b,'stage_seekable_dump',wraps=real_stage) as stage:
                 with self.assertRaises(subprocess.CalledProcessError):
-                    b.build([item],root,root/'output','zig',1,staged_input_root=borrowed)
+                    b.build([item],root,root/'output',str(tool),1,staged_input_root=borrowed)
                 workspace=root/'output/testwiktionary/20260901.shards'
                 self.assertTrue((borrowed/'.complete.json').is_file())
                 self.assertFalse((workspace/'input/pages.xml.zst').exists())
                 self.assertEqual(stage.call_count,0)
-                b.build([item],root,root/'output','zig',1,staged_input_root=borrowed)
+                b.build([item],root,root/'output',str(tool),1,staged_input_root=borrowed)
                 self.assertEqual(stage.call_count,0)
                 self.assertEqual(len(merges),2)
                 self.assertFalse(workspace.exists())
@@ -8297,6 +8300,9 @@ class BorrowedStagedInputTests(PreparedToolsFixture):
                       url='https://dumps.wikimedia.org/testwiktionary/20260901/'+name,
                       size=len(data),sha1=hashlib.sha1(data).hexdigest())
             (folder/'language-registry.tsv').write_text('# content-language\ten\nen\tEnglish\n')
+            # All native commands below are intercepted. Bind the test's own
+            # launcher identity rather than depending on an installed compiler.
+            tool=root/'mock-launcher';tool.write_text('#!/bin/sh\nexit 1\n');tool.chmod(0o700)
             original=root/'original';original.mkdir()
             borrowed=b.cached_shard_dump([item],root,original).parent
             before=self.identities(borrowed)
@@ -8317,20 +8323,20 @@ class BorrowedStagedInputTests(PreparedToolsFixture):
                     if len(merges)==1:raise subprocess.CalledProcessError(1,command)
                     dest=Path(tool_arguments(command)[0]);dest.mkdir()
                     (dest/'fallback-pages.jsonl').write_text('')
-                    if blob_command(command,'merge-blobs'):write_namespace_coverage(dest,sum(json.loads((Path(x)/'page-coverage.json').read_text())['pages_seen'] for x in tool_arguments(command)[1:]))
+                    write_resume_merge_fixture(dest,tool_arguments(command)[1:],False)
             real_stage=b.stage_seekable_dump
             with patch.object(b,'PROJECT',root), \
                  patch.object(b,'SHARD_PAGES',1),patch.object(b,'source_fingerprint',return_value='source'), \
                  patch.object(b.time,'time',return_value=123),patch.object(b,'run_checked',side_effect=run), \
                  patch.object(b,'stage_seekable_dump',wraps=real_stage) as stage:
                 with self.assertRaises(subprocess.CalledProcessError):
-                    b.build([item],root,root/'output','zig',1,staged_input_root=borrowed)
+                    b.build([item],root,root/'output',str(tool),1,staged_input_root=borrowed)
                 workspace=root/'output/testwiktionary/20260901.shards'
                 self.assertTrue((borrowed/'.complete.json').is_file())
                 self.assertFalse((workspace/'input/pages.xml.zst').exists())
                 self.assertEqual(stage.call_count,0)
                 with self.assertRaisesRegex(ValueError,'changed during build'):
-                    b.build([item],root,root/'output','zig',1,staged_input_root=borrowed)
+                    b.build([item],root,root/'output',str(tool),1,staged_input_root=borrowed)
                 self.assertEqual(stage.call_count,0)
                 self.assertEqual(len(merges),2)
                 staging=root/'output/testwiktionary/20260901.building'
