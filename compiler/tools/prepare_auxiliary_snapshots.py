@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import sqlite3
@@ -15,6 +16,8 @@ import subprocess
 import sys
 import time
 from types import SimpleNamespace
+import xml.etree.ElementTree as ET
+from audit_checkpoint import file_binding
 import category_stats_snapshot as stats
 import category_tree_snapshot as tree
 from download_wiktionaries import render_interwiki_map, validate_item
@@ -37,15 +40,98 @@ def document(path, value):
     put(path,(json.dumps(value,sort_keys=True,indent=2)+'\n').encode())
 
 
-def verify_sql(manifest, downloads, wiki, date, table):
+def verify_sql(manifest, downloads, wiki, date, table, *, bindings=None):
     name=f'{wiki}-{date}-{table}.sql.gz'
     matches=[r for r in manifest['files'] if r.get('wiki')==wiki and r.get('date')==date and r.get('name')==name]
     if len(matches)!=1:raise ValueError(f'Missing/ambiguous source {name}')
     record=matches[0];validate_item(record)
     path=downloads/wiki/date/name
+    before = file_binding(path)
     size,sha1,sha256=stats.fingerprint(path)
+    if file_binding(path) != before:raise ValueError(f'SQL changed during verification: {name}')
+    if bindings is not None:bindings[path] = before
     if size!=record['size'] or sha1!=record['sha1']:raise ValueError(f'Unverified SQL: {path}')
     return path,dict(record,sha256=sha256)
+
+
+def require_selected_xml(capture, files):
+    item = capture['source_xml']
+    wiki, date = capture['wiki'], capture['date']
+    prefix = f'{wiki}-{date}-'
+    if (not isinstance(item, dict) or item.get('wiki') != wiki or item.get('date') != date
+            or not isinstance(item.get('name'), str) or not item['name'].startswith(prefix)
+            or not re.fullmatch(r'pages-meta-current[0-9]*\.xml(?:-p[0-9]+p[0-9]+)?\.bz2', item['name'][len(prefix):])
+            or [f for f in files if f['name'] == item['name']] != [item]):
+        raise ValueError('Captured XML is not the unique selected edition/date XML member')
+    validate_item(item)
+
+
+def checked_header(path, record):
+    """A capture hash pins bytes, not the database declared by those bytes."""
+    digest = hashlib.sha256()
+    parser = ET.XMLPullParser(events=('start', 'end'))
+    root = None
+    with path.open('rb') as stream:
+        while data := stream.read(65536):
+            digest.update(data)
+            parser.feed(data)
+            for event, elem in parser.read_events():
+                if event == 'start':
+                    if root is None:
+                        root = elem
+                    elif elem.tag.rpartition('}')[2] == 'page':
+                        raise ValueError('Expected an XML site header, not page data')
+    parser.close()
+    if digest.hexdigest() != record['artifacts']['dump-siteinfo.xml']:
+        raise ValueError('Changed captured XML')
+    if root is None or root.tag.rpartition('}')[2] != 'mediawiki':
+        raise ValueError('Invalid captured XML root')
+    ns = root.tag[:-len('mediawiki')]
+    sites = root.findall('{*}siteinfo')
+    names = sites[0].findall('{*}dbname') if len(sites) == 1 and sites[0].tag == ns+'siteinfo' else []
+    if len(names) != 1 or names[0].tag != ns+'dbname' or len(names[0]) or names[0].text != record['wiki']:
+        raise ValueError('Captured XML database differs from selected edition')
+    return digest.hexdigest()
+
+
+def measured_lines(path):
+    """Measure the raw producer TSV without keeping rows or writing scratch."""
+    digest = hashlib.sha256()
+    rows = size = 0
+    terminated = True
+    with path.open('rb') as stream:
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+            size += len(chunk)
+            rows += chunk.count(b'\n')
+            terminated = chunk.endswith(b'\n')
+    if not terminated:
+        raise ValueError(f'Incomplete TSV record: {path}')
+    return size, rows, digest.hexdigest()
+
+
+def checked_category_stats(output, provenance, source, producer):
+    raw = provenance.read_bytes()
+    old = json.loads(raw)
+    size, rows, digest = measured_lines(output)
+    expected = dict(wiki=source['wiki'], date=source['date'], source=source['name'],
+                    source_url=source['url'], source_bytes=source['size'], source_sha1=source['sha1'],
+                    source_sha256=source['sha256'], output=output.name, output_bytes=size, rows=rows,
+                    output_sha256=digest, columns=list(stats.WANTED),
+                    generator_sha256=producer[Path(stats.__file__).name], parser_sha256=producer[Path(tree.__file__).name])
+    if (not isinstance(old, dict) or any(type(old.get(k)) is not type(v) or old[k] != v
+                                         for k, v in expected.items())):
+        raise ValueError('Existing category stats identity or counts differ')
+    return rows, {output.name:digest, provenance.name:hashlib.sha256(raw).hexdigest()}
+
+
+# The immediately preceding preparer used the identical stats/tree writers.
+# Revalidate its input/output bytes; keep its original attribution on disk.
+_PREVIOUS_PREPARER = 'd7269c44f12e95f2f73768f5c53b203a14b400f6c0264dfd09665cb2ef04dc49'
+
+
+def compatible_producer(old, current):
+    return old == current or old == {**current, Path(__file__).name:_PREVIOUS_PREPARER}
 
 
 def interwiki(capture, record):
@@ -73,6 +159,7 @@ def main():
     p.add_argument('--category-tree',action='store_true')
     p.add_argument('--wikis',nargs='*')
     args=p.parse_args()
+    manifest_binding=file_binding(args.manifest)
     manifest=json.loads(args.manifest.read_text())
     roots=manifest['auxiliary_capture_roots']
     scripts=[Path(__file__),Path(stats.__file__),Path(tree.__file__),Path(__file__).with_name('download_wiktionaries.py')]
@@ -87,31 +174,36 @@ def main():
         try:
             if Path(raw_root).is_absolute() or '..' in Path(raw_root).parts:raise ValueError('Unsafe capture root')
             capture=args.project/raw_root
-            record=json.loads((capture/'capture.complete.json').read_text())
+            parent = capture/'capture.complete.json'
+            bindings = {args.manifest:manifest_binding, parent:file_binding(parent)}
+            record=json.loads(parent.read_text())
             date=record['date']
             if record['wiki']!=wiki:raise ValueError('Capture identity mismatch')
             xml=capture/'dump-siteinfo.xml'
-            if sha(xml)!=record['artifacts']['dump-siteinfo.xml']:raise ValueError('Changed captured XML')
-            if record['source_xml'] not in manifest['files']:raise ValueError('Captured XML is not in dated inventory')
-            result['interwiki_rows']=interwiki(capture,record)
-            category_source,_=verify_sql(manifest,args.downloads,wiki,date,'category')
+            require_selected_xml(record, manifest['files'])
+            bindings[xml] = file_binding(xml)
+            header_sha = checked_header(xml, record)
+            category_source,category_record=verify_sql(manifest,args.downloads,wiki,date,'category', bindings=bindings)
             output=capture/'category-stats.tsv';provenance=capture/'category-stats.manifest.json'
-            if output.exists() or provenance.exists():
-                old=json.loads(provenance.read_text())
-                if old.get('output_sha256')!=sha(output) or old.get('source_sha256')!=sha(category_source) or old.get('generator_sha256')!=producer[Path(stats.__file__).name] or old.get('parser_sha256')!=producer[Path(tree.__file__).name]:raise ValueError('Existing category stats identity differs')
-            else:
+            if not output.exists() and not provenance.exists():
                 stats.build(SimpleNamespace(category_sql=category_source,download_manifest=args.manifest,wiki=wiki,date=date,output=output,output_manifest=provenance))
-            result['category_rows']=json.loads(provenance.read_text())['rows']
+            stats_files = (output, provenance)
+            bindings.update((path,file_binding(path)) for path in stats_files)
+            result['category_rows'], stats_artifacts = checked_category_stats(output, provenance, category_record, producer)
+            result['interwiki_rows']=interwiki(capture,record)
             if args.category_tree:
                 sources={};paths={}
                 for table in ('page','linktarget','categorylinks'):
-                    paths[table],sources[table]=verify_sql(manifest,args.downloads,wiki,date,table)
+                    paths[table],sources[table]=verify_sql(manifest,args.downloads,wiki,date,table, bindings=bindings)
                 output=capture/'category-tree.tsv';provenance=capture/'category-tree.manifest.json'
-                expected={'wiki':wiki,'date':date,'sources':sources,'dump_siteinfo_sha256':sha(xml),'producer':producer,
+                expected={'wiki':wiki,'date':date,'sources':sources,'dump_siteinfo_sha256':header_sha,'producer':producer,
                     'ordering_policy':'target,kind,sortkey,from_id; first 200 per main/pages scope'}
                 if output.exists() or provenance.exists():
                     old=json.loads(provenance.read_text())
-                    if any(old.get(k)!=v for k,v in expected.items()) or old.get('output_sha256')!=sha(output):raise ValueError('Existing category tree identity differs')
+                    if (not compatible_producer(old.get('producer'), producer)
+                            or any(old.get(k)!=v for k,v in expected.items() if k!='producer')
+                            or old.get('output_sha256')!=sha(output)):
+                        raise ValueError('Existing category tree identity differs')
                 else:
                     if shutil.disk_usage(args.scratch).free<4*1024**3:raise ValueError('Insufficient scratch disk headroom')
                     scratch=args.scratch/(wiki+'-'+date)
@@ -136,9 +228,17 @@ def main():
                 result['category_tree_scope_rows']=json.loads(provenance.read_text())['scope_rows']
             if {path.name:sha(path) for path in scripts}!=producer:raise ValueError('Producer changed during generation')
             marker={'wiki':wiki,'date':date,'producer':producer,'category_tree':args.category_tree,
-                    'artifacts':{name:sha(capture/name) for name in ('category-stats.tsv','category-stats.manifest.json','interwiki-map.tsv','interwiki-map.raw.json','interwiki-map.provenance.json')}}
+                    'artifacts':{**stats_artifacts, **{name:sha(capture/name) for name in ('interwiki-map.tsv','interwiki-map.raw.json','interwiki-map.provenance.json')}}}
             if args.category_tree:marker['artifacts'].update({name:sha(capture/name) for name in ('category-tree.tsv','category-tree.manifest.json')})
-            document(capture/('auxiliary-all.complete.json' if args.category_tree else 'auxiliary-basic.complete.json'),marker)
+            completion = capture/('auxiliary-all.complete.json' if args.category_tree else 'auxiliary-basic.complete.json')
+            if completion.exists():
+                prior = json.loads(completion.read_bytes())
+                if compatible_producer(prior.get('producer'), producer):
+                    marker['producer'] = prior['producer']
+            for path, before in bindings.items():
+                if file_binding(path) != before:
+                    raise ValueError(f'Selected auxiliary input changed during preparation: {path.name}')
+            document(completion, marker)
             result['status']='complete'
         except Exception as error:
             result['error']=str(error);failures.append(wiki)

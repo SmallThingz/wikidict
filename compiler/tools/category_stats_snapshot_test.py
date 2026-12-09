@@ -78,5 +78,130 @@ class CategoryStatsSnapshotTest(unittest.TestCase):
             self.assertFalse(args.output.with_name(args.output.name + ".incomplete").exists())
 
 
+class AuxiliaryStatsReuseTest(unittest.TestCase):
+    def run_prepared(self, variant):
+        import contextlib
+        import io
+        from unittest.mock import patch
+        import prepare_auxiliary_snapshots as prep
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            capture = root/'capture'
+            capture.mkdir()
+            args = fixture(capture)
+            build(args)  # Controlled two-row auxiliary input, not a dictionary build.
+            downloaded = root/args.wiki/args.date/args.category_sql.name
+            downloaded.parent.mkdir(parents=True)
+            args.category_sql.rename(downloaded)
+            inventory = json.loads(args.download_manifest.read_bytes())
+            category = inventory['files'][0]
+
+            def archive(wiki, date):
+                name = f'{wiki}-{date}-pages-meta-current.xml.bz2'
+                return dict(wiki=wiki, date=date, name=name, size=31, sha1='e'*40,
+                            url=f'https://dumps.wikimedia.org/{wiki}/{date}/{name}')
+
+            xml = archive(args.wiki,args.date)
+            other = archive('frwiktionary',args.date) if variant=='foreign-xml' else archive(args.wiki,'20261001')
+            inventory.update(auxiliary_capture_roots={args.wiki:'capture'})
+            inventory['files'].extend([xml,other])
+            if variant=='duplicate-xml':
+                inventory['files'].append(dict(xml,sha1='0'*40))
+            args.download_manifest.write_text(json.dumps(inventory))
+            dbname = 'frwiktionary' if variant=='foreign-header' else args.wiki
+            db = f'<dbname>{dbname}</dbname>'
+            if variant=='ambiguous-header': db += db
+            if variant=='foreign-db-node': db = db.replace('<dbname>', '<dbname xmlns="urn:other">')
+            header = f'<mediawiki><siteinfo>{db}</siteinfo></mediawiki>'.encode()
+            raw = json.dumps(dict(query=dict(general=dict(wikiid=args.wiki),interwikimap=[dict(prefix='w',url='https://example.test/$1')]))).encode()
+            (capture/'dump-siteinfo.xml').write_bytes(header)
+            (capture/'namespace-siteinfo.raw.json').write_bytes(raw)
+            parent = dict(wiki=args.wiki,date=args.date,retrieved_utc='2026-10-01T00:00:00Z',
+                siteinfo_source_url=f'https://{args.wiki}/w/api.php',
+                source_xml=other if variant in ('foreign-xml','wrong-xml-date') else category if variant=='sql-for-xml' else xml,
+                artifacts={'dump-siteinfo.xml':hashlib.sha256(header).hexdigest(),
+                           'namespace-siteinfo.raw.json':hashlib.sha256(raw).hexdigest()})
+            (capture/'capture.complete.json').write_text(json.dumps(parent))
+            manifest = json.loads(args.output_manifest.read_bytes())
+            changes = {'wiki':{'wiki':'frwiktionary'},'date':{'date':'20261001'},'url':{'source_url':other['url']},
+                       'file':{'source':other['name']},'size':{'source_bytes':category['size']+1},
+                       'sha1':{'source_sha1':'d'*40},'output':{'output':'other.tsv'},'outsize':{'output_bytes':0},
+                       'rows':{'rows':1},'bool':{'rows':True},'columns':{'columns':list(reversed(manifest['columns']))}}
+            manifest.update(changes.get(variant,{}))
+            args.output_manifest.write_text(json.dumps(manifest))
+            before = (args.output.read_bytes(),args.output_manifest.read_bytes())
+            scratch = root/'scratch'
+            marker = capture/'auxiliary-basic.complete.json'
+            check = prep.checked_category_stats
+            def measured(*args):
+                proof = check(*args)
+                if variant=='changed-sql':
+                    downloaded.write_bytes(downloaded.read_bytes()+b'!')
+                return proof
+            with patch.object(sys,'argv',['prepare_auxiliary_snapshots','--project',str(root),'--downloads',str(root),
+                    '--manifest',str(args.download_manifest),'--scratch',str(scratch)]), \
+                    patch.object(prep.stats,'build',side_effect=AssertionError('rebuilt selected input')), \
+                    patch.object(prep,'checked_category_stats',side_effect=measured), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                if variant in ('matched','legacy','different-producer'):
+                    prep.main()
+                    self.assertEqual(json.loads((scratch/'basic-results.json').read_bytes())['results'][0]['category_rows'],2)
+                    self.assertEqual(json.loads(marker.read_bytes())['artifacts']['category-stats.tsv'],hashlib.sha256(before[0]).hexdigest())
+                    if variant!='matched':
+                        prior=json.loads(marker.read_bytes())
+                        prior['producer']['prepare_auxiliary_snapshots.py']=prep._PREVIOUS_PREPARER
+                        if variant=='different-producer':
+                            prior['producer']['category_stats_snapshot.py']='f'*64
+                        marker.write_text(json.dumps(prior,indent=2,sort_keys=True)+'\n')
+                        original=marker.read_bytes(),marker.stat().st_mtime_ns
+                        sys.argv[sys.argv.index('--scratch')+1]=str(root/'resume-report')
+                        if variant=='different-producer':
+                            with self.assertRaises(SystemExit): prep.main()
+                        else:
+                            prep.main()
+                        self.assertEqual((marker.read_bytes(),marker.stat().st_mtime_ns),original)
+                else:
+                    with self.assertRaises(SystemExit): prep.main()
+                    self.assertFalse(marker.exists())
+                    result = json.loads((scratch/'basic-results.json').read_bytes())['results'][0]
+                    self.assertEqual(result['status'],'failed')
+                    if variant=='changed-sql':
+                        self.assertIn('changed during preparation',result['error'])
+                    else:
+                        self.assertIn('XML' if variant in ('foreign-xml','wrong-xml-date','sql-for-xml','duplicate-xml','foreign-header','ambiguous-header','foreign-db-node') else 'category stats',result['error'])
+
+            self.assertEqual((args.output.read_bytes(),args.output_manifest.read_bytes()),before)
+
+    def test_retained_chinese_and_malayalam_captures_do_not_exchange_xml_ownership(self):
+        import prepare_auxiliary_snapshots as prep
+        fixtures = Path(__file__).with_name('testdata')
+        zh = fixtures/'category-tree-siteinfo-element'
+        selected = []
+        for path,digest in [(zh/'capture.complete.json','731e1e2f6b15598687538aa035bb05378f1dc959dbefa1e45852ecef128990f1'),
+                            (fixtures/'ml-raw-transclusion'/'namespace-capture.complete.json',
+                             '4256826536b8eb517b13764857fbfa9806cd7e5d67694ccf088a5157b36bad78')]:
+            self.assertEqual(prep.sha(path),digest)
+            selected.append(json.loads(path.read_bytes()))
+        files = [c['source_xml'] for c in selected]
+        for i, capture in enumerate(selected):
+            prep.require_selected_xml(capture,files)
+            with self.assertRaisesRegex(ValueError,'unique selected edition/date XML'):
+                prep.require_selected_xml(dict(capture,source_xml=files[1-i]),files)
+        header = zh/'dump-siteinfo.xml'
+        self.assertEqual(prep.checked_header(header,selected[0]),'c1d4919428f2172ce5d497c56bfd767691954e2a436766efac73ebe93c40bf07')
+        # A correct digest cannot turn the dated Chinese namespace header into Malayalam.
+        with self.assertRaisesRegex(ValueError,'XML database'):
+            prep.checked_header(header,dict(selected[0],wiki=selected[1]['wiki']))
+
+    def test_resuming_category_stats_binds_source_and_measured_rows_without_regeneration(self):
+        for variant in ('matched','legacy','different-producer','wiki','date','url','file','size','sha1','output','outsize','rows','bool','columns','changed-sql'):
+            with self.subTest(variant=variant): self.run_prepared(variant)
+
+    def test_mixed_download_inventory_cannot_lend_a_different_capture_its_source_member(self):
+        for variant in ('foreign-xml','wrong-xml-date','sql-for-xml','duplicate-xml','foreign-header','ambiguous-header','foreign-db-node'):
+            with self.subTest(variant=variant): self.run_prepared(variant)
+
+
 if __name__ == "__main__":
     unittest.main()
