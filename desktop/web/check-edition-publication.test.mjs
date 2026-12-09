@@ -3299,6 +3299,8 @@ test('dated page SQL comparisons identify the selected source, producer and exac
     return nativeScan({sha:seal,count:'0',summary:'summary.json',summarySha:sha(bytes)},seal,root,pin,undefined,counts);
   }
   assert.deepEqual((await compare(proof)).nativeProducerPageSql,{sha1:sqlSha,pages:3,explicitModels:2,singleSlotSizes:1});
+  assert.equal((await compare({...proof,matched_local_titles:3})).nativeProducerPageSql.localTitles,3);
+  await assert.rejects(compare({...proof,matched_local_titles:2}),/title population differs/);
   assert.equal((await compare(undefined)).nativeProducerPageSql,undefined);
   for (const change of [{page_index_sha256:sha('other')},{page_sql_sha1:'8'.repeat(40)},{matched_pages:2},
     {matched_explicit_models:4},{matched_explicit_models:true},{matched_single_slot_sizes:3}])

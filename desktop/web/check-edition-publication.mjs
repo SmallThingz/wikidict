@@ -692,6 +692,10 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
       // The Web client verified the native report and its input bindings, not SQL bytes.
       scan.nativeProducerPageSql = {sha1:sql.page_sql_sha1, pages:sql.matched_pages,
         explicitModels:sql.matched_explicit_models, singleSlotSizes:sql.matched_single_slot_sizes};
+      if (Object.hasOwn(sql,'matched_local_titles')) {
+        assert.equal(sql.matched_local_titles,sql.matched_pages,'Native page SQL title population differs');
+        scan.nativeProducerPageSql.localTitles=sql.matched_local_titles;
+      }
     }
     const overlap = census.redirect_rows_without_source;
     if (overlap !== undefined) {

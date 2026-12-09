@@ -1010,17 +1010,24 @@ def source_inventory_sha256(files):
     return hashlib.sha256(json.dumps(rows, separators=(',', ':')).encode('ascii')).hexdigest()
 
 
-def check_saved_status(selected, jobs, filename, expected):
-    editions = {(item['wiki'], item['date']) for item in selected}
-    if len(editions) != 1:
-        raise ValueError('A dump status can verify only one edition and date')
-    wiki, date = editions.pop()
+def read_saved_status(filename):
     path = Path(filename)
     opener = gzip.open if path.suffix == '.gz' else open
     limit = 16 * 1024 * 1024
     with opener(path, 'rb') as stream:
         raw = stream.read(limit + 1)
-    if len(raw) > limit or hashlib.sha256(raw).hexdigest() != expected:
+    if len(raw) > limit:
+        raise ValueError('Saved dump status size or SHA-256 differs')
+    return raw
+
+
+def check_saved_status(selected, jobs, filename, expected):
+    editions = {(item['wiki'], item['date']) for item in selected}
+    if len(editions) != 1:
+        raise ValueError('A dump status can verify only one edition and date')
+    wiki, date = editions.pop()
+    raw = read_saved_status(filename)
+    if hashlib.sha256(raw).hexdigest() != expected:
         raise ValueError('Saved dump status size or SHA-256 differs')
     files = files_from_status(wiki, date, jobs, json.loads(raw)['jobs'])
     if not files:

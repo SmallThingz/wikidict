@@ -633,6 +633,22 @@ the selected output. The [local terminal reading results](data/corpus-campaign-c
 link the selected entries to their 90- and 45-column screens, keyboard results,
 and retained failures.
 
+Before compiling an edition, compare its existing page index with the dated
+Wikimedia page table in place. Use the edition's original full discovery
+inventory digest. No installed Reader, output tree, or decompressed SQL copy
+is needed.
+
+```sh
+python3 compiler/tools/verify_source_index.py --edition "$WIKI" --date "$DATE" \
+    --source-inventory-sha256 "$SOURCE_SHA256" --dumpstatus "$DUMPSTATUS" \
+    --source-page-sql "$PAGE_SQL_GZ" --producer-page-index "$PAGE_INDEX"
+```
+
+This checks page IDs, numeric namespaces, local titles, latest revisions and
+redirect flags. Model and byte-length counts are limited to explicit SQL models
+and proved single-slot index rows, respectively. An optional
+`--page-index-sha256` pins the index itself. This is not a compile or render pass.
+
 For a new native/Web count comparison, take the selected `complete_sha256` from
 the output index and record the native scan against that digest.
 

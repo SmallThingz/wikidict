@@ -910,6 +910,45 @@ class PublicationPageCoverageTests(unittest.TestCase):
             check(title,xml_title=title)
             check(title,xml_title=title+'x')
 
+    def test_alpha_index_check_needs_no_generation_tree_and_keeps_main_namespace_colons(self):
+        import download_wiktionaries as discovery
+        import verify_source_index as source_check
+        wiki,date = 'testwiktionary','20261001'
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            index = base/'index.tsv'
+            index.write_bytes(b'0\t0\tA:B C\t\t3\t7\tdate\tuser\twikitext\t0\t1\t0\n')
+            sql = base/f'{wiki}-{date}-page.sql.gz'
+            sql.write_bytes(gzip.compress(b"CREATE TABLE `page` (\n"
+                b"  `page_title` varbinary(255),\n  `page_namespace` int,\n  `page_latest` int,\n"
+                b"  `page_content_model` varbinary(32),\n  `page_id` int,\n  `page_is_redirect` int,\n  `page_len` int\n);\n"
+                b"INSERT INTO `page` VALUES ('A:B_C',0,7,NULL,3,0,0);\n"))
+            jobs = {}
+            for role in discovery.JOBS:
+                suffix = 'pages-meta-current.xml.bz2' if role=='metacurrentdump' else discovery.SQL_TABLES[role]+'.sql.gz'
+                name = f'{wiki}-{date}-{suffix}'
+                jobs[role] = dict(status='done',files={name:dict(size=sql.stat().st_size if name==sql.name else 1,
+                    sha1=hashlib.sha1(sql.read_bytes()).hexdigest() if name==sql.name else '1'*40,
+                    url=f'/{wiki}/{date}/{name}')})
+            status = base/'dumpstatus.json'
+            status.write_text(json.dumps(dict(jobs=jobs)))
+            items = discovery.files_from_status(wiki,date,discovery.JOBS,jobs)
+            pin = discovery.source_inventory_sha256(items)
+            def verify(source_pin=pin, index_pin=None):
+                return source_check.verify(wiki,date,source_pin,status,sql,index,index_pin)
+            result = verify(index_pin=audit.file_sha256(index))
+            self.assertEqual(result['scope'],'source-index-vs-page-sql')
+            self.assertEqual(result['producer_page_index']['source_page_sql']['matched_local_titles'],1)
+            self.assertNotIn('publication_manifest_sha256',result)
+            with self.assertRaisesRegex(ValueError,'selected source inventory'):
+                verify(source_pin='0'*64)
+            with self.assertRaisesRegex(ValueError,'selected digest'):
+                verify(index_pin='0'*64)
+            index.write_bytes(index.read_bytes().replace(b'A:B C',b'B C'))
+            with self.assertRaisesRegex(ValueError,'local titles differ'):
+                verify()
+            self.assertEqual(set(base.iterdir()),{status,index,sql})
+
     def test_dated_page_sql_binds_every_id_before_browsing_with_partial_size_proof(self):
         with Fixture() as fixture, tempfile.TemporaryDirectory() as tmp:
             base, root = Path(tmp), fixture.root
@@ -925,8 +964,8 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 index_byte_offset=0, pages_seen=2, expected_input_pages=2, page_index_sha256=index_sha,
                 page_index_identity=dict(size=index.stat().st_size,device_major=0,device_minor=1,inode=1,mtime_ns=1))))
             files = {p.name:dict(sha256=audit.file_sha256(p),size=p.stat().st_size) for p in root.iterdir()}
-            columns = ('page_id','page_namespace','page_latest','page_is_redirect','page_content_model','page_len')
-            types = ('int','int','int','int','varbinary(32)','int')
+            columns = ('page_id','page_namespace','page_latest','page_is_redirect','page_content_model','page_len','page_title')
+            types = ('int','int','int','int','varbinary(32)','int','varbinary(255)')
             schema = 'CREATE TABLE `page` (\n'+',\n'.join(f'  `{name}` {typ}' for name,typ in zip(columns,types))+'\n);\n'
             xml = base/f'{wiki}-{date}-pages-meta-current.xml.bz2'
             xml.write_bytes(bz2.compress((f'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11"><siteinfo><dbname>{wiki}</dbname></siteinfo>'
@@ -935,7 +974,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 '<text bytes="2" xml:space="preserve">ab</text></revision></page>'
                 '<page><title>Template:B</title><ns>10</ns><id>3</id><redirect title="Template:A"/><revision><id>8</id>'
                 '<timestamp>date</timestamp><contributor><username>user</username></contributor><model>wikitext</model><format>text/x-wiki</format><text bytes="3" xml:space="preserve">xyz</text></revision></page></mediawiki>').encode()))
-            a,b = "(2,10,7,0,'wikitext',2)", "(3,10,8,1,NULL,99)"
+            a,b = "(2,10,7,0,'wikitext',2,'A')", "(3,10,8,1,NULL,99,'B')"
             def check(rows, error=None, *, table='page', sha1=None, filename=None, pair=False):
                 sql.write_bytes(gzip.compress((schema+f'INSERT INTO `{table}` VALUES\n'+',\n'.join(rows)+';\n').encode()))
                 sql_sha = sha1 or hashlib.sha1(sql.read_bytes()).hexdigest()
@@ -962,7 +1001,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
                         self.assertEqual(rc,0,result)
                         reader.assert_called()
                         self.assertEqual(result['producer_page_index']['source_page_sql'],dict(page_sql_sha1=sql_sha,
-                            page_index_sha256=index_sha,matched_pages=2,matched_explicit_models=1,matched_single_slot_sizes=1))
+                            page_index_sha256=index_sha,matched_pages=2,matched_local_titles=2,matched_explicit_models=1,matched_single_slot_sizes=1))
                         if pair:
                             self.assertEqual(result['source_xml_page_coverage']['matched_page_ids_index_sha256'],index_sha)
                             self.assertEqual(result['source_xml_page_coverage']['matched_revision_id_rows'],2)
@@ -971,13 +1010,14 @@ class PublicationPageCoverageTests(unittest.TestCase):
             check([a,b])
             check([a,b],pair=True)
             check([a.replace(',7,',',8,'),b.replace(',8,',',7,')], 'latest revision differs')
+            check([a.replace("'A'","'B'"),b.replace("'B'","'A'")], 'local titles differ')
             check([a,a], 'Duplicate SQL page ID')
             check([b], 'absent from page SQL')
             check([a,b.replace('(3','(4')], 'absent from producer index')
             check([a,b.replace(',10,',',11,')], 'absent from producer index')
             check([a,b.replace(',1,NULL',',0,NULL')], 'redirect flag differs')
             check([a.replace('wikitext','json'),b], 'content model differs')
-            check([a.replace(',2)',',3)'),b], 'single-slot size differs')
+            check([a.replace(",2,'A'",",3,'A'"),b], 'single-slot size differs')
             check([a,b], 'Unexpected SQL insert table',table='other')
             check([a,b], 'digest differs',sha1='2'*40)
             check([a,b], 'not selected',filename='unrelated.sql.gz')
