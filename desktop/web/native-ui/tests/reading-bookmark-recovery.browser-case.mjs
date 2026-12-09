@@ -1,5 +1,6 @@
 // Reopen a real Reader selection while its earlier bookmark transaction is in flight.
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -14,8 +15,8 @@ export async function compareBookmarkRecovery(browser,stock,native) {
   const book={...index,id,name:'bewwiktionary-20261001-'+name,file:{id,size,source}};
   const [row]=index.rows;assert.equal(row.title,'pisany');
   const result={};
-  for(const [role,url] of [['stock',indexURL(stock)],['native',indexURL(native)]]) {
-    const context=await browser.newContext({viewport:{width:390,height:760},locale:'en-US',serviceWorkers:'block'});
+  for(const width of [390,900]) for(const [role,url] of [['stock',indexURL(stock)],['native',indexURL(native)]]) {
+    const context=await browser.newContext({viewport:{width,height:760},deviceScaleFactor:1,colorScheme:'light',reducedMotion:'reduce',locale:'en-US',serviceWorkers:'block'});
     let release;
     try {
       await context.route('**/*',r=>new URL(r.request().url()).origin===url.origin?r.continue():r.abort());
@@ -59,11 +60,19 @@ export async function compareBookmarkRecovery(browser,stock,native) {
         assert.ok(await button.evaluate(el=>el===document.activeElement));
         assert.equal(reads.length,before,'settling the old write must not remount the article');
         assert.equal(attempts.length,attemptCount+1,'recovery must not retry the failed write');
-        outcomes.push({wasSaved,pressed:await button.getAttribute('aria-pressed')});
+        await page.evaluate(()=>document.fonts.ready.then(()=>{}));
+        assert.ok(await button.evaluate(el=>el.matches(':focus-visible')));
+        const rect=await entry.locator('.word-actions').boundingBox();
+        // Include the focus outline, not just the inside of the button.
+        const x=Math.floor(rect.x)-4,y=Math.floor(rect.y)-4;
+        const clip={x,y,width:Math.ceil(rect.x+rect.width)+4-x,height:Math.ceil(rect.y+rect.height)+4-y};
+        const png=await page.screenshot({clip,animations:'disabled'});
+        outcomes.push({wasSaved,pressed:await button.getAttribute('aria-pressed'),rect,sha256:createHash('sha256').update(png).digest('hex')});
       }
       assert.deepEqual(reads,Array.from({length:3},()=>[id,row.offset,row.length]));
       assert.deepEqual(errors,[]);
-      result[role]={article,disclosureCount:sections,reason:await entry.getByRole('status').allTextContents(),outcomes,reads:reads.length};
+      if(role==='native') assert.deepEqual(outcomes,result[width+'/stock'].outcomes,width+'px focused bookmark toolbar after recovery');
+      result[width+'/'+role]={article,disclosureCount:sections,reason:await entry.getByRole('status').allTextContents(),outcomes,reads:reads.length};
     } finally { release?.();await context.close(); }
   }
   return result;
