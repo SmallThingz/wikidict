@@ -35,8 +35,14 @@ function readingPosition(){
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)
   return {hit:{...currentHit},nativeRow:__WIKIDICT_NATIVE_ARTICLE__.snapshot(),scroll:[window.scrollX,window.scrollY]};
  const links=[...entryView.querySelectorAll('a')],index=links.indexOf(document.activeElement);
+ const link=index<0?null:links[index],ports=[];
+ // A page may be scrolled inside an inflection table, independently of the
+ // window. Retain offsets only on the focused link's path, never DOM nodes.
+ for(let el=link?.parentElement,depth=0;el&&el!==entryView;el=el.parentElement,++depth){
+  if(el.scrollLeft||el.scrollTop)ports.push({depth,tag:el.localName,cls:el.getAttribute('class'),x:el.scrollLeft,y:el.scrollTop});
+ }
  return {hit:{...currentHit},details:[...entryView.querySelectorAll('details')].map(el=>el.open),
-  scroll:[window.scrollX,window.scrollY],link:index<0?null:{index,href:links[index].getAttribute('href')}};
+  scroll:[window.scrollX,window.scrollY],link:link&&{index,href:link.getAttribute('href'),ports}};
 }
 function restoreReadingPosition(previous){
  const version=renderVersion;
@@ -45,6 +51,12 @@ function restoreReadingPosition(previous){
  const link=previous.link&&entryView.querySelectorAll('a')[previous.link.index];
  if(link&&link.getAttribute('href')===previous.link.href){
   revealReadingAncestors(entryView,link);
+  const ports=previous.link.ports||[];
+  for(let el=link.parentElement,depth=0,i=0;el&&el!==entryView&&i<ports.length;el=el.parentElement,++depth){
+   if(depth!==ports[i].depth)continue;
+   const {tag,cls,x,y}=ports[i++];
+   if(el.localName===tag&&el.getAttribute('class')===cls)el.scrollTo({left:x,top:y,behavior:'instant'});
+  }
   link.focus({preventScroll:true});
  }
  else entryView.focus({preventScroll:true});
