@@ -169,6 +169,24 @@ function validAuxiliaryDigests(value) {
     Object.entries(value).every(([role,digest])=>role && validDigest(digest));
 }
 
+function checkAuxiliaryIdentity(manifest) {
+  const inputs = manifest.build_inputs, key = 'auxiliary_snapshot_sha256';
+  if (!inputs) return;
+  const outputs = inputs[key];
+  if (Object.hasOwn(inputs,'auxiliary_capture_sha256') || Object.hasOwn(inputs,'auxiliary_capture_artifact_sha256')) {
+    checkWikibaseCapture(manifest);
+    const captures = inputs.auxiliary_capture_sha256, inventories = inputs.auxiliary_capture_artifact_sha256;
+    assert.ok([outputs,captures,inventories].every(validAuxiliaryDigests) &&
+      Object.keys(captures).length === Object.keys(inventories).length &&
+      Object.keys(captures).every(role=>Object.hasOwn(inventories,role) && Object.hasOwn(outputs,role)),
+      'Incomplete auxiliary capture identity');
+  }
+  if (Object.hasOwn(inputs,key) && Object.hasOwn(manifest,key)) {
+    assert.ok(validAuxiliaryDigests(outputs),'Invalid auxiliary routing inputs');
+    assert.deepEqual(outputs,manifest[key],'Published auxiliary routing inputs differ from build inputs');
+  }
+}
+
 async function checkRoutingSidecars(root, manifest, files) {
   const checked = [];
   for (const [name,key] of [['.interwiki-map.sha256','interwiki_map_sha256'],
@@ -199,7 +217,7 @@ function publicationInventory(bytes, edition, status, sha, sourceHash) {
   assert.equal(manifest.edition, edition, 'Publication edition differs');
   assert.equal(manifest.status, status, 'Publication status differs');
   assert.ok(validPublicationDate(manifest.date), 'Invalid publication date');
-  checkWikibaseCapture(manifest);
+  checkAuxiliaryIdentity(manifest);
   const sourceReview = sourceHash === undefined ? null : verifySourceInventory(manifest, sourceHash);
   const files = manifest.publication_files;
   assert.ok(files && typeof files === 'object' && !Array.isArray(files), 'Missing publication inventory');

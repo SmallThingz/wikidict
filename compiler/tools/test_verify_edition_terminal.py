@@ -60,6 +60,43 @@ class EditionTerminalTests(unittest.TestCase):
                         stage(label, {**selected, key:table})
                     self.assertFalse((base / label).exists())
 
+    def test_auxiliary_capture_tables_must_describe_the_same_selected_roles(self):
+        data = Path(__file__).parent/'testdata'
+        selected = json.loads((data/'ab-site-statistics/normal-site-info/site-info.manifest.json').read_bytes())
+        foreign = json.loads((data/'dv-site-statistics/site/site-info.manifest.json').read_bytes())
+        role, key = 'site-info', 'auxiliary_snapshot_sha256'
+        output = selected['output_sha256']
+        self.assertNotEqual(output, foreign['output_sha256'])
+        captures, artifacts = 'auxiliary_capture_sha256', 'auxiliary_capture_artifact_sha256'
+        pins = {key:{role:output, 'namespace-registry':selected['namespace_registry_sha256']},
+                captures:{role:'a'*64}, artifacts:{role:'b'*64}}
+        rows = [[selected['wiki'],selected['date'],'source.xml.bz2',1,'a'*40]]
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp); root = base/'source'
+            write_intake_control(root, rows)
+            doc = json.loads((root/'complete.json').read_bytes())
+            def stage(label, recipe, published):
+                doc['build_inputs'] = dict(files=rows, **recipe)
+                doc[key] = published
+                raw = json.dumps(doc).encode()
+                (root/'complete.json').write_bytes(raw)
+                copy_publication(root,base/label,hashlib.sha256(raw).hexdigest())
+            # Some hashed inputs have no external capture. They are not missing proofs.
+            stage('matched',pins,pins[key])
+            stage('old',{key:pins[key]},pins[key])
+            for label, recipe, published in [
+                    ('crossed',pins,{**pins[key],role:foreign['output_sha256']}),
+                    ('legacy-crossed',{key:pins[key]}, {**pins[key],role:foreign['output_sha256']}),
+                    ('unselected',{**pins,key:{}},{}),
+                    ('missing-manifest',{**pins,captures:{}},pins[key]),
+                    ('missing-inventory',{**pins,artifacts:{}},pins[key]),
+                    ('invalid-pin',{**pins,artifacts:{role:True}},pins[key]),
+                    ('no-table',{key:pins[key],captures:pins[captures]},pins[key])]:
+                with self.subTest(label=label):
+                    with self.assertRaisesRegex(CheckFailure,'[Aa]uxiliary'):
+                        stage(label,recipe,published)
+                    self.assertFalse((base/label).exists())
+
     def test_reader_staging_binds_the_expansion_clock_without_coercion(self):
         capture = Path(__file__).parent/'testdata/ms-february/capture.json'
         epoch = json.loads(capture.read_bytes())['input']['now_unix']
