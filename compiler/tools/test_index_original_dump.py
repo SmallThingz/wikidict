@@ -117,6 +117,32 @@ class OriginalXmlParts(unittest.TestCase):
             blocks.append(block)
         self.assertEqual(b''.join(blocks), raw)
 
+    def test_bundle_member_coordinates_are_local_and_require_the_original_digest(self):
+        from io import BytesIO
+        from zipfile import ZipFile, ZIP_STORED
+        from index_original_dump import index_stream
+
+        raw = random.Random(35).randbytes(140_000)
+        packed = bz2.compress(raw, compresslevel=1)
+        expected = self.index(packed)
+        bundle = BytesIO()
+        with ZipFile(bundle, 'w', compression=ZIP_STORED) as z:
+            z.writestr('unrelated.txt', b'not at archive offset zero')
+            z.writestr(self.path.name, packed)
+        self.path.unlink()
+        with ZipFile(bundle) as z:
+            with z.open(self.path.name) as stream:
+                contents = hashlib.sha256()
+                actual = index_stream(stream, self.path.name, len(packed), expected['sha1'],
+                                      consume_xml=contents.update)
+                self.assertFalse(stream.closed)
+                self.assertEqual(actual, expected)
+                self.assertEqual(contents.digest(), hashlib.sha256(raw).digest())
+            for size, pin in [(len(packed)-1, expected['sha1']), (len(packed), '0'*40)]:
+                with z.open(self.path.name) as stream, self.assertRaisesRegex(ValueError, 'size or SHA-1 differs'):
+                    index_stream(stream, self.path.name, size, pin)
+        self.assertEqual(list(self.base.iterdir()), [])
+
     def test_concatenated_and_empty_streams(self):
         raw = [b'first' * 1000, b'', b'second' * 800]
         packed = b''.join(bz2.compress(item, compresslevel=i + 1) for i, item in enumerate(raw))
