@@ -4188,3 +4188,23 @@ test('direct language redirect receipts distinguish empty, missing, malformed an
     await assert.rejects(scan({direct_language_redirects:malformed}),/Invalid native direct language redirect comparison/);
   }
 });
+
+test('full native redirect receipts cannot contradict their own named language views',async t=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'redirect-views-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const generation=sha('selected'),zero='00'.repeat(32),frame=sha(Buffer.concat([Buffer.alloc(32),Buffer.from('View\0word\0Sense')]));
+  const v={kind:'language',language:'日本語',neutral:false,alias_matches:1,direct_language_follows:1,language_follows_sha256:frame};
+  const proof={count:1,sha256:sha(Buffer.concat([Buffer.from('language\0日本語\0'),Buffer.from(frame,'hex')]))};
+  const scan=async views=>{
+    const raw=JSON.stringify({status:'passed',scan_complete:true,records:2,alias_views:2,publication_manifest_sha256:generation,
+      views,direct_language_redirects:proof});
+    await writeFile(path.join(dir,'scan.json'),raw);
+    return nativeScan({sha:generation,count:'2',summary:'scan.json',summarySha:sha(raw)},generation,dir);
+  };
+  const neutral={kind:'language',language:null,neutral:true,direct_language_follows:0,language_follows_sha256:zero};
+  assert.deepEqual((await scan([neutral,v])).nativeDirectLanguageRedirectViews,[['日本語',1,frame]]);
+  for(const [bad,message] of [
+    [[v,v],/duplicate language redirect view/],[[{...v,language:'\ud800'}],/language redirect view/],
+    [[{...v,alias_matches:0}],/redirect follows in language view/],[[{...v,language:'日本語2'}],/disagree with the aggregate/],
+    [[{...v,direct_language_follows:0}],/language redirect view/],[[v,{...neutral,direct_language_follows:1}],/Nonlanguage view/]
+  ])await assert.rejects(scan(bad),message);
+});

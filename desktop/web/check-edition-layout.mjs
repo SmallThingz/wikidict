@@ -1003,7 +1003,8 @@ try {
       await issue({completeHash,member:stat.aliasOverlay.member,memberSha256:stat.aliasOverlay.sha256},{invalidAliasTargets:stat.invalidAliasTargets});
     if(scan.nativeDirectLanguageRedirects && stat.nativeDirectLanguageRedirectComparison!=='matched')
       await issue({completeHash},{directLanguageRedirects:{comparison:stat.nativeDirectLanguageRedirectComparison,
-        native:scan.nativeDirectLanguageRedirects,web:stat.webDirectLanguageRedirects}});
+        native:scan.nativeDirectLanguageRedirects,web:stat.webDirectLanguageRedirects,
+        ...(stat.directLanguageRedirectDifferences && {differences:stat.directLanguageRedirectDifferences})}});
     delete stat.languageFollows;
     delete stat.aliasDestinationState;
     if (stat.nativeDestinationBoundsMismatch)
