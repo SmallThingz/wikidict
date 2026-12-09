@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-import {findRecord,readEntry} from './library.js';
+import {collections,findRecord,readingLink,readEntry} from './library.js';
 import {isSourceSpecialPageTitle,readingLinkParts,validate} from './validate.js';
 import {normalizeVisibleText} from './check-edition-text.js';
 import {activateLink} from './check-edition-viewport.mjs';
@@ -544,13 +544,73 @@ export async function verifyMemberLookup(page,entry,member,witness) {
   assert.ok(value.title===lookupTitle && value.language_code===entry.language_code && value.language===entry.language,
     'Member lookup destination identity differs');
   value.source_edition=entry.source_edition;
+  return {lookup,destination:await reviewedArrival(page,value,fragment,dest,row)};
+}
+
+async function reviewedArrival(page,value,fragment,dest,row) {
   const [seen]=await page.evaluate(observeMemberArrivals,{value,fragments:[fragment]});
-  const address=lookupTitle+'#'+fragment;
+  const address=value.title+'#'+fragment;
   assert.ok(seen.reached,'Member lookup did not reach '+address);
   assert.equal(seen.focusedId,dest.focusedId,'Member lookup focused owner differs: '+address);
   assert.ok(seen.visible,'Member lookup focus not visible: '+address);
-  return {lookup,destination:{title:value.title,ordinal:dest.ordinal,offset:row.offset,length:row.length,
-    focusedId:seen.focusedId,visible:seen.visible}};
+  return {title:value.title,ordinal:dest.ordinal,offset:row.offset,length:row.length,
+    focusedId:seen.focusedId,visible:seen.visible};
+}
+
+// Scan each sealed index once per reviewed address. Keep just the matching row
+// and its payload, never every index or the expanded members in a second catalog.
+// A DAL1 match needs a different (alias/redirect) witness; do not hide it by
+// inspecting only the two language members named in the review.
+export function siblingCatalogFor(origin,{edition,date,members,openIndex}) {
+  let lastTitle,lastCatalog;
+  return async lookupTitle=>{
+    if (lastTitle===lookupTitle) return lastCatalog;
+    lastTitle=lastCatalog=undefined; // release the last address before reading another
+    const catalog=[];
+    for (const id of members.keys()) {
+      const {index,source}=await openIndex(id);
+      if (index.metadata.kind==='alias') {
+        assert.ok(!index.rows.some(r=>r.title===lookupTitle || r.source_title===lookupTitle),
+          'Sibling lookup requires an alias-aware review for '+lookupTitle);
+        continue;
+      }
+      const row=findRecord(index.rows,lookupTitle);
+      if (!row && id!==origin) continue;
+      const name=edition+'-'+date+'-'+id.split('/').at(-1);
+      catalog.push({id,name,metadata:index.metadata,rows:row?[row]:[],ordinal:row?index.rows.indexOf(row):-1,
+        bytes:row && await source.read(row.offset,row.length)});
+    }
+    lastTitle=lookupTitle;
+    return lastCatalog=catalog;
+  };
+}
+
+export async function verifySiblingLookup(page,entry,origin,edition,members,catalogFor,witness) {
+  const dest=witness?.destination;
+  assert.ok(typeof witness?.fragment==='string' && witness.fragment.trim() &&
+    typeof dest?.focusedId==='string' && dest.focusedId.length && members.has(dest.member) && dest.member!==origin &&
+    [dest.ordinal,dest.offset,dest.length].every(n=>Number.isSafeInteger(n)&&n>=0) && dest.length>0,
+    'Invalid sibling lookup destination');
+  const {lookup,address:{title,fragment,lookupTitle}}=await activateSourceLookup(page,entry,witness);
+  assert.ok(!isSourceSpecialPageTitle(title),'Expected an internal dictionary route');
+  const catalog=await catalogFor(lookupTitle);
+  const args={context:origin,title:lookupTitle,fragment};
+  const read=hit=>readEntry(catalog,hit,d=>d.bytes);
+  const selected=await readingLink(collections(catalog),args,read);
+  assert.ok(selected?.dictionary===dest.member && selected.context===dest.member && selected.source_edition===edition &&
+    selected.kind==='language','Reader selected a different sibling for '+lookupTitle);
+  // Installing the same members in reverse order must not change this witness.
+  const reversed=await readingLink(collections([...catalog].reverse()),args,read);
+  assert.deepEqual(reversed,selected,'Sibling lookup depends on installation order');
+  const peer=catalog.find(d=>d.id===selected.dictionary),[row]=peer.rows;
+  assert.ok(row && peer.ordinal===dest.ordinal && row.offset===dest.offset && row.length===dest.length,
+    'Sibling lookup destination row differs');
+  const value=await read(selected);
+  assert.ok(value.title===lookupTitle && value.language===peer.metadata.language && value.language_code===peer.metadata.language_code &&
+    value.source_edition===edition,'Sibling lookup decoded identity differs');
+  const arrival=await reviewedArrival(page,value,fragment,dest,row);
+  return {lookup,destination:{...arrival,member:peer.id,memberSha256:members.get(peer.id).sha256,
+    heading:value.language,code:value.language_code},matchedMembers:catalog.filter(d=>d.rows.length).length};
 }
 
 // The scroll-review selection supplies independently observed source spelling,

@@ -14,7 +14,7 @@ import {emptyLanguageBody} from './entry-body.js';
 import {decode, decodeAlias} from './blob.js';
 import {activateLink,parityObservation} from './check-edition-viewport.mjs';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
-import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifySourceTableCell, verifyMemberLookup, verifyMemberFragments, verifySourceSense, reviewedBannerCheck, reviewedNativeLookup, sourcePartitionReview, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
+import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifySourceTableCell, verifyMemberLookup, verifySiblingLookup, siblingCatalogFor, verifyMemberFragments, verifySourceSense, reviewedBannerCheck, reviewedNativeLookup, sourcePartitionReview, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
 import {isAliasMember, isReaderMember, aliasDestinationJoin, aliasOverlayKeys, aliasOverlayCollisions, extendMainTitleUnion, resolveMainTitleOverflow, recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationInventory, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, extendDirectTables, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
@@ -31,6 +31,7 @@ if (process.argv.slice(2).join(' ') === '--help') {
   console.log('--source-partitions reads [{edition,completeHash,sourceInventorySha256,titles:[{title,owners:[{code,section}],exhaustive:false}]}]. Each code needs one direct record with its own literal level-2 section and no other reviewed owner’s section. Set exhaustive only if all source owners are known. Results are in editions.jsonl and issues.jsonl; not source derivation or layout evidence. An optional owner.heading also requires the exact Reader language name, which can differ from the authored H2. Reviewed Lithuanian and Tswana cases are in desktop/web/testdata/{lt,tn}-20261001-source-partitions.json; supply a matching private selection, not a guessed digest.');
   console.log('A standalone scroll-review row nativeLookup:{file,sha256,memberSha256} compares a pinned native exact-lookup JSON with the selected ordinary record at width. The group must bind sourceInventorySha256. file is relative to the review file (or absolute). Checks initial Web disclosures, accessibility and viewport pixels, then expanded text, inherited reading languages, paint, ordered links and visible internal keyboard actions; not a new native run or native UI parity.');
   console.log('A standalone memberFragments:true scroll-review row checks distinct visible cross-record fragment links after expansion within that language member. It presses Enter and checks the actual addressed record and visible focus. Absent titles are counted separately, not attested; a miss in this member does not imply a sibling lacks the destination. No matching links or an unreached destination leaves the review incomplete.');
+  console.log('A standalone siblingLookup uses the memberLookup fields and destination.member. It checks the actual keyboard route across the dated selection’s canonical Reader members, the destination row and visible focus. Matching alias routes and installation-order-dependent owners are not credited. This is a compiled route, not whole-edition or native UI acceptance.');
   console.log('A memberLookup uses the sourceLookup fields with a required fragment and destination:{ordinal,offset,length,focusedId}. It follows the keyboard dispatch to that exact direct record in the same selected language member, and verifies visible focus. This compiled-route check does not compare source pages or search sibling members.');
   console.log('A sourceHeadingFragment:{heading,code,section,label,fragment} requires the literal source destination to navigate to the visible, focused section heading in that entry.');
   console.log('A sourceBodyFragment:{heading,code,section,kind,fragment,text} checks one addressed direct definition or paragraph against its source and visible focus target.');
@@ -166,8 +167,8 @@ async function bindReview(edition, sha, names) {
         {includeExcludedTitles:true, memberStamps:memberStamps.get(edition)});
       if (evidence.excludedTitles) exclusions.set(edition,evidence.excludedTitles);
     }
-    const members = new Map(publicationMembers(await readPublicationManifest(root), edition, row[1], sha));
-    reviewPublications.set(edition, {root, members, sha});
+    const {manifest,members} = publicationInventory(await readPublicationManifest(root), edition, row[1], sha);
+    reviewPublications.set(edition, {root, members:new Map(members), date:manifest.date, sha});
   }
   const publication = reviewPublications.get(edition);
   for (const name of names) assert.ok(publication.members.has(name), `Review member missing from ${edition}: ${name}`);
@@ -190,6 +191,13 @@ for (const group of scrollCases ?? []) {
     assert.equal(selectedSourceHash(group.edition),group.sourceInventorySha256,'Source-bound selection differs from discovery');
   }
   await bindReview(group.edition, group.completeHash, Object.keys(group.members));
+  for(const items of Object.values(group.members)) for(const j of items) if(Object.hasOwn(j,'siblingLookup')){
+    assert.ok(Number.isSafeInteger(j.width) && j.width>0 && j.width<=2147483647 &&
+      Object.keys(j).every(k=>['ordinal','title','offset','length','width','siblingLookup'].includes(k)),
+      'Sibling lookup requires a separate row with a valid width');
+    assert.ok([...reviewPublications.get(group.edition).members.keys()].every(isReaderMember),
+      'Sibling lookup requires canonical Reader member paths');
+  }
   for(const items of Object.values(group.members)) for(const j of items) if(Object.hasOwn(j,'memberFragments')){
     assert.ok(j.memberFragments===true && Number.isSafeInteger(j.width) && j.width>0 && j.width<=2147483647 &&
       Object.keys(j).every(k=>['ordinal','title','offset','length','width','memberFragments'].includes(k)),
@@ -255,7 +263,9 @@ if (resume) {
     for(const [file,pin] of nativeReceipts)assert.equal(await fileDigest(file),pin,'Committed native lookup receipt changed');
     for (const group of scrollCases) {
       if (!reviewed.has(group.edition)) reviewed.set(group.edition, new Set());
-      for (const name of Object.keys(group.members)) reviewed.get(group.edition).add(name);
+      const allPeers=Object.values(group.members).some(items=>items.some(j=>Object.hasOwn(j,'siblingLookup')));
+      for (const name of allPeers ? reviewPublications.get(group.edition).members.keys() : Object.keys(group.members))
+        reviewed.get(group.edition).add(name);
     }
   }
   if (state.witnessDigest) {
@@ -467,6 +477,8 @@ try {
       const {root, members} = reviewPublications.get(group.edition);
       for (const [member,items] of Object.entries(group.members)) {
         const {source, index} = await openEditionIndex(group.edition, root, member, members.get(member));
+        const catalogFor=siblingCatalogFor(member,{edition:group.edition,members,date:reviewPublications.get(group.edition).date,
+          openIndex:id=>id===member?{source,index}:openEditionIndex(group.edition,root,id,members.get(id))});
         for (const j of items) {
           const row=index.rows[j.ordinal]; assert.equal(row.title,j.title); assert.equal(row.offset,j.offset); assert.equal(row.length,j.length);
           const payload=await source.read(row.offset,row.length);
@@ -496,6 +508,13 @@ try {
           }
           const page=await viewport(j.width);
           const [layout]=await page.evaluate(inspectBatch,{entries:[entry],edition:group.edition});
+          if (Object.hasOwn(j,'siblingLookup')) {
+            assert.equal(layout.error,undefined);
+            const seen=await verifySiblingLookup(page,entry,member,group.edition,members,catalogFor,j.siblingLookup);
+            await reviewed.writeFile(JSON.stringify({edition:group.edition,completeHash:group.completeHash,member,
+              memberSha256:members.get(member).sha256,...j,seen})+'\n');
+            continue;
+          }
           if (j.memberFragments) {
             assert.equal(layout.error,undefined);
             const seen=await verifyMemberFragments(page,entry,{source,...index,id:member,name:member});
