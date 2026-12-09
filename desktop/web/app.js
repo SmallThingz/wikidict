@@ -297,7 +297,9 @@ function renderWord(){
    // The live status can also owe the user a storage error. Keep the
    // rendering reason with this entry, without creating a second live region.
    const reason=node('p','This entry could not be displayed. '+error.message);
-   entryView.replaceChildren(node('p',entry.language||entry.kind,'entry-language'),node('h1',entry.title),reason,leave);
+   // Use the lookup identity, not the failed rich title or the UI language.
+   const title=node('h1',entry.title);title.lang=entry.language_code||'';title.dir='auto';
+   entryView.replaceChildren(node('p',entry.language||entry.kind,'entry-language'),title,reason,leave);
    throw error;
   }
  }

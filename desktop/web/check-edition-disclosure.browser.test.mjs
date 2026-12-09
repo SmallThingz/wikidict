@@ -3703,7 +3703,10 @@ test('a refused Ancient Greek article keeps its identity and a keyboard way back
   async function rejected(){
     await page.locator('#status.error').waitFor();
     assert.match(await page.locator('#status').textContent(),/Invalid compiled container/);
-    assert.equal(await article.getByRole('heading',{level:1,name:refused.title,exact:true}).count(),1);
+    const title=article.getByRole('heading',{level:1,name:refused.title,exact:true});
+    assert.equal(await title.count(),1);
+    assert.deepEqual(await title.evaluate(h=>[h.lang,h.dir,h.matches(':lang(grc)'),h.closest('article').lang]),
+      [refused.language_code,'auto',true,'']); // the failed headword is Ancient Greek, not the recovery UI
     assert.equal(await article.locator('.entry-language').textContent(),refused.language);
     assert.equal(await article.locator('details,.block,.compiled-container').count(),0);
     assert.equal(await article.getByRole('button',{name:'Bookmark'}).count(),0);
