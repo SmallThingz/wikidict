@@ -590,6 +590,7 @@ try {
     if (scan.nativeLanguageCatalogSha256) stat.languageCatalog ??= [];
     if (scan.nativeSearchKeysSha256 || scan.nativeRedirectEdgesSha256 || scan.nativeSectionDestinationsSha256 || scan.nativeDefinitionRuns || scan.nativeSenseOwners || scan.nativeDirectTables || scan.nativeBodyDestinations) stat.searchKeyIndexes ??= {ordinary:[],redirects:{}};
     if (scan.nativeRedirectEdgesSha256) stat.redirectEdges ??= {};
+    if (scan.nativeSourceRedirectSql?.namespaceRoutesSha256) stat.namespaceRoutes ??= {};
     if (scan.nativeXmlMainRedirectTargets) {
       stat.xmlMainTargetsSha256 ??= '00'.repeat(32);
       stat.xmlMainDestinationMismatches ??= 0;
@@ -733,7 +734,7 @@ try {
               }
               if (scan.nativeXmlMainRedirectTargets) recordXmlMainTarget(stat,alias.alias);
               countAliasSource(stat.decodedAliasSources, alias.alias.source_namespace, alias.alias.source_kind);
-              if (stat.redirectEdges) recordRedirectEdge(stat.redirectEdges, alias.alias, !!scan.nativeSourceRedirectSql);
+              if (stat.redirectEdges) recordRedirectEdge(stat.redirectEdges, alias.alias, !!scan.nativeSourceRedirectSql, stat.namespaceRoutes);
             }
             const entry = alias ? alias.entry : decode(payload, {...index.metadata, title:row.title});
             if (directNouns.size && member.startsWith('languages/')) observeDirectNoun(directNouns,stat.directNounRows,entry);
@@ -819,6 +820,9 @@ try {
     delete stat.languageCatalog;
     delete stat.searchKeyIndexes;
     delete stat.redirectEdges;
+    delete stat.namespaceRoutes;
+    if (scan.nativeSourceRedirectSql && !['matched-materialized','no-materialized-redirects'].includes(stat.sourceRedirectRoutingComparison))
+      await issue({completeHash},{sourceRedirectRouting:stat.sourceRedirectRoutingComparison});
     if (scan.nativeBodyDestinations && !['matched','no-direct-body-destinations'].includes(stat.nativeBodyDestinationComparison))
       await issue({completeHash},{nativeBodyDestinations:stat.nativeBodyDestinationComparison});
     if (scan.nativeDefinitionRuns && !['matched','no-direct-definitions'].includes(stat.nativeDefinitionRunComparison))

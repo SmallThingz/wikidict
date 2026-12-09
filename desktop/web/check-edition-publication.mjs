@@ -724,6 +724,10 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
         (count>0 || p.checked_alias_views===0) && validDigest(report.redirect_edges_sha256),
         'Native Reader redirect SQL comparison differs from selected generation or exports');
       scan.nativeSourceRedirectSql={sha1:p.redirect_sql_sha1,selectedTargets:count,checkedAliasViews:p.checked_alias_views};
+      if (Object.hasOwn(p,'namespace_routes_sha256')) {
+        assert.ok(validDigest(p.namespace_routes_sha256),'Invalid source redirect routing digest');
+        scan.nativeSourceRedirectSql.namespaceRoutesSha256=p.namespace_routes_sha256;
+      }
     }
     const overlap = census.redirect_rows_without_source;
     if (overlap !== undefined) {
@@ -1157,8 +1161,17 @@ export function extendSenseOwners(state, entry) {
 
 // Source, target and fragment are validated, NUL-free DAL1 strings. Store
 // one chain per source kind; the same main aliases overlay every named language.
-export function recordRedirectEdge(edges, {source_kind,source_title,target_title,fragment,xml_target}, sourceBound=false) {
+export function recordRedirectEdge(edges, alias, sourceBound=false, routes) {
+  const {source_kind,source_title,target_title,fragment,xml_target}=alias;
   if (sourceBound) assert.equal(xml_target,target_title,'Compiled XML target differs from SQL-checked destination');
+  if (routes) {
+    // Same NUL-free fields and order as the source-side selected route.
+    // A local namespace 0 is not an absent (interwiki or virtual) namespace.
+    const prior=routes[source_kind] ? Buffer.from(routes[source_kind],'hex') : emptyKeys;
+    routes[source_kind]=createHash('sha256').update(prior)
+      .update([source_title,alias.source_namespace,target_title,alias.target_namespace ?? '-',alias.target_kind ?? '',alias.target_key].join('\0'))
+      .digest('hex');
+  }
   const previous = edges[source_kind] ? Buffer.from(edges[source_kind], 'hex') : emptyKeys;
   edges[source_kind] = createHash('sha256').update(previous)
     .update(source_title + '\0' + target_title + '\0' + fragment, 'utf8').digest('hex');
@@ -1181,7 +1194,7 @@ export function recordXmlMainTarget(stat, alias) {
   if (alias.target_title !== alias.xml_target) ++stat.xmlMainDestinationMismatches;
 }
 
-function compareReaderViews(inventory, scan, edges, decoded, aliasSources, physicalAliasCount) {
+function compareReaderViews(inventory, scan, edges, decoded, aliasSources, physicalAliasCount, routes) {
   const result = {nativeSearchKeyComparison:'unreported', nativeRedirectEdgeComparison:'unreported', nativeSectionDestinationComparison:'unreported',nativeDefinitionRunComparison:'unreported',nativeSenseOwnerComparison:'unreported',nativeDirectTableComparison:'unreported',nativeBodyDestinationComparison:'unreported'};
   if (!scan.nativeSearchKeysSha256 && !scan.nativeRedirectEdgesSha256 && !scan.nativeSectionDestinationsSha256 && !scan.nativeDefinitionRuns && !scan.nativeSenseOwners && !scan.nativeBodyDestinations && !scan.nativeDirectTables) return result;
   const views = [...inventory.ordinary], kinds = new Set(views.map(([kind])=>kind));
@@ -1258,7 +1271,14 @@ function compareReaderViews(inventory, scan, edges, decoded, aliasSources, physi
         physical+=n;
         byKind.set(kind,(byKind.get(kind)??0)+n);
       }
-      if (physical===physicalAliasCount) result.webSqlAliasViews=descriptors.reduce((sum,v)=>sum+(byKind.get(v.kind)??0),0);
+      if (physical===physicalAliasCount) {
+        result.webSqlAliasViews=descriptors.reduce((sum,v)=>sum+(byKind.get(v.kind)??0),0);
+        if (routes && [...byKind].every(([kind,n])=>!n || validDigest(routes[kind]))) {
+          const routing=createHash('sha256');
+          for (const {kind,owner} of descriptors) routing.update(owner).update(routes[kind] ?? emptyKeys,'hex');
+          result.webNamespaceRoutesSha256=routing.digest('hex');
+        }
+      }
     }
   }
   return result;
@@ -1453,7 +1473,7 @@ export function editionCoverage(stat, scan, members, mainSources) {
           coverage.readerReviewPending = true;
         }
         Object.assign(coverage,compareReaderViews(stat.searchKeyIndexes, scan,
-          stat.decoded === stat.indexed ? stat.redirectEdges : undefined, stat.decoded === stat.indexed, stat.decodedAliasSources, stat.byKind?.alias ?? 0));
+          stat.decoded === stat.indexed ? stat.redirectEdges : undefined, stat.decoded === stat.indexed, stat.decodedAliasSources, stat.byKind?.alias ?? 0, stat.namespaceRoutes));
       }
     }
   }
@@ -1486,7 +1506,13 @@ export function editionCoverage(stat, scan, members, mainSources) {
       coverage.webSqlAliasViews===undefined ? 'incomplete-web-decode' :
       coverage.webSqlAliasViews===scan.nativeSourceRedirectSql.checkedAliasViews ?
         (coverage.webSqlAliasViews ? 'matched-materialized' : 'no-materialized-redirects') : 'different-alias-view-count';
-    if (!['matched-materialized','no-materialized-redirects'].includes(coverage.sourceRedirectSelectionComparison))
+    const expected=scan.nativeSourceRedirectSql.namespaceRoutesSha256;
+    const selections=coverage.sourceRedirectSelectionComparison;
+    coverage.sourceRedirectRoutingComparison = !expected ? 'unreported' :
+      !['matched-materialized','no-materialized-redirects'].includes(selections) ? selections :
+      !coverage.webNamespaceRoutesSha256 ? 'incomplete-web-decode' :
+      expected===coverage.webNamespaceRoutesSha256 ? selections : 'different-routing';
+    if (!['matched-materialized','no-materialized-redirects'].includes(coverage.sourceRedirectRoutingComparison))
       coverage.readerReviewPending=true;
   }
   if (scan.nativeDefinitionRuns && !['matched','no-direct-definitions'].includes(coverage.nativeDefinitionRunComparison)) {

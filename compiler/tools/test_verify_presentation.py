@@ -4162,6 +4162,82 @@ class RedirectAuditTests(unittest.TestCase):
                 else:
                     self.assertEqual(audit.scan(f.root,f.query,main_sources=sources)['status'],'passed')
 
+    def test_source_route_uses_the_literal_index_title_source_bit_and_selected_reader_role(self):
+        from types import SimpleNamespace
+        from page_index_audit import PageIdMembership
+        from verify_source_index import RedirectDestinations
+        registry = SimpleNamespace(routes={0:('', 'language'),10:('Template',None),110:('R','rhymes')},
+                                   prefix_ids={b'R':110,b'Alias':110,b'Template':10},sha256='1'*64)
+        facts=audit.SourceRedirects(registry,RedirectDestinations())
+        ids=PageIdMembership(retain_xml=False,track_sql_titles=True,namespace_registry=registry,track_redirect_targets=True,track_route_pages=True)
+        # Even a registered alternate prefix is not equivalent to the Writer's
+        # literal title. Capture it without retaining all ordinary titles.
+        pages=[(1,110,b'Alias:Key',b'Key',True),(2,110,b'R:No text',b'No_text',False),
+               (3,10,b'Template:X',b'X',True),(4,0,b'A:B',b'A:B',True)]
+        for i,ns,title,_,has_source in pages:
+            ids.add(i,ns,title,revision=i+10,content_model=b'wikitext',timestamp=b'date',has_source=has_source)
+        ids.seal('0'*64)
+        cases=[('A',110,'Alias:Key','rhymes','Key'),('B',110,'R:Key','',''),('C',110,'R:No text','',''),
+               ('D',0,'A:B','language','A:B'),('E',None,'A:B','',''),('F',10,'Template:X','','')]
+        for source,ns,title,_,_ in cases: facts.observe(0,source.encode(),title.encode(),b'',ns)
+        ids.compare_page_sql(((i,ns,i+10,0,None,0,key) for i,ns,title,key,present in reversed(pages)),
+                             observe_page=facts.destinations.page)
+        for source,ns,title,role,key in cases:
+            edge=dict(source_title=source,target_title=title,fragment='',followed=False)
+            body=dict(alias=dict(xml_target=title,target_title=title,fragment=''))
+            result=facts.check('language',source,body,edge,None)
+            self.assertEqual(result.decode().split('\0'),[source,'0',title,str(ns) if ns is not None else '-',role,key])
+            with self.assertRaisesRegex(audit.ScanError,'outside its source route'):
+                facts.check('language',source,dict(kind='citations'),dict(edge,followed=True),None)
+            if role:
+                self.assertEqual(result,facts.check('language',source,dict(kind=role),dict(edge,followed=True),None))
+
+    def test_source_redirect_route_resumes_at_the_next_original_key(self):
+        from types import SimpleNamespace
+        from verify_source_index import RedirectDestinations
+        facts=audit.SourceRedirects(SimpleNamespace(routes={0:('','language')}),RedirectDestinations())
+        with Fixture() as f, tempfile.TemporaryDirectory() as scratch:
+            entries={}
+            chain=bytes(32)
+            for source,target in [('A','Target'),('B','Missing')]:
+                facts.observe(0,source.encode(),target.encode(),b'',0)
+                edge=dict(source_title=source,target_title=target,fragment='',followed=False)
+                entries[source]=dict(f.entry(source,'alias',kind='alias'),redirect=edge,alias=dict(
+                    target_title=target,xml_target=target,fragment=''))
+                role,key=('language','Target') if source=='A' else ('','')
+                chain=hashlib.sha256(chain+'\0'.join((source,'0',target,'0',role,key)).encode()).digest()
+            facts.destinations.page(b'Target',0,True)
+            f.language('Welsh',[],entries);f.page_size=1
+            def run(resuming):
+                def query(operation,*parts):
+                    if operation=='search':
+                        offset=parts[parts.index('--offset')+1]
+                        if not resuming and offset=='1': raise RuntimeError('boundary after first route')
+                        if resuming: self.assertNotEqual(offset,'0')
+                    return f.query(operation,*parts)
+                with ExitStack() as stack:
+                    cp=audit.AuditCheckpoint(stack, Path(scratch)/'state.db',{'case':'route-resume'})
+                    return audit.scan(f.root,query,checkpoint=cp,checkpoint_guard=lambda:None,source_redirects=facts)
+            with self.assertRaisesRegex(RuntimeError,'after first route'): run(False)
+            report=run(True)
+            self.assertEqual(report['alias_views'],2)
+            self.assertEqual(report['source_namespace_routes_sha256'],hashlib.sha256(b'language\0Welsh\0'+chain).hexdigest())
+
+    def test_source_route_digest_counts_each_view_including_unfollowed_aliases(self):
+        from types import SimpleNamespace
+        from verify_source_index import RedirectDestinations
+        facts=audit.SourceRedirects(SimpleNamespace(routes={0:('','language')}),RedirectDestinations())
+        facts.observe(0,b'Origin',b'Target',b'part',0)
+        facts.destinations.page(b'Target',0,True)
+        with Fixture() as f:
+            edge=dict(source_title='Origin',target_title='Target',fragment='part',followed=False)
+            reading=dict(f.entry('Origin','alias',kind='alias'),alias=dict(xml_target='Target',target_title='Target',fragment='part'),redirect=edge)
+            for lang in ('English','Welsh'): f.language(lang,[],{'Origin':reading})
+            report=audit.scan(f.root,f.query,source_redirects=facts)
+            selected=hashlib.sha256(bytes(32)+b'Origin\x000\0Target\x000\0language\0Target').digest()
+            self.assertEqual(report['source_namespace_routes_sha256'],hashlib.sha256(
+                b'language\0English\0'+selected+b'language\0Welsh\0'+selected).hexdigest())
+
     def test_one_verified_sql_edge_is_checked_in_each_reader_view_not_only_on_first_decode(self):
         from types import SimpleNamespace
         facts = audit.SourceRedirects(SimpleNamespace(routes={0:('', 'language'), 10:('Template',None), 110:('R','rhymes')}))

@@ -3451,3 +3451,45 @@ test('SQL-checked Reader overlays require matching Web DAL1 destinations, fragme
   assert.throws(()=>recordRedirectEdge({},{...rows[0],xml_target:'Other'},true),/XML target differs/);
   assert.equal(editionCoverage({...stat,decoded:indexed-1},scan,members).sourceRedirectSelectionComparison,'incomplete-web-decode');
 });
+
+test('a different valid DAL1 route cannot pass the original Manx SQL namespace comparison with identical visible text',async()=>{
+  const root=fileURLToPath(new URL('../../renderer/src/frontend/testdata/manx-plain-links/',import.meta.url));
+  const inventory={ordinary:[],redirects:{}}, counts={}, members=[], edges={}, routes={}, changed={}, unchangedText={};
+  let indexed=0;
+  for(const [file,size,sha256] of [
+    ['vietnamese.wikblb',3114,'dfd5ab1337218111936d98bd38a737be2635374fe66c964940a322d6e4995446'],
+    ['welsh.wikblb.xz',2984,'2d3da53de557484de90d1ac65ee99b1de4c563be8e69d5483111d5fbdc937cae'],
+    ['aliases.wikblb',309,'6bb031ea0f2799c2a64ffdd4bc1d4a16b949d0b4eaca7ca197f54dc5529ede4c']]){
+    const {source,index}=await openPublicationIndex(root,file,{size,sha256});
+    const m=index.metadata;
+    members.push([m.kind==='alias'?file:'languages/'+sha(m.language)+'.wikblb']);
+    recordIndexSearchKeys(inventory,index); indexed+=index.rows.length;
+    for(const row of index.rows){
+      const raw=await source.read(row.offset,row.length);
+      if(m.kind!=='alias'){decode(raw,{...m,title:row.title});continue;}
+      const {alias}=decodeAlias(raw,row.raw_key);
+      countAliasSource(counts,alias.source_namespace,alias.source_kind);
+      recordRedirectEdge(edges,alias,true,routes);
+      const wrong=Uint8Array.from(raw);
+      if(row.title==='Yn Rank'){
+        new DataView(wrong.buffer).setUint32(10,4,true);wrong[14]=7; // local supplemental, same literal key
+      }
+      recordRedirectEdge(unchangedText,decodeAlias(wrong,row.raw_key).alias,true,changed);
+    }
+  }
+  assert.deepEqual(unchangedText,edges);
+  const stat={members:3,completedMembers:3,indexFailures:0,indexed,decoded:indexed,views:[0,0],byKind:{alias:2,language:indexed-2},
+    searchKeyIndexes:inventory,decodedAliasSources:counts,redirectEdges:edges,namespaceRoutes:routes};
+  const hash=createHash('sha256');
+  for(const h of ['Vietnamese','Welsh'])hash.update('language\0'+h+'\0').update(edges.language,'hex');
+  // Computed independently from the dated page index, page SQL and redirect SQL.
+  const sql={checkedAliasViews:4,namespaceRoutesSha256:'1e38cc7a74b8209e357dfd4e52a17b123b24ff2dfc8e9ce607717931d4c44570'};
+  const scan={nativeComparison:'matched',nativeRedirectEdgesSha256:hash.digest('hex'),nativeSourceRedirectSql:sql};
+  const compare=(s,x=scan)=>editionCoverage(s,x,members);
+  assert.equal(compare(stat).sourceRedirectRoutingComparison,'matched-materialized');
+  const failed=compare({...stat,namespaceRoutes:changed});
+  assert.equal(failed.sourceRedirectSelectionComparison,'matched-materialized');
+  assert.equal(failed.sourceRedirectRoutingComparison,'different-routing');assert.ok(failed.readerReviewPending);
+  assert.equal(compare({...stat,namespaceRoutes:{}}).sourceRedirectRoutingComparison,'incomplete-web-decode');
+  assert.equal(compare(stat,{...scan,nativeSourceRedirectSql:{checkedAliasViews:4}}).sourceRedirectRoutingComparison,'unreported');
+});

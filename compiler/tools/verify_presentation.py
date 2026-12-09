@@ -400,11 +400,12 @@ def check_source_redirect(entry, redirect, target, origin, reused):
 
 class SourceRedirects:
     """Source-selectable alias identities; no language-view duplication or record bodies."""
-    def __init__(self, registry):
+    def __init__(self, registry, destinations=None):
+        self.destinations = destinations
         self.routes = registry.routes
         self.targets = {}
 
-    def observe(self, namespace, source, target, fragment):
+    def observe(self, namespace, source, target, fragment, target_namespace=None):
         require(namespace in self.routes, 'Unregistered source redirect namespace')
         kind = self.routes[namespace][1]
         if kind is None:
@@ -412,7 +413,9 @@ class SourceRedirects:
         title = source.decode()
         key = kind, source_lookup_key(kind, title)
         require(key not in self.targets, f'Ambiguous source redirect selection: {title!r}')
-        self.targets[key] = title, target.decode(), fragment.decode()
+        if self.destinations is not None and target_namespace is not None:
+            self.destinations.mention(target, target_namespace, False)
+        self.targets[key] = title, target, fragment.decode(), namespace, target_namespace
 
     def check(self, kind, title, entry, redirect, reused):
         expected = self.targets.get((kind.replace('-', '_'), title))
@@ -421,12 +424,23 @@ class SourceRedirects:
             return
         require(expected is not None and expected[0] == redirect.get('source_title'),
                 f'Reader alias absent from selected redirect SQL/index: {title!r}')
-        source, target, fragment = expected
+        source, raw_target, fragment, namespace, target_namespace = expected
+        target = raw_target.decode()
         check_source_redirect(entry, redirect, target, 'selected redirect SQL/index', reused)
         require(redirect.get('fragment') == fragment, f'Reader redirect fragment differs from selected SQL: {source!r}')
         if not redirect['followed'] and reused is None:
             require(entry['alias'].get('fragment') == fragment and entry['alias'].get('target_title') == target,
                     f'Exported alias body differs from selected redirect SQL: {source!r}')
+        if self.destinations is not None:
+            role = self.destinations.reader_kind(raw_target, self.routes) if target_namespace is not None else None
+            if redirect['followed']:
+                require(role is not None and entry['kind'] in (role, 'alias'),
+                        f'Reader followed a target outside its source route: {source!r}')
+            # The CLI describes the selected redirect but doesn't expose all
+            # DAL1 fields. Web independently measures those from the raw record.
+            key = source_lookup_key(role, target) if role else ''
+            return '\0'.join((source, str(namespace), target, str(target_namespace) if target_namespace is not None else '-',
+                              role or '', key)).encode()
 
 
 def extend_section_destinations(previous, entry):
@@ -734,6 +748,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
             sense_owners, sense_count = bytes(32), 0
             definition_count = 0
             body_ids, body_count = bytes(32), 0
+        if source_redirects is not None and source_redirects.destinations is not None:
+            namespace_routes = bytes.fromhex(summary.get('source_namespace_routes_sha256', '00'*32))
         if index == xml_view:
             xml_chain = bytes.fromhex(summary.get('xml_main_targets_sha256', '00'*32))
         # Args requires a nonempty language; this reserved selector is only a
@@ -824,7 +840,9 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                                 f"Exported language code differs from catalog: {owner!r}, {actual_title!r}")
                 redirect = entry.get('redirect')
                 if source_redirects is not None:
-                    source_redirects.check(view['kind'], title, entry, redirect, reused)
+                    route = source_redirects.check(view['kind'], title, entry, redirect, reused)
+                    if route is not None:
+                        namespace_routes = hashlib.sha256(namespace_routes + route).digest()
                 if main_sources is not None and view['kind'] == 'language':
                     target = main_sources.get(title)
                     if target is None:
@@ -1016,6 +1034,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                 summary['ordinary_keys_sha256'] = ordinary_keys.hex()
                 summary['redirect_keys_sha256'] = redirect_keys.hex()
                 summary['redirect_edges_sha256'] = redirect_edges.hex()
+                if source_redirects is not None and source_redirects.destinations is not None:
+                    summary['source_namespace_routes_sha256'] = namespace_routes.hex()
                 summary['section_destinations_sha256'] = section_destinations.hex()
                 summary['definition_runs_sha256'] = definition_runs.hex()
                 summary['direct_definitions'] = definition_count
@@ -1057,6 +1077,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
         result['language_catalog_sha256'] = hashlib.sha256(
             json.dumps(catalog_rows, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
     result['search_keys_sha256'] = view_fingerprint(result['views'], 'ordinary_keys_sha256', 'redirect_keys_sha256')
+    if source_redirects is not None and source_redirects.destinations is not None:
+        result['source_namespace_routes_sha256'] = view_fingerprint(result['views'], 'source_namespace_routes_sha256')
     result['redirect_edges_sha256'] = view_fingerprint(result['views'], 'redirect_edges_sha256')
     result['section_destinations_sha256'] = view_fingerprint(result['views'], 'section_destinations_sha256')
     result['direct_tables'] = dict(count=sum(v['direct_table_count'] for v in result['views']),
@@ -1884,7 +1906,8 @@ def run_audit(args, report_files):
                                 require(registry.routes.get(route['id']) == (route['name'], route['kind']),
                                         f"Published namespace {route['id']} routing differs from selected registry")
                         producer_ids = page_index_audit.PageIdMembership(retain_xml=bool(args.definition_dump),
-                            track_sql_titles=sql_path is not None, namespace_registry=registry, track_redirect_targets=redirect_path is not None)
+                            track_sql_titles=sql_path is not None, namespace_registry=registry, track_redirect_targets=redirect_path is not None,
+                            track_route_pages=redirect_path is not None)
                         if pending and args.definition_dump:
                             # The XML must witness each title independently of the index.
                             pending = {ns: titles.copy() for ns, titles in pending.items()}
@@ -1894,15 +1917,16 @@ def run_audit(args, report_files):
                         index_path, coverage, page_ids=producer_ids, fallback_titles=pending, reviewed_exclusions=exclusions)
                     if sql_path is not None:
                         sql_before = file_binding(sql_path)
-                        producer_index['source_page_sql'] = page_index_audit.verify_source_page_sql(
-                            sql_path, publication['edition'], publication['date'], publication['build_inputs']['files'], producer_ids)
                         if redirect_path is not None:
-                            from verify_source_index import verify_source_redirect_sql
+                            from verify_source_index import RedirectDestinations, verify_source_redirect_sql
                             redirect_before = file_binding(redirect_path)
-                            source_redirects = SourceRedirects(registry)
+                            source_redirects = SourceRedirects(registry, RedirectDestinations())
                             producer_index['source_redirect_sql'] = verify_source_redirect_sql(
                                 redirect_path, publication['edition'], publication['date'], publication['build_inputs']['files'],
-                                producer_ids, observe_target=source_redirects.observe)
+                                producer_ids, observe_route=source_redirects.observe)
+                        producer_index['source_page_sql'] = page_index_audit.verify_source_page_sql(
+                            sql_path, publication['edition'], publication['date'], publication['build_inputs']['files'], producer_ids,
+                            observe_page=source_redirects.destinations.page if source_redirects is not None else None)
                         if not args.definition_dump:
                             producer_ids = None
                     if exclusions:
@@ -2157,7 +2181,8 @@ def run_audit(args, report_files):
                 if source_redirects is not None:
                     # Count selected exports, not distinct physical aliases: a
                     # main-namespace alias may be selectable in several views.
-                    producer_index['source_redirect_sql']['checked_alias_views'] = result['alias_views']
+                    producer_index['source_redirect_sql'].update(checked_alias_views=result['alias_views'],
+                        namespace_routes_sha256=result['source_namespace_routes_sha256'])
                 result['producer_page_index'] = dict(producer_index, namespaces_checked=dispositions is not None)
             if args.source_inventory_sha256:
                 result['source_inventory_sha256'] = args.source_inventory_sha256
