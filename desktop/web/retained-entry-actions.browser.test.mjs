@@ -60,3 +60,51 @@ test('retained Assamese and Zulu article links keep their section, visible label
     }
   }finally{await browser.close();}
 });
+
+test('a blank media caption names and draws the same keyboard disclosure as the retained filename',async()=>{
+  const web=fileURLToPath(new URL('./',import.meta.url));
+  const bytes=await readFile(new URL('../../compiler/src/encoder/testdata/an-decimal-noun/badina-current-reader.json',import.meta.url));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),'8f4649a91c20f85a22115d98fe7215e5ac1391512526447adfe001d7c08046fe');
+  const pkg=JSON.parse(bytes), file=pkg.entries[0].media[0].file;
+  assert.equal(file,'Flag of Aragon.svg');assert.equal(pkg.entries[0].media[0].caption,file);
+  const js=await build({stdin:{resolveDir:web,contents:"import {renderEntry} from './renderer.js';import {mediaView} from './media.js';import {validate} from './validate.js';window.reader={renderEntry,mediaView,validate};"},
+    bundle:true,format:'iife',write:false});
+  const css=await readFile(new URL('./style.css',import.meta.url),'utf8');
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM||'/opt/brave-bin/brave',args:['--no-sandbox']});
+  try{
+    for(const width of [390,900]){
+      const page=await browser.newPage({viewport:{width,height:760},offline:true});
+      await page.setContent('<main class="entry" id="entry"></main>');await page.addStyleTag({content:css});
+      await page.addScriptTag({content:js.outputFiles[0].text});
+      const cdp=await page.context().newCDPSession(page);
+      let reference;
+      for(const caption of [file,' \t\u00a0 ','  Authored label  ']){
+        // Only the first run is the unmodified Reader payload. The other
+        // two change one caption and leave all seven media identities intact.
+        await page.evaluate(({pkg,caption})=>{
+          pkg.entries[0].media[0].caption=caption;
+          reader.validate(pkg);const settings={allowImages:false,allowAudio:false};
+          entry.replaceChildren(reader.renderEntry(pkg.entries[0],()=>{},settings,
+            (media,canonical)=>reader.mediaView(media,settings,'anwiktionary',canonical)));
+        },{pkg,caption});
+        const group=page.locator('details').filter({has:page.locator(':scope > summary',{hasText:'Images & sound'})}).last();
+        const card=group.locator(':scope > details').first(),summary=card.locator(':scope > summary');
+        const expected=caption.trim()?caption:file;
+        assert.equal(await summary.textContent(),expected);
+        await summary.scrollIntoViewIfNeeded();
+        const pixels=await summary.screenshot({animations:'disabled'});
+        if(caption===file)reference=pixels;else if(!caption.trim())assert.ok(pixels.equals(reference),'caption fallback changed the rendered disclosure');
+        await summary.focus();await summary.press('Enter');
+        assert.equal(await card.evaluate(el=>el.open && el.firstElementChild===document.activeElement),true);
+        assert.equal(await card.locator('small').innerText(),'Enable online images in Settings.');
+        const {root}=await cdp.send('DOM.getDocument');
+        const {nodeId}=await cdp.send('DOM.querySelector',{nodeId:root.nodeId,selector:'summary:focus'});
+        const {nodes}=await cdp.send('Accessibility.getPartialAXTree',{nodeId,fetchRelatives:false});
+        assert.equal(nodes[0].name.value,expected.trim());
+        assert.equal(nodes[0].properties.find(p=>p.name==='expanded').value.value,true);
+        await summary.press('Space');assert.equal(await card.evaluate(el=>el.open),false);
+      }
+      await page.close();
+    }
+  }finally{await browser.close();}
+});

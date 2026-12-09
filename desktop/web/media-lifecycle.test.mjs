@@ -60,9 +60,9 @@ function harness({cache}={}) {
  URL.createObjectURL=blob=>{assert.ok(blob instanceof Blob);const url='blob:model-'+created.length;created.push(url);return url;};
  URL.revokeObjectURL=url=>revoked.push(url);
  function transport(file){const gate={started:Promise.withResolvers(),reply:Promise.withResolvers(),begun:false,aborts:0};gates.set(file,gate);return gate;}
- function media(file,kind='audio',allowed=true,shared=false,cacheMb=0){
+ function media(file,kind='audio',allowed=true,shared=false,cacheMb=0,caption){
   const {started,reply}=gates.get(file)??transport(file);
-  const root=mediaView({file,kind},{allowAudio:allowed,allowImages:allowed,mediaCacheMb:cacheMb},shared?'sdwiktionary':'enwiktionary',shared);body.append(root);
+  const root=mediaView({file,kind,caption},{allowAudio:allowed,allowImages:allowed,mediaCacheMb:cacheMb},shared?'sdwiktionary':'enwiktionary',shared);body.append(root);
   return {root,started:started.promise,reply,async load(){root.open=true;return root.emit('toggle');}};
  }
  function inline({attach=true,allowed=true}={}){
@@ -548,4 +548,16 @@ for(const spec of [
   t.diagnostic(JSON.stringify({member_sha256:spec.member,hit,loads,audio_target:span.target,width:current.element.style.width,
    scope:'Original raw reader + untouched transport declaration + controlled playback pause/resume. Test-local identity; no installed collection, recording, physical rendering/focus/AT or whole-Odia acceptance.'}));
  }finally{play.reply.resolve();current.reply.resolve();await loading;await h.close();}
+});
+
+test('loaded catalog images use the same nonblank name as the disclosure',async()=>{
+ const h=harness();
+ try{
+  for(const [file,caption,name] of [['Flag.svg',' \t\u00a0 ','Flag.svg'],['Other.svg','  authored  ','  authored  ']]){
+   const m=h.media(file,'image',true,false,0,caption);
+   const loading=m.load();m.reply.resolve();await loading;
+   assert.equal(m.root.children.find(n=>n.tagName==='img')?.alt,name);
+   assert.equal(m.root.children[0].children[0].textContent,name);
+  }
+ }finally{await h.close();}
 });
