@@ -5866,3 +5866,29 @@ test('Chinese estoire reports the missing site pair in each visible etymology',a
   for(const m of source)assert.ok(result.text.includes(m[1]),'missing failure from the retained expansion: '+m[1]);
   assert.deepEqual(result.requests,source.map(m=>({operation:'sitelink',entity:m[2],site:m[3],occurrences:1})));
 });
+
+test('the Gaelic cù article folds its etymology and pronunciation independently',async t=>{
+  const raw=await readFile(new URL('../../compiler/src/encoder/gd-cu-gd-reader.json',import.meta.url));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'27ba9dd484c92cc6c64f109d90846b4160efd7b1931432587571ce9f58ae96ff');
+  const page=await readerPage(t), names=['Freumhachadh','Fuaimneachadh','Ainmear','Ceanglaichean-lìn leth a-mach'];
+  async function show(settings){
+    return page.evaluate(async ({reply,settings,names})=>{
+      const {validate}=await import('/validate.js'),{renderEntry}=await import('/renderer.js');
+      const [e]=validate(reply).entries,main=document.querySelector('main');
+      main.replaceChildren(renderEntry(e,()=>{},settings));
+      return names.map(id=>document.getElementById(id)?.open);
+    },{reply:JSON.parse(raw),settings,names:names.map(s=>s.replaceAll(' ','_'))});
+  }
+  const message='Lua error in Mòideal:IPA/templates: Invalid IPA: replace B [U+0042] with ʙ [U+0299]';
+  assert.deepEqual(await show({collapseEtymology:true,collapsePronunciation:false,collapseOtherSections:false}),
+                   [false,true,true,true]);
+  assert.equal(await page.getByText(message,{exact:true}).isVisible(),true);
+  assert.deepEqual(await show({collapseEtymology:false,collapsePronunciation:true,collapseOtherSections:false}),
+                   [true,false,true,true]);
+  const toggle=page.locator('details#Fuaimneachadh > summary');
+  assert.equal(await page.getByText(message,{exact:true}).isVisible(),false);
+  await toggle.focus(); await page.keyboard.press('Enter');
+  assert.equal(await page.getByText(message,{exact:true}).isVisible(),true);
+  assert.equal(await toggle.evaluate(node=>node===document.activeElement),true);
+  assert.equal(await page.locator('details#Freumhachadh').evaluate(node=>node.open),true);
+});
