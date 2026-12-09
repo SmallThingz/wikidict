@@ -1,3 +1,4 @@
+import {safeURL} from './validate.js';
 import {articleDefaults} from './article-defaults.js';
 import {legacyDestinations} from './heading-addresses.js';
 import {readingDisclosureState,restoreReadingDisclosures,sectionHeadingCompanion} from './renderer.js';
@@ -720,40 +721,55 @@ function checkSenseDetails(entry, main, problems) {
 // A translation column can have dozens of ordinary lookup links separated
 // by authored breaks in one TD. Compare them per bullet, not as one cell-wide
 // inventory: moving a link across a break need not change their overall order.
-function bulletLinkMismatch(cell, element) {
-  const spans = cell.spans;
-  if (cell.header || cell.blocks || cell.nested_table || spans?.[0]?.text !== '• ' ||
-      !spans.some(s => s.kind === 'line_break')) return;
-  const lines = [[]];
-  let first = true;
+const bulletFields=new Set([...literalFields,'language','classes','font_scale']);
+function bulletColumnMismatch(cell, element) {
+  const spans=cell.spans;
+  if (cell.header || cell.blocks || cell.nested_table || spans?.[0]?.text!=='• ' ||
+      !spans.some(s=>s.kind==='line_break')) return;
+  const lines=[{text:'',links:[]}];
   for (const s of spans) {
-    if (s.role && s.role !== 'normal' || Object.keys(s).some(k => !literalFields.has(k) &&
-        !(k === 'classes' && s.kind === 'text' && s[k] === 'mw-selflink selflink') &&
-        s[k] != null && s[k] !== false && s[k] !== '')) return;
-    if (first && (s.kind !== 'text' || s.text !== '• ')) return;
-    if (s.kind === 'line_break') {
-      if (s.text !== '\n' || s.trail) return;
-      lines.push([]); first = true; continue;
+    const line=lines.at(-1);
+    if (s.role && s.role!=='normal' || s.classes && !['mw-selflink selflink','NavFrame NavContent'].includes(s.classes) ||
+        s.font_scale===0 || Object.keys(s).some(k=>!bulletFields.has(k) && s[k]!=null && s[k]!==false && s[k]!=='')) return;
+    if (!line.text && (s.kind!=='text' || s.text!=='• ')) return;
+    if (s.kind==='line_break') {
+      if (s.text!=='\n' || s.trail) return;
+      lines.push({text:'',links:[]});continue;
     }
-    first = false;
-    if (s.kind === 'link') {
-      if (!s.target || /[:#]/u.test(s.target) || !s.text || s.trail) return;
-      lines.at(-1).push(s);
-    } else if (s.kind !== 'text') return;
+    if (s.kind==='link' || s.kind==='external_link') {
+      if (!s.target || !s.text || s.trail) return;
+      let href;
+      if (s.kind==='external_link') {
+        // Absolute edition links only. Never resolve a relative URL against the audit page.
+        href=safeURL(s.target);
+        if (!href || s.target_fragment!=null) return;
+      } else {
+        if (s.target.startsWith('#') || s.target.split('#',1)[0].includes(':')) return;
+        href='#'+encodeURIComponent(s.target)+(s.target_fragment==null?'':'#'+encodeURIComponent(s.target_fragment));
+      }
+      line.links.push({href,text:s.text,language:s.language});
+    } else if (s.kind!=='text') return;
+    line.text+=s.text+(s.trail||'');
   }
-  if (first || !lines.some(line => line.length)) return;
-  let row = 0, n = 0;
+  if (!lines.at(-1).text || !lines.some(line=>line.links.length)) return;
+  let row=0,n=0;
+  const fault=reason=>({line:row+1,reason});
   for (const el of element.querySelectorAll('br,a')) {
-    if (el.tagName === 'BR') {
-      if (!textCanPaint(el) || row+1 >= lines.length || n !== lines[row].length) return row+1;
-      ++row; n = 0; continue;
+    if (el.tagName==='BR') {
+      if (!textCanPaint(el) || row+1>=lines.length || n!==lines[row].links.length) return fault('bullet-line-links');
+      ++row;n=0;continue;
     }
-    const s = lines[row][n++];
-    if (!s || el.getAttribute('href') !== '#'+encodeURIComponent(s.target) ||
-        !textCanPaint(el) || el.tabIndex < 0 || el.closest('[inert],[aria-hidden="true" i]') ||
-        normalizeVisibleText(drawnBodyText(el)) !== normalizeVisibleText(s.text)) return row+1;
+    const link=lines[row].links[n++];
+    if (!link || el.getAttribute('href')!==link.href || !textCanPaint(el) || el.tabIndex<0 ||
+        el.closest('[inert],[aria-hidden="true" i]') || normalizeVisibleText(drawnBodyText(el))!==normalizeVisibleText(link.text))
+      return fault('bullet-line-links');
+    if (link.language && el.closest('[lang]')?.lang.toLowerCase()!==link.language.toLowerCase()) return fault('bullet-line-language');
   }
-  if (row+1 !== lines.length || n !== lines[row].length) return row+1;
+  if (row+1!==lines.length || n!==lines[row].links.length) return fault('bullet-line-links');
+  const visible=element.innerText.split('\n');
+  for (let i=0;i<lines.length;++i)
+    if (normalizeVisibleText(visible[i]??'')!==normalizeVisibleText(lines[i].text)) return {line:i+1,reason:'bullet-line-text'};
+  if (visible.length>lines.length) return {line:lines.length+1,reason:'bullet-line-text'};
 }
 
 function gridMismatch(value,rows) {
@@ -768,8 +784,8 @@ function gridMismatch(value,rows) {
       const label=!value.disclosure && !value.caption_disclosure && literalBlockOrCellText(e);
       if (label && normalizeVisibleText(a.textContent)!==normalizeVisibleText(label))
         return {row:i+1,cell:j+1,reason:'cell-text'};
-      const line=!value.disclosure && !value.caption_disclosure && bulletLinkMismatch(e,a);
-      if (line) return {row:i+1,cell:j+1,reason:'bullet-line-links',line};
+      const bullet=!value.disclosure && !value.caption_disclosure && bulletColumnMismatch(e,a);
+      if (bullet) return {row:i+1,cell:j+1,...bullet};
       const href=soleCellHref(e);
       if (href!==null) {
         const links=a.querySelectorAll('a[href]');

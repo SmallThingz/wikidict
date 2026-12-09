@@ -7407,3 +7407,66 @@ test('Reader Back restores the chess table column visited before following an ou
   assert.equal(await offset(),right,'Back lost the independently scrolled last column');
   assert.equal(createHash('sha256').update(await painted()).digest('hex'),createHash('sha256').update(expected).digest('hex'));
 });
+
+async function romanianTranslationEvidence(){
+  const base=new URL('../../compiler/src/encoder/testdata/ro-casa-etymology83/',import.meta.url);
+  const [source,reader]=await Promise.all(['page.raw.wikitext','reader.json'].map(name=>readFile(new URL(name,base))));
+  assert.equal(createHash('sha256').update(source).digest('hex'),'38ea070097ee1026b33e25336d9611820d4c9a005cb61f13989f4065e9d2dc4d');
+  assert.equal(createHash('sha256').update(reader).digest('hex'),'d7086f12204989b8d122111342b81d86c398dfedc8cd9ba1ab101cab03ad8a0e');
+  const sections=source.toString().split('{{-trans-}}');assert.equal(sections.length,3);
+  const translated=s=>[...s.split('{{)}}')[0].matchAll(/\{\{trad\|([^|}]+)\|([^|}]+)\}\}/gu)].map(([,code,word])=>({code,word}));
+  assert.deepEqual(translated(sections[2]),[]);
+  const words=translated(sections[1]);assert.equal(words.length,18);
+  return {reply:JSON.parse(reader),words};
+}
+
+test('Romanian translations retain their own keyboard language and sense even when the spellings agree',async t=>{
+  const {reply,words}=await romanianTranslationEvidence(),page=await readerPage(t);
+  const labels={ar:'arabă',hr:'croată',en:'engleză',eo:'esperanto',fi:'finlandeză',fr:'franceză',da:'daneză',
+    de:'germană',he:'ebraică',hu:'maghiară',it:'italiană',ja:'japoneză',nl:'neerlandeză',pl:'poloneză',ru:'rusă',es:'spaniolă',sv:'suedeză'};
+  await page.evaluate(async reply=>{
+    const {validate}=await import('/validate.js'),{renderEntry}=await import('/renderer.js');
+    document.documentElement.lang='ro';window.actions=[];
+    document.querySelector('main').replaceChildren(renderEntry(validate(reply).entries[0],(...a)=>actions.push(a)));
+  },reply);
+  const section=page.locator('#Traduceri'),terms=section.locator('td a[href^="#"]');
+  assert.equal(await terms.count(),words.length);assert.equal(await page.locator('#Traduceri_2 td a').count(),0);
+  for(let i=0;i<words.length;i++){
+    const {code,word}=words[i],link=terms.nth(i),target=word+'#'+labels[code];
+    assert.equal(await link.and(section.getByRole('link',{name:word,exact:true})).count(),1);
+    assert.equal(await link.getAttribute('href'),'#'+encodeURIComponent(target));
+    await link.focus();
+    assert.equal(await link.evaluate((a,code)=>a===document.activeElement && a.matches(':lang('+code+')'),code),true,word+' ('+code+')');
+    assert.deepEqual(await page.evaluate(()=>actions.splice(0)),[]);
+    await page.keyboard.press('Enter');assert.deepEqual(await page.evaluate(()=>actions.splice(0)),[[target]]);
+  }
+});
+
+test('bulk review distinguishes same-spelling translation languages, lookup fragments and edition links inside a physical column',async t=>{
+  const {reply}=await romanianTranslationEvidence(),page=await readerPage(t);
+  await page.evaluate(async reply=>{
+    const {renderEntry}=await import('/renderer.js'),{validate}=await import('/validate.js');
+    const {entryTextProblems,expandArticleForInspection}=await import('/check-edition-text.js');
+    const main=document.querySelector('main'),entry=validate(reply).entries[0];
+    window.probe=fault=>{
+      main.replaceChildren(renderEntry(entry,()=>{}));expandArticleForInspection(main);
+      const cell=document.getElementById('Traduceri').querySelector('table').rows[0].cells[2];
+      const [it,es]=Array.from(cell.querySelectorAll('a[href^="#"]')).filter(a=>a.textContent==='casa');
+      if(fault==='lookup')it.href=es.href;
+      if(fault==='language')it.lang='es';
+      if(fault==='edition')cell.querySelector('a[href^="https://it."]').href=cell.querySelector('a[href^="https://es."]').href;
+      if(fault==='label'){
+        const walk=document.createTreeWalker(cell,NodeFilter.SHOW_TEXT);
+        while(walk.nextNode())if(walk.currentNode.data==='italiană: '){walk.currentNode.data='spaniolă: ';break;}
+      }
+      return entryTextProblems(entry,main.innerText,main.querySelectorAll('td,th,p').length,[],main).tableGridExamples??[];
+    };
+  },reply);
+  for(const width of [390,1000]){
+    await page.setViewportSize({width,height:760});
+    assert.deepEqual(await page.evaluate(()=>probe()),[]);
+    for(const [fault,reason] of [['lookup','bullet-line-links'],['language','bullet-line-language'],
+      ['edition','bullet-line-links'],['label','bullet-line-text']])
+      assert.deepEqual(await page.evaluate(f=>probe(f),fault),[{section:'Traduceri',row:1,cell:3,reason,line:2}],fault);
+  }
+});
