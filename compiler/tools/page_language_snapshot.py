@@ -145,7 +145,6 @@ def _ranges(index, raw, html):
     if offset != len(raw):
         _fail('unclaimed response bytes')
     previous_page = 0
-    revisions = set()
     host = index['wiki'].removesuffix('wiktionary').replace('_', '-')
     prefix_offset = 0
     prefix_count = 0
@@ -164,9 +163,6 @@ def _ranges(index, raw, html):
                 (page.get('expanded_sha256') is not None and not _hash_string(page['expanded_sha256']))):
             _fail('invalid or nonascending exact page identity')
         previous_page = page['id']
-        if page['revision'] in revisions:
-            _fail('Duplicate selected revision on different response pages')
-        revisions.add(page['revision'])
         if not _integer(item['response_index']) or not _integer(item['response_page_index']):
             _fail('invalid response row index')
         batch, row = item['response_index'], item['response_page_index']
@@ -422,6 +418,14 @@ def _validated_payload(payload, wiki, namespace_sha256):
     count = len(index['records']) + _direct_records(index) + _revision_exteriors(index)
     if not 0 < count <= MAX_RECORDS:
         _fail('empty or oversized record inventory')
+    # A revision belongs to one page in this wiki. A corroborating exterior
+    # may describe exactly the same owner; it is not a second revision.
+    owners = {}
+    for role in ('records', 'direct_get_contexts', 'revision_exteriors'):
+        for row in index.get(role, ()):
+            page = row['page']
+            if owners.setdefault(page['revision'], page['id']) != page['id']:
+                _fail('Duplicate selected revision on different pages')
     return index, count
 
 
