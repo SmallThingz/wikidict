@@ -6288,6 +6288,9 @@ class ExternalRawShardTests(PreparedToolsFixture):
                 item=dict(wiki='testwiktionary',date='20260901',name=name,
                           url='https://dumps.wikimedia.org/testwiktionary/20260901/'+name,
                           size=len(data),sha1=hashlib.sha1(data).hexdigest())
+                (folder/'language-registry.tsv').write_text('# content-language\ten\nen\tEnglish\n')
+                # run_checked below owns all native commands in this retry fixture.
+                tool=root/'mock-launcher';tool.write_text('#!/bin/sh\nexit 1\n');tool.chmod(0o700)
                 work=root/'output/testwiktionary/20260901.shards';raw=root/'other/testwiktionary/20260901.raw-shards'
                 staging=root/'output/testwiktionary/20260901.building';merges=[];failed=False;builds=[]
                 def run(command):
@@ -6306,7 +6309,7 @@ class ExternalRawShardTests(PreparedToolsFixture):
                         self.assertTrue((work/'input/.complete.json').exists());self.assertTrue(raw.exists())
                         if failure=='merge' and not failed:failed=True;raise subprocess.CalledProcessError(1,command)
                         staging.mkdir();(staging/'fallback-pages.jsonl').write_text('')
-                        write_namespace_coverage(staging,sum(json.loads((x/'page-coverage.json').read_text())['pages_seen'] for x in shards))
+                        write_resume_merge_fixture(staging,shards,False)
                     elif blob_command(command,'verify-blobs') and Path(command[-1])==staging:
                         self.assertTrue(raw.exists())
                         if failure=='verify' and not failed:failed=True;raise subprocess.CalledProcessError(1,command)
@@ -6314,9 +6317,9 @@ class ExternalRawShardTests(PreparedToolsFixture):
                      patch.object(b,'source_fingerprint',return_value='source'),patch.object(b.time,'time',return_value=123), \
                      patch.object(b,'run_checked',side_effect=run),patch.object(b,'stage_seekable_dump',wraps=b.stage_seekable_dump) as repack:
                     with self.assertRaises(subprocess.CalledProcessError):
-                        b.build([item],root,root/'output','zig',1,raw_shard_root=root/'other')
+                        b.build([item],root,root/'output',str(tool),1,raw_shard_root=root/'other')
                     self.assertTrue((raw/'00000000/.verified').exists());self.assertTrue((work/'input/.complete.json').exists())
-                    b.build([item],root,root/'output','zig',1,raw_shard_root=root/'other')
+                    b.build([item],root,root/'output',str(tool),1,raw_shard_root=root/'other')
                     self.assertEqual(repack.call_count,1);self.assertEqual(len(builds),1);self.assertEqual(len(merges),2)
                     self.assertFalse(raw.exists());self.assertFalse(work.exists())
                     self.assertTrue((root/'output/testwiktionary/20260901/complete.json').is_file())
@@ -8441,6 +8444,60 @@ class BorrowedStagedInputTests(PreparedToolsFixture):
                         except self.RouteReached:pass
                         self.assertEqual(self.identities(borrowed),before)
                 self.assertEqual(stage.call_count,1)
+
+    def test_unreviewed_repack_checks_the_actual_writer_frames_before_dispatch(self):
+        # Same XML, self-consistent file hashes, different physical operands.
+        raw=b'<mediawiki><page>word</page></mediawiki>'
+        for mode in ('bad-start','missing-boundary','split-page','bad-count','hidden-delimiters'):
+            with self.subTest(mode=mode),tempfile.TemporaryDirectory() as td:
+                root=Path(td);item,cache=self.fixture(root);marker=cache/'.complete.json'
+                record=json.loads(marker.read_bytes()); dump=cache/'pages.xml.zst'; index=cache/'pages-index.txt.bz2'
+                split=raw.index(b'<page>') + (6 if mode=='split-page' else 0)
+                bodies=[raw[:split],raw[split:]]
+                if mode=='hidden-delimiters':
+                    first=raw.index(b'<page>')+2;last=raw.index(b'</page>')+2
+                    bodies=[raw[:first],raw[first:last],raw[last:]]
+                packed=[zstd.compress(body) for body in bodies];dump.write_bytes(b''.join(packed))
+                offsets=[]; at=0
+                for frame in packed:offsets.append(at);at+=len(frame)
+                if mode=='bad-start':offsets[0]=1
+                if mode=='missing-boundary':offsets.pop()
+                index.write_bytes(bz2.compress(b''.join(f'{start}:{i+1}:member{i}\n'.encode() for i,start in enumerate(offsets))))
+                if mode in ('bad-count','hidden-delimiters'):record['source_pages']=0
+                for key,path in [('dump',dump),('index',index)]:
+                    record[key+'_sha256']=b.sha256_file(path);record[key+'_size']=path.stat().st_size
+                record['archive_verification']=b._repack_stream_identity(record)
+                marker.write_text(json.dumps(record))
+                with zstd.open(dump,'rb') as joined:self.assertEqual(joined.read(),raw)
+                before=self.identities(cache)
+                with patch.object(b,'_build_locked',side_effect=AssertionError('invalid frames reached Writer routing')):
+                    with self.assertRaises(ValueError):b.build_locked([item],root,root/'out','not-run',staged_input_root=cache)
+                self.assertEqual(self.identities(cache),before)
+
+    def test_corrupt_single_part_stage_cannot_strand_existing_writer_coordinates(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);item,cache=self.fixture(root)
+            index=cache/'pages-index.txt.bz2'
+            index.write_bytes(b'bad offsets')
+            downstream=cache.parent/'expander'
+            downstream.mkdir()
+            selected=downstream/'page-index.tsv'
+            selected.write_bytes(b'retained by the existing Writer')
+            before=self.identities(cache)
+            with patch.object(b,'stage_seekable_dump',side_effect=AssertionError('staged over existing coordinates')):
+                with self.assertRaises(ValueError):
+                    b.cached_shard_dump([item],root,cache.parent)
+            self.assertEqual(self.identities(cache),before)
+            self.assertEqual(selected.read_bytes(),b'retained by the existing Writer')
+
+    def test_owned_receipt_cannot_change_routing_count_without_changing_xml(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);item,cache=self.fixture(root);marker=cache/'.complete.json'
+            record=json.loads(marker.read_bytes());record['source_pages']=100001
+            marker.write_text(json.dumps(record));before=self.identities(cache)
+            with self.assertRaisesRegex(ValueError,'page count'):
+                b.cached_shard_dump([item],root,cache.parent)
+            self.assertEqual(self.identities(cache),before)
 
     def test_borrowed_payload_must_match_the_selected_original_without_repair(self):
         with tempfile.TemporaryDirectory() as td:
