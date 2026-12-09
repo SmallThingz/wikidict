@@ -534,6 +534,17 @@ class CorpusPublicationTest(unittest.TestCase):
                     self.assertEqual(writer.call_count,int(mode in ('valid','legacy-proofless','changed')))
                     self.assertFalse(args.output.exists())
 
+    def test_matching_literal_module_hash_cannot_authorize_xml_markup_in_its_extent(self):
+        from io import BytesIO
+        from module_source_audit import verify_module_extent
+        for raw,accepted in ((b'return 1\r\n',True),(b'return 1<',False)):
+            proof=(len(raw),hashlib.sha256(raw).digest())
+            if accepted:
+                verify_module_extent(BytesIO(raw),7,0,len(raw),False,proof)
+            else:
+                with self.assertRaisesRegex(ValueError,'Invalid XML in module source at page ID 7'):
+                    verify_module_extent(BytesIO(raw),7,0,len(raw),False,proof)
+
     def test_physical_module_source_preflight_stays_bound_until_publication(self):
         from module_source_audit import read_module_inventory
         retained=Path(__file__).with_name('testdata')/'it-nero227'
@@ -1115,7 +1126,7 @@ class CorpusPublicationTest(unittest.TestCase):
         for header in (b'',b'# dict-page-index-v2\tmultistream-bz2\n',b'# dict-page-index-v3\tmultistream-zstd\n'):
             with self.subTest(header=header), tempfile.TemporaryDirectory() as tmp:
                 root=Path(tmp); index=root/'page-index.tsv'; dump=root/'dump'
-                with dump.open('wb') as f:f.seek(int(stored[0]));f.write(b'&'+b'x'*(int(stored[1])-1))
+                with dump.open('wb') as f:f.seek(int(stored[0]));f.write(b'&amp;'+b'x'*(int(stored[1])-5))
                 def write(rows):
                     index.write_bytes(header+b''.join((b'0\t' if header else b'')+b'\t'.join(r)+b'\n' for r in rows))
                 for tag,expected in [(b'1',{}),(b'0',{'8':1})]:
@@ -1163,6 +1174,27 @@ class CorpusPublicationTest(unittest.TestCase):
                 with dump.open('rb') as f:
                     self.assertNotIn('raw_source_extents_checked',selected_index_census(index,dump_size=len(text),raw_dump=f))
                     self.assertEqual(f.tell(),0)
+
+    def test_partial_raw_preflight_checks_entire_xml_text_even_without_a_size_proof(self):
+        from page_index_audit import selected_index_census
+        from io import BytesIO
+        with tempfile.TemporaryDirectory() as td:
+            index=Path(td)/'page-index.tsv'
+            # A one-byte shift from an otherwise valid raw XML slice keeps the
+            # length/escape flag intact but includes the opening byte of </text>.
+            for body,escape in ((b'word',0),(b'x&amp;'+b'z'*65536,1)):
+                for proved in (False,True):
+                    for shift in (0,1):
+                        with self.subTest(escape=escape,proved=proved,shift=shift):
+                            raw=b'<text>'+body+b'</text>'
+                            proof=(f'\tmw-export-0.11-single-main-wikitext-v1\t{len(body)-4*escape}' if proved else '')
+                            index.write_text(f'{6+shift}\t{len(body)}\tA\t\t1\t2\tT\tU\twikitext\t0\t1\t{escape}{proof}\n')
+                            if shift:
+                                with self.assertRaisesRegex(ValueError,'XML.*ordinal 0'):
+                                    selected_index_census(index,dump_size=len(raw),raw_dump=BytesIO(raw))
+                            else:
+                                result=selected_index_census(index,dump_size=len(raw),raw_dump=BytesIO(raw))
+                                self.assertEqual(result['raw_source_extents_checked'],1)
 
     def test_stream_completion_count_cannot_hide_a_shared_current_revision_before_encoding(self):
         class AtWriter(Exception): pass
@@ -1459,7 +1491,7 @@ class CorpusPublicationTest(unittest.TestCase):
                 bad = mode in ('changed-tail','invalid-digest','wrong-empty','comment')
                 with patch('validate_corpus.subprocess.run',side_effect=WriterReached()) as writer:
                     if bad:
-                        with self.assertRaisesRegex(ValueError,'main text SHA-1'):validate(args)
+                        with self.assertRaisesRegex(ValueError,'XML markup inside.*ordinal 1' if mode=='comment' else 'main text SHA-1'):validate(args)
                         writer.assert_not_called()
                     else:
                         with self.assertRaises(WriterReached):validate(args)

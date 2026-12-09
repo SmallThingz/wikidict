@@ -364,7 +364,7 @@ class VerifyWikimediaTest(unittest.TestCase):
         index = self.root / 'index'
         lines = []
         for n in range(100):
-            lines.append(f'0\t1\tword{n}\t\t{n}\t{100+n}\ttime\tuser\twikitext\t0\t1\t0\n')
+            lines.append(f'0\t1\tword{n}\t\t{n+1}\t{100+n}\ttime\tuser\twikitext\t0\t1\t0\n')
         lines += ['0\t1\tredirect\ttarget\t101\t201\ttime\tuser\twikitext\t0\t1\t0\n',
                   '0\t1\tModule:M\t\t102\t202\ttime\tuser\tScribunto\t828\t1\t0\n']
         index.write_text(''.join(lines))
@@ -382,7 +382,9 @@ class VerifyWikimediaTest(unittest.TestCase):
         self.assertEqual(hashlib.sha256(header).hexdigest(),'c1d4919428f2172ce5d497c56bfd767691954e2a436766efac73ebe93c40bf07')
         # Preserve the original Chinese siteinfo. The single controlled page
         # expands identically in the two API doubles; wording is not identity.
-        prefix = header[:header.index(b'</mediawiki>')] + b'<page><revision><text>'
+        prefix = (header[:header.index(b'</mediawiki>')] + b'<page><title>one</title><ns>0</ns><id>1</id>'
+                  b'<revision><id>2</id><timestamp>T</timestamp><contributor><username>u</username></contributor>'
+                  b'<model>wikitext</model><text>')
         dump = self.root/'dump.xml'
         dump.write_bytes(prefix+b'one</text></revision></page></mediawiki>')
         (self.root/'page-index.tsv').write_text(f'{len(prefix)}\t3\tone\t\t1\t2\tT\tu\twikitext\t0\t1\t0\n')
@@ -464,9 +466,14 @@ class VerifyWikimediaTest(unittest.TestCase):
         # Controlled adjacent rows: an actual empty wikitext page and a
         # suppressed revision can share identical physical length/offset.
         index = self.root / 'page-index.tsv'
-        offset, xml = sample_dump('gvwiktionary', b'')
-        index.write_bytes(row + f'\n{offset}\t0\tEmpty\t\t1\t10\tT\tu\twikitext\t0\t1\t0\n'.encode()
-                          + f'{offset}\t0\tWithheld\t\t2\t20\tT\tu\twikitext\t0\t0\t0\n'.encode())
+        # Retain the actual catalog identity, not its offset into a different
+        # file. The controlled JSON text has the same XML-escape requirement.
+        text = b'"&amp;"'
+        offset, xml = sample_dump('gvwiktionary', text)
+        config_row = b'\t'.join([str(offset).encode(), str(len(text)).encode(), *fields[2:]])
+        end = offset + len(text)
+        index.write_bytes(config_row + f'\n{end}\t0\tEmpty\t\t1\t10\tT\tu\twikitext\t0\t1\t0\n'.encode()
+                          + f'{end}\t0\tWithheld\t\t2\t20\tT\tu\twikitext\t0\t0\t0\n'.encode())
         dump = self.root / 'dump.xml'
         dump.write_bytes(xml)
         (self.root / 'manifest.jsonl').write_text('')

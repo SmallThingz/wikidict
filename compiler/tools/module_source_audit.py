@@ -5,7 +5,7 @@ import os
 import re
 
 from audit_checkpoint import file_binding
-from raw_export_extents import decode_extent, observe_current_revision, read_extent_chunks
+from raw_export_extents import decode_extent, observe_current_revision
 
 
 def read_module_inventory(path):
@@ -145,12 +145,8 @@ def verify_module_extent(stream, page_id, offset, length, decode, proof):
 
     stream.seek(offset)
     label = f'module source at page ID {page_id}'
-    if decode:
-        decode_extent(stream, length, consume, label)
-    else:
-        for data in read_extent_chunks(stream, length, label):
-            if b'&' in data:
-                raise ValueError(f'Indexed decode flag disagrees with {label}')
-            consume(data)
+    # The digest binds content, not XML syntax. Even a literal slice with
+    # a matching manifest must not include part of the surrounding markup.
+    decode_extent(stream, length, consume, label, needs_decode=decode)
     if size != expected_size or digest.digest() != checksum:
         raise ValueError(f'Module source differs from producer manifest at page ID {page_id}')

@@ -92,7 +92,7 @@ class TemplateRows:
         if raw is not None:
             raw.seek(offset)
             self.compared += 1
-        check_indexed_payload(self, length, fields, f'template source at ordinal {ordinal}', full_read=True)
+        check_indexed_payload(self, length, fields, f'template source at ordinal {ordinal}')
         self.end += length
         self.checked += 1
         self.row = self.next_record()
