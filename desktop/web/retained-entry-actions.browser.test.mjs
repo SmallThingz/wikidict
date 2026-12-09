@@ -223,3 +223,48 @@ test('aasiak preserves the directional marks in the heading but resolves both st
     }
   }finally{await browser.close();}
 });
+
+test('Cungzcoj preserves each translation action when navigating from its authored heading destination',async()=>{
+  // Original Zhuang page 8549, revision 11170. Two source rows link to
+  // Chongzuo; matching a set of distinct targets would miss a dropped row.
+  const raw=await readFile(new URL('../../android/app/src/test/resources/za-cungzcoj.dpra',import.meta.url));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'22b6d17adefbdb2f10d9720fc37605eff4fe7d016834daa15046c3c51e5e6cde');
+  const {decode}=await import('./blob.js');
+  const entry=decode(raw,{kind:'language',title:'Cungzcoj',language:'Vahcuengh',language_code:'za'});
+  const web=fileURLToPath(new URL('./',import.meta.url));
+  const js=await build({stdin:{resolveDir:web,contents:"import {renderEntry,revealFragment} from './renderer.js';window.reader={renderEntry,revealFragment};"},bundle:true,format:'iife',write:false});
+  const css=await readFile(new URL('./style.css',import.meta.url),'utf8');
+  const rows=[['Vahgun','崇左'],['Fazyij','Chongzuo'],['Yinghyij','Chongzuo']];
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM||'/opt/brave-bin/brave',args:['--no-sandbox']});
+  try{
+    for(const width of [390,900]){
+      const p=await browser.newPage({viewport:{width,height:760},offline:true});
+      await p.setContent('<main class="entry" id="entry"></main>');await p.addStyleTag({content:css});await p.addScriptTag({content:js.outputFiles[0].text});
+      await p.evaluate(word=>{window.actions=[];entry.replaceChildren(reader.renderEntry(word,(...args)=>actions.push(args)));},entry);
+      const section=p.locator('details[id="Vahcuengh_(za)"]'), items=section.locator('ul').getByRole('listitem');
+      assert.equal(await items.count(),rows.length);
+      assert.equal(await section.locator('ol').getByRole('listitem').innerText(),'.');
+      // Start with the disclosure shut: the real fragment has to open its
+      // owner and focus the inner heading target, without activating a link.
+      await section.locator(':scope > summary').click({position:{x:2,y:2}});
+      assert.equal(await section.evaluate(el=>el.open),false);
+      assert.deepEqual(await p.evaluate(()=>[reader.revealFragment(entry,'toc'),document.activeElement.id,entry.querySelector('details').open]),[true,'toc',true]);
+      const ordered=[[section.locator('#toc').getByRole('link',{name:'Vahcuengh',exact:true}),'Vahcuengh']];
+      for(const [i,[language,term]] of rows.entries()){
+        const row=items.nth(i);assert.equal(await row.locator('.body').innerText(),language+': '+term);
+        for(const name of [language,term])ordered.push([row.getByRole('link',{name,exact:true}),name]);
+      }
+      const sent=[];
+      for(const [link,target] of ordered){
+        await p.keyboard.press('Tab');
+        assert.deepEqual(await link.evaluate(el=>{const r=el.getBoundingClientRect();return [document.activeElement===el,
+          el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),decodeURIComponent(el.hash.slice(1))];}),[true,true,target]);
+        assert.deepEqual(await p.evaluate(()=>actions),sent,'focus must not navigate');
+        await p.keyboard.press('Enter');sent.push([target]);
+        assert.deepEqual(await p.evaluate(()=>actions),sent,'one action per key press');
+        assert.equal(await section.evaluate(el=>el.open),true);
+      }
+      await p.close();
+    }
+  }finally{await browser.close();}
+});
