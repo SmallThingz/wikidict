@@ -20490,6 +20490,47 @@ class StagePartOrderTests(unittest.TestCase):
             order,checked=b.normal_repack_selection(items,work);self.assertIsNone(order);alias.unlink()
             with patch.object(b,'validated_staged_dump',wraps=b.validated_staged_dump)as validate:
                 self.assertEqual(b.cached_shard_dump(items,root,work,workers=2,_validated=checked).read_bytes(),original);self.assertEqual(validate.call_count,1)
+    def test_reuse_requires_the_selected_inputs_and_coordinates(self):
+        for existing,requested in [(None,b.STAGE_PART_ORDER_RANGE),(b.STAGE_PART_ORDER_RANGE,None)]:
+            with self.subTest(existing=existing),tempfile.TemporaryDirectory() as td:
+                root=Path(td);items,raw=self.fixture(root);work=root/'work';work.mkdir()
+                cache=work/'input'
+                dump=b.cached_shard_dump(items,root,work,workers=1,part_order=existing)
+                expected=lambda order:b''.join(raw[item['name']] for item in b.stage_part_items(items,order))
+                self.assertEqual(decode_staged_dump(dump),expected(existing))
+                self.assertNotEqual(expected(existing),expected(requested))
+                selected,checked=b.normal_repack_selection(items,work)
+                self.assertEqual(selected,existing)
+                keep=cache/'extraction-cache'/'owned';keep.parent.mkdir();keep.write_bytes(b'original')
+                def snapshot():
+                    return {p:(b._staged_path_stamp(p),p.read_bytes()) for p in cache.rglob('*') if p.is_file()}
+                before=snapshot()
+                with patch.object(b,'stage_seekable_dump',side_effect=AssertionError('must not re-stage')):
+                    # Different valid cache seen after planning, or a checked
+                    # cache passed to a consumer with a different selection.
+                    for memo in (None,checked):
+                        with self.assertRaisesRegex(ValueError,'selected inputs or part order'):
+                            b.cached_shard_dump(items,root,work,part_order=requested,_validated=memo)
+                    with self.assertRaisesRegex(ValueError,'selected inputs or part order'):
+                        b.cached_shard_dump([dict(item,size=item['size']+1) for item in items],root,work,
+                                            part_order=existing,_validated=checked)
+                    self.assertEqual(b.cached_shard_dump(items,root,work,part_order=existing,_validated=checked),dump)
+                self.assertEqual(snapshot(),before)
+
+    def test_invalid_single_part_repack_does_not_erase_nested_extraction(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);items,_=self.fixture(root);items=items[:1]
+            work=root/'work';work.mkdir()
+            dump=b.cached_shard_dump(items,root,work,workers=1)
+            cache=dump.parent
+            marker=cache/'.complete.json';marker.write_bytes(b'{partial')
+            saved=cache/'extraction-cache'/'completed';saved.parent.mkdir();saved.write_bytes(b'owned')
+            before={p:b._staged_path_stamp(p) for p in cache.rglob('*') if p.is_file()}
+            with self.assertRaisesRegex(ValueError,'extraction cache'):
+                b.cached_shard_dump(items,root,work,workers=1)
+            self.assertEqual(saved.read_bytes(),b'owned')
+            self.assertEqual(before,{p:b._staged_path_stamp(p) for p in cache.rglob('*') if p.is_file()})
+
     def test_numeric_and_legacy_bridge_exact_physical_digests(self):
         import index_original_dump as i
         for mode in [None,'page-range-v1']:

@@ -7834,27 +7834,31 @@ def cached_shard_dump(items, downloads, workspace, workers=4, *, part_order=None
     with build_phase(edition,date,'cache_verification') as result:
         if cache.is_symlink(): raise ValueError(f'Unsafe cached dump path: {cache}')
         input_hash=dump_input_fingerprint(items,part_order=part_order)
+        sensitive=effective_stage_part_order(items,STAGE_PART_ORDER_RANGE) is not None
+        record=None
         if _validated is not None:
             record,_=_checked_repack(items,cache,_validated)
-            result.update(cache_hit=True,compressed_bytes=record['dump_size'])
-            return dump
-        sensitive=effective_stage_part_order(items,STAGE_PART_ORDER_RANGE) is not None
-        if sensitive and marker.is_file():stage_part_order(read_small_json(marker))
-        if cache.is_dir() and not any(path.is_symlink() for path in (dump,index,marker)):
+        elif sensitive and marker.is_file():
+            stage_part_order(read_small_json(marker))
+        if _validated is None and cache.is_dir() and not any(path.is_symlink() for path in (dump,index,marker)):
             try:
                 record,_=validated_staged_dump(items,cache)
-                valid=True
-                if valid:
-                    result['cache_hit']=True
-                    result['compressed_bytes']=record['dump_size']
-                    print(f'Reusing verified staged dump: {dump}',flush=True)
-                    return dump
             except (OSError,ValueError,json.JSONDecodeError):
                 if reviewed_repack_census(items) is not None and _repack_has_consumers(workspace):
                     raise  # An existing consumer may depend on this exact repack.
+        if record is not None:
+            # A valid stage in isolation need not be the stage selected for
+            # this build. Never hand its offsets to the wrong workspace plan.
+            if record['version']!=DUMP_STAGING_VERSION or record['input_sha256']!=input_hash:
+                raise ValueError('Verified repack differs from selected inputs or part order')
+            result.update(cache_hit=True,compressed_bytes=record['dump_size'])
+            print(f'Reusing verified staged dump: {dump}',flush=True)
+            return dump
         result['cache_hit']=False
     if sensitive and _repack_has_consumers(workspace):
         raise ValueError('Existing workspace requires its authenticated staged dump; restore it before replay (existing files preserved)')
+    if os.path.lexists(cache/'extraction-cache'):
+        raise ValueError('Replacing the staged dump would discard its extraction cache; existing files preserved')
     if cache.exists():
         if not cache.is_dir(): raise ValueError(f'Unsafe cached dump path: {cache}')
         remove_artifact_tree(cache)
