@@ -197,6 +197,28 @@ test('fragment lookup falls back to the first nested owner without displacing an
   assert.equal((await follow('inline only')).dictionary,'local');
 });
 
+test('a first sibling body match is not a local hit when the origin lacks the headword',async()=>{
+  const [origin,body,section,last]=['origin','body','section','last'].map(language=>
+    member(language,[{title:language==='origin'?'another word':'shared'}],{language}));
+  const reads=[],entries={body:{sections:[{blocks:[{anchor:'shared_id'}]}]},
+    section:{sections:[{anchor:'shared_id'}]},last:{sections:[]}};
+  const follow=async(context,order,fragment)=>{
+    reads.length=0;
+    return (await readingLink(collections([origin,...order]),{context,title:'shared',fragment},
+      async hit=>{reads.push(hit.context);return entries[hit.context];})).dictionary;
+  };
+  assert.equal(await follow('origin',[body,section,last],'shared id'),'section');
+  assert.deepEqual(reads,['body','section']);
+  assert.equal(await follow('origin',[section,body,last],'shared id'),'section');
+  assert.deepEqual(reads,['section']);
+  assert.equal(await follow('body',[section,body,last],'shared id'),'body');
+  assert.deepEqual(reads,['body']);
+  entries.section.sections=[];
+  assert.equal(await follow('origin',[last,body,section],'shared id'),'body');
+  assert.deepEqual(reads,['last','body','section']);
+  assert.equal(await follow('origin',[last,body,section],'missing'),'last');
+});
+
 test('fragment lookup uses the same unique, visible pre-DPR5 headings as the reading view', async()=>{
   const title='shared',rows=[{title}];
   const views=collections(['Here','Older','Later'].map(language=>member(language,rows,{language})));

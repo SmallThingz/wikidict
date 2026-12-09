@@ -199,8 +199,11 @@ export async function exactWithFragment(views, args, read) {
     if (entry.sections.some(ownsHeading)) return 2;
     return legacyFragmentRank(entry,matchesId) || Number(needBody && (ownsNoteFragment(entry,args.fragment) || ownsDestination(entry.sections) || ownsDestination(entry.references)));
   };
-  if (rank(await read(first), true)) return first;
-  let bodyOwner;
+  const firstRank = rank(await read(first), true);
+  // Without a hit in the originating member, first is just a sibling.
+  // Only the actual local context may prefer a body to a sibling heading.
+  if (firstRank === 2 || (firstRank && first.context === args.context)) return first;
+  let bodyOwner = firstRank ? first : null;
   for (let hit = second; hit; hit = matches.next().value) {
     const priority = rank(await read(hit), !bodyOwner);
     if (priority === 2) return hit;

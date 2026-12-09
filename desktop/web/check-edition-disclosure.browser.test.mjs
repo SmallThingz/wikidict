@@ -6728,3 +6728,60 @@ test('keyboard sample cannot credit a word lookup as a section jump or vice vers
     views:[1,1],categories:{sample:1}},{nativeComparison:'no-reader-row'},[['member',{}]]);
   assert.equal(gate.fullLayoutAtBothWidths,true);assert.equal(gate.readerReviewPending,true);
 });
+
+test('Reader follows the German heading past a competing first sibling body and returns to the Greek link',async t=>{
+  const [nl,,de]=await greekMembers(), origin=await verifiedGreekMember();
+  origin.name='elwiktionary-20261001-'+origin.name;
+  const members=[origin,nl,de],views=collections(members),reads=[];
+  const title='Wiktionary',start='λέξη',heading='Κύριο_όνομα_2';
+  const fragment='.CE.9A.CF.8D.CF.81.CE.B9.CE.BF_.CF.8C.CE.BD.CE.BF.CE.BC.CE.B1_2';
+  assert.ok(!origin.rows.some(r=>r.title===title));
+  const load=(m,r)=>m.source.read(r.offset,r.length);
+  const read=async hit=>{
+    const entry=await readEntry(members,hit,load);reads.push(hit.context);
+    // Controlled dangling link and body-ID collision. The German destination
+    // and all indexes are the unmodified retained Reader/Writer resources.
+    if(hit.context===origin.id){
+      const span=entry.sections.flatMap(s=>s.blocks).flatMap(b=>b.spans).find(s=>s?.kind==='link'&&s.text);
+      span.target=title;span.target_fragment=fragment;
+    }else if(hit.context===nl.id){
+      const body=entry.sections.flatMap(s=>s.blocks).find(b=>b.kind==='paragraph');
+      assert.ok(body && !body.anchor);body.anchor=fragment;
+    }
+    return entry;
+  };
+  const page=await readerPage(t,{app:true,setup:async p=>{
+    await p.exposeFunction('memberRequest',async({type,args})=>{
+      if(type==='list')return members.map(m=>({id:m.id,name:m.name,count:m.rows.length,...m.metadata}));
+      if(type==='state')return {settings:{historyLimit:0,collapseOtherSections:false}};
+      if(type==='search')return {hits:search(views,args.query),hasDictionaries:true};
+      if(type==='read')return read(args);
+      assert.equal(type,'exact');return readingLink(views,args,read);
+    });
+    await p.addInitScript(()=>{window.Worker=class{
+      async postMessage({id,type,args}){
+        try{this.onmessage({data:{id,value:await window.memberRequest({type,args})}});}
+        catch(e){this.onmessage({data:{id,error:e.message}});}
+      }
+    };});
+  }});
+  await page.setViewportSize({width:420,height:720});
+  await page.getByRole('searchbox',{name:'Find a word'}).fill(start);
+  await page.getByRole('button',{name:'Open '+start,exact:true}).press('Enter');
+  const article=page.getByRole('article',{name:'Dictionary entry'});
+  const link=article.locator('a[href*="Wiktionary"][href*="_2"]');
+  await link.waitFor({state:'visible',timeout:4000});assert.equal(await link.count(),1);
+  const href=await link.getAttribute('href');reads.length=0;
+  await link.press('Enter');
+  await article.getByRole('heading',{name:title,level:1,exact:true}).waitFor({timeout:4000});
+  assert.equal(await article.locator('.entry-language').textContent(),de.metadata.language);
+  assert.deepEqual(reads,[nl.id,de.id,de.id]);
+  const focused=await article.evaluate((a,[heading,fragment])=>{
+    const s=a.querySelector('details[id="'+heading+'"]'),target=document.activeElement,r=target.getBoundingClientRect();
+    return [s?.open,target===s?.firstElementChild,target.id===fragment,r.height>0&&r.bottom>0&&r.top<innerHeight];
+  },[heading,fragment]);
+  assert.deepEqual(focused,[true,true,true,true]);
+  await article.getByRole('button',{name:'Back',exact:true}).press('Enter');
+  await page.waitForFunction(href=>document.activeElement?.closest('#entry a')?.getAttribute('href')===href,href,{timeout:4000});
+  assert.equal(await article.locator('h1').textContent(),start);assert.equal(reads.at(-1),origin.id);
+});
