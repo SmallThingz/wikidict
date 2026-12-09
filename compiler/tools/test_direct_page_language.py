@@ -67,6 +67,34 @@ class DirectPageLanguageTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'identity|namespace prefix'):
                         p._direct_records(index)
 
+    def test_french_direct_capture_cannot_loan_its_revision_to_another_page(self):
+        data = Path(__file__).with_name('testdata')
+        retained = data / 'fr-source-root-language01'
+        original = (retained / p.SNAPSHOT).read_bytes()
+        index = json.loads(original)
+        french = index['direct_get_contexts'][0]
+        self.assertEqual((1500057, 39726739, 'kobliha'),
+                         tuple(french['page'][key] for key in ('id', 'revision', 'title')))
+        for name in ('raw', 'expanded'):
+            self.assertEqual(french['page'][name + '_sha256'], digest((retained / (name + '.wikitext')).read_bytes()))
+        ns = data / 'fr-table-root' / 'namespace-registry.tsv'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, _, controlled = fixture(root)
+            source.write_bytes(original)
+            packed = p.pack_snapshot(source, ns, root/'original', wiki='frwiktionary', date='20261001')
+            self.assertEqual(packed.read_bytes(), original)
+            other = controlled['direct_get_contexts'][0]
+            other['receipt'] = other['receipt'].replace('test.wiktionary.org', 'fr.wiktionary.org')
+            index['direct_get_contexts'].insert(0, other)
+            write_json(source, index)
+            p.pack_snapshot(source, ns, root/'distinct', wiki='frwiktionary', date='20261001')
+            other['page']['revision'] = french['page']['revision']
+            write_json(source, index)
+            with self.assertRaisesRegex(ValueError, 'Duplicate selected revision'):
+                p.pack_snapshot(source, ns, root/'conflict', wiki='frwiktionary', date='20261001')
+            self.assertFalse((root/'conflict').exists())
+
     def test_complete_response_package_preserves_every_byte_and_absence(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
