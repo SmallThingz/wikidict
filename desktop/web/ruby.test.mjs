@@ -72,3 +72,32 @@ test('HTML ruby retains six native associations, RP fallbacks, actions and singl
   const link=nodes.find(x=>x.tagName==='A');assert.ok(link);link.listeners.click({preventDefault(){},stopPropagation(){}});assert.deepEqual(actions[0],['みぬんが#Yonaguni']);assert.ok(fragment.textContent.includes('女'));assert.ok(fragment.textContent.includes('んが'));
  }finally{globalThis.document=saved;}
 });
+
+test('plain Reader text retains the original Pa’O entry’s Japanese headword spellings and readings', async () => {
+  const {inlineText,entryClue} = await import('./preview.js');
+  const decoded = decode(payload,witness.metadata);
+  const expected = "女(み)ぬ子(んが) မွေးတဝ်းလဲ့ 女(み)ぬ子(が) မွေးတဝ်းလဲ့ 女(み)ぬ子(か゚) (minunga မွေးတဝ်းလဲ့ minuga မွေးတဝ်းလဲ့ minu'nga)\u00a0";
+  for (const entry of [real,decoded]) {
+    const headword = entry.sections[3].blocks[0];
+    assert.equal(inlineText(headword.spans),expected);
+    // The full article has a higher-priority definition. Exercise the same
+    // headword as the first eligible clue without claiming the article lacks it.
+    assert.equal(entryClue({title:entry.title,sections:[{blocks:[headword]}]}),expected.trim());
+    assert.equal(entryClue(entry),'လိုꩻမူႏ');
+  }
+});
+
+test('plain ruby fallback preserves source gaps, literal delimiters, nested readings and empty implicit annotations', async () => {
+  const {inlineText} = await import('./preview.js');
+  const leaf=(text,trail='')=>({kind:'text',text,trail});
+  const base=(spans,gap=[])=>({spans,gap_before:gap});
+  const annotation=(spans,more={})=>({gap_before:[],spans,explicit_fallback:false,fallback_before:[],fallback_after:[],...more});
+  const ruby=(bases,annotations,gap=[])=>({...leaf(''),ruby:{segments:[{gap_before:gap,bases,annotations}]}});
+  const inner=ruby([base([leaf('日')])],[annotation([leaf('ひ')])]);
+  const complex=ruby([base([leaf('二')]),base([inner],[leaf(' ')])],[
+    annotation([leaf('ふつ','か')],{gap_before:[leaf(' ')]}),annotation([]),
+    annotation([leaf('reading')],{explicit_fallback:true,fallback_before:[leaf('«')],fallback_after:[leaf('»')]})]);
+  assert.equal(inlineText([leaf('['),complex,leaf(']')]),'[二 日（ひ） （ふつか）«reading»]');
+  const loop=ruby([],[]);loop.ruby.segments[0].bases=[base([loop])];
+  assert.throws(()=>inlineText([loop]),/limit/);
+});
