@@ -279,8 +279,7 @@ function renderWord(){
     state.saved=previous;
     if(page==='saved'){
      // Reconcile this list without navigating: an admitted read still owns its reply.
-     const mounted=wordListMount;wordListMount=undefined;
-     try{mounted?.dispose();panel.replaceChildren();await wordList('saved');}
+     try{await refreshWordList('saved');}
      catch(refreshError){throw new AggregateError([error,refreshError],error.message);}
     }
    }
@@ -450,16 +449,45 @@ function wordButton(hit,owns,detail=wordDetail(hit)){
  b.setAttribute('aria-description',hit.clue?detail+'. '+hit.clue:detail);
  b.append(node('bdi',hit.title),node('small',detail));if(hit.clue)b.append(node('p',hit.clue));return b;
 }
+const removingRows={saved:new Set(),history:new Set()};
+let pendingListRemoval=Promise.resolve();
 function listedWordAction(which,hit,remove){
- const live=state[which];
- // Prefer the actual row. If a clue or timestamp changed since mounting,
- // accept its replacement, never a different label for the same raw key.
- let i=live.indexOf(hit);
- if(i<0)i=live.findIndex(item=>sameListedWord(item,hit));
- if(i<0)return;
- if(!remove)return open(live[i]);
- const next=live.slice();next.splice(i,1);state[which]=next;
- save();return returnToWordList(which,i);
+ const locate=rows=>{
+  const index=rows.indexOf(hit);
+  if(index>=0)return index;
+  const identity=key(hit);return rows.findIndex(item=>sameListedWord(item,hit,identity));
+ };
+ const rows=state[which],selected=rows[locate(rows)];
+ if(!selected)return;
+ if(!remove)return open(selected);
+ const queued=removingRows[which];
+ if(queued.has(hit)||queued.has(selected))return;
+ queued.add(selected);
+ // Serialize admitted removals. A second failed write must not restore a
+ // snapshot which already incorporates another uncommitted deletion.
+ const edit=pendingListRemoval.then(async()=>{
+  const live=state[which],i=locate(live);
+  if(i<0)return;
+  const heading=page===which?panel.firstElementChild:null;
+  if(heading)status('');
+  const next=live.slice();next.splice(i,1);state[which]=next;
+  try{await flushSave();}
+  catch(error){
+   if(state[which]===next){
+    state[which]=live;
+    // A newly entered list may already show the optimistic snapshot. The
+    // original mount still has its row and its focus; leave it undisturbed.
+    if(page===which && panel.firstElementChild!==heading){
+     try{await refreshWordList(which,{index:i,undo:true});}
+     catch(refreshError){throw new AggregateError([error,refreshError],error.message);}
+    }
+   }
+   throw error;
+  }
+  if(heading && heading.parentNode===panel && page===which)
+   await refreshWordList(which,{index:i});
+ }).finally(()=>queued.delete(selected));
+ pendingListRemoval=edit.catch(()=>{});return edit;
 }
 async function nativeWordList(which,heading){
  const owns=()=>page===which&&heading.parentElement===panel;
@@ -474,13 +502,22 @@ async function nativeWordList(which,heading){
   }));
  return wordListMount;
 }
-async function returnToWordList(which,index){
- const mount=await navigate(which);
- if(!mount)return;
- // Removing a focused row normally drops focus onto the body. A slow
- // replacement must not take it back from a control the user reached meanwhile.
- const active=document.activeElement;
- if(!active?.isConnected||active===document.body)mount.focusAfterRemoval(index);
+async function refreshWordList(which,removal){
+ // Replace only this list, not the route: an admitted read still owns its
+ // reply. Preserve a different surviving row if focus moved during the write.
+ const active=document.activeElement,sourceRow=removal && active?.closest?.('.word-row');
+ const row=sourceRow && panel.contains(sourceRow)?Array.from(panel.querySelectorAll('.word-row')).indexOf(sourceRow):-1;
+ const col=row<0?-1:Array.from(sourceRow.querySelectorAll('button')).indexOf(active);
+ const old=wordListMount;wordListMount=undefined;old?.dispose();panel.replaceChildren();
+ const mounting=wordList(which),heading=panel.firstElementChild,mount=await mounting;
+ if(!mount || page!==which || heading?.parentNode!==panel ||
+    (document.activeElement?.isConnected && document.activeElement!==document.body))return;
+ if(removal && col>=0 && (removal.undo || row!==removal.index)){
+  const offset=removal.undo?Number(row>=removal.index):-Number(row>removal.index);
+  const target=panel.querySelectorAll('.word-row')[row+offset]?.querySelectorAll('button')[col];
+  if(target){target.focus();return;}
+ }
+ if(removal && !removal.undo)mount.focusAfterRemoval(removal.index);
 }
 function wordList(which){title(which==='history'?'History':'Saved');
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)return nativeWordList(which,panel.lastElementChild);

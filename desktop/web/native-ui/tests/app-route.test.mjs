@@ -3134,3 +3134,40 @@ bounded('native word-list actions retain two language targets of the identical C
   assert.equal(h.replies.at(-1).language,owners[0].metadata.language);
   assert.equal(control(h.entry,'Bookmark').getAttribute('aria-pressed'),'false');
 });
+
+bounded('native list removals settle in order and a failed save restores a revisited list',async()=>{
+  const {retainedCherokeeMembers}=await import('../../cherokee-fixtures.mjs');
+  const members=await retainedCherokeeMembers(true),views=collections(members);
+  const hits=members.filter(m=>m.metadata.kind==='language').map(m=>exact(views,{context:m.id,title:'Abstinence'}));
+  const gates=[latch(),latch()],entered=[latch(),latch()],writes=[];
+  const lists=savedListPort(undefined,true),h=harness({wordLists:lists.api,dictionaryInputs:members,
+    storedState:{saved:hits,history:hits,settings:{historyLimit:10}},
+    holdSave:async snapshot=>{
+      const i=writes.length;writes.push(snapshot.saved.map(row=>row.context));
+      if(i<2){entered[i].resolve();await gates[i].promise;throw Error('Rejected save '+i);}
+    }});
+  await h.ready;await h.requestRoute('saved');
+  const mount=lists.mounted.at(-1),remove=(m,i)=>{
+    h.panel.dispatchEvent(Object.assign(new Event('click'),{leaf:m.removals[i]}));return lists.actions.at(-1);
+  };
+  const a=remove(mount,0);await entered[0].promise;
+  const b=remove(mount,1);
+  // Repeated activation while either write is admitted is not a retry after failure.
+  const duplicateA=remove(mount,0),duplicateB=remove(mount,1);
+  try{
+    assert.equal(writes.length,1);assert.equal(mount.freed,0,'No committed removal yet');
+    await h.requestRoute('history');await h.requestRoute('saved');
+    assert.deepEqual(Array.from(lists.mounted.at(-1).hits,r=>r.context),['unclassified']);
+    gates[0].resolve();await a;await entered[1].promise;
+    assert.deepEqual(Array.from(lists.mounted.at(-1).hits,r=>r.context),['english','unclassified']);
+    await h.requestRoute('history');const current=lists.mounted.at(-1);
+    gates[1].resolve();await b;
+    assert.equal(lists.mounted.at(-1),current);assert.equal(current.freed,0);assert.equal(h.status.textContent,'Rejected save 1');
+    // Each failed request removed only its own row, and neither was replayed.
+    assert.deepEqual(writes.map(rows=>Array.from(rows)),[['unclassified'],['english']]);
+    await h.requestRoute('saved');assert.deepEqual(Array.from(lists.mounted.at(-1).hits,r=>r.context),['english','unclassified']);
+    await remove(lists.mounted.at(-1),0);
+    assert.deepEqual(Array.from(lists.mounted.at(-1).hits,r=>r.context),['unclassified']);
+    assert.equal(writes.length,3);
+  }finally{gates.forEach(g=>g.resolve());await Promise.all([a,b,duplicateA,duplicateB]);}
+});
