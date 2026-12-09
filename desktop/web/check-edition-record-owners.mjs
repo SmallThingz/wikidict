@@ -725,7 +725,7 @@ export async function verifySourceBodyFragment(page,entry,witness) {
 // are selected independently. A matching edition name alone is not enough.
 const partitionInputs = new Map([
   ['zawiktionary', ['2b3bf6d319e35153067500c4c9cd48ee49aa71fb036f142cadb74ff86d392a24',
-    'za-prefix-owner/source-partitions.json','f8fd2000ae87555d7dd273ef9e2e579e2c80970beb76934e88d4622095a107c0']],
+    'za-prefix-owner/source-partitions.json','57e54088353c841f42e4361feb75f77368b9c538a753a5c74c3a462660e8bea0']],
   ['bewwiktionary', ['e96fd1781c6126ab043c91754024db525b315da986abe9de2c1c06258ab279eb',
     'bew-language-banners/source-partitions.json','208214e72fd26a116fda7966bd54367c99ed28a3f09b3499b48af56fa3b0da6b']],
 ]);
@@ -754,11 +754,26 @@ export async function datedSourcePartitions(edition,date,inventory,xmlCensus) {
   if(!input || inventory!==input[0])return null;
   const doc=JSON.parse(await reviewedInput(input[1],input[2]));
   assert.ok(doc.edition===edition && doc.date===date && doc.source_inventory_sha256===inventory);
-  return sourcePartitionReview(doc.pages.map(([, , title,...roles])=>({title,owners:roles.map(role=>{
+  return sourcePartitionReview(doc.pages.map(([page, , title,...roles])=>({title,owners:roles.map(role=>{
     assert.ok(Object.hasOwn(doc.providers,role),'Unreviewed source banner');
     const {code,section,level}=doc.providers[role];
-    return {code,section,level};
+    const runs=doc.direct_definitions?.[page]?.[role];
+    return runs===undefined ? {code,section,level} :
+      {code,section,level,definitions:{count:runs.length,sha256:definitionDigest(runs)}};
   })})));
+}
+
+// Ordered direct definition blocks only. Preserve literal text, Unicode scalar
+// link ranges and targets, and emphasis. Another section cannot supply them.
+function definitionDigest(runs) {
+  return createHash('sha256').update(JSON.stringify(runs)).digest('hex');
+}
+
+function sectionDefinitionsMatch(section, proof) {
+  if (!proof) return true;
+  const definitions=section.blocks.filter(b=>b.kind==='definition');
+  return definitions.length===proof.count && definitions.every(b=>b.path==='#') &&
+    definitionDigest(definitions.map(b=>flatSourceRuns(b.spans)))===proof.sha256;
 }
 
 // Evaluate a reviewer's source-derived partitions during ordinary decoding.
@@ -771,13 +786,15 @@ export function sourcePartitionReview(cases) {
     assert.ok(nonblank(title) && !byTitle.has(title) && typeof exhaustive==='boolean' &&
       Array.isArray(owners) && owners.length,'Invalid source partition case');
     const codes=new Map(), labels=new Map(), headings=new Set();
-    for (const [i,{code,section,heading,level=2}] of owners.entries()) {
+    for (const [i,{code,section,heading,level=2,definitions}] of owners.entries()) {
       assert.ok(nonblank(code) && nonblank(section) && !codes.has(code) && !labels.has(section) &&
         Number.isInteger(level) && level>=1 && level<=6,'Invalid or ambiguous source partition');
       if (heading!==undefined) {
         assert.ok(nonblank(heading) && !headings.has(heading),'Invalid or repeated source partition heading');
         headings.add(heading);
       }
+      if (definitions!==undefined) assert.ok(definitions && Number.isSafeInteger(definitions.count) && definitions.count>0 &&
+        typeof definitions.sha256==='string' && /^[0-9a-f]{64}$/.test(definitions.sha256),'Invalid source definition proof');
       codes.set(code,i);labels.set(section,{index:i,level});
     }
     byTitle.set(title,{index,codes,labels,exhaustive});
@@ -804,11 +821,11 @@ export function sourcePartitionReview(cases) {
       const review=byTitle.get(entry.title);
       if (!review || entry.kind!=='language') return;
       const {index,codes,labels,exhaustive}=review, row=state[index], own=codes.get(entry.language_code);
-      let matching=0, foreign=0;
+      let matching=0, foreign=0, ownSection;
       for (const section of entry.sections) {
         const label=labels.get(section.title);
         if (!label || section.level!==label.level) continue;
-        if (label.index===own) ++matching; else ++foreign;
+        if (label.index===own) { ++matching; ownSection=section; } else ++foreign;
       }
       let reason;
       if (own===undefined) {
@@ -816,30 +833,34 @@ export function sourcePartitionReview(cases) {
         ++row.unexpected;reason='unexpected-owner';
       } else {
         const stats=row.owners[own];++stats.rows;
-        const heading=cases[index].owners[own].heading;
+        const {heading,definitions}=cases[index].owners[own];
         const named=heading===undefined || entry.language===heading;
-        if (matching===1 && foreign===0 && named) ++stats.intact;
+        const intactOwner=matching===1 && foreign===0 && named;
+        const intact=intactOwner && sectionDefinitionsMatch(ownSection,definitions);
+        if (intact) ++stats.intact;
         if (stats.rows>1) reason='duplicate-owner';
         else if (!named) reason='different-heading';
         else if (foreign) reason='foreign-section';
         else if (matching!==1) reason=matching?'duplicate-section':'missing-section';
+        else if (!intact) reason='different-definitions';
       }
       if (reason && row.examples.length<4)
         row.examples.push({member,code:entry.language_code,matching,foreign,reason,
           ...(reason==='different-heading' && {heading:entry.language})});
     },
     finish(state,complete) {
-      const issues=[];let expected=0,matched=0;
+      const issues=[];let expected=0,matched=0,expectedDefs=0,matchedDefs=0;
       for (const [i,{title,owners}] of cases.entries()) {
         const row=state[i], unresolved=[];
         for (const [j,owner] of owners.entries()) {
           const {rows,intact}=row.owners[j];++expected;
-          if (rows===1 && intact===1) ++matched;else unresolved.push({...owner,rows,intact});
+          const n=owner.definitions?.count ?? 0; expectedDefs+=n;
+          if (rows===1 && intact===1) { ++matched; matchedDefs+=n; } else unresolved.push({...owner,rows,intact});
         }
         if (unresolved.length || row.unexpected)
           issues.push({title,unresolved,unexpected:row.unexpected,examples:row.examples});
       }
-      return {titles:cases.length,expected,matched,status:!complete?'incomplete-scan':issues.length?'different':'matched',issues};
+      return {titles:cases.length,expected,matched,...(expectedDefs ? {directDefinitions:{expected:expectedDefs,matched:matchedDefs}} : {}),status:!complete?'incomplete-scan':issues.length?'different':'matched',issues};
     }
   };
 }
