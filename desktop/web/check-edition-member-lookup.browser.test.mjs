@@ -8,6 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
+import {cherokeePins} from './cherokee-fixtures.mjs';
 
 const web=fileURLToPath(new URL('./',import.meta.url)), repo=path.resolve(web,'../..');
 const hash=b=>createHash('sha256').update(b).digest('hex');
@@ -742,10 +743,7 @@ test('edition intake distinguishes equal-count Cherokee redirects followed in di
   const root=path.join(tmp,'selection'),edition='chrwiktionary',sourceRoot=path.join(web,'testdata','chr-redirect');
   await mkdir(path.join(root,'languages'),{recursive:true});
   const files={},models=[];
-  for(const [stem,size,sha256] of [
-    ['a63b467cfe34b2b81bf4eda43f46823b638c6a991826756b803c86bb22eea3cf',4100,'02bf63c6f22891dd26b69fc71cfec79c8d5bd9dad7c805123d421dd72ddc0171'],
-    ['1372a3810da5224a8d1007de41ff5f9bc16030f824f09ed65e954e00a1ade1a6',8928,'ce11146ae96dc59d247d4dbd36b9162eba77d40eb6bba52e936072f75ee3911a'],
-    ['aliases',1088,'bcb8c77ae938fe9c95c4a43f22d259662bdac9ee6263bf89e7b7e3fd35a133e3']]){
+  for(const [,stem,size,sha256] of cherokeePins){
     const name=stem+'.wikblb.xz',member=(stem==='aliases'?'':'languages/')+name;
     const pin={size,sha256};files[member]=pin;await link(path.join(sourceRoot,name),path.join(root,member));
     const {source,index}=await openPublicationIndex(root,member,pin);
