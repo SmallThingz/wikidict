@@ -154,6 +154,28 @@ test('Web source intake rejects overlapping and reversed declared XML page range
 
 });
 
+test('an Igbo input pin cannot turn another project’s dated SQL into a local image table',async t=>{
+  const data=new URL('../../compiler/tools/testdata/ig-selected-figure-png/',import.meta.url);
+  const {jobs}=JSON.parse(gunzipSync(await readFile(new URL('dumpstatus.json.gz',data))));
+  const edition='igwiktionary',date='20261001';
+  const tables=['metacurrentdump','imagetable','imagelinkstable','linktargettable'];
+  const rows=tables.flatMap(job=>Object.entries(jobs[job].files).map(([n,f])=>[edition,date,n,f.size,f.sha1]));
+  const root=await mkdtemp(path.join(tmpdir(),'sql-project-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  async function verify(selected){
+    const raw=JSON.stringify({edition,date,status:'empty',blobs:0,publication_files:{},build_inputs:{files:selected}});
+    await writeFile(path.join(root,'complete.json'),raw);
+    const sorted=selected.toSorted((a,b)=>a[2]<b[2]?-1:1);
+    return verifyPublicationMetadata(root,edition,'empty',sha(raw),sha(JSON.stringify(sorted)));
+  }
+  assert.deepEqual(await verify(rows),[]);
+  for(const [role,project] of [['image','commonswiki'],['linktarget','enwikibooks'],['imagelinks','zh-min-nanwiktionary']]){
+    const crossed=rows.map(row=>row[2].endsWith('-'+role+'.sql.gz')?
+      [edition,date,row[2].replace(edition,project),row[3],row[4]]:row);
+    await assert.rejects(verify(crossed),/filename differs/);
+  }
+});
+
 test('foreign Wikimedia page XML cannot supply a legacy Wiktionary source', async t => {
   const data=new URL('../../compiler/tools/testdata/category-tree-siteinfo-element/capture.complete.json',import.meta.url);
   const {source_xml:s}=JSON.parse(await readFile(data));
