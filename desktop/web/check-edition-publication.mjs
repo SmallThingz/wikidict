@@ -966,6 +966,16 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
           BigInt('0x'+p.observed).toString(36)!==p.declared.replace(/^0+(?=.)/,''))){
       incomplete.attemptedXmlRevision={member:p.member,selectedMemberSha1:p.selected_member_sha1,pageId:p.page_id,
         revisionId:p.revision_id,namespace:p.namespace,field:p.field,declared:p.declared,observed:p.observed};
+      const w=p.matching_body_sha1;
+      // A size rejection may also have measured this one body's SHA-1.
+      // Both original base-36 declarations must equal the measured digest;
+      // none of these fields certifies the unread tail or a completed scan.
+      if(p.field==='bytes' && BigInt(p.declared)<=0xffffffffffffffffn && w &&
+        typeof w.observed==='string' && /^[0-9a-f]{40}$/.test(w.observed) &&
+        [w.slot,w.revision].every(h=>typeof h==='string' && /^[0-9a-z]{1,31}$/.test(h) &&
+          h.replace(/^0+(?=.)/,'')===BigInt('0x'+w.observed).toString(36))){
+        incomplete.attemptedXmlRevision.matchingBodySha1=w.observed;
+      }
     }
     return incomplete;
   }

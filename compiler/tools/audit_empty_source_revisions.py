@@ -21,18 +21,23 @@ REVIEW = Path(__file__).resolve().parents[1] / 'docs/empty-source-audit-2026-11-
 def audit_member(stream, review, source):
     pages = SourcePageAudit()
     fields, ids, revisions = Counter(), {}, {}
-    examples, previous, bad_pages = [], None, 0
+    examples, previous, bad_pages, size_with_matching_hashes = [], None, 0, 0
 
-    def record(page, revision, namespace, field, declared, observed):
-        nonlocal previous, bad_pages
+    def record(issue):
+        nonlocal previous, bad_pages, size_with_matching_hashes
+        page, field = issue['page_id'], issue['field']
+        if 'matching_body_sha1' in issue:
+            size_with_matching_hashes += 1
         fields[field] += 1
         if page != previous:
             previous = page
             bad_pages += 1
             if bad_pages <= 20:
-                examples.append(dict(page_id=page, revision_id=revision, namespace=int(namespace), differences={}))
+                examples.append(dict(page_id=page, revision_id=issue['revision_id'], namespace=issue['namespace'], differences={}))
         if bad_pages <= 20:
-            examples[-1]['differences'][field] = dict(declared=declared, observed=observed)
+            examples[-1]['differences'][field] = dict(declared=issue['declared'], observed=issue['observed'])
+            if 'matching_body_sha1' in issue:
+                examples[-1]['matching_body_sha1'] = issue['matching_body_sha1']
 
     reader = CompressedDigestReader(stream, sha256=True)
     with bz2.BZ2File(reader) as xml:
@@ -53,7 +58,7 @@ def audit_member(stream, review, source):
                 xml_sha256=source['sha256'], xml_sha1=reader.digest.hexdigest(), compressed_bytes=source['bytes'],
                 pages=n, distinct_current_revisions=n, source_availability=pages.source_availability,
                 matched_slot_sha1=pages.matched_main_text_sha1_rows, matched_revision_sha1=pages.matched_revision_sha1_rows,
-                mismatched_pages=bad_pages, mismatched_fields=dict(fields), examples=examples)
+                size_disagreements_with_both_hashes_matched=size_with_matching_hashes, mismatched_pages=bad_pages, mismatched_fields=dict(fields), examples=examples)
 
 
 def audit_selection(path, reviews):

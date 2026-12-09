@@ -46,7 +46,10 @@ class EmptySourceRevisionTests(unittest.TestCase):
             self.assertEqual((issues['pages'],issues['distinct_current_revisions'],issues['mismatched_pages']), (3,3,2))
             self.assertEqual(issues['mismatched_fields'],{'bytes':1,'slot_sha1':1,'revision_sha1':1})
             self.assertEqual((issues['matched_slot_sha1'],issues['matched_revision_sha1']),(2,2))
-            self.assertEqual(issues['examples'][0],dict(page_id=589,revision_id=4834,namespace=8,
+            actual = hashlib.sha1(b'#REDIRECT [[Template:All messages]]\n').hexdigest()
+            witness = dict(slot='aszrtp94kzk3lkzcbjeyq5f0ukvvcvo', revision='aszrtp94kzk3lkzcbjeyq5f0ukvvcvo', observed=actual)
+            self.assertEqual(issues['size_disagreements_with_both_hashes_matched'],1)
+            self.assertEqual(issues['examples'][0],dict(matching_body_sha1=witness,page_id=589,revision_id=4834,namespace=8,
                              differences={'bytes':{'declared':'35','observed':36}}))
             self.assertEqual(results[-1]['matched_revision_sha1'],3)
             # Neither the ordinary scan nor diagnostic collection can return
@@ -54,9 +57,27 @@ class EmptySourceRevisionTests(unittest.TestCase):
             with self.assertRaisesRegex(RevisionMetadataMismatch,'page 589, revision 4834'):
                 SourcePageAudit().read_member(io.BytesIO(a[0]),'aawiktionary')
             seen = Counter()
-            def observe(*args): seen.update([args[3]])
+            def observe(issue): seen.update([issue['field']])
             with self.assertRaisesRegex(RevisionMetadataMismatch,'3 revision metadata fields'):
                 SourcePageAudit().read_member(io.BytesIO(a[0]),'aawiktionary',on_revision_mismatch=observe)
             self.assertEqual(dict(seen),issues['mismatched_fields'])
             with self.assertRaisesRegex(ValueError,'standalone source census'):
                 SourcePageAudit().read_member(io.BytesIO(a[0]),'aawiktionary',on_revision_mismatch=observe,visit=lambda *a: None)
+
+    def test_size_contradiction_requires_two_eligible_matching_digests_on_this_body(self):
+        xml = export('aawiktionary',True)[0]
+        claim = b'aszrtp94kzk3lkzcbjeyq5f0ukvvcvo'
+        for old, new, matched in (
+                (b'bytes="35"', b'bytes="35"', True),
+                (b'bytes="35"', b'bytes="035"', False),
+                (b'sha1="'+claim+b'"', b'sha1="0"', False),
+                (b'sha1="'+claim+b'"', b'', False),
+                (b'<sha1>'+claim, b'<sha1>0', False),
+                (b'<sha1>', b'<sha1 deleted="deleted">', False),
+                (b'<sha1>', b'<content><role>aux</role></content><sha1>', False)):
+            with self.subTest(old=old,new=new):
+                with self.assertRaises(RevisionMetadataMismatch) as error:
+                    SourcePageAudit().read_member(io.BytesIO(xml.replace(old,new,1)),'aawiktionary')
+                issue = error.exception.issue
+                self.assertEqual((issue['page_id'],issue['revision_id'],issue['field']),(589,4834,'bytes'))
+                self.assertEqual('matching_body_sha1' in issue,matched)
