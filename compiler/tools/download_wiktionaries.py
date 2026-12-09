@@ -1139,8 +1139,8 @@ def main():
     parser.add_argument("--xml-only", action="store_true", help="Omit companion SQL snapshots")
     parser.add_argument("--plan", action="store_true", help="Resolve and save manifest without downloading dump files")
     parser.add_argument("--resume", action="store_true", help="Use the saved manifest, preserving snapshot dates across restarts")
-    parser.add_argument('--check-dumpstatus', nargs=2, metavar=('FILE','SHA256'),
-                        help='Verify a saved plan against the original dumpstatus JSON (plain or gzip) and its uncompressed SHA-256')
+    parser.add_argument('--check-dumpstatus', action='append', nargs=2, metavar=('FILE','SHA256'),
+                        help='Offline proof: repeat once per --wikis edition, in that order, with its original dumpstatus JSON (plain or gzip) and uncompressed SHA-256')
     parser.add_argument("--interwiki-map-only", action="store_true",
                         help="Capture the current siteinfo interwiki map for exactly one --wikis edition")
     parser.add_argument('--derive-reviewed-language-aliases', type=Path, metavar='SOURCE_MANIFEST',
@@ -1152,8 +1152,9 @@ def main():
     parser.add_argument('--input-manifest', type=Path, help='Explicit authenticated original or derived manifest for --resume')
     parser.add_argument('--input-manifest-sha256')
     args = parser.parse_args()
-    if args.check_dumpstatus and not (args.resume and args.plan and args.wikis and len(args.wikis) == 1):
-        parser.error('--check-dumpstatus requires --resume --plan and one --wikis edition')
+    if args.check_dumpstatus and not (args.resume and args.plan and args.wikis and
+            len(set(args.wikis)) == len(args.wikis) == len(args.check_dumpstatus)):
+        parser.error('--check-dumpstatus requires --resume --plan and one FILE SHA256 pair per distinct --wikis edition, in order')
     args.output = args.output.expanduser().resolve()
     if args.derive_reviewed_language_aliases is not None:
         if args.resume or args.plan or args.xml_only or args.interwiki_map_only or args.input_manifest is not None:
@@ -1195,7 +1196,17 @@ def main():
             registry_paths = None
         selected_files = select_manifest_files(manifest, args.wikis)
         if args.check_dumpstatus:
-            pin = check_saved_status(selected_files, JOBS[:1] if args.xml_only else JOBS, *args.check_dumpstatus)
+            # Parse the plan once. Each status is checked independently against just
+            # that wiki's rows. Retain only digests, not all decoded dump statuses.
+            groups = defaultdict(list)
+            for item in selected_files:
+                groups[item['wiki']].append(item)
+            pins = {}
+            for wiki, proof in zip(args.wikis, args.check_dumpstatus, strict=True):
+                try:
+                    pins[wiki] = check_saved_status(groups[wiki], JOBS[:1] if args.xml_only else JOBS, *proof)
+                except (OSError, ValueError, KeyError) as exc:
+                    raise ValueError(f'{wiki} dump status: {exc}') from exc
         selected_registries = selected_registry_rows(manifest, selected_files)
         if registry_paths is None:
             registry_paths = derived_registry_paths(manifest, args.output)
@@ -1205,7 +1216,8 @@ def main():
         if args.plan:
             print(f"{len(selected_files)} files in saved manifest")
             if args.check_dumpstatus:
-                print(f"{args.wikis[0]} source_inventory_sha256={pin}")
+                for wiki, pin in pins.items():
+                    print(f"{wiki} source_inventory_sha256={pin}")
         else:
             download_all(selected_files, args.output, args.connections)
         return
