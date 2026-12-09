@@ -910,13 +910,13 @@ class PublicationPageCoverageTests(unittest.TestCase):
             check(title,xml_title=title)
             check(title,xml_title=title+'x')
 
-    def test_alpha_index_check_needs_no_generation_tree_and_keeps_main_namespace_colons(self):
+    @contextmanager
+    def alpha_source(self):
         import download_wiktionaries as discovery
-        import verify_source_index as source_check
         wiki,date = 'testwiktionary','20261001'
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            index = base/'index.tsv'
+            index = base/'page-index.tsv'
             index.write_bytes(b'0\t0\tA:B C\t\t3\t7\tdate\tuser\twikitext\t0\t1\t0\n')
             sql = base/f'{wiki}-{date}-page.sql.gz'
             sql.write_bytes(gzip.compress(b"CREATE TABLE `page` (\n"
@@ -934,6 +934,11 @@ class PublicationPageCoverageTests(unittest.TestCase):
             status.write_text(json.dumps(dict(jobs=jobs)))
             items = discovery.files_from_status(wiki,date,discovery.JOBS,jobs)
             pin = discovery.source_inventory_sha256(items)
+            yield base, wiki, date, pin, status, sql, index
+
+    def test_alpha_index_check_needs_no_generation_tree_and_keeps_main_namespace_colons(self):
+        import verify_source_index as source_check
+        with self.alpha_source() as (base,wiki,date,pin,status,sql,index):
             def verify(source_pin=pin, index_pin=None):
                 return source_check.verify(wiki,date,source_pin,status,sql,index,index_pin)
             result = verify(index_pin=audit.file_sha256(index))
@@ -948,6 +953,42 @@ class PublicationPageCoverageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'local titles differ'):
                 verify()
             self.assertEqual(set(base.iterdir()),{status,index,sql})
+
+    def test_corpus_writer_admission_uses_its_own_namespace_generation_and_existing_index_pass(self):
+        import argparse
+        import validate_corpus as corpus
+        class WriterBoundary(Exception): pass
+        for variant in ('matched','wrong-revision','different-generation','no-registry'):
+            with self.subTest(variant), self.alpha_source() as (base,wiki,date,pin,status,sql,index):
+                dump = base/'pages.xml'
+                dump.write_bytes(b'')  # This controlled row has a zero-byte extent.
+                if variant == 'wrong-revision':
+                    index.write_bytes(index.read_bytes().replace(b'\t7\tdate',b'\t8\tdate'))
+                if variant != 'no-registry':
+                    routed = '20260901' if variant == 'different-generation' else date
+                    (base/'namespace-registry.tsv').write_text(f'# wikidict-namespace-registry-v1\n# wiki\t{wiki}\n'
+                        f'# dump-date\t{routed}\n# content-language\ten\n'
+                        '0\t\t\tcase-sensitive\t0\t1\t0\t\tmain\tdictionary_entries\n'
+                        '10\tTemplate\tTemplate\tfirst-letter\t0\t0\t0\t\tcompile_only\tstandard_build_input\n'
+                        '14\tCategory\tCategory\tfirst-letter\t0\t0\t0\t\tcompile_only\tstandard_build_input\n')
+                args = argparse.Namespace(builder='writer',verifier='verifier',dump=dump,expander_root=base,
+                    output=base/'edition',report=base/'report',workers=1,source_page_sql=sql,dumpstatus=status,source_inventory_sha256=pin)
+                with mock.patch.object(corpus.subprocess,'run',side_effect=WriterBoundary) as invoke, mock.patch.object(
+                        corpus,'selected_index_census',wraps=corpus.selected_index_census) as scan:
+                    if variant == 'matched':
+                        with self.assertRaises(WriterBoundary):
+                            corpus.validate(args)
+                        self.assertEqual(invoke.call_args.args[0][0],'writer')
+                        scan.assert_called_once()
+                        receipt = json.loads((args.report/'status.json').read_bytes())['selected_page_sql']
+                        self.assertEqual((receipt['source_inventory_sha256'],receipt['page_index_sha256'],receipt['matched_pages']),
+                                         (pin,audit.file_sha256(index),1))
+                    else:
+                        reason = {'wrong-revision':'latest revision','different-generation':'dump filename','no-registry':'namespace registry'}[variant]
+                        with self.assertRaisesRegex(ValueError,reason):
+                            corpus.validate(args)
+                        invoke.assert_not_called()
+                        self.assertNotIn('selected_page_sql',json.loads((args.report/'status.json').read_bytes()))
 
     def test_dated_page_sql_binds_every_id_before_browsing_with_partial_size_proof(self):
         with Fixture() as fixture, tempfile.TemporaryDirectory() as tmp:
