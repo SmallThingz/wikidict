@@ -5612,3 +5612,29 @@ test('retained Serbian аверз keeps its visible positional arguments open fo
     assert.match(await page.locator('main').innerText(),/предња страна новцу/);
   }
 });
+
+test('Greek study card reveals authored content instead of repeating its language heading',async t=>{
+  const root=new URL('../../compiler/src/encoder/testdata/el-feminismos-starred/',import.meta.url);
+  const [reader,source]=await Promise.all(['reader.json','raw.wikitext'].map(n=>readFile(new URL(n,root))));
+  assert.equal(createHash('sha256').update(reader).digest('hex'),'bc6f2ccd0b6eefa4f74049697296fb39262fb9c2f61cb6fd254d77645b9a42c7');
+  assert.equal(createHash('sha256').update(source).digest('hex'),'73c14ee93f4a87baf9d0ea19470b14d2c40b79699efe02988d27bc4ce094aa2f');
+  const [word]=JSON.parse(reader).entries;
+  assert.equal(word.title,'φεμινισμός');
+  assert.equal(word.sections[0].title,'Νέα ελληνικά (el)');
+  assert.ok(source.toString().includes('* κοινωνική και πολιτική [[αντίληψη]] και [[κίνημα]]'));
+  // The old Reader classified the authored sense as a list item. Do not
+  // invent a definition or rebuild it: resolve the six real visible runs
+  // independently of the card traversal, as in the stock native fallback.
+  const runs=[[1,1],[1,2],[2,1],[2,2],[3,1],[3,2]].map(([s,b])=>word.sections[s].blocks[b].spans
+    .map(span=>(span.text??'')+(span.trail??'')).join('').trim().replace(/\s+/gu,' '));
+  const expected=runs.join(' · ').slice(0,420);
+  assert.ok(expected.includes('κοινωνική και πολιτική αντίληψη και κίνημα'));
+  const hit={dictionary:'retained-greek-reader',context:'retained-greek-reader',title:word.title};
+  const page=await checkLearnCard(t,hit,word,undefined,expected);
+  await page.getByRole('button',{name:word.title+'. Reveal meaning',exact:true}).press('Enter');
+  await page.locator('.practice').getByRole('button',{name:'Read',exact:true}).click();
+  await page.getByRole('article',{name:'Dictionary entry'}).getByRole('heading',{name:word.title,exact:true}).waitFor();
+  const noun=page.locator('#entry summary').filter({hasText:/^\s*Ουσιαστικό\s*$/});
+  if(!await noun.evaluate(s=>s.parentElement.open))await noun.press('Enter');
+  assert.ok(await noun.evaluate(s=>s.parentElement.open && s.parentElement.innerText.includes('διεύρυνση του γυναικείου ρόλου')));
+});

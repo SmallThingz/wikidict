@@ -138,3 +138,15 @@ test('native-sized definition cards retain whole supplementary characters at the
  check(418,'a'.repeat(418)+'😀');
  check(419,'a'.repeat(419));
 });
+
+test('learn clues skip the heading actually used as the section summary, not a distinct heading',()=>{
+  const heading=block('heading',span('Language','',{bold:true})); heading.level=2;
+  const card=(sections)=>entryClue({title:'Word',sections});
+  const section=(...blocks)=>({title:'Language',level:2,blocks});
+  assert.equal(card([section(heading,block('paragraph',span('Etymology text')),block('list_item',span('Authored sense')))]),
+    'Etymology text · Authored sense');
+  assert.equal(card([section(heading)]),'Word');
+  assert.equal(card([section({...heading,anchor:'different'},block('paragraph',span('Later')))]),'Language');
+  assert.equal(card([section(heading,block('paragraph',span('Etymology')),block('definition',span('Exact meaning')))]),'Exact meaning');
+  assert.equal(card([section(block('paragraph',span('a'.repeat(419)+'😀tail')))]),'a'.repeat(419));
+});
