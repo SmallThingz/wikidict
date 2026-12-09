@@ -119,6 +119,30 @@ function checkWikibaseCapture(manifest) {
     assert.equal(inventory[full],inventory[terms],'Selected entity and term roles belong to different Wikibase captures');
 }
 
+async function checkRoutingSidecars(root, manifest, files) {
+  const checked = [];
+  for (const [name,key] of [['.interwiki-map.sha256','interwiki_map_sha256'],
+                             ['.auxiliary-snapshots.sha256.json','auxiliary_snapshot_sha256']]) {
+    if (!Object.hasOwn(files,name)) continue;
+    const interwiki = key === 'interwiki_map_sha256';
+    const raw = await verifyPublishedFile(path.join(root,name),files[name],'Publication metadata differs',interwiki ? 65 : 64*1024);
+    let selected;
+    if (interwiki) {
+      selected = raw.subarray(0,64).toString('latin1');
+      assert.ok(raw.length === 65 && raw[64] === 10 && validDigest(selected),'Invalid interwiki routing input digest');
+    } else {
+      selected = publicationJson(raw,name);
+      assert.ok(selected && typeof selected === 'object' && !Array.isArray(selected) &&
+        Object.entries(selected).every(([role,value])=>role && validDigest(value)), 'Invalid auxiliary routing input inventory');
+    }
+    assert.deepEqual(manifest[key],selected,'Published routing inputs disagree with '+name);
+    if (manifest.build_inputs && Object.hasOwn(manifest.build_inputs,key))
+      assert.deepEqual(manifest.build_inputs[key],selected,'Build routing inputs disagree with '+name);
+    checked.push(name);
+  }
+  return checked;
+}
+
 function publicationInventory(bytes, edition, status, sha, sourceHash) {
   assert.equal(digest(bytes), sha, `Published manifest changed for ${edition}`);
   const manifest = publicationJson(bytes, 'complete.json');
@@ -324,7 +348,7 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
   }
   if (status === 'empty') checkEmptyCatalog(names, files);
   const declared = ['languages.tsv', 'page-coverage.json', 'namespace-coverage.json'].filter(name => Object.hasOwn(files, name));
-  const evidence = {verifiedMetadata:[...declared]};
+  const evidence = {verifiedMetadata:[...declared, ...await checkRoutingSidecars(root,manifest,files)]};
   if (includePageCounts && claimsPageCount) {
     evidence.pageCounts = {inputPages:manifest.input_pages};
     if (sourceHash !== undefined) {
