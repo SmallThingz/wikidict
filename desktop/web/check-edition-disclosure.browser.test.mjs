@@ -7214,3 +7214,51 @@ test('Reader pages through all 315 retained Cherokee hits without decoding off-s
   const row=members.find(m=>m.id===wanted.context).rows.find(r=>r.title===wanted.title);
   assert.deepEqual(byteReads,[[row.offset,row.length]]);
 });
+
+test('edition review finds the escaped Esperanto accusative plural after the Ukrainian inflection table',async t=>{
+  const root=new URL('../../compiler/src/encoder/testdata/uk-tomato/',import.meta.url);
+  async function pinned(name,sha){
+    const bytes=await readFile(new URL(name,root));assert.equal(createHash('sha256').update(bytes).digest('hex'),sha);return bytes.toString('utf8');
+  }
+  const template=await pinned('imen-eo.xmlencoded.wikitext','7a21f8f7da976ce0ddc8ecb8f02b3888f09ece11cc764f11d41f57005088f99b');
+  const lines=template.split('\n'),close=lines.indexOf('|}');
+  assert.ok(close>0&&lines[close-2].includes('[[знахідний|З.]]'));
+  assert.match(lines[close-1],/\|\| bgcolor=&quot;#FFFFFF&quot; \| .*\{\{PAGENAME\}\}.*jn$/u);
+  const page=await readerPage(t);
+  const cases=[['english-reader123.json','3a250492b52fba2156e80159ad98f016e189ce190027bac76ef73800e3f75065','English'],
+    ['esperanto-reader123.json','c42e29ba9bc919451b88e8161c6fe98fb48575866ff2666c17010043193b6419','Esperanto']];
+  for(const [file,pin,language] of cases){
+    const reply=JSON.parse(await pinned(file,pin));assert.equal(reply.query,'tomato');assert.equal(reply.language,language);
+    for(const width of [390,1000]){
+      await page.setViewportSize({width,height:780});
+      const seen=await page.evaluate(async reply=>{
+        const {validate}=await import('/validate.js'),{renderEntry}=await import('/renderer.js');
+        const {entryTextProblems,expandArticleForInspection}=await import('/check-edition-text.js');
+        const entry=validate(reply).entries[0],main=document.querySelector('main');
+        main.replaceChildren(renderEntry(entry,()=>{}));expandArticleForInspection(main);
+        const fold=document.getElementById(entry.sections[1].anchor),wrap=fold.querySelector(':scope > .table-scroll'),table=wrap.querySelector('table');
+        const cells=[...table.rows].map(r=>[...r.cells].map(c=>c.innerText.trim()));
+        const audit=()=>entryTextProblems(entry,main.innerText,1,[],main).visibleTableTailExamples??[];
+        const examples=audit(),row=wrap.nextElementSibling,close=row?.nextElementSibling;
+        if(entry.language!=='Esperanto')return {cells,examples};
+        const residue=[row.innerText.trim(),close.innerText.trim()];
+        const body=row.querySelector('.body'),text=body.textContent;
+        // Genuine literal mentions, a detached closing marker, and hidden text
+        // cannot qualify a *painted* orphan cell; don't discard any user text.
+        const code=document.createElement('code');code.textContent=text;body.replaceChildren(code);
+        const quoted=audit();body.replaceChildren(text);
+        close.hidden=true;const hidden=audit();close.hidden=false;
+        row.before(document.createElement('hr'));const detached=audit();
+        return {cells,examples,residue,quoted,hidden,detached};
+      },reply);
+      if(language==='English'){
+        assert.deepEqual(seen.cells,[['однина','множина'],['tomato','tomatoes']]);assert.deepEqual(seen.examples,[]);
+      }else{
+        assert.deepEqual(seen.cells,[['відмінок','однина','множина'],['Наз.','tomato','tomatoj'],['З.','tomaton']]);
+        assert.deepEqual(seen.residue,['|| bgcolor="#FFFFFF" | tomatojn','|}']);
+        assert.deepEqual(seen.examples,[{section:'Морфосинтаксичні_ознаки_2',rows:3,lastRowCells:2,cellMarkup:seen.residue[0]}]);
+        assert.deepEqual([seen.quoted,seen.hidden,seen.detached],[[],[],[]]);
+      }
+    }
+  }
+});
