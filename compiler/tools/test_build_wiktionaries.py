@@ -4251,6 +4251,43 @@ class PublicationResumeTests(PublicationCompilerFixture):
                 self.assertEqual(reuse(1791731560), 'existing_output')
                 native.assert_not_called()
 
+    def test_completed_reuse_checks_actual_stored_compiler_and_routing_options(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(b, 'PROJECT', root), patch.object(b, 'run_checked') as native:
+                item, target, workspace = self.prepare(root)
+                manifest = target/'complete.json'
+                original = json.loads(manifest.read_bytes())
+                stored = target/b.BUILD_IDENTITY_NAME
+                routing = target/b.AUXILIARY_SHA_NAME
+                identity = original['build_inputs']
+                aux = original['auxiliary_snapshot_sha256']
+                # Both the selected manifest hash and every physical file
+                # digest can be valid while independent Writer records disagree.
+                for label, options, pins, replace_outer, error in [
+                        ('other deadline', dict(identity, expansion_timeout_ms=1), aux, False, 'stored build envelope'),
+                        ('other registry', identity, {**aux,'namespace-registry':'f'*64}, False, 'routing inputs'),
+                        ('coerced file size', dict(identity, files=[
+                            [*row[:3],float(row[3]),row[4]] for row in identity['files']]), aux, True, 'Build inputs')]:
+                    with self.subTest(label=label):
+                        doc = dict(original, publication_files=dict(original['publication_files']))
+                        if replace_outer: doc['build_inputs'] = options
+                        for path, value in [(stored,options),(routing,pins)]:
+                            data = (json.dumps(value,sort_keys=True)+'\n').encode()
+                            path.write_bytes(data)
+                            doc['publication_files'][path.name] = dict(size=len(data),sha256=hashlib.sha256(data).hexdigest())
+                        manifest.write_text(json.dumps(doc))
+                        with self.assertRaisesRegex(ValueError, error):
+                            b.build_locked([item],root,root/'output','zig',1)
+                        self.assertTrue((workspace/'sentinel').is_file())
+                for path, value in [(stored,dict(reversed(list(identity.items())))),(routing,aux)]:
+                    raw = json.dumps(value).encode()
+                    path.write_bytes(raw)
+                    original['publication_files'][path.name] = dict(size=len(raw),sha256=hashlib.sha256(raw).hexdigest())
+                manifest.write_text(json.dumps(original))
+                self.assertEqual(b.build_locked([item],root,root/'output','zig',1), 'existing_output')
+                native.assert_not_called()
+
     def test_existing_output_replays_auxiliary_inputs_once_after_verifying_downloads(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

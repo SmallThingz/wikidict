@@ -343,6 +343,25 @@ def read_sealed_report(path, entry, limit):
     return json.loads(_sealed_bytes(path, entry, limit))
 
 
+def same_build_value(left, right):
+    # Do not coerce JSON booleans to integer counts or native option values.
+    # Walk once without rendering two potentially large canonical envelopes.
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(same_build_value(value, right[key]) for key, value in left.items())
+    if isinstance(left, list):
+        return len(left) == len(right) and all(same_build_value(a, b) for a, b in zip(left, right))
+    return left == right
+
+
+def read_matching_build_inputs(path, entry, expected, limit):
+    recorded = read_sealed_report(path, entry, limit)
+    if not isinstance(recorded, dict) or not same_build_value(recorded, expected):
+        raise ValueError('Publication differs from its stored build envelope')
+    return recorded
+
+
 def namespace_totals(report, expected_rows, *, expected_routes=None, fallback_counts=None):
     if type(expected_rows) is not int or expected_rows < 0:
         raise ValueError('Missing expected namespace row count')
@@ -895,7 +914,7 @@ def verify_publication_build_time(root, manifest, files):
             raise ValueError('Publication build time differs from the stored expansion clock')
 
 
-def _check_routing_sidecars(root, manifest, files):
+def verify_publication_routing_inputs(root, manifest, files):
     # These are independent Writer records of the inputs used to route links
     # and namespaces. Older output inventories need not declare either file.
     for name, key in (('.interwiki-map.sha256', 'interwiki_map_sha256'),
@@ -924,7 +943,7 @@ def validate_publication_inventory(root, manifest, *, require_count=True):
     if not isinstance(files, dict) or '.incomplete' in files:
         raise ValueError('Invalid publication inventory')
     verify_publication_build_time(root, manifest, files)
-    _check_routing_sidecars(root, manifest, files)
+    verify_publication_routing_inputs(root, manifest, files)
     blobs = 0
     physical_root = root.resolve(strict=True)
     for name in files:

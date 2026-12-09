@@ -74,7 +74,7 @@ if '--python-tooling-json' in sys.argv:
         raise ValueError('Invalid controller Python tooling CLI')
     _CONTROLLER_TOOLING=selected_python_tooling({'python_tooling':json.loads(sys.argv[sys.argv.index('--python-tooling-json')+1])})
 
-from edition_publication import (language_headings, read_sealed_report, reviewed_page_index, validate_namespace_dispositions,
+from edition_publication import (language_headings, read_matching_build_inputs, read_sealed_report, reviewed_page_index, validate_namespace_dispositions,
                                  validate_publication_inventory, verify_excluded_fallbacks, verify_fallback_reason_counts, verify_fallback_sources, verify_namespace_inputs, verify_reviewed_namespaces)
 from build_artifact_root import validate_pipeline_paths, execution_paths, refuse_execution_destinations, repository_root_from_tool, producer_source_path, producer_source_inputs, source_inventory_key
 
@@ -2581,18 +2581,6 @@ def history(state, context, cfg=None):
     return rows
 
 
-def _same_build_value(left, right):
-    # Do not coerce JSON booleans to integer counts or native option values.
-    # Walk once without rendering two potentially large canonical envelopes.
-    if type(left) is not type(right):
-        return False
-    if isinstance(left, dict):
-        return left.keys() == right.keys() and all(_same_build_value(value, right[key]) for key, value in left.items())
-    if isinstance(left, list):
-        return len(left) == len(right) and all(_same_build_value(a, b) for a, b in zip(left, right))
-    return left == right
-
-
 def accept(cfg, edition, folder, phase, log_ref):
     require(phase and phase['status'] == 'success', 'Actual edition completion event missing')
     root = Path(cfg['output']) / edition / cfg['date']
@@ -2610,10 +2598,7 @@ def accept(cfg, edition, folder, phase, log_ref):
     files = metadata.get('publication_files')
     if isinstance(files, dict) and envelope.name in files:
         envelope_stamp = _file_stamp(_receipt_stat(envelope))
-        stored = read_sealed_report(envelope, files[envelope.name], builder.BUILD_ENVELOPE_MAX_BYTES)
-        require(isinstance(stored, dict) and _same_build_value(stored, raw_identity),
-                'Publication differs from its stored build envelope')
-        del stored
+        read_matching_build_inputs(envelope, files[envelope.name], raw_identity, builder.BUILD_ENVELOPE_MAX_BYTES)
     complete = builder.restore_publication_metadata(root, metadata)
     validate_publication_inventory(root, complete)
     require((complete['edition'], complete['date'], complete['now_unix']) == (edition, cfg['date'], cfg['now_unix']), 'Publication context mismatch')
