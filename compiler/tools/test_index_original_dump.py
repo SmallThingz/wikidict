@@ -345,6 +345,78 @@ class OriginalXmlParts(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'archive inventory'):
             select(root=self.base / 'changed')
 
+    def test_reviewed_physical_ranges_are_checked_before_install_and_on_reuse(self):
+        import copy
+        import json
+        from unittest.mock import patch
+        import edition_publication as publication
+        from build_wiktionaries import DUMP_STAGING_VERSION, _stage_seekable_dump, dump_input_fingerprint, validated_staged_dump
+        from index_original_dump import prepare_build_input, write_directory
+
+        wiki, date = 'testwiktionary', '20261001'
+        name = f'{wiki}-{date}-pages-meta-current.xml.bz2'
+        source = self.base / wiki / date
+        source.mkdir(parents=True)
+        chunks = [b'<mediawiki><page>first</page>', b'<page>second</page></mediawiki>']
+        packed = b''.join(bz2.compress(chunk) for chunk in chunks)
+        (source / name).write_bytes(packed)
+        item = dict(wiki=wiki, date=date, name=name, size=len(packed), sha1=hashlib.sha1(packed).hexdigest())
+        items = [item]
+        sha = lambda data: hashlib.sha256(data).hexdigest()
+        stage = dict(version=DUMP_STAGING_VERSION, input_sha256=dump_input_fingerprint(items))
+        _stage_seekable_dump(items, self.base, self.base, stage)
+        page_index = dict(bytes=1, sha256=sha(b'i'))
+        fresh = write_directory(items, self.base, self.base/'fresh.json', count_pages=True)
+        bridge = write_directory(items, self.base, self.base/'bridged.json', stage=stage, page_index=page_index)
+        self.assertEqual(fresh['parts'], bridge['parts'])
+        rows = fresh['parts'][0]['blocks']
+        self.assertEqual([r[2] for r in rows], list(map(len, chunks)))
+        xml_bytes = len(b''.join(chunks))
+        review = dict(size=len(packed), sha1=item['sha1'], pages=2, decoded_xml_sha256=sha(b''.join(chunks)),
+                      original_text_ranges=dict(xml_bytes=xml_bytes),
+                      original_bzip2_blocks_sha256=sha(json.dumps(rows, separators=(',', ':')).encode()))
+        reviews = self.base/'reviews.json'
+        reviews.write_text(json.dumps(dict(single_xml_members={name:review})))
+        with patch.object(publication, 'REVIEWED_SOURCE_PAGE_COUNTS', reviews):
+            for data, flags in [(fresh, {}), (bridge, dict(stage=stage, page_index=page_index))]:
+                case = self.base/('bridged' if flags else 'fresh')
+                case.mkdir()
+                desc, root = case/'map.json', case/'selected'
+                def store(record):
+                    buf = json.dumps(record).encode()
+                    desc.write_bytes(buf)
+                    return dict(path=str(desc), bytes=len(buf), sha256=sha(buf))
+                ref = store(data)
+                marker = prepare_build_input(root, desc, ref['sha256'], items, self.base, **flags)
+                self.assertEqual(validated_staged_dump(items, root)[0], marker)
+                for change in ('moved-byte', 'float-axis', 'xml-total', 'pages', 'float-archive-size'):
+                    with self.subTest(bridged=bool(flags), change=change):
+                        altered = copy.deepcopy(data)
+                        part = altered['parts'][0]
+                        pages = 2
+                        if change == 'moved-byte':
+                            part['blocks'][0][2] += 1
+                            part['blocks'][1][2] -= 1
+                        elif change == 'float-axis':
+                            part['blocks'][0][1] = float(part['blocks'][0][1])
+                        elif change == 'xml-total':
+                            part['xml_bytes'] = altered['xml_bytes'] = xml_bytes - 1
+                        elif change == 'pages':
+                            pages = 1
+                            if not flags:
+                                altered['source_pages'] = pages
+                        else:
+                            part['size'] = float(part['size'])
+                        changed = store(altered)
+                        options = {**flags, 'stage':dict(stage, source_pages=pages)} if flags else flags
+                        with self.assertRaises(ValueError):
+                            prepare_build_input(case/'new', desc, changed['sha256'], items, self.base, **options)
+                        self.assertFalse((case/'new').exists())
+                        installed = dict(marker, source_pages=pages, block_directory=changed)
+                        (root/'.complete.json').write_text(json.dumps(installed))
+                        with self.assertRaises(ValueError):
+                            validated_staged_dump(items, root)
+
     def test_single_archive_parallel_blocks_preserve_stream_order_and_recover_ambiguous_split(self):
         from unittest.mock import patch
         import index_original_dump as module

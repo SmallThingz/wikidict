@@ -10,7 +10,7 @@ import re
 import tempfile
 from pathlib import Path
 
-from edition_publication import selected_page_ranges
+from edition_publication import reviewed_archive_census, selected_page_ranges
 
 
 BLOCK = 0x314159265359
@@ -240,7 +240,7 @@ def page_range_order(items):
 
 
 def matches_archive_parts(items, parts, *, fresh, part_order=None):
-    if not isinstance(parts, list) or any(not isinstance(part, dict) for part in parts):
+    if not isinstance(parts, list) or any(not isinstance(p, dict) or type(p.get('size')) is not int for p in parts):
         return False
     manifest = ordered_parts(items)
     def identities(rows):
@@ -252,6 +252,28 @@ def matches_archive_parts(items, parts, *, fresh, part_order=None):
     # Existing descriptors pin their exact coordinates. Historical frame bridges
     # reproduce the old filename order; only fresh indexes can use page ranges.
     return actual == identities(manifest) or (fresh and actual == identities(page_range_order(manifest)))
+
+
+def check_reviewed_archive_coordinates(items, directory, source_pages):
+    """Bind a selected sidecar to the measured physical map, not just the archive name.
+
+    A pair of shifted decoded block lengths can preserve every file hash in
+    the input inventory and the total XML size, yet break a later range read.
+    Fresh and bridged inputs share physical blocks; their frame indexes do not.
+    """
+    census = reviewed_archive_census(items)
+    if census is None:
+        return
+    part, = directory['parts']  # caller matched the selected parts in order
+    size = census['original_text_ranges']['xml_bytes']
+    if (type(source_pages) is not int or source_pages != census['pages'] or
+            any(type(n) is not int or n != size for n in (part.get('xml_bytes'), directory.get('xml_bytes')))):
+        raise ValueError('Original block directory totals differ from reviewed XML')
+    # Same encoding as the block index producer; integer vs float, row order
+    # and physical bit offsets are all significant. Exclude unrelated metadata.
+    rows = json.dumps(part.get('blocks'), separators=(',', ':')).encode('ascii')
+    if hashlib.sha256(rows).hexdigest() != census['original_bzip2_blocks_sha256']:
+        raise ValueError('Original block coordinates differ from reviewed XML')
 
 
 def index_parts(items, downloads, workers=1, *, count_pages=False):
@@ -472,6 +494,7 @@ def prepare_build_input(root, output, block_sha256, items, downloads, stage=None
         marker.update(version='wikidict-original-bzip2-fresh-input-v1', source_pages=pages)
     else:
         marker = bridged_build_marker(marker, blocks.get('zstd_frame_bridge'), stage, page_index, items=items)
+    check_reviewed_archive_coordinates(items, blocks, marker['source_pages'])
     root.mkdir(mode=0o700)
     try:
         with tempfile.NamedTemporaryFile(mode='w', encoding='utf8', dir=root) as temporary:
