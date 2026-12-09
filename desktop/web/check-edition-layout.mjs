@@ -14,7 +14,7 @@ import {decode, decodeAlias} from './blob.js';
 import {activateLink,parityObservation} from './check-edition-viewport.mjs';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
 import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifyMemberLookup, verifySourceSense, reviewedBannerCheck, reviewedNativeLookup, sourcePartitionReview, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
-import {recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationInventory, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, extendDirectTables, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
+import {isAliasMember, isReaderMember, aliasOverlayKeys, aliasOverlayCollisions, recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationInventory, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, extendDirectTables, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(web, '../..');
@@ -125,6 +125,13 @@ const scans = new Map();
 const exclusions = new Map();
 function openEditionIndex(edition, root, name, authority) {
   return openPublicationIndex(root, name, authority, memberStamps.get(edition), exclusions.get(edition));
+}
+// Read the one shared overlay before its consuming members without changing
+// the order within either group. Resume uses exactly the same member prefix.
+function aliasFirst(members) {
+  const i=members.findIndex(([name])=>isAliasMember(name));
+  if(i>0)members.unshift(...members.splice(i,1));
+  return members;
 }
 const memberStamps = new Map(selected.map(([edition]) => [edition,new Map()]));
 function finishPublication(edition) {
@@ -302,7 +309,7 @@ if (saved) {
     assert.equal(row.completeHash, sha, 'Committed edition generation differs');
     assert.ok(validViewportCounts(row,true), 'Committed viewport counts or widths differ');
     const root = path.resolve(repo, relative);
-    const members = publicationMembers(await readPublicationManifest(root), edition, status, sha);
+    const members = aliasFirst(publicationMembers(await readPublicationManifest(root), edition, status, sha));
     const partial = row === saved.stat;
     const nextMember = partial ? saved.nextMember : members.length;
     const activeMember = partial ? saved.activeMember : null;
@@ -606,6 +613,9 @@ try {
     }
     const root = path.resolve(repo, relative);
     const {members,manifest:{date}} = publicationInventory(await readPublicationManifest(root),edition,selectedStatus,completeHash);
+    aliasFirst(members);
+    let overlayKeys;
+
     const checkBanner = reviewedBannerCheck(edition,date);
     const partitions = partitionsByEdition.get(edition);
     if (partitions) {
@@ -656,6 +666,22 @@ try {
       costs.memberInput+=performance.now()-memberStarted;
       if (index) {
         const kind = index.metadata.kind;
+        if (isAliasMember(member)) {
+          overlayKeys=aliasOverlayKeys(index);
+          stat.aliasOverlay ??= {member,sha256:authority.sha256,checked:0,collisions:0};
+        } else if (!active && stat.aliasOverlay && isReaderMember(member)) {
+          // On a later invocation re-open only the previously credited alias
+          // index when another direct index needs it. No repeated row renders.
+          if(!overlayKeys){
+            const [name,pin]=members[0];
+            assert.equal(name,stat.aliasOverlay.member);assert.equal(pin.sha256,stat.aliasOverlay.sha256);
+            overlayKeys=aliasOverlayKeys((await openEditionIndex(edition,root,name,pin)).index);
+          }
+          const result=aliasOverlayCollisions(overlayKeys,index);
+          stat.aliasOverlay.checked+=index.rows.length;
+          stat.aliasOverlay.collisions+=result.count;
+          if(result.count)await issue({completeHash,member,memberSha256:authority.sha256},{aliasOverlayCollision:result});
+        }
         const memberIdentity = {member, size:authority.size, sha256:authority.sha256,
           sourceSize:source.size, indexSha256:indexDigest(index), rows:index.rows.length, kind};
         const firstOrdinal = active?.nextOrdinal ?? 0;
