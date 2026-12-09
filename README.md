@@ -654,6 +654,14 @@ repeated for **every** selected compressed XML member, the checker hashes the
 original files in place and reads only their site headers. Every namespace ID,
 localized name and case rule must match, even for namespaces with no pages.
 Aliases and canonical names are not declared by these headers.
+
+To compare the actual pages before an output exists, add `--verify-xml-pages`
+to either command with all `--source-xml` members. This streams the compressed
+inputs once: each indexed page must occur once in its selected range, with
+matching namespace, title, redirect target, and current revision metadata.
+The report counts the main-text checksums, single-slot sizes and availability
+that the source can substantiate. It needs no unpacked copy, sense database or
+Reader. It does not verify staged byte offsets or compiled definitions.
 For a scheduled full validation, supply the same `--source-page-sql`,
 `--dumpstatus` and `--source-inventory-sha256` to `validate_corpus.py`. It uses
 the Writer's namespace registry to select the edition and checks the table in
