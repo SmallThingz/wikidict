@@ -45,7 +45,7 @@ export function createArticleRoute(load = loadBindings) {
     feedback.setAttribute('aria-atomic', 'true');
     root.append(head, host, pager, feedback, articleCredit(doc, entry));
 
-    let article, observer, frame, fontDirty = false, publication = 0;
+    let article, wasm, recovery, observer, frame, fontDirty = false, publication = 0;
     let width, height, first, end, count, step;
     const ownsRoot = () => current === route && root.parentNode === entryView;
     const attached = () => ownsRoot() && host.parentNode === root && host.isConnected;
@@ -62,6 +62,8 @@ export function createArticleRoute(load = loadBindings) {
       const owned = article;
       article = undefined;
       try {
+        if (recovery) win.removeEventListener('resize', recovery);
+        recovery = undefined;
         observer?.disconnect();
         observer = undefined;
         if (frame !== undefined) win.cancelAnimationFrame(frame);
@@ -90,8 +92,27 @@ export function createArticleRoute(load = loadBindings) {
     }
     function failed(error) {
       const unsupported = error instanceof Error && error.name === 'UnsupportedEntry';
+      const layout = error instanceof Error && error.name === 'ArticleLayoutError';
+      const row = first ?? restore ?? 0;
       stop(unsupported ? 'unsupported' : 'error',
         (unsupported ? 'Native article unsupported: ' : 'Native article error: ') + (error?.message || String(error)));
+      if (!layout || !wasm || !attached()) return;
+      // A row can overflow a narrow surface but fit the same article after
+      // rotation. Keep the failed surface hidden and wait for a different
+      // width or viewport height, not a change caused by the error notice.
+      const failedWidth = root.clientWidth, failedHeight = win.innerHeight;
+      function resizeRecovery() {
+        if (recovery !== resizeRecovery || !attached() || !root.clientWidth ||
+            (root.clientWidth === failedWidth && win.innerHeight === failedHeight)) return;
+        release();
+        host.hidden = false;
+        width = height = step = undefined;
+        try { mountPage(row); } catch (error) { failed(error); }
+      }
+      recovery = resizeRecovery;
+      observer = new win.ResizeObserver(resizeRecovery);
+      observer.observe(root);
+      win.addEventListener('resize', resizeRecovery);
     }
     function measure() {
       const w = host.clientWidth, h = host.clientHeight;
@@ -198,23 +219,8 @@ export function createArticleRoute(load = loadBindings) {
       if (link.kind === 'internal') onInternal(link.target, link.fragment);
       else if (link.kind === 'external') onExternal(link.target);
     }
-    const route = current = {
-      snapshot: () => live() ? first : undefined,
-      dispose() {
-        delete entryView.dataset.nativeArticle;
-        try { release(); } finally { root.remove(); }
-      },
-    };
-    entryView.append(root);
-    report('pending', 'Opening native article…');
-    try {
-      if (!win?.ResizeObserver) {
-        stop('unsupported', 'Native article sizing requires ResizeObserver.');
-        return;
-      }
-      const wasm = await load(win.location.origin);
-      if (!attached()) return;
-      const [w, h] = measure(), row = restore === undefined ? 0 : restore;
+    function mountPage(row) {
+      const [w, h] = measure();
       const mounted = mountDecodedEntry(wasm, host, entry, {width: w, height: h, firstRow: row, onLink});
       if (!attached()) { if (mounted.status === 'mounted') mounted.dispose(); return; }
       if (mounted.status === 'unsupported') {
@@ -233,6 +239,24 @@ export function createArticleRoute(load = loadBindings) {
       // never infer a row from a label or announce a successful section jump.
       publish(w, h, row, null, fragment && restore === undefined ?
         'The requested section could not be opened. Showing the beginning of the entry.' : '');
+    }
+    const route = current = {
+      snapshot: () => live() ? first : undefined,
+      dispose() {
+        delete entryView.dataset.nativeArticle;
+        try { release(); } finally { root.remove(); }
+      },
+    };
+    entryView.append(root);
+    report('pending', 'Opening native article…');
+    try {
+      if (!win?.ResizeObserver) {
+        stop('unsupported', 'Native article sizing requires ResizeObserver.');
+        return;
+      }
+      wasm = await load(win.location.origin);
+      if (!attached()) return;
+      mountPage(restore ?? 0);
     } catch (error) { failed(error); }
   }
 
