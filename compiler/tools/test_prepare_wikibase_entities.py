@@ -3,6 +3,7 @@ import copy
 import gzip
 import io
 import json
+import shutil
 from pathlib import Path
 import tempfile
 import unittest
@@ -109,6 +110,52 @@ class WikibaseCaptureTests(unittest.TestCase):
                 manifest.update(output_sha256=entities.digest(raw), output_bytes=len(raw))
             p.chmod(0o644)
             p.write_bytes(entities.document(manifest))
+
+    def test_selected_roles_require_one_replayed_capture_even_for_equal_output(self):
+        import build_wiktionaries as build
+        full, terms = entities.NAMES
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for name, revision in [('original', 100), ('later', 101)]:
+                data = self.data()
+                data['Q3']['lastrevid'] = revision
+                self.capture(root / name, fetcher=self.fetcher(data))
+            shutil.copytree(root / 'original', root / 'same')
+
+            def select(a, b):
+                return {role: root / name / entities.DIRECTORY / (role + '.tsv')
+                        for role, name in [(full, a), (terms, b)]}
+            original = select('original', 'original')
+            mixed = select('original', 'later')
+            for role in entities.NAMES:
+                self.assertEqual(original[role].read_bytes(), select('later', 'later')[role].read_bytes())
+            for verify in (build.verified_auxiliary_hashes, build.auxiliary_capture_identities):
+                with self.subTest(boundary=verify.__name__):
+                    expected = verify(original, self.wiki, self.date)
+                    self.assertEqual(verify(select('original', 'same'), self.wiki, self.date), expected)
+                    verify({terms: mixed[terms]}, self.wiki, self.date)
+                    with self.assertRaisesRegex(ValueError, 'different Wikibase captures'):
+                        verify(mixed, self.wiki, self.date)
+
+    def test_wikibase_role_language_matches_selected_native_namespace_catalog(self):
+        import build_wiktionaries as build
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.capture(root / 'source')
+            registry = root / 'namespace-registry.tsv'
+            header = f'# wikidict-namespace-registry-v1\n# wiki\t{self.wiki}\n# dump-date\t{self.date}\n'
+            for role in entities.NAMES:
+                selected = {'namespace-registry': registry,
+                            role: root / 'source' / entities.DIRECTORY / (role + '.tsv')}
+                with self.subTest(role=role):
+                    for lang in ('ar', 'en'):
+                        registry.write_text(header + '# content-language\t' + lang + '\n'
+                                            '0\t\t\tcase-sensitive\t0\t1\t0\t\tmain\tentries\n')
+                        if lang == 'ar':
+                            self.assertIn(role, build.verified_auxiliary_hashes(selected, self.wiki, self.date))
+                        else:
+                            with self.assertRaisesRegex(ValueError, 'Wikibase.*language.*namespace registry'):
+                                build.verified_auxiliary_hashes(selected, self.wiki, self.date)
 
     def test_both_packed_role_outputs_and_packed_companion_are_replayed(self):
         import build_wiktionaries as build

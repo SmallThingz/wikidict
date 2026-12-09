@@ -1571,6 +1571,16 @@ def auxiliary_artifact_digest(artifacts):
     return hashlib.sha256(json.dumps(artifacts,sort_keys=True,separators=(',',':')).encode()).hexdigest()
 
 
+WIKIBASE_PROVIDER_ROLES = frozenset(('wikibase-entities', 'wikibase-entity-terms'))
+
+
+def require_matching_wikibase_captures(by_role):
+    # Both manifests cover the complete logical capture. Compare inventories
+    # (or their digests), never storage paths or the two distinct TSV hashes.
+    if WIKIBASE_PROVIDER_ROLES <= by_role.keys() and by_role['wikibase-entities'] != by_role['wikibase-entity-terms']:
+        raise ValueError('Selected entity and term roles belong to different Wikibase captures')
+
+
 def auxiliary_capture_identities(snapshots, edition=None, date=None):
     manifests={};artifacts={}
     figures=validated_figure_tuple(snapshots,edition,date)
@@ -1580,6 +1590,7 @@ def auxiliary_capture_identities(snapshots, edition=None, date=None):
             _,inventory=capture
             manifests[name]=inventory[auxiliary_manifest_filename(name,Path(source))]
             artifacts[name]=auxiliary_artifact_digest(inventory)
+    require_matching_wikibase_captures(artifacts)
     return manifests,artifacts
 
 
@@ -2623,6 +2634,13 @@ def _validated_auxiliary_state(snapshots, edition=None, date=None, *, captured_s
                     raise ValueError(f'Auxiliary snapshot differs from provenance: {path}')
             if capture is not None:captures[name]=(capture[0],capture[1],manifest.name)
             hashes[name]=sha
+    wikibase_inventories = {}
+    for name in WIKIBASE_PROVIDER_ROLES & captures.keys():
+        record, inventory, _ = captures[name]
+        if namespace_language is not None and record['content_language'] != namespace_language:
+            raise ValueError('Wikibase content language differs from selected namespace registry: '+name)
+        wikibase_inventories[name] = inventory
+    require_matching_wikibase_captures(wikibase_inventories)
     if writer_language is not None and namespace_language is not None and writer_language != namespace_language:
         raise ValueError('Selected language registry content language differs from namespace registry')
     if 'figure-page-observations' in captures:
@@ -4620,9 +4638,6 @@ def cleanup_shard_workspace(workspace):
             cleanup_dead_private_shards(raw)
             remove_artifact_tree(raw)
     remove_artifact_tree(workspace)
-
-
-WIKIBASE_PROVIDER_ROLES = frozenset(('wikibase-entities', 'wikibase-entity-terms'))
 
 
 def wikibase_provider_only_change(before, after):
