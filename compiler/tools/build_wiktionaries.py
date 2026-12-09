@@ -10615,7 +10615,7 @@ def require_current_staging_version(path, version, metadata=None):
         if any(metadata.get(key)!=value for key,value in expected.items()):
             raise ValueError(f'Inconsistent publication dump transport at {path}')
 
-def publication_inventory(root, *, allow_raw=False, allow_fallback_pair=False, hash_member=None, existing_manifest=None):
+def publication_inventory(root, *, allow_raw=False, allow_fallback_pair=False, hash_member=None, existing_manifest=None, staging_parts=None):
     """Pin verified data bytes so resume cannot bless missing or changed output."""
     required={'languages.tsv','page-coverage.json','namespace-coverage.json'}
     fallback_names={FALLBACK_REPORT_NAME,FALLBACK_GZIP_NAME}
@@ -10629,7 +10629,10 @@ def publication_inventory(root, *, allow_raw=False, allow_fallback_pair=False, h
             if path.is_symlink():raise ValueError('Unsafe publication artifact: '+name)
             if path.is_dir():
                 # Reader indexes live beside root feature blobs or language blobs.
-                if name in ('.dict-cache','languages/.dict-cache'):continue
+                if name in ('.dict-cache','languages/.dict-cache'):
+                    if any(member.name.endswith(('.wikblb','.wikblb.xz','.xz.part')) for member in path.rglob('*')):
+                        raise ValueError(f'Unexpected publication payload in reader indexes: {path}')
+                    continue
                 if path.name=='.bundle-expander':raise ValueError('Transient compiler tree in publication')
                 pending.append(path)
             else:files.append(path)
@@ -10639,6 +10642,11 @@ def publication_inventory(root, *, allow_raw=False, allow_fallback_pair=False, h
         name=path.relative_to(root).as_posix()
         if path.is_symlink():raise ValueError('Unsafe publication artifact: '+name)
         if name in ('complete.json',VERIFIED_MARKER,VERIFIED_INVENTORY_NAME):continue
+        if staging_parts is not None and (name.endswith('.wikblb.xz.part') or name==FALLBACK_GZIP_NAME+'.part'):
+            stamp=path.lstat()
+            if not stat.S_ISREG(stamp.st_mode):raise ValueError('Invalid staging partial: '+name)
+            staging_parts[name]=index_identity(stamp)
+            continue
         if not path.is_file() or (name not in metadata and not name.endswith('.wikblb.xz') and
                                   not (allow_raw and name.endswith('.wikblb'))):
             raise ValueError('Unexpected publication artifact: '+name)
@@ -10999,12 +11007,12 @@ def _verified_xz_blocks(source, expected_size, compressed_digest, *, chunk_size=
             return
 
 
-def validate_verified_publication_inventory(staging, verified_compressed=None, *, alias_sources=None, empty_members=None):
-    expected, checked, _ = _verified_publication_inventories(staging, verified_compressed, allow_raw=True, alias_sources=alias_sources, empty_members=empty_members)
+def validate_verified_publication_inventory(staging, verified_compressed=None, *, alias_sources=None, empty_members=None, staging_parts=None):
+    expected, checked, _ = _verified_publication_inventories(staging, verified_compressed, allow_raw=True, alias_sources=alias_sources, empty_members=empty_members, staging_parts=staging_parts)
     return expected, checked
 
 
-def _verified_publication_inventories(staging, verified_compressed, *, allow_raw, alias_sources=None, empty_members=None):
+def _verified_publication_inventories(staging, verified_compressed, *, allow_raw, alias_sources=None, empty_members=None, staging_parts=None):
     """Return the logical seal, checked XZ members and the physical inventory checked against them."""
     path=artifact_path(staging/VERIFIED_INVENTORY_NAME)
     if not path.is_file() or path.is_symlink():
@@ -11022,7 +11030,7 @@ def _verified_publication_inventories(staging, verified_compressed, *, allow_raw
                 and (name != 'aliases.wikblb.xz' or alias_sources is None) and not (staging/name[:-3]).exists()):
             return _hash_existing_publication_member(name, path, empty_members=empty_members)
         return _hash_raw_publication_member(name, path, alias_sources, empty_members)
-    actual=publication_inventory(staging,allow_raw=allow_raw,allow_fallback_pair=True,hash_member=hash_member)
+    actual=publication_inventory(staging,allow_raw=allow_raw,allow_fallback_pair=True,hash_member=hash_member,staging_parts=staging_parts)
     allowed=set()
     for name,record in expected.items():
         relative=Path(name)
@@ -11060,6 +11068,11 @@ def _verified_publication_inventories(staging, verified_compressed, *, allow_raw
     required={'languages.tsv','page-coverage.json','namespace-coverage.json','fallback-pages.jsonl'}
     if not required.issubset(expected):raise ValueError('Verified inventory misses publication metadata')
     check_language_members(staging, actual)
+    for partial in staging_parts or ():
+        if partial==FALLBACK_GZIP_NAME+'.part':
+            if FALLBACK_REPORT_NAME not in actual:raise ValueError('Unresolved fallback compression partial')
+        elif partial.removesuffix('.xz.part') not in expected:
+            raise ValueError('Compression partial has no sealed dictionary member: '+partial)
     return expected, checked, actual
 
 
@@ -11211,16 +11224,10 @@ def _publish_verified_staging(staging, target, edition, date, compression_worker
     namespace_report = read_namespace_coverage(staging)
     alias_sources = _expected_alias_sources(namespace_report)
     empty_members = set()
+    staging_parts = {}
     def checked_inventory():
-        fallback_part = staging / (FALLBACK_GZIP_NAME + '.part')
-        if os.path.lexists(fallback_part):
-            if (fallback_part.is_symlink() or not fallback_part.is_file()
-                    or fallback_raw.is_symlink() or not fallback_raw.is_file()):
-                raise ValueError('Unresolved fallback compression partial')
-            unlink_artifact(fallback_part)
-        for part in staging.rglob('*.xz.part'):
-            unlink_artifact(part)
-        return validate_verified_publication_inventory(staging, alias_sources=alias_sources, empty_members=empty_members)
+        return validate_verified_publication_inventory(staging, alias_sources=alias_sources,
+            empty_members=empty_members, staging_parts=staging_parts)
     # On gzip-only resume, authenticate and bound decoded bytes before reading
     # report records. Plain staging keeps the original validation order.
     fallback_path = fallback_gzip if not fallback_raw.exists() and fallback_gzip.is_file() else fallback_raw
@@ -11231,6 +11238,12 @@ def _publish_verified_staging(staging, target, edition, date, compression_worker
     sealed,checked_compressed=authenticated if authenticated is not None else checked_inventory()
     require_completed_page_members(namespace_totals, sealed, namespace_report['namespaces'], empty_members=empty_members)
     if _staged_input_guard is not None:_staged_input_guard()
+    # Only a fully verified raw or compressed twin makes a partial expendable.
+    # Do not discard the sole recoverable bytes when an interrupted seal fails.
+    for name,stamp in staging_parts.items():
+        part=staging/name
+        if index_identity(part.lstat())!=stamp:raise ValueError('Staging partial changed: '+name)
+        unlink_artifact(part)
     if build_identity is not None:
         # Only authenticated merged bytes may replace the owned shard recovery copies.
         # Retire them before XZ, including a resume after earlier cleanup failed.
@@ -11259,12 +11272,6 @@ def _publish_verified_staging(staging, target, edition, date, compression_worker
         _compress_verified_publication(staging, pending, sealed, checked_compressed, workers)
     # Record the same physical bytes whose decoded contents passed the logical seal.
     _, compressed, inventory = _verified_publication_inventories(staging, checked_compressed, allow_raw=False)
-    # Reader index directories are excluded from the manifest. A misplaced blob
-    # there must still prevent staging from becoming a finished dictionary.
-    for cache in (staging/'.dict-cache', staging/'languages'/'.dict-cache'):
-        if cache.is_dir() and any(member.name.endswith(('.wikblb', '.wikblb.xz', '.xz.part'))
-                                  for member in cache.rglob('*')):
-            raise ValueError(f'Unexpected publication payload in reader indexes: {cache}')
     if compressed.keys() != logical:
         raise ValueError(f'Incomplete compressed publication: {staging}')
     fallback_decoded = sealed[FALLBACK_REPORT_NAME]
