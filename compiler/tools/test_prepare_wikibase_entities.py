@@ -298,6 +298,79 @@ class WikibaseCaptureTests(unittest.TestCase):
         self.assertEqual(replay({**response,'labels':{'ar':{**fallback,'for-language':'ar'}}})['label'],fallback)
         self.assertIsNone(replay({**response,'labels':{}})['label'])
 
+    def test_alias_and_direct_target_must_agree_on_the_canonical_entity(self):
+        # The full replies come from separate requests. Each carries its own
+        # valid receipt and exact redirect evidence; neither alone detects drift.
+        first = entity('Q30')
+        for target in (None, entity('Q31'), first):
+            with self.subTest(target=target and target['id']), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp) / 'capture'
+                fetch = self.fetcher({'Q20':first, 'Q30':target})
+                with patch.object(entities, 'BATCH_SIZE', 1):
+                    if target is first:
+                        (manifest, _), _ = self.capture(root, ('Q20', 'Q30'), fetch)
+                        self.assertEqual(manifest, entities.validate_snapshot(root / entities.DIRECTORY))
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'canonical target Q30'):
+                            self.capture(root, ('Q20', 'Q30'), fetch)
+                        self.assertFalse(any((root / entities.DIRECTORY).glob('*.manifest.json')))
+                self.assertEqual(fetch.calls, [('full', ['Q20']), ('full', ['Q30'])])
+
+    def test_aliases_must_project_identical_default_terms_at_the_same_revision(self):
+        # Either fallback could be returned individually. Only their joint
+        # use for the same revision, wiki and content language is contradictory.
+        a = {'language':'en', 'value':'name'}
+        b = {'language':'mul', 'value':'shared'}
+        full = entity('Q30', labels={'en':a, 'mul':b}, descriptions={'en':a, 'mul':b})
+        for field, alternate in (('labels',a), ('descriptions',a), ('labels',None), ('labels',b)):
+            def alter(result, mode, ids):
+                if mode == 'terms' and 'Q20' in ids:
+                    result['entities']['Q20'][field] = {'ar':alternate} if alternate else {}
+                return result
+            with self.subTest(field=field, alternate=alternate), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp) / 'capture'
+                fetch = self.fetcher({'Q10':full, 'Q20':full}, alter)
+                if alternate == b:
+                    # Two aliases are sufficient: no extra request for Q30.
+                    (manifest, _), _ = self.capture(root, ('Q10', 'Q20'), fetch)
+                    rows = (root / entities.DIRECTORY / 'wikibase-entity-terms.tsv').read_text().splitlines()
+                    observed = [(key, status, canonical, json.loads(payload))
+                                for key, status, canonical, payload in
+                                (row.split('\t', 3) for row in rows if not row.startswith('#'))]
+                    self.assertEqual(observed, [(key, 'E', 'Q30', {'label':b, 'description':b})
+                                                for key in ('Q10', 'Q20')])
+                    self.assertEqual(manifest['entity_count'], 2)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'resolved terms for .*Q30'):
+                        self.capture(root, ('Q10', 'Q20'), fetch)
+                    self.assertFalse(any((root / entities.DIRECTORY).glob('*.manifest.json')))
+                self.assertEqual(fetch.calls, [('full',['Q10','Q20']), ('terms',['Q10','Q20'])])
+
+    def test_reuse_rejects_conflicting_alias_terms_even_when_both_projections_are_sealed(self):
+        import build_wiktionaries as build
+        full = entity('Q30', labels={lang:{'language':lang, 'value':lang} for lang in ('mul','en')})
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'capture'
+            (manifest, _), _ = self.capture(source, ('Q10','Q20'), self.fetcher({'Q10':full,'Q20':full}))
+            root = source / entities.DIRECTORY
+            request, = (r for r in manifest['requests'] if r['mode'] == 'terms')
+            response = entities.parse_json((root / request['response']).read_bytes())
+            label = {'value':'en', 'language':'en'}
+            response['entities']['Q20']['labels']['ar'] = {**label, 'for-language':'ar'}
+            changed = entities.document(response)
+            self.rebind(root, request['response'], changed)
+            receipt = entities.parse_json((root / request['request']).read_bytes())
+            self.rebind(root, request['request'], entities.document({**receipt, 'raw_bytes':len(changed),
+                                                                      'raw_sha256':entities.digest(changed)}))
+            name = 'wikibase-entity-terms.tsv'
+            lines = (root / name).read_text().splitlines(keepends=True)
+            self.assertTrue(lines[-1].startswith('Q20\tE\tQ30\t'))
+            lines[-1] = 'Q20\tE\tQ30\t' + entities.compact({'label':label, 'description':None}) + '\n'
+            self.rebind(root, name, ''.join(lines).encode())
+            snapshots = {role:root/(role + '.tsv') for role in entities.NAMES}
+            with self.assertRaisesRegex(ValueError, 'resolved terms for .*Q30'):
+                build._validated_auxiliary_state(snapshots, self.wiki, self.date)
+
     def test_partial_missing_or_error_response_does_not_publish(self):
         cases = (
             lambda result, mode, ids: {'success': 1, 'entities': {}},
