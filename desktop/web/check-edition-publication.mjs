@@ -100,12 +100,32 @@ function verifySourceInventory(manifest, expected) {
   return review;
 }
 
+function checkWikibaseCapture(manifest) {
+  const inputs = manifest.build_inputs;
+  if (!inputs || !['auxiliary_capture_sha256','auxiliary_capture_artifact_sha256'].some(key=>Object.hasOwn(inputs,key)))
+    return; // Output-only legacy manifests do not attest a capture.
+  const full='wikibase-entities', terms='wikibase-entity-terms';
+  const outputs=inputs.auxiliary_snapshot_sha256, inventory=inputs.auxiliary_capture_artifact_sha256;
+  const tables = [outputs,inputs.auxiliary_capture_sha256,inventory];
+  const hasPublished = Object.hasOwn(manifest,'auxiliary_snapshot_sha256');
+  if (hasPublished) tables.push(manifest.auxiliary_snapshot_sha256);
+  for (const role of [full,terms]) {
+    if (!tables.some(t=>t && typeof t === 'object' && Object.hasOwn(t,role))) continue;
+    assert.ok(tables.every(t=>validDigest(t?.[role])), 'Incomplete Wikibase capture identity: '+role);
+    if (hasPublished) assert.equal(outputs[role],manifest.auxiliary_snapshot_sha256[role],
+      'Published Wikibase output differs from build inputs: '+role);
+  }
+  if (inventory?.[full] !== undefined && inventory?.[terms] !== undefined)
+    assert.equal(inventory[full],inventory[terms],'Selected entity and term roles belong to different Wikibase captures');
+}
+
 function publicationInventory(bytes, edition, status, sha, sourceHash) {
   assert.equal(digest(bytes), sha, `Published manifest changed for ${edition}`);
   const manifest = publicationJson(bytes, 'complete.json');
   assert.equal(manifest.edition, edition, 'Publication edition differs');
   assert.equal(manifest.status, status, 'Publication status differs');
   assert.ok(validPublicationDate(manifest.date), 'Invalid publication date');
+  checkWikibaseCapture(manifest);
   const sourceReview = sourceHash === undefined ? null : verifySourceInventory(manifest, sourceHash);
   const files = manifest.publication_files;
   assert.ok(files && typeof files === 'object' && !Array.isArray(files), 'Missing publication inventory');

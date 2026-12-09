@@ -816,7 +816,44 @@ def _check_empty_catalog(root, files, names):
         raise ValueError('Empty language catalog differs from selected inventory')
 
 
+WIKIBASE_PROVIDER_ROLES = frozenset(('wikibase-entities', 'wikibase-entity-terms'))
+
+
+def require_matching_wikibase_captures(by_role):
+    # Both manifests cover the complete logical capture. Compare inventories
+    # (or their digests), never storage paths or the two distinct TSV hashes.
+    if WIKIBASE_PROVIDER_ROLES <= by_role.keys() and by_role['wikibase-entities'] != by_role['wikibase-entity-terms']:
+        raise ValueError('Selected entity and term roles belong to different Wikibase captures')
+
+
+def _check_published_wikibase_capture(manifest):
+    inputs = manifest.get('build_inputs')
+    if not isinstance(inputs, dict):
+        return
+    captures = ('auxiliary_capture_sha256', 'auxiliary_capture_artifact_sha256')
+    if not any(key in inputs for key in captures):
+        return  # Older manifests with output hashes alone do not attest a capture.
+    outputs = inputs.get('auxiliary_snapshot_sha256')
+    manifests, inventories = (inputs.get(key) for key in captures)
+    tables = [outputs, manifests, inventories]
+    has_published = 'auxiliary_snapshot_sha256' in manifest
+    if has_published:
+        tables.append(manifest['auxiliary_snapshot_sha256'])
+    for role in WIKIBASE_PROVIDER_ROLES:
+        if not any(isinstance(table, dict) and role in table for table in tables):
+            continue
+        for table in tables:
+            value = table.get(role) if isinstance(table, dict) else None
+            if not isinstance(value, str) or not re.fullmatch('[0-9a-f]{64}', value):
+                raise ValueError('Incomplete Wikibase capture identity: '+role)
+        if has_published and outputs[role] != manifest['auxiliary_snapshot_sha256'][role]:
+            raise ValueError('Published Wikibase output differs from build inputs: '+role)
+    if isinstance(inventories, dict):
+        require_matching_wikibase_captures(inventories)
+
+
 def validate_publication_inventory(root, manifest, *, require_count=True):
+    _check_published_wikibase_capture(manifest)
     files = manifest.get('publication_files')
     if not isinstance(files, dict) or '.incomplete' in files:
         raise ValueError('Invalid publication inventory')

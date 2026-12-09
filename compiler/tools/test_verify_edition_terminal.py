@@ -26,6 +26,40 @@ def write_intake_control(root, files, **coverage):
 
 
 class EditionTerminalTests(unittest.TestCase):
+    def test_wikibase_publication_pair_is_checked_before_reader_staging(self):
+        entities, terms = 'wikibase-entities', 'wikibase-entity-terms'
+        outputs, manifests, inventories = ('auxiliary_snapshot_sha256', 'auxiliary_capture_sha256',
+                                           'auxiliary_capture_artifact_sha256')
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / 'original'
+            write_intake_control(root, [['testwiktionary', '20261001', 'dump.xml.bz2', 10, 'a'*40]])
+            doc = json.loads((root / 'complete.json').read_text())
+            def stage(label, pins):
+                doc['build_inputs'] = dict(files=doc['build_inputs']['files'], **pins)
+                raw = json.dumps(doc).encode()
+                (root / 'complete.json').write_bytes(raw)
+                return copy_publication(root, base / label, hashlib.sha256(raw).hexdigest())
+            selected = {outputs: {entities:'1'*64, terms:'2'*64}, manifests: {entities:'3'*64, terms:'4'*64},
+                        inventories: {entities:'5'*64, terms:'5'*64}}
+            doc[outputs] = selected[outputs]
+            stage('paired', selected)
+            doc[outputs] = {**selected[outputs], terms:'6'*64}
+            with self.assertRaisesRegex(CheckFailure, 'Published Wikibase output differs'):
+                stage('wrong-outputs', selected)
+            self.assertFalse((base / 'wrong-outputs').exists())
+            del doc[outputs]
+            stage('one-role', {key:{terms:table[terms]} for key, table in selected.items()})
+            stage('legacy', {outputs:selected[outputs]})
+            for label, key, table in [('different', inventories, {entities:'5'*64, terms:'6'*64}),
+                                      ('incomplete', manifests, {entities:'3'*64}),
+                                      ('missing-output', outputs, {terms:'2'*64}),
+                                      ('invalid', inventories, {entities:None, terms:None})]:
+                with self.subTest(label=label):
+                    with self.assertRaisesRegex(CheckFailure, 'Wikibase'):
+                        stage(label, {**selected, key:table})
+                    self.assertFalse((base / label).exists())
+
     def test_batch_rejects_other_source_inventory_before_staging_the_pinned_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
