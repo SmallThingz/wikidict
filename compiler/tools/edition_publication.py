@@ -149,6 +149,69 @@ def valid_auxiliary_digests(mapping):
                                              for role, value in mapping.items())
 
 
+# State and build identities retain full native role/source authority. Use the
+# existing prepared-seal metadata ceiling, not the small snapshot bound.
+BUILD_ENVELOPE_MAX_BYTES = 64 * 1024 * 1024
+NATIVE_ROLE_DETAILS_NAME = '.native-tool-roles.json.gz'
+NATIVE_ROLE_DETAILS_KEY = 'native_tool_roles_details'
+
+
+def _native_role_summary(roles):
+    if not isinstance(roles, dict) or not all(isinstance(row, dict) for row in roles.values()):
+        raise ValueError('Invalid native role provenance')
+    return {name: {key: value for key, value in row.items()
+                   if key not in ('source_paths', 'source_payload_files')}
+            for name, row in roles.items()}
+
+
+def _read_native_role_details(root, reference, max_bytes):
+    keys = {'version', 'member', 'size', 'sha256', 'decoded_size', 'decoded_sha256'}
+    if (not isinstance(reference, dict) or set(reference) != keys
+            or type(reference['version']) is not int or reference['version'] != 1
+            or reference['member'] != NATIVE_ROLE_DETAILS_NAME
+            or any(type(reference[key]) is not int or not 0 < reference[key] <= BUILD_ENVELOPE_MAX_BYTES
+                   for key in ('size', 'decoded_size'))
+            or reference['decoded_size'] > max_bytes or reference['size'] > max_bytes
+            or any(not isinstance(reference[key], str) or not re.fullmatch('[0-9a-f]{64}', reference[key])
+                   for key in ('sha256', 'decoded_sha256'))):
+        raise ValueError('Invalid native role detail reference')
+    path = Path(root) / NATIVE_ROLE_DETAILS_NAME
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as source:
+        before = os.fstat(source.fileno())
+        if not stat.S_ISREG(before.st_mode) or before.st_size != reference['size']:
+            raise ValueError('Invalid native role detail member')
+        encoded = source.read(reference['size'] + 1)
+        after = os.fstat(source.fileno())
+    fields = ('st_dev', 'st_ino', 'st_mode', 'st_size', 'st_mtime_ns', 'st_ctime_ns')
+    linked = path.lstat()
+    if (any(getattr(before, key) != getattr(after, key) or getattr(after, key) != getattr(linked, key)
+            for key in fields) or len(encoded) != reference['size']
+            or hashlib.sha256(encoded).hexdigest() != reference['sha256']):
+        raise ValueError('Native role detail member changed')
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(encoded), mode='rb') as source:
+            decoded = source.read(reference['decoded_size'] + 1)
+    except (EOFError, OSError, zlib.error) as error:
+        raise ValueError('Invalid native role detail encoding') from error
+    if (len(decoded) != reference['decoded_size']
+            or hashlib.sha256(decoded).hexdigest() != reference['decoded_sha256']):
+        raise ValueError('Native role detail decoded identity differs')
+    return json.loads(decoded.decode('utf-8'))
+
+
+def restore_publication_build_identity(root, identity, *, max_bytes=BUILD_ENVELOPE_MAX_BYTES):
+    """Recover full producing authority; runtime and state identities stay full."""
+    if not isinstance(identity, dict) or NATIVE_ROLE_DETAILS_KEY not in identity:
+        return identity
+    roles = _read_native_role_details(root, identity[NATIVE_ROLE_DETAILS_KEY], max_bytes)
+    if not same_build_value(identity.get('native_tool_roles'), _native_role_summary(roles)):
+        raise ValueError('Native role detail summary differs')
+    restored = dict(identity, native_tool_roles=roles)
+    del restored[NATIVE_ROLE_DETAILS_KEY]
+    return restored
+
+
 def verify_source_inventory(manifest, expected, *, root=None):
     inputs = manifest.get('build_inputs') if isinstance(manifest, dict) else None
     names = _verify_source_files(manifest, inputs, expected)
@@ -181,6 +244,14 @@ def verify_source_inventory(manifest, expected, *, root=None):
         if saved.keys() != inputs.keys() or any(
                 not same_build_value(value, inputs[key]) for key, value in saved.items() if key != 'files'):
             raise ValueError('Saved execution recipe differs from publication')
+    if root is not None and (NATIVE_ROLE_DETAILS_KEY in inputs or
+                             isinstance(files, dict) and NATIVE_ROLE_DETAILS_NAME in files):
+        ref = inputs.get(NATIVE_ROLE_DETAILS_KEY)
+        if (not isinstance(files, dict) or sidecar not in files or not isinstance(ref, dict)
+                or not same_build_value(files.get(NATIVE_ROLE_DETAILS_NAME),
+                                        {'size':ref.get('size'), 'sha256':ref.get('sha256')})):
+            raise ValueError('Unbound native role detail publication member')
+        restore_publication_build_identity(root, inputs)
     rows = inputs['files']
     # Dated WMF inputs declare their roles; pages-articles, for example, is
     # not a full-namespace source. Legacy inventories can name an XML directly.
@@ -845,7 +916,7 @@ def check_language_member_names(data, files):
 # root record may not be dropped from the authenticated file inventory.
 WRITER_IDENTITY_FILES = frozenset(('.build-inputs.json', '.build-now-unix.json',
                                    '.interwiki-map.sha256', '.auxiliary-snapshots.sha256.json',
-                                   '.native-tool-roles.json.gz'))
+                                   NATIVE_ROLE_DETAILS_NAME))
 
 
 def _check_reader_directory(directory, prefix, files, empty):
