@@ -154,6 +154,44 @@ class CorpusPublicationTest(unittest.TestCase):
                          "no_verifier_summary", "repeated_verifier_summary", "encoder_only_spoof", "missing_verified_field",
                          "malformed_verified", "duplicates_in_writer", "partial_writer_summary", "all_zero_records"))
 
+    def test_measured_reserved_header_distinguishes_missing_code_from_a_coded_heading(self):
+        # Writer24 retained Odia record. Only the verifier log and catalog are
+        # controlled here; bind the original file in place, not a new edition.
+        member = Path(__file__).resolve().parents[2]/'desktop/web/testdata/or-audio/3667.wikblb'
+        with member.open('rb') as f:
+            self.assertEqual(hashlib.file_digest(f, 'sha256').hexdigest(),
+                             'fa5327f158ffb72ba90b48b8233f693600c6351ed571726d6d425fc68b450057')
+            f.seek(0)
+            self.assertEqual(f.read(23), b'WIKBLB08\x01\0Unclassified\0')
+        name = 'languages/' + hashlib.sha256(b'Unclassified').hexdigest() + '.wikblb'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog = root/'languages.tsv'
+            catalog.write_bytes(b'heading\nUnclassified\n')
+            bindings = {name:file_binding(member), catalog.name:file_binding(catalog)}
+            def check(header, blobs):
+                metrics = dict(records=1, logical_bytes=member.stat().st_size, catalog_bytes=catalog.stat().st_size)
+                if header is not None:
+                    metrics['header_bytes'] = header
+                row = dict(schema='wikidict.verified-blob-reader-envelope.v1', kind='language',
+                           path=str(root/name), measurements=metrics)
+                lines = ['BLOB_READER_ENVELOPE '+json.dumps(row),
+                         'verified compiled blobs: language_blobs=1 language_records=1']
+                if blobs is not None:
+                    lines.append(f'unverified language data: blobs={blobs} records={blobs}')
+                log = root/'verifier.log'
+                log.write_text('\n'.join(lines)+'\n')
+                return compare_verified_counts(log, 0, {}, root, bindings)[2]
+            self.assertEqual(check(23,1), dict(blobs=1, records=1))
+            # The name alone never means an absent code: two extra metadata
+            # bytes allow a coded collection with the same literal heading.
+            self.assertEqual(check(25,0), dict(blobs=0, records=0))
+            self.assertEqual(check(None,0), dict(blobs=0, records=0))
+            self.assertIsNone(check(23,None))
+            for header, blobs in ((23,0),(25,1),(22,None)):
+                with self.subTest(header=header, blobs=blobs), self.assertRaisesRegex(ValueError, 'reserved.*header'):
+                    check(header,blobs)
+
     def test_unresolved_records_bind_to_the_reserved_member(self):
         # These are verifier *protocol* cases, not a replacement for its binary.
         member = 'languages/' + hashlib.sha256(b'Unclassified').hexdigest() + '.wikblb'

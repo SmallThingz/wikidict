@@ -1839,6 +1839,40 @@ class PublicationNamespaceTests(unittest.TestCase):
 
 
 class PagedCatalogTests(unittest.TestCase):
+    def test_bound_scan_enforces_published_language_owners_without_restricting_loose_readers(self):
+        # Installed native decoder response, passed through a controlled CLI.
+        # No executable, full Malagasy generation or new compilation is implied.
+        raw = (Path(__file__).resolve().parents[2]/'desktop/tests/fixtures/mg194-unclassified-ac.json').read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), 'd423e9cad04c1866d29ce59430080ecac1fd674f2657259949929524202cad0c')
+        entry, = json.loads(raw)['entries']
+        self.assertEqual((entry['title'],entry['language'],entry['language_code']), ('-ac','Unclassified',''))
+        for owner, code, records, error in [
+            ('Unclassified','',1,None), ('Unclassified','mg',1,None),
+            ('Unclassified ','',1,'unverified publication heading'), ('Unclassified','',0,'empty publication heading'),
+        ]:
+            with self.subTest(owner=owner,code=code,records=records), Fixture() as f:
+                f.language(owner, [dict(entry,language=owner,language_code=code)] if records else [])
+                def query(op,*parts):
+                    reply = f.query(op,*parts)
+                    if op == 'languages':
+                        reply.update(schema='dict.languages.v1')
+                        reply['accounting'][0].update(code=code, classification='language' if code else 'unverified')
+                    return reply
+                if error:
+                    with ExitStack() as stack:
+                        cp = audit.AuditCheckpoint(stack,f.root/'scan.db',{'test':'selected-owner'})
+                        self.assertEqual(audit.scan(f.root,query,checkpoint=cp,checkpoint_guard=lambda:None)['records'],records)
+                        # Even an existing inventory cannot bypass the selected
+                        # publication rule or require another Reader command.
+                        def no_query(*parts):
+                            self.fail(f'unexpected Reader request: {parts}')
+                        with self.assertRaisesRegex(audit.ScanError,error):
+                            audit.scan(f.root,no_query,publication=True,checkpoint=cp,checkpoint_guard=lambda:None)
+                    with self.assertRaisesRegex(audit.ScanError,error):
+                        audit.scan(f.root,query,publication=True)
+                else:
+                    self.assertEqual(audit.scan(f.root,query,publication=True)['records'],records)
+
     def test_catalog_code_binds_the_ordinary_export_even_with_the_same_heading_and_key(self):
         import zlib
         packed = (Path(__file__).resolve().parents[2] / 'desktop/tests/fixtures/zh-geoyigsimjo-reader.qz').read_bytes()
