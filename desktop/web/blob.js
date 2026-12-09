@@ -1017,7 +1017,7 @@ export function decodeAlias(bytes, rawKey) {
   return {alias,entry};
 }
 
-export async function buildIndex(source, {publication = false} = {}) {
+export async function buildIndex(source, {publication = false, onAlias} = {}) {
   let p=0, buffer=new Uint8Array(), start=-1;
   async function refill() {
     require(p < source.size, 'Truncated dictionary');
@@ -1083,6 +1083,7 @@ export async function buildIndex(source, {publication = false} = {}) {
     if(kind==='alias'){
       const {alias}=decodeAlias(await recordBytes(length),title);
       rows.push({title:alias.source_key,raw_key:title,source_kind:alias.source_kind,source_title:alias.source_title,offset:p,length});
+      onAlias?.(alias); // Inspect the decoded route without persisting it to the Reader index.
     }else{
       let magic = utf8.decode(await recordBytes(4));
       let header;

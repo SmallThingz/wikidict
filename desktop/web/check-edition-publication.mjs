@@ -7,7 +7,7 @@ import {lstat, open, readdir, readFile, realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {gunzipSync} from 'node:zlib';
 import {buildIndex} from './blob.js';
-import {publicationMemberStem, validPublicationDate} from './library.js';
+import {findRecord, publicationMemberStem, validPublicationDate} from './library.js';
 import {openSource, storageIsXz} from './xz.js';
 import {mainSourceCoverage, reviewedLanguageRecords} from './check-edition-record-owners.mjs';
 import {verifyFallbackReport} from './check-edition-fallback.mjs';
@@ -46,6 +46,63 @@ export function aliasOverlayCollisions(keys,index) {
     if(examples.length<8)examples.push({title:row.title,kind,ordinal,aliasOrdinal});
   }
   return {count,examples};
+}
+
+// All direct rows already occur in the destination set. Only returned alias
+// records can add identities. A shared main alias contributes its own title
+// if its direct target is missing in ANY language view (not once per view).
+// An alias-to-alias lookup follows exactly one hop, even when it is a cycle.
+export function aliasDestinationJoin(routes, keys, members, saved) {
+  const available=new Set(members.filter(([name])=>!isAliasMember(name)).map(([name])=>
+    name.startsWith('languages/') ? 'language' : name.split('.')[0].replace('-','_')));
+  const extras=new Set(), byKind=new Map();
+  let targets=0,invalidTargets=0,firstInvalid;
+  for(const [ordinal,a] of routes.entries()){
+    const other=a.target_kind ? keys.get(a.target_kind)?.get(a.target_key) : undefined;
+    if(other!==undefined){
+      const target=routes[other];
+      if(target.source_namespace!==a.target_namespace || target.source_title!==a.target_title){
+        ++invalidTargets;firstInvalid??={ordinal,targetOrdinal:other};
+      }else extras.add(target.source_title);
+    }else if(!available.has(a.target_kind) || (a.target_kind==='language' && a.source_kind!=='language')){
+      extras.add(a.source_title); // Includes external/virtual targets and neutral language selections.
+    }else{
+      let group=byKind.get(a.target_kind);
+      if(!group)byKind.set(a.target_kind,group=new Map());
+      let bucket=group.get(a.target_key);
+      if(!bucket)group.set(a.target_key,bucket={bit:targets++,titles:[]});
+      bucket.titles.push(a.source_title);
+    }
+  }
+  const bytes=Math.ceil(targets/8);
+  const mask=saved?.missing ? Buffer.from(saved.missing,'base64') : Buffer.alloc(bytes);
+  assert.equal(mask.length,bytes,'Invalid redirect destination checkpoint');
+  function miss(group,key,bucket) {
+    const i=bucket.bit;
+    mask[i>>>3]|=1<<(i&7);
+    for(const title of bucket.titles)extras.add(title);
+    group.delete(key);
+  }
+  if(saved)for(const group of byKind.values())for(const [key,b] of group)
+    if(mask[b.bit>>>3] & (1<<(b.bit&7)))miss(group,key,b);
+  const state={checkedMembers:saved?.checkedMembers ?? 0,aliasDestinations:extras.size,
+    ...(invalidTargets && {invalidTargets,firstInvalid}),...(saved?.missing && {missing:saved.missing})};
+  if(saved)assert.deepEqual(state,saved,'Redirect destination checkpoint disagrees with selected aliases');
+  return {state,observe(index){
+    const group=byKind.get(index.metadata.kind),rows=index.rows;
+    if(group?.size){
+      const prior=group.size;
+      if(rows.length <= group.size * Math.log2(rows.length+2)){
+        // Retain only target keys that occur in this member, never its entire ordinary index.
+        const present=new Set();for(const r of rows)if(group.has(r.title))present.add(r.title);
+        for(const [key,b] of group)if(!present.has(key))miss(group,key,b);
+      }else{
+        for(const [key,b] of group)if(!findRecord(rows,key))miss(group,key,b);
+      }
+      if(prior!==group.size)state.missing=mask.toString('base64');
+    }
+    ++state.checkedMembers;state.aliasDestinations=extras.size;
+  }};
 }
 
 // A matching hash authenticates bytes, not their text encoding. Do not turn
@@ -390,10 +447,10 @@ export async function verifiedPublicationBlob(root, name, expected, stamps) {
   });
 }
 
-export async function openPublicationIndex(root, name, expected, stamps, excludedTitles) {
+export async function openPublicationIndex(root, name, expected, stamps, excludedTitles, onAlias) {
   return observeMember(root, name, stamps, async filename => {
     const source = await openSource(await verifiedBlob(filename, name, expected), name);
-    const index = await buildIndex(source, {publication:true});
+    const index = await buildIndex(source, {publication:true,onAlias});
     const logical = name.replace(/\.xz$/, '');
     if (logical.startsWith('languages/') || fixedMember.test(logical)) {
       const prefix = index.metadata.kind === 'language' ? 'languages/' : '';
@@ -1729,8 +1786,21 @@ export function editionCoverage(stat, scan, members, mainSources) {
             coverage.readerReviewPending=true;
           }
         }
-        // Every direct key has its own destination. Each additional selection
-        // adds at most one. Inside the interval coalescing is not proven.
+        const join=stat.aliasDestinationState;
+        if(join?.checkedMembers===members.length-1 && stat.aliasOverlay){
+          if(join.invalidTargets){
+            coverage.invalidAliasTargets={count:join.invalidTargets,first:join.firstInvalid};
+            coverage.readerReviewPending=true;
+          }else{
+            coverage.webAliasDestinations=join.aliasDestinations;
+            coverage.webDistinctDestinations=direct+join.aliasDestinations;
+            if(!reason && scan.nativeComparison==='matched'){
+              coverage.nativeDestinationCountComparison=coverage.webDistinctDestinations===scan.nativeDistinctDestinations?'matched':'different';
+              if(coverage.nativeDestinationCountComparison==='different')coverage.readerReviewPending=true;
+            }
+          }
+        }
+        // Even without the route join, counts outside this interval are impossible.
         const maximum=direct+counts.selections;
         if (!reason && scan.nativeComparison==='matched' && stat.selectedStatus==='built' && stat.aliasOverlay &&
             (scan.nativeDistinctDestinations<direct || scan.nativeDistinctDestinations>maximum)) {

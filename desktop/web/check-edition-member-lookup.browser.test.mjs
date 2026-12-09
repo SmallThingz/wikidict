@@ -364,3 +364,42 @@ test('source partition heading mismatch is reported even when the pinned native 
   assert.deepEqual(bad.unresolved,[{...expected,rows:1,intact:0}]);
   assert.deepEqual(bad.examples,[{member:evidence.member,code:'pl',matching:1,foreign:0,reason:'different-heading',heading:'Pol'}]);
 });
+
+test('paired intake rejects an in-range count when two Reader selections return the same alias destination',async t=>{
+  const {buildIndex,RawSource}=await import('./blob.js'),{collections,readEntry}=await import('./library.js');
+  const tmp=await mkdtemp(path.join(repo,'.tmp','routes-'));t.after(()=>rm(tmp,{recursive:true,force:true}));
+  const root=path.join(tmp,'members'),out=path.join(tmp,'report'),list=path.join(tmp,'editions.tsv');
+  await mkdir(root);const files={},models=[];
+  for(const [name,rel,pin] of [
+    ['aliases.wikblb','alias-cases/aliases.wikblb','6a612c395d676f87e66a3f7bfe1f71156f081cef4440607e9add1a875a9af6f6'],
+    ['supplemental.wikblb','supplemental.wikblb','65b85eeaa867d0f2f6a55be2350ea1d0cbc8d8cbe58a11ef192a8bbf06dc2b9c']]){
+    const f=path.join(repo,'desktop/tests/fixtures',rel),b=await readFile(f);assert.equal(hash(b),pin);
+    const source=new RawSource(new Blob([b]));models.push({...await buildIndex(source,{publication:true}),source,id:name,name:edition+'-20000101-'+name});
+    await link(f,path.join(root,name));files[name]={size:b.length,sha256:pin};
+  }
+  const destinations=new Set();let selections=0;
+  for(const {hits} of collections(models))for(const hit of hits){
+    const e=await readEntry(models,hit,(m,r)=>m.source.read(r.offset,r.length));++selections;
+    destinations.add(JSON.stringify([e.kind,e.language,e.title]));
+  }
+  assert.deepEqual([selections,destinations.size],[8,6]);
+  // Controlled selection and compact receipt; both source blobs are unchanged.
+  const raw=JSON.stringify({edition,date:'20000101',status:'built',blobs:2,publication_files:files}),seal=hash(raw);
+  const report=JSON.stringify({status:'passed',scan_complete:true,publication_manifest_sha256:seal,records:7,alias_views:6});
+  await writeFile(path.join(root,'complete.json'),raw);await writeFile(path.join(tmp,'native.json'),report);
+  await writeFile(list,'edition\tstatus\toutput_directory\tcomplete_sha256\n'+[edition,'built',root,seal].join('\t')+'\n');
+  await writeFile(path.join(tmp,'local-edition-reader-checks.tsv'),'edition\tselected_complete_sha256\trecords\tscan_summary\tscan_summary_sha256\n'+
+    [edition,seal,7,'native.json',hash(report)].join('\t')+'\n');
+  async function run(...args){return promisify(execFile)(process.execPath,[path.join(web,'check-edition-layout.mjs'),list,out,edition,...args],{
+    env:{...process.env,TMPDIR:tmp,XDG_CONFIG_HOME:path.join(tmp,'c'),XDG_CACHE_HOME:path.join(tmp,'k'),XDG_DATA_HOME:path.join(tmp,'d')}})
+    .then(()=>({code:0}),e=>e);}
+  const pause=await run('--pause-after-members','1');assert.equal(pause.code,75,pause.stderr);
+  const done=await run('--resume');
+  const result=JSON.parse(await readFile(path.join(out,'editions.jsonl')));
+  assert.equal(result.fullLayoutAtBothWidths,true);assert.equal(result.nativeAliasSelectionComparison,'matched');
+  assert.equal(result.nativeDestinationBoundsMismatch,undefined);
+  assert.equal(result.webDistinctDestinations,destinations.size);
+  assert.equal(result.nativeDestinationCountComparison,'different');assert.equal(done.code,2,done.stderr);
+  const issue=(await readFile(path.join(out,'issues.jsonl'),'utf8')).trimEnd().split('\n').map(JSON.parse).find(x=>x.problems.nativeDestinationCountMismatch);
+  assert.deepEqual([issue.completeHash,issue.problems.nativeDestinationCountMismatch],[seal,{web:6,native:7}]);
+});
