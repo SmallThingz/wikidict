@@ -57,6 +57,35 @@ test('Web intake rejects mixed or incomplete Wikibase capture pins before readin
   }
 });
 
+test('Web intake binds sealed routing inputs even when all selected file hashes match', async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'routing-inputs-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const fixtures=new URL('../../compiler/src/encoder/testdata/',import.meta.url);
+  async function pins(caseName) {
+    const read=name=>readFile(new URL(caseName+'/'+name+'.tsv',fixtures)).then(sha);
+    return {interwiki_map_sha256:await read('interwiki-map'),auxiliary_snapshot_sha256:{'namespace-registry':await read('namespace-registry')}};
+  }
+  const [sr,el]=await Promise.all(['sr-ji-mul210','el-lekani-hash-border'].map(pins));
+  const imap='.interwiki-map.sha256',amap='.auxiliary-snapshots.sha256.json';
+  async function verify(routing,outer,inner,changeFile) {
+    const inventory={};
+    for(const [name,bytes] of [[imap,routing.interwiki_map_sha256+'\n'],[amap,JSON.stringify(routing.auxiliary_snapshot_sha256,null,2)]]) {
+      inventory[name]={size:Buffer.byteLength(bytes),sha256:sha(bytes)};
+      await writeFile(path.join(root,name),name===changeFile ? bytes.replace(/[a-f0-9]/,'!') : bytes);
+    }
+    const raw=JSON.stringify({edition:'srwiktionary',date:'20261001',status:'empty',blobs:0,publication_files:inventory,
+      build_inputs:inner,...outer});
+    await writeFile(path.join(root,'complete.json'),raw);
+    return verifyPublicationMetadata(root,'srwiktionary','empty',sha(raw));
+  }
+  assert.deepEqual((await verify(sr,sr,sr)).sort(),[amap,imap]);
+  for(const field of Object.keys(sr)){
+    const other={...sr,[field]:el[field]};
+    for(const args of [[other,sr,sr],[sr,other,sr],[sr,sr,other]]) await assert.rejects(verify(...args),/routing input/);
+  }
+  for(const name of [imap,amap]) await assert.rejects(verify(sr,sr,sr,name),/metadata differs/);
+});
+
 test('Web source intake rejects overlapping and reversed declared XML page ranges', async t => {
   const file = new URL('../../compiler/tools/testdata/category-tree-siteinfo-element/capture.complete.json', import.meta.url);
   const {source_xml:s} = JSON.parse(await readFile(file));

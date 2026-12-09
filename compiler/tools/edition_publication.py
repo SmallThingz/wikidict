@@ -308,16 +308,20 @@ def verify_whole_page_coverage(root, manifest):
     return validate_page_coverage_record(report, root, source_pages=total, require_total=True)
 
 
-def read_sealed_report(path, entry, limit):
+def _sealed_bytes(path, entry, limit):
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), 'rb') as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
             raise ValueError(f'Invalid publication report size or file type: {path.name}')
         data = stream.read(info.st_size + 1)
-    if (len(data) != info.st_size or type(entry.get('size')) is not int or entry['size'] != len(data)
+    if (len(data) != info.st_size or not isinstance(entry, dict) or type(entry.get('size')) is not int or entry['size'] != len(data)
             or hashlib.sha256(data).hexdigest() != entry.get('sha256')):
         raise ValueError(f'Coverage report differs from publication inventory: {path.name}')
-    return json.loads(data)
+    return data
+
+
+def read_sealed_report(path, entry, limit):
+    return json.loads(_sealed_bytes(path, entry, limit))
 
 
 def namespace_totals(report, expected_rows, *, expected_routes=None, fallback_counts=None):
@@ -852,11 +856,35 @@ def _check_published_wikibase_capture(manifest):
         require_matching_wikibase_captures(inventories)
 
 
+def _check_routing_sidecars(root, manifest, files):
+    # These are independent Writer records of the inputs used to route links
+    # and namespaces. Older output inventories need not declare either file.
+    for name, key in (('.interwiki-map.sha256', 'interwiki_map_sha256'),
+                      ('.auxiliary-snapshots.sha256.json', 'auxiliary_snapshot_sha256')):
+        if name not in files:
+            continue
+        if key == 'interwiki_map_sha256':
+            raw = _sealed_bytes(root/name, files[name], 65)
+            if not re.fullmatch(rb'[0-9a-f]{64}\n', raw):
+                raise ValueError('Invalid interwiki routing input digest')
+            selected = raw[:-1].decode('ascii')
+        else:
+            selected = read_sealed_report(root/name, files[name], 64*1024)
+            if not isinstance(selected, dict) or not all(role and isinstance(value, str)
+                    and re.fullmatch('[0-9a-f]{64}', value) for role, value in selected.items()):
+                raise ValueError('Invalid auxiliary routing input inventory')
+        inputs = manifest.get('build_inputs')
+        if (manifest.get(key) != selected or isinstance(inputs, dict)
+                and key in inputs and inputs[key] != selected):
+            raise ValueError('Published routing inputs disagree with '+name)
+
+
 def validate_publication_inventory(root, manifest, *, require_count=True):
     _check_published_wikibase_capture(manifest)
     files = manifest.get('publication_files')
     if not isinstance(files, dict) or '.incomplete' in files:
         raise ValueError('Invalid publication inventory')
+    _check_routing_sidecars(root, manifest, files)
     blobs = 0
     physical_root = root.resolve(strict=True)
     for name in files:

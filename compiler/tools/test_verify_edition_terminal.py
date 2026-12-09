@@ -60,6 +60,42 @@ class EditionTerminalTests(unittest.TestCase):
                         stage(label, {**selected, key:table})
                     self.assertFalse((base / label).exists())
 
+    def test_sealed_routing_inputs_reject_a_different_edition_before_staging(self):
+        fixtures = Path(__file__).resolve().parents[1] / 'src/encoder/testdata'
+        def pins(case):
+            return {name: hashlib.sha256((fixtures / case / (name+'.tsv')).read_bytes()).hexdigest()
+                    for name in ('interwiki-map', 'namespace-registry')}
+        sr, el = pins('sr-ji-mul210'), pins('el-lekani-hash-border')
+        self.assertNotEqual(sr['interwiki-map'], el['interwiki-map'])
+        self.assertNotEqual(sr['namespace-registry'], el['namespace-registry'])
+        inter, aux = 'interwiki_map_sha256', 'auxiliary_snapshot_sha256'
+        imap, amap = '.interwiki-map.sha256', '.auxiliary-snapshots.sha256.json'
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / 'publication'
+            write_intake_control(root, [['srwiktionary','20261001','source.xml.bz2',10,'a'*40]])
+            doc = json.loads((root/'complete.json').read_bytes())
+            def stage(label, routing, outer, inner):
+                selected = lambda v: {inter:v['interwiki-map'], aux:{'namespace-registry':v['namespace-registry']}}
+                doc.update(selected(outer))
+                doc['build_inputs'].update(selected(inner))
+                for name, data in [(imap,(routing['interwiki-map']+'\n').encode()),
+                                   (amap,json.dumps(selected(routing)[aux], indent=2).encode())]:
+                    (root/name).write_bytes(data)
+                    doc['publication_files'][name] = dict(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+                raw = json.dumps(doc).encode()
+                (root/'complete.json').write_bytes(raw)
+                copy_publication(root, base/label, hashlib.sha256(raw).hexdigest())
+            stage('matched', sr, sr, sr)
+            for field in sr:
+                foreign = {**sr, field:el[field]}
+                for side, args in [('sidecar',(foreign,sr,sr)), ('manifest',(sr,foreign,sr)), ('inputs',(sr,sr,foreign))]:
+                    with self.subTest(field=field, side=side):
+                        label = side+'-'+field
+                        with self.assertRaisesRegex(CheckFailure, 'routing input'):
+                            stage(label, *args)
+                        self.assertFalse((base/label).exists())
+
     def test_batch_rejects_other_source_inventory_before_staging_the_pinned_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
