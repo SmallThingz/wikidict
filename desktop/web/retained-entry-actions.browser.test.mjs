@@ -268,3 +268,51 @@ test('Cungzcoj preserves each translation action when navigating from its author
     }
   }finally{await browser.close();}
 });
+
+test('both fragment spellings of each repeated Estonian heading open its own word list',async()=>{
+  const dir=new URL('../../compiler/src/encoder/testdata/et-contraction/',import.meta.url);
+  const [source,bytes]=await Promise.all(['source.raw.wikitext','reader83.json'].map(f=>readFile(new URL(f,dir))));
+  const sha=b=>createHash('sha256').update(b).digest('hex');
+  assert.equal(sha(source),'d2b8076f92369f678708d1687a899cb0fd7c99cc5b281e6c9b8f109b78685a73');
+  assert.equal(sha(bytes),'2c2c607ee58d2c4e323cd31da3d2f1413c531b2978a3e591ea6b6e0912086f3e');
+  const lists=source.toString().split(/^====Sõnad====\s*$/m).slice(1).map(part=>
+    [...part.split(/^=/m)[0].matchAll(/^\*\[\[([^\]]+)\]\]/gm)].map(m=>m[1]));
+  assert.deepEqual(lists.map(x=>x.length),[4,1,4,2]);
+  const pkg=JSON.parse(bytes),sections=pkg.entries[0].sections.filter(s=>s.title==='Sõnad');
+  assert.equal(sections.length,lists.length);
+  const web=fileURLToPath(new URL('./',import.meta.url));
+  const js=await build({stdin:{resolveDir:web,contents:"export {renderEntry,revealFragment} from './renderer.js'; export {validate} from './validate.js';"},bundle:true,format:'iife',globalName:'Reader',write:false});
+  const css=await readFile(new URL('./style.css',import.meta.url),'utf8');
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM||'/opt/brave-bin/brave'});
+  try{
+    for(const width of [390,900]){
+      const p=await browser.newPage({viewport:{width,height:760},offline:true});
+      await p.setContent('<main class="entry"></main>');await p.addStyleTag({content:css});
+      await p.addScriptTag({content:js.outputFiles[0].text});
+      await p.evaluate(pkg=>{
+        Reader.validate(pkg);window.calls=[];
+        document.querySelector('main').append(Reader.renderEntry(pkg.entries[0],title=>calls.push(title)));
+      },pkg);
+      for(const [n,s] of sections.entries()){
+        const suffix=n?'_'+(n+1):'';
+        assert.deepEqual([s.anchor,s.anchor_fallback],['Sõnad'+suffix,'S.C3.B5nad'+suffix]);
+        for(const key of [s.anchor,s.anchor_fallback]){
+          const state=await p.evaluate(key=>{
+            const main=document.querySelector('main'),groups=[...main.querySelectorAll('details')];
+            groups.forEach(d=>{d.open=false;});
+            const revealed=Reader.revealFragment(main,key),active=document.activeElement,owner=active.closest('details');
+            return {revealed,focusedId:active.id,open:owner?.open,
+              ordinal:groups.filter(d=>d.querySelector(':scope > summary')?.textContent.trim()==='Sõnad').indexOf(owner),
+              links:[...(owner?.querySelectorAll('.block a')??[])].map(a=>a.textContent)};
+          },key);
+          assert.deepEqual(state,{revealed:true,focusedId:key,open:true,ordinal:n,links:lists[n]});
+        }
+        for(const title of lists[n]){
+          const link=p.locator('details[open]').getByRole('link',{name:title,exact:true});
+          await link.focus();await link.press('Enter');
+        }
+      }
+      assert.deepEqual(await p.evaluate(()=>calls),lists.flat());await p.close();
+    }
+  }finally{await browser.close();}
+});
