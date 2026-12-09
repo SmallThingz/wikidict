@@ -82,6 +82,26 @@ def require_text_digest(claim, actual, label, page_id):
         raise ValueError(f'Stored {label} SHA-1 differs in raw XML at page ID {page_id}')
 
 
+class TextRangeSum:
+    """Order-independent receipt for unique current page/revision owners.
+
+    A stream-relative index without a frame map can attest only the length and
+    flags, not the position. Both sides use start=0 for that weaker check.
+    Empty text has no first byte (and is distinct from an unavailable body).
+    """
+    row = struct.Struct('>QQQQBB')
+
+    def __init__(self):
+        self.value = 0
+
+    def observe(self, page, revision, start, length, stored, decode):
+        row = self.row.pack(page, revision, start if length else 0, length, stored, decode)
+        self.value += int.from_bytes(hashlib.sha256(row).digest(), 'big')
+
+    def hexdigest(self):
+        return f'{self.value & _MASK:064x}'
+
+
 class OriginalTextSlices:
     """Compare absolute Writer slices with an original XML stream, not staged frames.
 

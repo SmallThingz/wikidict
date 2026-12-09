@@ -1222,6 +1222,15 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
         'Producer page identities differ from reviewed XML');
       scan.nativeProducerPageIdentitiesSha256=hash;
     }
+    if (sourceHash !== undefined && Object.hasOwn(census,'reviewed_text_ranges')) {
+      const ranges=census.reviewed_text_ranges, expected=pageCounts.reviewedXmlCensus?.original_text_ranges;
+      assert.ok(expected && ranges && typeof ranges==='object' && Object.keys(ranges).length===1,
+        'Missing or ambiguous reviewed XML text range receipt');
+      const [mode]=Object.keys(ranges);
+      assert.ok((mode==='absolute_sum256'||mode==='shape_sum256') && ranges[mode]===expected[mode],
+        'Producer text ranges differ from reviewed XML');
+      scan.nativeProducerTextRanges={...ranges};
+    }
     if (sourceHash !== undefined && Object.hasOwn(census,'reviewed_xml_main_redirects')) {
       const edges=pageCounts.reviewedXmlCensus?.main_redirect_targets;
       assert.ok(edges && census.reviewed_xml_main_redirects===Object.keys(edges).length,

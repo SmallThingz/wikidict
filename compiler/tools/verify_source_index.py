@@ -25,7 +25,7 @@ from audit_checkpoint import file_binding
 from download_wiktionaries import JOBS, files_from_status, read_saved_status, source_inventory_sha256
 from edition_publication import reviewed_xml_member, selected_page_ranges
 from source_definition_audit import SourcePageAudit, RevisionDifferences, RevisionMetadataMismatch, CompressedDigestReader, check_site_namespaces
-from raw_export_extents import EXPORT, OriginalTextSlices
+from raw_export_extents import EXPORT, OriginalTextSlices, TextRangeSum
 from page_index_audit import ExportSqlRows, PageIdMembership, mark_page_id, selected_index_census, selected_sql_input, verify_source_page_sql
 
 
@@ -95,6 +95,18 @@ class MatchedWriterStream:
         return data
 
 
+class HashedXML:
+    """Hash exactly the original uncompressed bytes as the XML verifier consumes them."""
+    def __init__(self, stream):
+        self.stream = stream
+        self.digest = hashlib.sha256()
+
+    def read(self, size):
+        data = self.stream.read(size)
+        self.digest.update(data)
+        return data
+
+
 class RedirectDestinations:
     """Join local redirect destinations, not every source title, to the visited XML/index pages."""
     def __init__(self):
@@ -156,9 +168,9 @@ def verify_source_xml(paths, source_files, registry, page_ids=None, **checks):
     return _verify_xml_members(paths, edition, selected, registry, page_ids, **checks)
 
 
-def _verify_xml_members(paths, edition, selected, registry, page_ids=None, *, original_slices=None, writer_dump=None,
+def _verify_xml_members(paths, edition, selected, registry, page_ids=None, *, original_slices=None, writer_dump=None, decoded_writer_sha256=None,
                         redirect_destinations=None, collect_sql_rows=None, xml_only=False, redirect_graph=None,
-                        disputed_lengths=None, archive_sha256=False):
+                        disputed_lengths=None, archive_sha256=False, review_text_ranges=False):
     # The original HTTP capture can retain its transport suffix. Read that
     # same file in place; the selected name, range, size and digest still bind it.
     members = {p.name.removesuffix('.response') if xml_only else p.name:p for p in paths}
@@ -170,6 +182,8 @@ def _verify_xml_members(paths, edition, selected, registry, page_ids=None, *, or
     if original_slices is not None and (page_ids is None or len(paths) != 1 or
             not paths[0].name.endswith('-pages-meta-current.xml.bz2')):
         raise ValueError('Absolute source coordinates require one entire original XML member')
+    if decoded_writer_sha256 is not None and (writer_dump is not None or original_slices is None):
+        raise ValueError('Decoded frame comparison requires original XML text coordinates')
     if writer_dump is not None and original_slices is None:
         raise ValueError('A raw Writer dump comparison requires absolute original coordinates')
     if redirect_destinations is not None and page_ids is None:
@@ -178,6 +192,10 @@ def _verify_xml_members(paths, edition, selected, registry, page_ids=None, *, or
         raise ValueError('Original XML rows and producer index rows require separate comparisons')
     if xml_only and (page_ids is not None or collect_sql_rows is not None):
         raise ValueError('XML-only diagnostics cannot attest an index or SQL comparison')
+    if review_text_ranges and (not xml_only or len(selected) != 1 or
+            not next(iter(selected)).endswith('-pages-meta-current.xml.bz2')):
+        raise ValueError('Reviewed text ranges require a single complete original XML')
+    review_sums = (TextRangeSum(), TextRangeSum()) if review_text_ranges else None
     issues = RevisionDifferences() if xml_only else None
     def record_difference(issue):
         issues.record(issue)
@@ -217,8 +235,10 @@ def _verify_xml_members(paths, edition, selected, registry, page_ids=None, *, or
                     reader = CompressedDigestReader(stream, sha256=archive_sha256)
                     with bz2.BZ2File(reader) as xml, (writer_dump.open('rb') if writer_dump is not None else nullcontext()) as staged:
                         source = MatchedWriterStream(xml, staged) if staged is not None else xml
+                        if decoded_writer_sha256 is not None:
+                            source = HashedXML(xml)
                         try:
-                            pages.read_member(source, edition, ranges.get(name), id_masks=ids, original_slices=measured,
+                            pages.read_member(source, edition, ranges.get(name), id_masks=ids, original_slices=measured, review_sums=review_sums,
                                 revision_bands=revision_bands, collect_sql_rows=collect_sql_rows, measure_original=measure_original, redirect_graph=redirect_graph,
                                 on_revision_mismatch=record_difference if xml_only else None,
                                 indexed_page=redirect_destinations.page if redirect_destinations is not None else None)
@@ -227,8 +247,14 @@ def _verify_xml_members(paths, edition, selected, registry, page_ids=None, *, or
                                 raise
                             # The diagnostic callback saw every discrepancy; the member
                             # still must reach EOF and match its selected compressed digest.
+                        if review_sums is not None:
+                            xml_bytes = xml.tell()
                         if measured is not None:
                             coordinates = measured.compare(original_slices, xml.tell())
+                            if decoded_writer_sha256 is not None:
+                                if source.digest.hexdigest() != decoded_writer_sha256:
+                                    raise ValueError('Decoded Writer frames differ from original XML bytes')
+                                coordinates.update(matched_writer_dump_bytes=xml.tell(), decoded_xml_sha256=decoded_writer_sha256)
                             if staged is not None:
                                 coordinates['matched_writer_dump_bytes'] = xml.tell()
                     member_sha1[name] = reader.digest.hexdigest()
@@ -255,6 +281,9 @@ def _verify_xml_members(paths, edition, selected, registry, page_ids=None, *, or
             matched_non_wikitext_revision_sha1=pages.matched_non_wikitext_revision_sha1_rows)
     if measured is not None:
         result['source_xml_text_slices'] = coordinates
+    if review_sums is not None:
+        result['original_text_ranges'] = dict(xml_bytes=xml_bytes, shape_sum256=review_sums[0].hexdigest(),
+                                             absolute_sum256=review_sums[1].hexdigest())
     if page_ids is not None:
         result['source_xml_pages'] = dict(page_index_sha256=page_ids.finish(), namespace_rows=pages.namespace_rows,
             redirect_rows=pages.redirect_rows, matched_revision_ids=page_ids.matched_revisions,
@@ -399,7 +428,11 @@ def explain_page_lengths(path, edition, date, files, wanted):
 def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_sha256=None,
            *, namespace_registry=None, registry_sha256=None, source_xml=(), verify_xml_pages=False, verify_original_offsets=False,
            redirect_sql=None, writer_redirects=None, source_only=False, xml_only=False, explain_lengths=None,
-           original_xml_sha256=None, original_xml_bytes=None):
+           original_xml_sha256=None, original_xml_bytes=None, review_text_ranges=False, writer_zstd=None, writer_frame_table=None):
+    if (writer_zstd is None) != (writer_frame_table is None) or (writer_zstd is not None and not verify_original_offsets):
+        raise ValueError('Use --writer-zstd and --writer-frame-table together with --verify-original-offsets')
+    if review_text_ranges and not xml_only:
+        raise ValueError('Review original text ranges with --xml-only')
     if original_xml_sha256 is not None or original_xml_bytes is not None:
         # One independently identified complete archive is enough to examine its
         # revisions. It cannot speak for a publisher inventory, multipart source,
@@ -414,7 +447,7 @@ def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_s
             raise ValueError('Expected dated edition, original XML SHA-256 and positive archive byte count')
         name = f'{edition}-{date}-pages-meta-current.xml.bz2'
         xml = _verify_xml_members(source_xml, edition, {name:(original_xml_bytes, original_xml_sha256)},
-                                  None, xml_only=True, archive_sha256=True)
+                                  None, xml_only=True, archive_sha256=True, review_text_ranges=review_text_ranges)
         return dict(scope='pinned-monolithic-xml-only', edition=edition, date=date,
                     original_archive=dict(name=name, bytes=original_xml_bytes, sha256=original_xml_sha256), **xml)
     if inventory_sha256 is None or dumpstatus is None:
@@ -447,7 +480,8 @@ def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_s
             disputed = {} if explain_lengths is not None else None
             result = dict(scope='original-xml-only' if graph is None else 'original-xml-vs-redirect-sql',
                           edition=edition, date=date, source_inventory_sha256=inventory_sha256,
-                          **verify_source_xml(source_xml, rows, registry, xml_only=True, redirect_graph=graph, disputed_lengths=disputed))
+                          **verify_source_xml(source_xml, rows, registry, xml_only=True, redirect_graph=graph, disputed_lengths=disputed,
+                                              review_text_ranges=review_text_ranges))
             if graph is not None:
                 result['source_redirect_graph'] = dict(graph.summary(), redirect_sql_sha1=sha1, redirect_sql_sha256=digest)
             if explain_lengths is not None:
@@ -486,7 +520,10 @@ def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_s
     membership = PageIdMembership(retain_xml=verify_xml_pages, track_sql_titles=True, namespace_registry=registry,
                                   track_redirect_targets=redirect_sql is not None)
     reviewed = reviewed_xml_member(dict(edition=edition, date=date, build_inputs={'files':list(map(list,rows))}))
-    census = selected_index_census(index, page_ids=membership, original_slices=original_slices, reviewed_xml=reviewed)
+    physical = [file_binding(p) for p in (writer_zstd, writer_frame_table)] if writer_zstd is not None else None
+    with writer_zstd.open('rb') if physical else nullcontext() as staged:
+        census = selected_index_census(index, page_ids=membership, original_slices=original_slices, reviewed_xml=reviewed,
+            raw_dump=staged, dump_size=os.fstat(staged.fileno()).st_size if physical else None, zstd_table=writer_frame_table)
     if index_sha256 is not None and census['page_index_sha256'] != index_sha256:
         raise ValueError('Producer index differs from selected digest')
     proof = verify_source_page_sql(page_sql, edition, date, rows, membership)
@@ -494,7 +531,10 @@ def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_s
     redirects_proof = (verify_source_redirect_sql(redirect_sql, edition, date, rows, membership, writer_wire=writer_redirects, destinations=destinations)
                        if redirect_sql is not None else None)
     if verify_xml_pages:
-        xml = verify_source_xml(source_xml, rows, registry, membership, original_slices=original_slices, redirect_destinations=destinations)
+        xml = verify_source_xml(source_xml, rows, registry, membership, original_slices=original_slices, redirect_destinations=destinations,
+            decoded_writer_sha256=census['selected_stream_table']['zstd_frames']['decoded_xml_sha256'] if physical else None)
+    if physical and [file_binding(p) for p in (writer_zstd, writer_frame_table)] != physical:
+        raise ValueError('Selected Writer frames changed during source comparison')
     if file_binding(index) != before:
         raise ValueError('Producer index changed during source comparison')
     result = dict(scope='source-index-vs-page-sql', edition=edition, date=date,
@@ -528,8 +568,12 @@ def main(argv=None):
     parser.add_argument('--source-xml', action='append', type=Path, default=[], help='Repeat for every selected original .xml*.bz2 to compare dated siteinfo namespace IDs, names and case with the pinned registry')
     parser.add_argument('--verify-xml-pages', action='store_true',
                         help='Also stream every original XML page against the selected index; no unpacked copy or compiled output')
+    parser.add_argument('--writer-zstd', type=Path, help='Existing Writer Zstd repack to compare in place against the original with --verify-original-offsets')
+    parser.add_argument('--writer-frame-table', type=Path, help='Selected dump-streams.tsv accompanying --writer-zstd')
+    parser.add_argument('--review-text-ranges', action='store_true',
+                        help='With --xml-only, fingerprint original main-text coordinates and storage flags in the same XML pass')
     parser.add_argument('--verify-original-offsets', action='store_true',
-                        help='Implies --verify-xml-pages. Compare absolute raw index offsets, lengths and decode flags with one original XML stream')
+                        help='Implies --verify-xml-pages. Compare main-text coordinates and decode flags with one original XML. For a v3 index, supply its Writer Zstd dump and frame table')
     parser.add_argument('--source-redirect-sql', type=Path, help='Compare dated redirect IDs and targets to the selected index or to original XML; --xml-only also traces chains without a page table')
     parser.add_argument('--writer-redirects', type=Path, help='Also compare every existing provider row, including SQL-only fragments; requires --source-redirect-sql')
     args = parser.parse_args(argv)
@@ -540,7 +584,8 @@ def main(argv=None):
                         source_xml=args.source_xml, verify_xml_pages=args.verify_xml_pages, verify_original_offsets=args.verify_original_offsets,
                         redirect_sql=args.source_redirect_sql, writer_redirects=args.writer_redirects, source_only=args.source_only, xml_only=args.xml_only,
                         explain_lengths=args.explain_page_lengths, original_xml_sha256=args.original_xml_sha256,
-                        original_xml_bytes=args.original_xml_bytes)
+                        original_xml_bytes=args.original_xml_bytes, review_text_ranges=args.review_text_ranges,
+                        writer_zstd=args.writer_zstd, writer_frame_table=args.writer_frame_table)
     except (ValueError, OSError, EOFError, zlib.error, KeyError, TypeError) as error:
         parser.exit(1, f'Source comparison failed: {error}\n')
     print(json.dumps(result, sort_keys=True))

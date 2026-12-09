@@ -587,12 +587,15 @@ def validate(args):
                     raise ValueError("Namespace routing input changed during whole-corpus validation")
 
             authority = read_namespace_routes(registry) if registry is not None else None
-            source_files = sql_ids = None
+            source_files = sql_ids = reviewed_xml = None
             if sql is not None:
                 from verify_source_index import RedirectDestinations, selected_source_files, verify_source_xml, verify_source_redirect_sql
                 if authority is None:
                     raise ValueError('Dated page SQL needs the selected namespace registry to identify the Writer edition')
                 source_files = selected_source_files(authority.wiki, authority.date, pin, dumpstatus)
+                from edition_publication import reviewed_xml_member
+                reviewed_xml = reviewed_xml_member(dict(edition=authority.wiki,date=authority.date,
+                    build_inputs={'files':list(map(list,source_files))}))
                 if xml and not verify_xml_pages:
                     status.update(verify_source_xml(xml, source_files, authority))
                 sql_ids = PageIdMembership(retain_xml=verify_xml_pages, track_sql_titles=True, namespace_registry=authority,
@@ -614,7 +617,7 @@ def validate(args):
                                                raw_dump=raw_dump, whole_raw_export=whole_raw,
                                                expected_database=authority.wiki if whole_raw and authority else None, templates=templates, modules=modules,
                                                module_redirects=redirects, zstd_table=stream_table if strict_frames else None,
-                                               stage_offsets=offset_binding is not None, page_ids=sql_ids, original_slices=original_slices)
+                                               stage_offsets=offset_binding is not None, page_ids=sql_ids, original_slices=original_slices, reviewed_xml=reviewed_xml)
             if sql_ids is not None:
                 proof = verify_source_page_sql(sql, authority.wiki, authority.date, source_files, sql_ids)
                 status['selected_page_sql'] = dict(proof, source_inventory_sha256=pin)
@@ -624,9 +627,14 @@ def validate(args):
                                                                                  source_files, sql_ids, writer_wire=redirect_wire, destinations=targets)
                 if verify_xml_pages:
                     status.update(verify_source_xml(xml, source_files, authority, sql_ids, original_slices=original_slices,
-                                                    writer_dump=args.dump if original_slices is not None else None, redirect_destinations=targets))
+                                                    writer_dump=args.dump if original_slices is not None and not strict_frames else None,
+                                                    decoded_writer_sha256=(census['selected_stream_table']['zstd_frames']['decoded_xml_sha256']
+                                                        if strict_frames and original_slices is not None else None), redirect_destinations=targets))
                 del targets
                 del sql_ids  # Never keep the join in memory across the Writer.
+            for key in ('reviewed_text_ranges','reviewed_page_identities_sha256','reviewed_xml_main_redirects'):
+                if key in census:
+                    status[key] = census[key]
             if 'module_source' in census:
                 status['selected_module_manifest'] = dict(**census['module_source'], sha256=manifest_sha, **file_counts)
             if 'distinct_revision_id_rows' in census:
@@ -743,13 +751,13 @@ if __name__ == "__main__":
                         help="Repeat for all original XML members to authenticate their namespace declarations against Writer routing before encoding",
                         default=[])
     parser.add_argument("--verify-original-offsets", action="store_true",
-                        help="Also bind raw index coordinates and decode flags to a single original XML member before the Writer")
+                        help="Bind index coordinates and decode flags to one complete original XML; with --verify-zstd-frames compare all decoded frame bytes too")
     parser.add_argument("--verify-xml-pages", action="store_true",
                         help="Compare every original XML page and current revision with the producer index before encoding")
     parser.add_argument("--whole-raw-export", action="store_true",
                         help="Check every raw 0.11 page/revision and main-text range before encoding, including the site database when namespace routes are selected")
     parser.add_argument("--verify-zstd-frames", action="store_true",
-                        help="Before encoding a v3 selection, bind every table member to one Zstd frame and check all page ranges against its declared size; check the staging marker and any retained repacker offset index against those frames (no XML decoding)")
+                        help="Before encoding a v3 selection, bind every table member to one Zstd frame and check all page ranges against its declared size; check the staging marker and any retained repacker offset index against those frames. Only --verify-original-offsets also decodes the XML")
     parser.add_argument("--verify-module-files", action="store_true",
                         help="Check every manifest Lua file and require the compiler redirect map to match indexed module redirects; does not attest to machine code")
     parser.add_argument("--workers", type=int, default=4)

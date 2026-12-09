@@ -8,7 +8,7 @@ import stat
 import struct
 
 from module_source_audit import match_indexed_module, verify_module_extent
-from raw_export_extents import ExtentOwners, decode_extent, observe_current_revision, read_extent_chunks
+from raw_export_extents import TextRangeSum, ExtentOwners, decode_extent, observe_current_revision, read_extent_chunks
 
 ZSTD_HEADER = b'# dict-page-index-v3\tmultistream-zstd'
 HEADERS = {b'# dict-page-index-v2\tmultistream-bz2', ZSTD_HEADER}
@@ -454,11 +454,102 @@ class ReviewedMainRedirects:
         return len(self.edges)
 
 
+class TextFrameMap:
+    """Translate the selected Writer frame's local offsets into the original XML."""
+    def __init__(self, xml_bytes):
+        self.xml_bytes = xml_bytes
+        self.ends = array('Q')
+
+    def append(self, start, size):
+        if (type(start) is not int or type(size) is not int or
+                start != (self.ends[-1] if self.ends else 0) or
+                not 0 <= size <= CompressedTextRanges.LIMIT or (self.xml_bytes is not None and start + size > self.xml_bytes)):
+            raise ValueError('Invalid reviewed XML frame map')
+        self.ends.append(start + size)
+
+    def finish(self):
+        if not self.ends or (self.xml_bytes is not None and self.ends[-1] != self.xml_bytes):
+            raise ValueError('Frames do not cover the complete reviewed XML')
+        return self
+
+    def absolute(self, sid, offset, length):
+        if sid >= len(self.ends):
+            raise ValueError('Indexed text selects absent reviewed XML frame')
+        start = self.ends[sid-1] if sid else 0
+        if start + offset + length > self.ends[sid]:
+            raise ValueError('Indexed text exceeds reviewed XML frame')
+        return start + offset
+
+
+def staged_text_frame_map(dump, table, xml_bytes, *, original_archive=False):
+    frames = TextFrameMap(xml_bytes)
+    if original_archive:
+        # The selected original block directory, already authenticated by
+        # validated_original_archive, is the map the native SourceReader uses.
+        import json
+        with dump.open('rb') as f:
+            data = f.read(64 * 1024 * 1024 + 1)
+        if len(data) > 64 * 1024 * 1024:
+            raise ValueError('Oversized original block directory')
+        bridge = json.loads(data).get('zstd_frame_bridge')
+        if not isinstance(bridge, dict) or not isinstance(bridge.get('frames'), list):
+            raise ValueError('Stream-relative reviewed XML requires its original frame bridge')
+        for row in bridge['frames']:
+            if not isinstance(row,list) or len(row) != 2:
+                raise ValueError('Invalid reviewed XML frame bridge')
+            frames.append(*row)
+    else:
+        from compression import zstd
+        # The repack retains original byte order. Read only each ordinary
+        # frame header in the selected dump; do not inflate or copy the XML.
+        with dump.open('rb') as stream:
+            class HeaderMap:
+                def member(self, sid, offset, length):
+                    if not sid and offset != 0:
+                        raise ValueError('Reviewed XML frames must start at the beginning of the dump')
+                    stream.seek(offset)
+                    header = stream.read(min(18, length))
+                    if not header.startswith(b'\x28\xb5\x2f\xfd'):
+                        raise ValueError('Missing ordinary Zstd frame in reviewed XML map')
+                    try:
+                        info = zstd.get_frame_info(header)
+                    except zstd.ZstdError as exc:
+                        raise ValueError('Invalid Zstd frame header in reviewed XML map') from exc
+                    if info.dictionary_id:
+                        raise ValueError('Unexpected dictionary in reviewed XML frame')
+                    frames.append(frames.ends[-1] if frames.ends else 0, info.decompressed_size)
+
+                def summary(self):
+                    return {'declared_bytes':frames.ends[-1] if frames.ends else 0}
+            check_stream_table(table, os.fstat(stream.fileno()).st_size, -1, frame_check=HeaderMap())
+    return frames.finish()
+
+
+class ReviewedTextRanges:
+    def __init__(self, expected):
+        self.expected = expected
+        self.observed = TextRangeSum()
+
+    def observe(self, page, rev, fields, start, length, *, absolute):
+        if absolute and start + length > self.expected['xml_bytes']:
+            raise ValueError(f'Text range outside reviewed XML at page ID {page}')
+        self.observed.observe(page, rev, start if absolute else 0, length,
+                              fields[10] == b'1', fields[11] == b'1')
+
+    def finish(self, *, absolute):
+        key = 'absolute_sum256' if absolute else 'shape_sum256'
+        observed = self.observed.hexdigest()
+        if self.expected[key] != observed:
+            raise ValueError(f'Producer text ranges differ from reviewed XML ({key})')
+        return {key: observed}
+
+
 def reviewed_index_checks(census):
     if census is None:
-        return None, None
+        return None, None, None
     return (ReviewedMainRedirects(census['main_redirect_targets']) if 'main_redirect_targets' in census else None,
-            ReviewedPageIdentities(census) if 'page_identities_sha256' in census else None)
+            ReviewedPageIdentities(census) if 'page_identities_sha256' in census else None,
+            ReviewedTextRanges(census['original_text_ranges']) if 'original_text_ranges' in census else None)
 
 
 def producer_census(path, coverage, *, page_ids=None, fallback_titles=None, reviewed_exclusions=(), reviewed_xml=None):
@@ -483,13 +574,28 @@ def selected_index_census(path, *, page_ids=None, dump_size=None, raw_dump=None,
     if zstd_table is not None and (raw_dump is None or dump_size is None):
         raise ValueError('Zstd frame check requires the selected physical source')
     ranges = CompressedTextRanges() if zstd_table is not None else None
+    # If the physical frame table is supplied, reconcile offsets even in a
+    # compressed index. Read the already requested frame bytes only once.
+    text_frames = None
+    selected_ranges = (reviewed_xml or {}).get('original_text_ranges')
+    if ranges is not None and (selected_ranges is not None or original_slices is not None):
+        text_frames = TextFrameMap(selected_ranges['xml_bytes'] if selected_ranges is not None else None)
+        checker = ZstdFrameCheck(raw_dump, ranges, stage_offsets=stage_offsets, text_frames=text_frames,
+                                 hash_xml=original_slices is not None)
+        stream_table = check_stream_table(zstd_table, dump_size, -1, frame_check=checker)
+        text_frames.finish()
     result = _scan_producer_index(path, None, page_ids, None, dump_size, raw_dump, owners, templates, modules,
-                                  module_redirects=module_redirects, zstd_ranges=ranges, original_slices=original_slices, reviewed_xml=reviewed_xml)
+                                  module_redirects=module_redirects, zstd_ranges=ranges, original_slices=original_slices, reviewed_xml=reviewed_xml, text_frames=text_frames)
     if ranges is not None:
         if 'highest_stream_id' not in result:
             raise ValueError('Zstd frame check requires a v3 selected index')
-        result['selected_stream_table'] = check_stream_table(zstd_table, dump_size, result['highest_stream_id'],
-                                                            frame_check=ZstdFrameCheck(raw_dump, ranges, stage_offsets=stage_offsets))
+        if text_frames is not None:
+            # absolute() checked every selected ID and its local bounds.
+            stream_table['highest_selected_id'] = result['highest_stream_id']
+            result['selected_stream_table'] = stream_table
+        else:
+            result['selected_stream_table'] = check_stream_table(zstd_table, dump_size, result['highest_stream_id'],
+                frame_check=ZstdFrameCheck(raw_dump, ranges, stage_offsets=stage_offsets))
     if owners is not None:
         raw_dump.seek(0)
         result['raw_xml_extent_owners'] = owners.compare_export(raw_dump, expected_database)
@@ -566,13 +672,15 @@ class CompressedTextRanges:
 
 
 class ZstdFrameCheck:
-    """Check the framing SourceReader requires, without decoding or staging XML."""
-    def __init__(self, dump, ranges, *, stage_offsets=False):
+    """Check SourceReader framing; optionally hash decoded XML without staging it."""
+    def __init__(self, dump, ranges, *, stage_offsets=False, text_frames=None, hash_xml=False):
         try:
             from compression import zstd
         except ImportError as error:
             raise RuntimeError('Zstd frame verification requires Python compression.zstd') from error
         self.zstd, self.dump, self.ranges = zstd, dump, ranges
+        self.text_frames = text_frames
+        self.xml_hash = hashlib.sha256() if hash_xml else None
         self.start = None
         self.compressed = self.declared = 0
         self.digest = hashlib.sha256()
@@ -600,6 +708,10 @@ class ZstdFrameCheck:
                 raise ValueError(f'Invalid Zstd frame bounds in stream {sid}')
         except self.zstd.ZstdError as error:
             raise ValueError(f'Invalid Zstd frame in stream {sid}') from error
+        if self.text_frames is not None:
+            if not sid and offset != 0:
+                raise ValueError('Reviewed XML frames must start at the beginning of the dump')
+            self.text_frames.append(self.declared, size)
         if max(self.ranges.ends.get(sid, 0), self.ranges.empty_ends.get(sid, 0)) > size:
             raise ValueError(f'Indexed page text exceeds declared Zstd frame size in stream {sid}')
         if self.offset_digest is not None:
@@ -607,13 +719,31 @@ class ZstdFrameCheck:
             row = f'{offset}:{sid+1}:member{sid}\n'.encode('ascii')
             self.offset_digest.update(row)
             self.offset_bytes += len(row)
+        if self.xml_hash is not None:
+            # Do not allocate a second whole decoded member, even for a large page.
+            decoder = self.zstd.ZstdDecompressor()
+            data, decoded = frame, 0
+            try:
+                while not decoder.eof:
+                    chunk = decoder.decompress(data, 1024 * 1024)
+                    data = b''
+                    self.xml_hash.update(chunk)
+                    decoded += len(chunk)
+                    if decoded > size or (not decoder.eof and decoder.needs_input):
+                        raise ValueError(f'Incomplete or oversized Zstd XML frame at stream {sid}')
+            except self.zstd.ZstdError as exc:
+                raise ValueError(f'Cannot decode selected Zstd XML frame at stream {sid}') from exc
+            if decoded != size or decoder.unused_data:
+                raise ValueError(f'Zstd XML frame length differs at stream {sid}')
         self.digest.update(frame)
         self.compressed += length
         self.declared += size
 
     def summary(self):
         return dict(start=self.start, compressed_bytes=self.compressed, declared_bytes=self.declared,
-                    sha256=self.digest.hexdigest(), **(dict(offset_rows_bytes=self.offset_bytes,
+                    sha256=self.digest.hexdigest(),
+                    **({'decoded_xml_sha256':self.xml_hash.hexdigest()} if self.xml_hash is not None else {}),
+                    **(dict(offset_rows_bytes=self.offset_bytes,
                     offset_rows_sha256=self.offset_digest.hexdigest()) if self.offset_digest is not None else {}))
 
 
@@ -705,7 +835,7 @@ def check_indexed_payload(stream, length, fields, label, *, full_read=False):
     return declared_escape
 
 
-def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=None, raw_dump=None, extent_owners=None, templates=None, modules=None, *, reviewed_exclusions=(), module_redirects=None, zstd_ranges=None, original_slices=None, reviewed_xml=None):
+def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=None, raw_dump=None, extent_owners=None, templates=None, modules=None, *, reviewed_exclusions=(), module_redirects=None, zstd_ranges=None, original_slices=None, reviewed_xml=None, text_frames=None):
     expected = coverage['pages_seen'] if coverage is not None else None
     digest = hashlib.sha256()
     rows, redirects, absent, absent_redirects = {}, {}, {}, {}
@@ -724,7 +854,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
     review_by_title = {r['title'].encode(): r['page_id'] for r in reviewed_exclusions}
     # Literal titles from the exact dated XML; zero edges is a positive census.
     # Do not retain ordinary page titles or consume the caller's source table.
-    edges, identities = reviewed_index_checks(reviewed_xml)
+    edges, identities, text_ranges = reviewed_index_checks(reviewed_xml)
     matched_reviews = 0
     remaining = sum(map(len, fallback_titles.values())) if fallback_titles else 0
     ordinal = consumed = checked_extents = escaped_extents = checked_sizes = 0
@@ -750,7 +880,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                 if stream_declaration(raw, offset_in_index):
                     streamed = True
                     compressed_ranges = zstd_ranges if zstd_ranges is not None else CompressedTextRanges()
-                    if extent_owners is not None or original_slices is not None:
+                    if extent_owners is not None or (original_slices is not None and text_frames is None):
                         raise ValueError('Stream-relative page index cannot attest to complete raw XML coordinates')
                 continue
             if ordinal == expected:
@@ -763,10 +893,13 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
             offset, length, page_id, revision, ns = page_fields(fields, ordinal, None if streamed else dump_size)
             if identities is not None:
                 identities.observe(page_id, revision, ns, fields)
+            location = text_frames.absolute(stream_id, offset, length) if text_frames is not None else offset
+            if text_ranges is not None:
+                text_ranges.observe(page_id, revision, fields, location, length, absolute=not streamed or text_frames is not None)
             if ns == 0 and edges is not None:
                 edges.observe(fields[2], fields[3], page_id)
             if original_slices is not None:
-                original_slices.observe(page_id, revision, offset, length, fields[11] == b'1')
+                original_slices.observe(page_id, revision, location, length, fields[11] == b'1')
             if streamed:
                 compressed_ranges.observe(stream_id, offset, length, ordinal)
             if review_by_id:
@@ -838,6 +971,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
     return dict(page_index_sha256=digest.hexdigest(), input_pages=ordinal,
                 **({'reviewed_xml_main_redirects':edges.finish()} if edges is not None else {}),
                 **({'reviewed_page_identities_sha256':identities.finish()} if identities is not None else {}),
+                **({'reviewed_text_ranges':text_ranges.finish(absolute=not streamed or text_frames is not None)} if text_ranges is not None else {}),
                 distinct_revision_id_rows=sum(bits.bit_count() for bits in revision_bands.values()),
                 **({'module_source':dict(matched_rows=module_count, declared_digests=module_proofs,
                                         raw_dump_digests_checked=module_raw_rows)} if modules is not None else {}),

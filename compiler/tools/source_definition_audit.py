@@ -733,7 +733,7 @@ class SourcePageAudit:
         self.matched_revision_sha1_rows = self.matched_non_wikitext_revision_sha1_rows = 0
         self.xml_other_model_source_rows = 0 if producer_page_ids is not None else None
 
-    def read_member(self, xml, edition, bounds=None, id_masks=None, revision_bands=None, *, visit=None, original_slices=None,
+    def read_member(self, xml, edition, bounds=None, id_masks=None, revision_bands=None, *, visit=None, original_slices=None, review_sums=None,
                     indexed_page=None, on_revision_mismatch=None, collect_sql_rows=None, measure_original=False, redirect_graph=None):
         # A diagnostic census may finish reading an original input, but it
         # still fails at EOF. Never feed questionable rows to a producer join,
@@ -756,7 +756,7 @@ class SourcePageAudit:
             mismatches += 1
             on_revision_mismatch(issue)
 
-        slices = {} if original_slices is not None else None
+        slices = {} if original_slices is not None or review_sums is not None else None
         events = source_page_events(xml, slices)
         _, root = next(events)
         if root.tag.rpartition('}')[2] != 'mediawiki':
@@ -970,13 +970,18 @@ class SourcePageAudit:
                         slot = 1 if withheld else 0
                     elif content_model is not None and content_model != b'wikitext':
                         other_slot = True
-            if original_slices is not None:
+            if slices is not None:
                 if len(texts) > 1:
                     raise ValueError(f'Ambiguous original main text at page ID {page_id}')
                 start, length, decode = slices.pop(text) if text is not None else (0, 0, False)
                 if length and not stored:
                     raise ValueError(f'Unavailable original main text carries bytes at page ID {page_id}')
-                original_slices.observe(page_id, revision_id, start, length, decode)
+                if original_slices is not None:
+                    original_slices.observe(page_id, revision_id, start, length, decode)
+                if review_sums is not None:
+                    shape, absolute = review_sums
+                    shape.observe(page_id, revision_id, 0, length, stored, decode)
+                    absolute.observe(page_id, revision_id, start, length, stored, decode)
             if measure_original:
                 disposition = ('missing' if text is None else 'suppressed' if 'deleted' in text.attrib else
                                'external' if 'location' in text.attrib else 'stored' if stored else 'stub')

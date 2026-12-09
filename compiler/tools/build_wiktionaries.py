@@ -4369,16 +4369,17 @@ def index_identity(stat):
     return dict(device_major=os.major(stat.st_dev),device_minor=os.minor(stat.st_dev),inode=stat.st_ino,size=stat.st_size,mtime_ns=stat.st_mtime_ns)
 
 
-def inspect_page_index(path, shard_pages=None, *, reviewed_xml=None):
+def inspect_page_index(path, shard_pages=None, *, reviewed_xml=None, text_frame_map=None, expected_layout=None):
     # For an exact reviewed source, reject changed routes before launching
     # Writer shards. Use the existing count/hash pass, not another index copy.
     if reviewed_xml is not None:
         from page_index_audit import reviewed_index_checks, index_uint, page_fields, split_index_row, stream_declaration
-        edges, identities = reviewed_index_checks(reviewed_xml)
-        streamed = False
+        edges, identities, text_ranges = reviewed_index_checks(reviewed_xml)
     else:
-        edges = identities = None
-    reviewing = edges is not None or identities is not None
+        edges = identities = text_ranges = None
+    streamed = False
+    reviewing = edges is not None or identities is not None or text_ranges is not None
+    frames = None
     interval = selected_shard_pages(shard_pages)
     count = offset = 0
     offsets = {}
@@ -4406,14 +4407,29 @@ def inspect_page_index(path, shard_pages=None, *, reviewed_xml=None):
             else:
                 position = offset
                 for line in block.split(b'\n'):
+                    if expected_layout == 'zstd' and position == 0:
+                        from page_index_audit import ZSTD_HEADER
+                        if line != ZSTD_HEADER:
+                            raise ValueError('Producer index layout differs from selected Zstd input')
                     if reviewing and line.startswith(b'#') and stream_declaration(line, position):
+                        if expected_layout == 'raw':
+                            raise ValueError('Producer index layout differs from selected absolute XML input')
                         streamed = True
+                        if text_ranges is not None and text_frame_map is not None:
+                            from page_index_audit import ZSTD_HEADER
+                            if line == ZSTD_HEADER:
+                                frames = text_frame_map()
                     if line and not line.startswith(b'#'):
                         if reviewing:
                             fields = split_index_row(line, count)
                             if streamed:
-                                index_uint(fields.pop(0), 32, count)
-                            _, _, page_id, revision, ns = page_fields(fields, count)
+                                sid = index_uint(fields.pop(0), 32, count)
+                            start, length, page_id, revision, ns = page_fields(fields, count)
+                            if text_ranges is not None:
+                                if frames is not None:
+                                    start = frames.absolute(sid, start, length)
+                                text_ranges.observe(page_id, revision, fields, start, length,
+                                                    absolute=not streamed or frames is not None)
                             if identities is not None:
                                 identities.observe(page_id, revision, ns, fields)
                             if edges is not None and ns == 0:
@@ -4429,10 +4445,14 @@ def inspect_page_index(path, shard_pages=None, *, reviewed_xml=None):
     named = path.stat()
     if index_identity(named) != identity or named.st_ctime_ns != initial.st_ctime_ns:
         raise ValueError('Page index replaced during inspection')
+    if expected_layout == 'zstd' and not streamed:
+        raise ValueError('Producer index layout differs from selected Zstd input')
     if edges is not None:
         edges.finish()
     if identities is not None:
         identities.finish()
+    if text_ranges is not None:
+        text_ranges.finish(absolute=not streamed or frames is not None)
     # Keep this local guard outside the native coverage receipt's identity.
     # An in-place rewrite can restore mtime without restoring inode ctime.
     return dict(rows=count, sha256=digest.hexdigest(), identity=identity, ctime_ns=initial.st_ctime_ns, offsets=offsets)
@@ -10086,7 +10106,8 @@ def build_sharded(dump, staging, workspace, registry, zig, workers, items, now_u
     validate_presentation_audit_pages(presentation_audit_pages, continue_failed_shards)
     validate_llvm_workers(llvm_workers)
     if type(compress_shards) is not bool: raise ValueError('Invalid compressed shard mode')
-    archive_args=original_archive_args(original_archive_record(staged_input_root))
+    original_transport=original_archive_record(staged_input_root)
+    archive_args=original_archive_args(original_transport)
     timeout_args=expansion_deadline_args(expansion_timeout_ms)
     if raw_shards_path is not None:
         raw_shards_path=external_raw_shards(workspace,raw_shards_path,create=True)
@@ -10201,6 +10222,13 @@ def build_sharded(dump, staging, workspace, registry, zig, workers, items, now_u
         census = reviewed_xml_member(dict(edition=edition,date=date,build_inputs=build_identity))
         if census is not None:
             selection['reviewed_xml'] = census
+            if 'original_text_ranges' in census:
+                from page_index_audit import staged_text_frame_map
+                if original_transport is not None or Path(dump).name == 'pages.xml.zst':
+                    selection['expected_layout'] = 'raw' if is_fresh_archive(original_transport) else 'zstd'
+                selection['text_frame_map'] = lambda: staged_text_frame_map(
+                    dump, expander/'dump-streams.tsv', census['original_text_ranges']['xml_bytes'],
+                    original_archive=bool(archive_args))
         index=inspect_page_index(index_path, **selection)
         indexed_pages=index['rows']
         result['pages']=indexed_pages
