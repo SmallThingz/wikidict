@@ -833,13 +833,12 @@ class ExportSqlRows(PageIdMembership):
     """Packed identities supplied by the original XML, never a Writer index."""
     identity_source = 'XML'
 
-    def __init__(self, registry=None):
-        super().__init__(retain_xml=False, track_sql_titles=True, namespace_registry=registry)
+    def __init__(self, registry=None, *, compare_redirects=False):
+        super().__init__(retain_xml=False, track_sql_titles=True, namespace_registry=registry,
+                         track_redirect_targets=compare_redirects, track_route_pages=compare_redirects)
 
     def compare_page_sql(self, records, *, observe_page=None):
-        if observe_page is not None:
-            raise ValueError('Original XML comparison does not derive Writer routes')
-        return self._compare_sql_rows(records, None, 'original XML')
+        return self._compare_sql_rows(records, observe_page, 'original XML')
 
 
 def verify_source_page_sql(path, edition, date, files, producer_ids, *, observe_page=None):

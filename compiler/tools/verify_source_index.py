@@ -254,6 +254,13 @@ def verify_source_redirect_sql(path, edition, date, files, page_ids, *, writer_w
     if (page_ids.index_sha256 is None or page_ids.registry is None or
             not (page_ids.track_redirect_targets or page_ids.retain_xml)):
         raise ValueError('Redirect comparison requires indexed targets and the dated namespace registry')
+    proof = _compare_redirect_sql(path, edition, date, files, page_ids, owner='producer index', writer_wire=writer_wire,
+                                  observe_target=observe_target, destinations=destinations, observe_route=observe_route)
+    return dict(proof, page_index_sha256=page_ids.index_sha256)
+
+
+def _compare_redirect_sql(path, edition, date, files, page_ids, *, owner, writer_wire=None, observe_target=None,
+                          destinations=None, observe_route=None):
     names = {ns:route[0].encode() for ns,route in page_ids.registry.routes.items()}
     seen = {}
     count = remote = fragments = nonmain = 0
@@ -263,7 +270,8 @@ def verify_source_redirect_sql(path, edition, date, files, page_ids, *, writer_w
         key, ns, local, interwiki, fragment = record
         indexed = page_ids.redirects.get(key)
         if indexed is None:
-            raise ValueError(f'Redirect SQL page {key} is not a producer redirect')
+            label = 'a producer redirect' if owner == 'producer index' else 'an original XML redirect'
+            raise ValueError(f'Redirect SQL page {key} is not {label}')
         mark_page_id(seen, key >> 10, key, 'redirect SQL')
         if ns not in names:
             raise ValueError(f'Unknown redirect target namespace {ns} at page ID {key}')
@@ -271,7 +279,7 @@ def verify_source_redirect_sql(path, edition, date, files, page_ids, *, writer_w
         # underscores. The SQL fragment is NOT part of the XML target string.
         target = (interwiki + b':' if interwiki else b'') + (names[ns] + b':' if ns else b'') + local.replace(b'_', b' ')
         if target != indexed[1]:
-            raise ValueError(f'Redirect SQL target differs from producer index at page ID {key}')
+            raise ValueError(f'Redirect SQL target differs from {owner} at page ID {key}')
         if destinations is not None:
             destinations.mention(indexed[1], ns, interwiki)
         if observe_target is not None or observe_route is not None:
@@ -333,10 +341,10 @@ def verify_source_redirect_sql(path, edition, date, files, page_ids, *, writer_w
             if file_binding(writer_wire) != binding:
                 raise ValueError('Selected Writer redirect provider changed during validation')
     if count != len(page_ids.redirects):
-        raise ValueError('Producer redirects absent from selected redirect SQL')
+        raise ValueError(f'Redirects from {owner} absent from selected redirect SQL')
     proof = dict(matched_targets=count, interwiki_rows=remote, nonmain_target_rows=nonmain,
                  sql_fragment_rows=fragments, redirect_sql_sha1=sha1, redirect_sql_sha256=digest,
-                 page_index_sha256=page_ids.index_sha256, namespace_registry_sha256=page_ids.registry.sha256)
+                 namespace_registry_sha256=page_ids.registry.sha256)
     if wire_proof is not None:
         proof['writer_provider'] = wire_proof
     return proof
@@ -360,15 +368,26 @@ def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_s
         raise ValueError('Selected page SQL is required for a table comparison')
     if source_only or xml_only:
         if (index is not None or index_sha256 is not None or verify_xml_pages or verify_original_offsets
-                or redirect_sql is not None or writer_redirects is not None):
+                or (xml_only and redirect_sql is not None) or writer_redirects is not None):
             raise ValueError('Source-only verification cannot attest a producer index, offsets or redirect provider')
         if xml_only:
             return dict(scope='original-xml-only', edition=edition, date=date, source_inventory_sha256=inventory_sha256,
                         **verify_source_xml(source_xml, rows, registry, xml_only=True))
-        export_rows = ExportSqlRows(registry)
+        if redirect_sql is not None and registry is None:
+            raise ValueError('Redirect SQL comparison requires the dated namespace registry')
+        export_rows = ExportSqlRows(registry, compare_redirects=redirect_sql is not None)
         xml = verify_source_xml(source_xml, rows, registry, collect_sql_rows=export_rows)
-        page_check = verify_source_page_sql(page_sql, edition, date, rows, export_rows)
-        return dict(scope='original-xml-vs-page-sql', edition=edition, date=date,
+        destinations = None
+        if redirect_sql is not None:
+            destinations = RedirectDestinations()
+            xml['source_redirect_sql'] = _compare_redirect_sql(redirect_sql, edition, date, rows, export_rows,
+                                                               owner='original XML', destinations=destinations)
+        page_check = verify_source_page_sql(page_sql, edition, date, rows, export_rows,
+                                            observe_page=destinations.page if destinations is not None else None)
+        if destinations is not None:
+            xml['source_xml_redirect_destinations'] = destinations.summary(registry)
+        return dict(scope='original-xml-vs-page-and-redirect-sql' if redirect_sql is not None else 'original-xml-vs-page-sql',
+                    edition=edition, date=date,
                     source_inventory_sha256=inventory_sha256, source_page_sql=page_check, **xml)
     if index is None:
         raise ValueError('Producer verification requires the selected page index')
@@ -425,7 +444,7 @@ def main(argv=None):
                         help='Also stream every original XML page against the selected index; no unpacked copy or compiled output')
     parser.add_argument('--verify-original-offsets', action='store_true',
                         help='Implies --verify-xml-pages. Compare absolute raw index offsets, lengths and decode flags with one original XML stream')
-    parser.add_argument('--source-redirect-sql', type=Path, help='Compare all dated SQL redirect IDs and target components to the selected index')
+    parser.add_argument('--source-redirect-sql', type=Path, help='Compare dated redirect IDs and targets to the selected index or the original XML in --source-only mode')
     parser.add_argument('--writer-redirects', type=Path, help='Also compare every existing provider row, including SQL-only fragments; requires --source-redirect-sql')
     args = parser.parse_args(argv)
     try:
