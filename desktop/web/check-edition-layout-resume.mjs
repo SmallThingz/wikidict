@@ -49,7 +49,7 @@ async function run(output, mode, args = [], changedIndex = false) {
       return {viewportSize:()=>({width,height:800}), setViewportSize:async size=>{width=size.width;}, close:async()=>{},
         locator:()=>({filter:()=>({first:()=>({count:async()=>0})})}),
         route:async()=>{},setContent:async()=>{},addScriptTag:async()=>{},isClosed:()=>false,
-        screenshot:async({path:target})=>{await writeFile(target,png);return png;},
+        screenshot:async({path:target})=>{if(target)await writeFile(target,png);return png;},
         async evaluate(fn,arg) {
           if (fn.name === 'viewportGeometry') return {width,font:true,rect:[0,0,width,10],text:'test entry'};
           if (fn.name === 'inspectBatch') {

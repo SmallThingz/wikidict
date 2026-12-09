@@ -11,6 +11,7 @@ import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {build} from 'esbuild';
 import {decode, decodeAlias} from './blob.js';
+import {activateLink,parityObservation} from './check-edition-viewport.mjs';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
 import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifySourceSense, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
 import {recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, extendDirectTables, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
@@ -293,30 +294,6 @@ async function inspectEntries(page, edition, entries, encoded=JSON.stringify({ed
   }
 }
 
-async function activateLink(page,link) {
-    await link.focus();
-    const href = await link.getAttribute('href');
-    assert(await link.evaluate(el => el === document.activeElement));
-    const state = () => ({actions:window.auditActions.slice(), hash:location.hash, focused:document.activeElement?.id || null});
-    const before = await page.evaluate(state);
-    await page.keyboard.press('Enter');
-    const after = await page.evaluate(state);
-    const actions = after.actions.slice(before.actions.length);
-    const expectedParts = href.slice(1).split('#').map(decodeURIComponent);
-    const [call] = actions;
-    const exactDispatch = actions.length === 1 && Array.isArray(call) && (
-      (call.length === expectedParts.length && call.every((v,i)=>v === expectedParts[i])) ||
-      (expectedParts.length === 1 && call.length === 2 && call[0] === '' && call[1] === expectedParts[0])
-    );
-    const localTarget = expectedParts.length === 1 ? expectedParts[0] : expectedParts[0] === '' ? expectedParts[1] : null;
-    const exactLocalFocus = actions.length === 0 && localTarget && before.focused !== after.focused && after.focused === localTarget &&
-      await page.evaluate(id => document.getElementById(id) === document.activeElement, localTarget);
-    const exactLocalHash = actions.length === 0 && localTarget && before.hash !== after.hash &&
-      decodeURIComponent(after.hash.slice(1)) === localTarget && await page.evaluate(id=>!!document.getElementById(id),localTarget);
-
-    return {href, before, after, expectedParts, confirmedBy: exactDispatch ? 'matching dispatch' : exactLocalFocus ? 'focus moved to target' : exactLocalHash ? 'hash moved to target' : null,
-      unconfirmed: !(exactDispatch || exactLocalFocus || exactLocalHash)};
-}
 
 async function sample(page, payload, filename, keyboard) {
   const [rendered] = await page.evaluate(inspectBatch, payload);
@@ -350,7 +327,7 @@ async function sample(page, payload, filename, keyboard) {
 
 let issueCount = 0, incompleteEditions = 0;
 try {
-  const inputPaths = ['check-edition-layout.mjs','check-edition-batch.js','check-edition-publication.mjs','check-edition-fallback.mjs','check-edition-record-owners.mjs','../../compiler/tools/reviewed_source_page_counts.json','blob.js','library.js','validate.js','xz.js','package.json','pnpm-lock.yaml'];
+  const inputPaths = ['check-edition-layout.mjs','check-edition-batch.js','check-edition-viewport.mjs','check-edition-publication.mjs','check-edition-fallback.mjs','check-edition-record-owners.mjs','../../compiler/tools/reviewed_source_page_counts.json','blob.js','library.js','validate.js','xz.js','package.json','pnpm-lock.yaml'];
   const sources = {};
   for (const file of inputPaths) sources[file] = await fileDigest(path.join(web,file));
   const binding = {version:1, ...selectionBinding, requireSourcePages, sources,
@@ -410,18 +387,7 @@ try {
     }
     return activePage;
   }
-  async function parityObservation(page, edition, entry) {
-    const [observed] = await page.evaluate(inspectBatch,{edition,entries:[entry],measureFigure:true});
-    const {batchExecutionMs,...metrics}=observed;
-    const geometry=await page.evaluate(async function viewportGeometry() {
-      await document.fonts.ready;
-      const root=document.querySelector('main'); const box=root.getBoundingClientRect();
-      return {width:innerWidth,font:document.fonts.check('16px Reader'),rect:[box.x,box.y,box.width,box.height],text:root.innerText};
-    });
-    const link=page.locator('main a[href^="#"]').filter({hasText:/\S/}).first();
-    const activation=await link.count()?await activateLink(page,link):null;
-    return {metrics,geometry,activation};
-  }
+
   await reopenPage();
   if (scrollCases && !saved?.scrollDigest) {
     const target=path.join(out,'scroll-review.jsonl');
@@ -658,8 +624,8 @@ try {
               let reference;
               try {reference=await parityObservation(original,edition,entries[0]);} finally {await original.close();}
               const observed=await parityObservation(await viewport(width),edition,entries[0]);
-              assert.deepEqual(observed,reference,'Viewport reuse changed genuine entry geometry or keyboard action');
-              results.push({width,metrics:observed.metrics,geometry:{...observed.geometry,text:digest(observed.geometry.text)},activation:observed.activation});
+              assert.deepEqual(observed,reference,'Viewport reuse changed genuine entry metrics, geometry, pixels or keyboard action');
+              results.push({width,viewportPngSha256:observed.viewportPngSha256,metrics:observed.metrics,geometry:{...observed.geometry,text:digest(observed.geometry.text)},activation:observed.activation});
             }
             const report = path.join(out, 'viewport-parity.json');
             await writeFile(report, JSON.stringify({edition,identity:batch[0].identity,results}) + '\n');
