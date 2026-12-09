@@ -286,6 +286,9 @@ function speak(){
  const speech=new SpeechSynthesisUtterance(current.title);speech.voice=voice;speech.lang=voice.lang;synth.speak(speech);
  if($('status').textContent===unavailable)status('');
 }
+function setBookmarkState(button,saved){
+ button.textContent=saved?'◆':'◇';button.setAttribute('aria-pressed',String(saved));
+}
 function renderWord(){
  if(!current){navigate('search');return;}
  const actions=node('div',undefined,'word-actions'),saved=state.saved.some(x=>sameListedWord(x,currentHit));
@@ -295,10 +298,16 @@ function renderWord(){
   const updated=exists?state.saved.filter(x=>!sameListedWord(x,currentHit)):[{...currentHit,clue:clue(current)},...state.saved];
   state.saved=updated;
   bookmark.setAttribute('aria-disabled','true');
-  try{await flushSave();bookmark.textContent=exists?'◇':'◆';bookmark.setAttribute('aria-pressed',String(!exists));}
+  try{await flushSave();setBookmarkState(bookmark,!exists);}
   catch(error){
    if(state.saved===updated){
     state.saved=previous;
+    // The user may have reopened this exact selection while storage was
+    // settling. Update its live control without replacing the article or focus.
+    if(page==='reading' && currentHit && sameListedWord(hit,currentHit)){
+     const live=entryView.querySelector('.article-bookmark');
+     if(live)setBookmarkState(live,previous.some(item=>sameListedWord(item,currentHit)));
+    }
     if(page==='saved'){
      // Reconcile this list without navigating: an admitted read still owns its reply.
      try{await refreshWordList('saved');}
@@ -308,7 +317,7 @@ function renderWord(){
    throw error;
   }
   finally{bookmark.removeAttribute('aria-disabled');}
- });
+ },'article-bookmark');
  bookmark.setAttribute('aria-pressed',String(saved));
  if(readingTrail.length)actions.append(button('←','Back',back));
  actions.append(button('◖','Pronounce word offline',speak),bookmark);
