@@ -5,6 +5,7 @@ import hashlib
 import os
 import re
 import stat
+import struct
 
 from module_source_audit import match_indexed_module, verify_module_extent
 from raw_export_extents import ExtentOwners, decode_extent, observe_current_revision, read_extent_chunks
@@ -404,6 +405,37 @@ def require_fallback_titles_matched(pending, source):
             raise ValueError(f'Fallback page absent from {source} index: {ns}:{min(titles)!r}')
 
 
+class ReviewedPageIdentities:
+    """Compare logical rows, not XML or index order. Used only for reviewed sources."""
+    header = struct.Struct('>QQI')
+
+    def __init__(self, census):
+        self.expected = census['page_identities_sha256']
+        self.limit = census['pages']
+        self.rows = []
+
+    def observe(self, page_id, revision, namespace, fields):
+        if len(self.rows) >= self.limit:
+            raise ValueError('Producer page identities exceed reviewed XML row count')
+        # XML text cannot contain NUL. Page/revision IDs are u64, namespace
+        # u32; the title, XML redirect destination and model are literal UTF-8.
+        h = hashlib.sha256(self.header.pack(page_id, revision, namespace))
+        h.update(b'\0'.join((fields[2], fields[3], fields[8])))
+        self.rows.append(h.digest())
+
+    def finish(self):
+        if len(self.rows) != self.limit:
+            raise ValueError('Producer page identities do not cover reviewed XML')
+        self.rows.sort()
+        digest = hashlib.sha256()
+        for row in self.rows:
+            digest.update(row)
+        sha = digest.hexdigest()
+        if sha != self.expected:
+            raise ValueError('Producer page identities differ from reviewed XML')
+        return sha
+
+
 class ReviewedMainRedirects:
     """A complete literal source edge set, including the known-empty case."""
     def __init__(self, targets):
@@ -422,7 +454,14 @@ class ReviewedMainRedirects:
         return len(self.edges)
 
 
-def producer_census(path, coverage, *, page_ids=None, fallback_titles=None, reviewed_exclusions=(), main_redirect_targets=None):
+def reviewed_index_checks(census):
+    if census is None:
+        return None, None
+    return (ReviewedMainRedirects(census['main_redirect_targets']) if 'main_redirect_targets' in census else None,
+            ReviewedPageIdentities(census) if 'page_identities_sha256' in census else None)
+
+
+def producer_census(path, coverage, *, page_ids=None, fallback_titles=None, reviewed_exclusions=(), reviewed_xml=None):
     """Compare the retained physical index with *this* generation's sealed whole-page report.
 
     Stream coordinates are parsed, not dereferenced. This attests the input to
@@ -431,10 +470,10 @@ def producer_census(path, coverage, *, page_ids=None, fallback_titles=None, revi
     if not coverage or not coverage.get('page_index_sha256'):
         raise ValueError('Publication has no sealed producer page index digest')
     return _scan_producer_index(path, coverage, page_ids, fallback_titles, reviewed_exclusions=reviewed_exclusions,
-                                main_redirect_targets=main_redirect_targets)
+                                reviewed_xml=reviewed_xml)
 
 
-def selected_index_census(path, *, page_ids=None, dump_size=None, raw_dump=None, whole_raw_export=False, expected_database=None, templates=None, modules=None, module_redirects=None, zstd_table=None, stage_offsets=False, original_slices=None):
+def selected_index_census(path, *, page_ids=None, dump_size=None, raw_dump=None, whole_raw_export=False, expected_database=None, templates=None, modules=None, module_redirects=None, zstd_table=None, stage_offsets=False, original_slices=None, reviewed_xml=None):
     """Inspect the input before encoding, optionally binding an entire raw export."""
     if expected_database is not None and not whole_raw_export:
         raise ValueError('A raw XML database check requires a whole raw export')
@@ -445,7 +484,7 @@ def selected_index_census(path, *, page_ids=None, dump_size=None, raw_dump=None,
         raise ValueError('Zstd frame check requires the selected physical source')
     ranges = CompressedTextRanges() if zstd_table is not None else None
     result = _scan_producer_index(path, None, page_ids, None, dump_size, raw_dump, owners, templates, modules,
-                                  module_redirects=module_redirects, zstd_ranges=ranges, original_slices=original_slices)
+                                  module_redirects=module_redirects, zstd_ranges=ranges, original_slices=original_slices, reviewed_xml=reviewed_xml)
     if ranges is not None:
         if 'highest_stream_id' not in result:
             raise ValueError('Zstd frame check requires a v3 selected index')
@@ -666,7 +705,7 @@ def check_indexed_payload(stream, length, fields, label, *, full_read=False):
     return declared_escape
 
 
-def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=None, raw_dump=None, extent_owners=None, templates=None, modules=None, *, reviewed_exclusions=(), module_redirects=None, zstd_ranges=None, original_slices=None, main_redirect_targets=None):
+def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=None, raw_dump=None, extent_owners=None, templates=None, modules=None, *, reviewed_exclusions=(), module_redirects=None, zstd_ranges=None, original_slices=None, reviewed_xml=None):
     expected = coverage['pages_seen'] if coverage is not None else None
     digest = hashlib.sha256()
     rows, redirects, absent, absent_redirects = {}, {}, {}, {}
@@ -685,7 +724,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
     review_by_title = {r['title'].encode(): r['page_id'] for r in reviewed_exclusions}
     # Literal titles from the exact dated XML; zero edges is a positive census.
     # Do not retain ordinary page titles or consume the caller's source table.
-    edges = None if main_redirect_targets is None else ReviewedMainRedirects(main_redirect_targets)
+    edges, identities = reviewed_index_checks(reviewed_xml)
     matched_reviews = 0
     remaining = sum(map(len, fallback_titles.values())) if fallback_titles else 0
     ordinal = consumed = checked_extents = escaped_extents = checked_sizes = 0
@@ -722,6 +761,8 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                 if stream_id > highest_stream_id:
                     highest_stream_id = stream_id
             offset, length, page_id, revision, ns = page_fields(fields, ordinal, None if streamed else dump_size)
+            if identities is not None:
+                identities.observe(page_id, revision, ns, fields)
             if ns == 0 and edges is not None:
                 edges.observe(fields[2], fields[3], page_id)
             if original_slices is not None:
@@ -796,6 +837,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
         page_ids.seal(digest.hexdigest())
     return dict(page_index_sha256=digest.hexdigest(), input_pages=ordinal,
                 **({'reviewed_xml_main_redirects':edges.finish()} if edges is not None else {}),
+                **({'reviewed_page_identities_sha256':identities.finish()} if identities is not None else {}),
                 distinct_revision_id_rows=sum(bits.bit_count() for bits in revision_bands.values()),
                 **({'module_source':dict(matched_rows=module_count, declared_digests=module_proofs,
                                         raw_dump_digests_checked=module_raw_rows)} if modules is not None else {}),

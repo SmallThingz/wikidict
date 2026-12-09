@@ -624,23 +624,52 @@ class PublicationPageCoverageTests(unittest.TestCase):
         edges = census['main_redirect_targets']
         self.assertEqual(census['redirect_rows']['0'],len(edges))
         self.assertEqual(len(edges),4)
-        self.assertEqual(producer_census(data,seal,main_redirect_targets=edges)['reviewed_xml_main_redirects'],4)
+        report=producer_census(data,seal,reviewed_xml=census)
+        self.assertEqual(report['reviewed_xml_main_redirects'],4)
+        self.assertEqual(report['reviewed_page_identities_sha256'],census['page_identities_sha256'])
         original = builder.inspect_page_index(data,shard_pages=317)
-        self.assertEqual(original,builder.inspect_page_index(data,shard_pages=317,reviewed_main_redirects=edges))
+        self.assertEqual(original,builder.inspect_page_index(data,shard_pages=317,reviewed_xml=census))
         self.assertEqual(original['sha256'],seal['page_index_sha256'])
         swapped=dict(edges)
         a,b = next((a,b) for a in edges for b in edges if edges[a]!=edges[b])
         swapped[a],swapped[b]=edges[b],edges[a]
         for wrong in [swapped,{},dict(edges,Extra='unseen')]:
-            for call in [lambda: builder.inspect_page_index(data,reviewed_main_redirects=wrong),
-                         lambda: producer_census(data,seal,main_redirect_targets=wrong)]:
+            for call in [lambda: builder.inspect_page_index(data,reviewed_xml=dict(census, main_redirect_targets=wrong)),
+                         lambda: producer_census(data,seal,reviewed_xml=dict(census, main_redirect_targets=wrong))]:
                 with self.assertRaisesRegex(ValueError,'main redirect'):
                     call()
         # The stream number precedes offset only in a declared multistream index.
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'page-index.tsv'
             path.write_bytes(ZSTD_HEADER+b'\n'+b''.join(b'0\t'+line for line in raw.splitlines(keepends=True)))
-            self.assertEqual(builder.inspect_page_index(path,reviewed_main_redirects=edges)['rows'],1560)
+            self.assertEqual(builder.inspect_page_index(path,reviewed_xml=census)['rows'],1560)
+
+    def test_reviewed_page_identities_ignore_order_but_not_exchanged_ordinary_revisions(self):
+        import build_wiktionaries as builder
+        from page_index_audit import producer_census
+        p = audit.edition_publication
+        name = 'gvwiktionary-20261001-pages-meta-current.xml.bz2'
+        census=json.loads(p.REVIEWED_SOURCE_PAGE_COUNTS.read_bytes())['single_xml_members'][name]
+        raw=(Path(__file__).with_name('testdata')/'gv-regional-proper-nouns/dated-page-index.tsv').read_bytes()
+        rows=raw.splitlines(keepends=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'page-index.tsv'
+            path.write_bytes(b''.join(reversed(rows)))
+            self.assertEqual(builder.inspect_page_index(path,reviewed_xml=census)['rows'],1560)
+            left,right=(row.split(b'\t') for row in rows[:2])
+            self.assertNotEqual(left[5],right[5]);self.assertEqual(left[3],right[3])
+            left[5],right[5]=right[5],left[5]
+            changed=b''.join([b'\t'.join(left),b'\t'.join(right),*rows[2:]])
+            self.assertEqual(len(raw),len(changed))
+            path.write_bytes(changed)
+            seal=dict(pages_seen=1560,page_index_sha256=hashlib.sha256(changed).hexdigest(),
+                      page_index_identity={'size':len(changed)})
+            # The altered index is self-consistent, but its revisions belong to other pages.
+            producer_census(path,seal)
+            for check in [lambda: builder.inspect_page_index(path,reviewed_xml=census),
+                          lambda: producer_census(path,seal,reviewed_xml=census)]:
+                with self.assertRaisesRegex(ValueError,'page identities differ'):
+                    check()
 
     def test_exchanged_manx_models_do_not_cancel_out_within_one_namespace(self):
         from page_index_audit import PageIdMembership, producer_census

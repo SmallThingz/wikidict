@@ -23,7 +23,7 @@ from pathlib import Path
 from category_tree_snapshot import rows as sql_rows
 from audit_checkpoint import file_binding
 from download_wiktionaries import JOBS, files_from_status, read_saved_status, source_inventory_sha256
-from edition_publication import selected_page_ranges
+from edition_publication import reviewed_xml_member, selected_page_ranges
 from source_definition_audit import SourcePageAudit, RevisionDifferences, RevisionMetadataMismatch, CompressedDigestReader, check_site_namespaces
 from raw_export_extents import EXPORT, OriginalTextSlices
 from page_index_audit import ExportSqlRows, PageIdMembership, mark_page_id, selected_index_census, selected_sql_input, verify_source_page_sql
@@ -485,7 +485,8 @@ def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_s
     xml = verify_source_xml(source_xml, rows, registry) if source_xml and not verify_xml_pages else {}
     membership = PageIdMembership(retain_xml=verify_xml_pages, track_sql_titles=True, namespace_registry=registry,
                                   track_redirect_targets=redirect_sql is not None)
-    census = selected_index_census(index, page_ids=membership, original_slices=original_slices)
+    reviewed = reviewed_xml_member(dict(edition=edition, date=date, build_inputs={'files':list(map(list,rows))}))
+    census = selected_index_census(index, page_ids=membership, original_slices=original_slices, reviewed_xml=reviewed)
     if index_sha256 is not None and census['page_index_sha256'] != index_sha256:
         raise ValueError('Producer index differs from selected digest')
     proof = verify_source_page_sql(page_sql, edition, date, rows, membership)

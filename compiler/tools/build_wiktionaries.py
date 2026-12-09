@@ -4369,15 +4369,16 @@ def index_identity(stat):
     return dict(device_major=os.major(stat.st_dev),device_minor=os.minor(stat.st_dev),inode=stat.st_ino,size=stat.st_size,mtime_ns=stat.st_mtime_ns)
 
 
-def inspect_page_index(path, shard_pages=None, *, reviewed_main_redirects=None):
+def inspect_page_index(path, shard_pages=None, *, reviewed_xml=None):
     # For an exact reviewed source, reject changed routes before launching
     # Writer shards. Use the existing count/hash pass, not another index copy.
-    if reviewed_main_redirects is not None:
-        from page_index_audit import ReviewedMainRedirects, index_uint, page_fields, split_index_row, stream_declaration
-        edges = ReviewedMainRedirects(reviewed_main_redirects)
+    if reviewed_xml is not None:
+        from page_index_audit import reviewed_index_checks, index_uint, page_fields, split_index_row, stream_declaration
+        edges, identities = reviewed_index_checks(reviewed_xml)
         streamed = False
     else:
-        edges = None
+        edges = identities = None
+    reviewing = edges is not None or identities is not None
     interval = selected_shard_pages(shard_pages)
     count = offset = 0
     offsets = {}
@@ -4397,7 +4398,7 @@ def inspect_page_index(path, shard_pages=None, *, reviewed_main_redirects=None):
             # Ordinary blocks need a count, without a separate allocation for each row.
             rows = block.count(b'\n') + (not block.endswith(b'\n'))
             rows_to_shard_end = interval - count % interval
-            if (edges is None and rows <= rows_to_shard_end and not block.startswith((b'\n', b'#')) and b'\n\n' not in block
+            if (not reviewing and rows <= rows_to_shard_end and not block.startswith((b'\n', b'#')) and b'\n\n' not in block
                     and (b'#' not in block or b'\n#' not in block)):
                 if rows_to_shard_end == interval:
                     offsets[count] = offset if count else 0
@@ -4405,15 +4406,17 @@ def inspect_page_index(path, shard_pages=None, *, reviewed_main_redirects=None):
             else:
                 position = offset
                 for line in block.split(b'\n'):
-                    if edges is not None and line.startswith(b'#') and stream_declaration(line, position):
+                    if reviewing and line.startswith(b'#') and stream_declaration(line, position):
                         streamed = True
                     if line and not line.startswith(b'#'):
-                        if edges is not None:
+                        if reviewing:
                             fields = split_index_row(line, count)
                             if streamed:
                                 index_uint(fields.pop(0), 32, count)
-                            _, _, page_id, _, ns = page_fields(fields, count)
-                            if ns == 0:
+                            _, _, page_id, revision, ns = page_fields(fields, count)
+                            if identities is not None:
+                                identities.observe(page_id, revision, ns, fields)
+                            if edges is not None and ns == 0:
                                 edges.observe(fields[2], fields[3], page_id)
                         if count % interval == 0:
                             offsets[count] = position if count else 0
@@ -4428,6 +4431,8 @@ def inspect_page_index(path, shard_pages=None, *, reviewed_main_redirects=None):
         raise ValueError('Page index replaced during inspection')
     if edges is not None:
         edges.finish()
+    if identities is not None:
+        identities.finish()
     # Keep this local guard outside the native coverage receipt's identity.
     # An in-place rewrite can restore mtime without restoring inode ctime.
     return dict(rows=count, sha256=digest.hexdigest(), identity=identity, ctime_ns=initial.st_ctime_ns, offsets=offsets)
@@ -10194,8 +10199,8 @@ def build_sharded(dump, staging, workspace, registry, zig, workers, items, now_u
         index_path=expander/'page-index.tsv'
         selection = shard_page_options(shard_pages)
         census = reviewed_xml_member(dict(edition=edition,date=date,build_inputs=build_identity))
-        if census is not None and 'main_redirect_targets' in census:
-            selection['reviewed_main_redirects'] = census['main_redirect_targets']
+        if census is not None:
+            selection['reviewed_xml'] = census
         index=inspect_page_index(index_path, **selection)
         indexed_pages=index['rows']
         result['pages']=indexed_pages

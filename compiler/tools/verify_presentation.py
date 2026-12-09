@@ -1981,7 +1981,7 @@ def run_audit(args, report_files):
                     exclusions = validated_coverage[1]
                     producer_index = page_index_audit.producer_census(
                         index_path, coverage, page_ids=producer_ids, fallback_titles=pending, reviewed_exclusions=exclusions,
-                        main_redirect_targets=reviewed_xml.get('main_redirect_targets') if reviewed_xml else None)
+                        reviewed_xml=reviewed_xml)
                     if sql_path is not None:
                         sql_before = file_binding(sql_path)
                         if redirect_path is not None:
