@@ -732,7 +732,8 @@ from compress_blobs import SHARD_BATCH_BYTES, SHARD_BATCH_FILES, compress, compr
 from build_disk_limits import FEATURE_MEMBER_KINDS, BUILD_DISK_RESERVE_BYTES, XZ_LIST_BATCH, require_merge_disk_space, compressed_blob_sizes
 from build_artifact_root import configure_artifact_root, artifact_path, remove_artifact_tree, unlink_artifact, execution_paths, refuse_execution_destinations, PRODUCER_SOURCE_FILES, PRODUCER_SOURCE_DIRECTORIES, producer_source_inputs, producer_source_path, producer_relative_path, source_inventory_key
 from download_wiktionaries import digest, language_registry_snapshot, validate_item, write_language_registry, select_manifest_files, derived_registry_paths, load_input_manifest
-from edition_publication import (NOW_UNIX_NAME, validate_now_unix, verify_publication_build_time, WIKIBASE_PROVIDER_ROLES, require_matching_wikibase_captures, FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, MISSING_EXPANSION_INPUT_ERRORS,
+from edition_publication import (NOW_UNIX_NAME, validate_now_unix, verify_publication_build_time, verify_publication_routing_inputs,
+                                 read_matching_build_inputs, same_build_value, WIKIBASE_PROVIDER_ROLES, require_matching_wikibase_captures, FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, MISSING_EXPANSION_INPUT_ERRORS,
                                  fallback_record_counts, published_fallback_report, MAX_NAMESPACE_COVERAGE_BYTES, MAX_PAGE_COVERAGE_BYTES, check_language_members,
                                  language_headings, namespace_totals, read_language_registry, registry_content_language, validate_page_coverage_record)
 import reviewed_nonlexical as nonlexical
@@ -4002,7 +4003,7 @@ def build_input_identity(items, zig, auxiliary_hashes, interwiki_sha, expansion_
 
 
 def require_build_identity(recorded, expected):
-    if recorded!=expected:
+    if not same_build_value(recorded, expected):
         raise ValueError('Build inputs or compiler changed; rebuild in a new output directory (existing output preserved)')
 
 
@@ -10674,7 +10675,7 @@ def require_current_staging_version(path, version, metadata=None):
         if any(metadata.get(key)!=value for key,value in expected.items()):
             raise ValueError(f'Inconsistent publication dump transport at {path}')
 
-def publication_inventory(root, *, allow_raw=False, allow_fallback_pair=False, hash_member=None):
+def publication_inventory(root, *, allow_raw=False, allow_fallback_pair=False, hash_member=None, expected_build_inputs=None):
     """Pin verified data bytes so resume cannot bless missing or changed output."""
     required={'languages.tsv','page-coverage.json','namespace-coverage.json'}
     fallback_names={FALLBACK_REPORT_NAME,FALLBACK_GZIP_NAME}
@@ -10704,15 +10705,21 @@ def publication_inventory(root, *, allow_raw=False, allow_fallback_pair=False, h
         digest=hash_member(name, path) if hash_member is not None else sha256_file(path)
         if index_identity(path.stat())!=before:raise ValueError('Publication artifact changed while reading: '+name)
         inventory[name]={'size':before['size'],'sha256':digest}
-    if NATIVE_ROLE_DETAILS_NAME in inventory:
-        identity = read_small_json(root/BUILD_IDENTITY_NAME, BUILD_ENVELOPE_MAX_BYTES)
-        reference = identity.get(NATIVE_ROLE_DETAILS_KEY) if isinstance(identity, dict) else None
+    if BUILD_IDENTITY_NAME in inventory or NATIVE_ROLE_DETAILS_NAME in inventory:
+        path = root/BUILD_IDENTITY_NAME
+        if expected_build_inputs is None:
+            identity = read_small_json(path, BUILD_ENVELOPE_MAX_BYTES)
+            if not isinstance(identity, dict):
+                raise ValueError(f'Invalid build envelope: {path}')
+        else:
+            identity = read_matching_build_inputs(path, inventory.get(BUILD_IDENTITY_NAME),
+                                                  expected_build_inputs, BUILD_ENVELOPE_MAX_BYTES)
         restore_publication_build_identity(root, identity)
-        if (not isinstance(reference, dict) or inventory[NATIVE_ROLE_DETAILS_NAME] != {
-                'size': reference['size'], 'sha256': reference['sha256']}):
-            raise ValueError('Unbound native role detail publication member')
-    elif (root/BUILD_IDENTITY_NAME).is_file():
-        read_build_envelope(root/BUILD_IDENTITY_NAME)
+        if NATIVE_ROLE_DETAILS_NAME in inventory:
+            reference = identity.get(NATIVE_ROLE_DETAILS_KEY)
+            if (not isinstance(reference, dict) or inventory[NATIVE_ROLE_DETAILS_NAME] != {
+                    'size': reference['size'], 'sha256': reference['sha256']}):
+                raise ValueError('Unbound native role detail publication member')
     fallback_members=fallback_names.intersection(inventory)
     if not required.issubset(inventory) or not fallback_members:
         raise ValueError('Missing required publication report or language manifest')
@@ -11338,6 +11345,7 @@ def _build_locked(items, downloads, output, zig, compression_workers=None, expan
         except (OSError,json.JSONDecodeError):
             metadata={}
         if not isinstance(metadata,dict): metadata={}
+        stored_form = metadata.get('build_inputs')
         metadata=restore_publication_metadata(target,metadata)
         require_current_staging_version(target,metadata.get('dump_staging_version'),metadata)
         if metadata.get('edition')!=edition or metadata.get('date')!=date:
@@ -11345,6 +11353,7 @@ def _build_locked(items, downloads, output, zig, compression_workers=None, expan
         recorded_files = metadata.get('publication_files')
         if isinstance(recorded_files, dict):
             verify_publication_build_time(target, metadata, recorded_files)
+            verify_publication_routing_inputs(target, metadata, recorded_files)
         if now_unix is not None and metadata.get('now_unix')!=now_unix:
             raise ValueError('Existing output uses a different or unrecorded build time; choose a new output directory')
         if metadata.get('interwiki_map_sha256')!=interwiki_sha:
@@ -11375,7 +11384,7 @@ def _build_locked(items, downloads, output, zig, compression_workers=None, expan
         for field,name in (('page_coverage_report','page-coverage.json'),
                            ('namespace_coverage_report','namespace-coverage.json')):
             if metadata.get(field)!=name:raise ValueError('Existing output identifies a different coverage report')
-        inventory=publication_inventory(target,hash_member=_hash_existing_publication_member)
+        inventory=publication_inventory(target,hash_member=_hash_existing_publication_member, expected_build_inputs=stored_form)
         recorded=recorded_files
         if (not isinstance(recorded,dict) or any(not isinstance(value,dict) or
                 type(value.get('size')) is not int for value in recorded.values()) or recorded!=inventory):
