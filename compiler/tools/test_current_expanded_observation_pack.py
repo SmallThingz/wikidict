@@ -10,8 +10,10 @@ import prepare_figure_page_observations as observed
 
 
 def fixture():
-    namespace = b'# controlled packaging namespace\n'
-    defaults = observed.encoded({'wiki': 'huwiktionary', 'query': {'defaultoptions': {
+    namespace = b'# wikidict-namespace-registry-v1\n# wiki\thuwiktionary\n# dump-date\t20261001\n# content-language\thu\n'
+    defaults = observed.encoded({'schema': 'wikidict.site-info.v2', 'profile': 'general-statistics-and-figure-default-options',
+        'wiki': 'huwiktionary', 'date': '20261001', 'namespace_registry_sha256': observed.digest(namespace),
+        'content_language': 'hu', 'query': {'general': {'wikiid': 'huwiktionary', 'lang': 'hu'}, 'defaultoptions': {
         'skin': 'vector-2022', 'language': 'hu', 'vector-theme': 'day'}}})
     title = 'v\u00edz'
     url = 'https://hu.wiktionary.org/wiki/v%C3%ADz'
@@ -114,9 +116,46 @@ class CurrentExpandedObservationPackTest(unittest.TestCase):
 
     def test_missing_overlap_refuses_without_clearing_unknown(self):
         doc, _, _ = fixture(); op = doc['current_get_expanded_operations'][0]
-        phase = json.loads(op['missing_dependency_metadata']); phase['output']['ranges'] = [dict(start=op['start'], end=op['end'], id=1)]
+        phase = json.loads(op['missing_dependency_metadata']); phase['output']['ranges'] = [dict(start=op['start'], end=op['end'], occurrence=1)]
         op['missing_dependency_metadata'] = json.dumps(phase)
         with self.assertRaises(ValueError): self.validate(doc)
+
+    def test_missing_ranges_must_refer_to_ordered_occurrences_in_each_text(self):
+        doc, _, _ = fixture()
+        op = doc['current_get_expanded_operations'][0]
+        op['display_title'] = 'Thai'
+        good = json.loads(op['missing_dependency_metadata'])
+        good['display_title_sha256'] = observed.digest(b'Thai')
+        good['output']['ranges'] = [dict(start=0, end=2, occurrence=1), dict(start=2, end=3, occurrence=1)]
+        good['display_title']['ranges'] = [dict(start=0, end=1, occurrence=1)]
+        op['missing_dependency_metadata'] = json.dumps(good)
+        self.validate(doc)  # adjacent output ranges and a reused ID are legal, even with Unknown
+        for change in (lambda p: p.pop('occurrences'), lambda p: p.update(occurrences=[]),
+                       lambda p: p['occurrences'][0].update(id=True), lambda p: p['occurrences'][0].update(title=''),
+                       lambda p: p['occurrences'].append(dict(id=1, title='other')),
+                       lambda p: p['output']['ranges'][0].update(occurrence=2),
+                       lambda p: p['display_title']['ranges'][0].update(occurrence=False),
+                       lambda p: p['output']['ranges'].reverse(),
+                       lambda p: p['output']['ranges'][1].update(start=1)):
+            bad = copy.deepcopy(good); change(bad)
+            op['missing_dependency_metadata'] = json.dumps(bad)
+            with self.subTest(phase=bad), self.assertRaisesRegex(ValueError, 'Missing'):
+                self.validate(doc)
+
+    def test_thai_kip_retains_its_original_missing_template_byte_range(self):
+        root = Path(__file__).parent / 'testdata' / 'th-kip-role'
+        expanded = (root / 'page.expanded.wikitext').read_bytes()
+        raw = (root / 'page.missing-dependency.json').read_bytes()
+        self.assertEqual(expanded[6419:6444].decode(), '[[:แม่แบบ:f]]')
+        # Adjacent bytes are outside this known range, but Unknown is not cleared.
+        self.assertTrue(json.loads(raw)['output']['unknown'])
+        observed.validate_expanded_missing_phase(raw, expanded, b'', 6444, 6445)
+        with self.assertRaisesRegex(ValueError, 'overlaps'):
+            observed.validate_expanded_missing_phase(raw, expanded, b'', 6419, 6444)
+        broken = json.loads(raw)
+        broken['output']['ranges'][0]['occurrence'] = 2
+        with self.assertRaisesRegex(ValueError, 'occurrence'):
+            observed.validate_expanded_missing_phase(json.dumps(broken), expanded, b'', 6444, 6445)
 
     @unittest.skipUnless(os.environ.get('WIKIDICT_EXPANDED_OPERATION_FIXTURE'), 'retained ordinary input supplied by guarded qualification')
     def test_retained_hu_operation_normal_pack(self):
