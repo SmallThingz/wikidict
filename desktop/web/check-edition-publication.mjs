@@ -896,6 +896,12 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
   if (Object.hasOwn(report, 'namespace_coverage_totals'))
     assert.deepEqual(report.namespace_coverage_totals, namespaceTotals, 'Native namespace totals differ from publication');
   const scan = {nativeComparison:'matched', nativeScanStatus:report.status, nativeDistinctDestinations:report.records};
+  if (Object.hasOwn(report,'empty_language_records')) {
+    const n=report.empty_language_records;
+    assert.ok(Number.isSafeInteger(n) && n>=0 && n<=report.records && (!n || report.status==='failed'),
+      'Invalid native empty language record count');
+    scan.nativeEmptyLanguageRecords=n;
+  }
   if (Object.hasOwn(report,'alias_views')) {
     assert.ok(Number.isSafeInteger(report.alias_views) && report.alias_views >= 0 &&
       (report.records > 0 || report.alias_views === 0), 'Invalid native alias view count');
@@ -1616,6 +1622,21 @@ export function editionCoverage(stat, scan, members, mainSources) {
     stat.views.every(count => count === stat.indexed);
   const coverage = {...scan, enumerated, fullLayoutAtBothWidths,
     emptyCatalog: stat.selectedStatus === 'empty' && stat.members === 0};
+  // The presentation scan excludes authored display titles from its empty
+  // count. The terminal still explains those title-only bodies to readers.
+  // Count stored direct records only, not every visit through an alias.
+  if (stat.bodylessLanguageRecords?.count) coverage.readerReviewPending=true;
+  if (scan.nativeEmptyLanguageRecords!==undefined) {
+    if (!enumerated || stat.decoded!==stat.indexed) coverage.nativeEmptyLanguageComparison='incomplete-web-decode';
+    else if (members.some(([name])=>!isReaderMember(name))) coverage.nativeEmptyLanguageComparison='unselectable-native-member';
+    else if (stat.aliasOverlay?.collisions) coverage.nativeEmptyLanguageComparison='reader-key-collision';
+    else {
+      const bodies=stat.bodylessLanguageRecords;
+      coverage.webEmptyLanguageRecords=bodies ? bodies.count-bodies.displayTitleOnly : 0;
+      coverage.nativeEmptyLanguageComparison=coverage.webEmptyLanguageRecords===scan.nativeEmptyLanguageRecords ? 'matched' : 'different';
+    }
+    if (coverage.nativeEmptyLanguageComparison!=='matched') coverage.readerReviewPending=true;
+  }
   if (scan.nativeDefinitionExample) {
     const views=stat.definitionExampleViews ?? editionViewportWidths.map(()=>0);
     coverage.definitionExampleViews=views;

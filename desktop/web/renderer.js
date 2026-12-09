@@ -1,3 +1,4 @@
+import {emptyLanguageBody} from './entry-body.js';
 import {articleCredit} from './article-credit.js';
 import {appendRedirectNotices} from './redirect-notices.js';
 import {validateMissingFigure} from './missing-figure.js';
@@ -1904,6 +1905,7 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
   }
   root.append(title);
   appendRedirectNotices(root,entry);
+  if (emptyLanguageBody(entry)) root.append(node('p','No entry content in this dictionary.','entry-empty-notice'));
   function fold(title, open=false, rich=null, depth=0, level=0, normalizedEmphasis=false, destinations=[],contentDestination=null) {
     const el=node('details'),summary=node('summary',rich?null:title);el.open=open;
     if(rich){const authoredLevel=Number.isInteger(level)&&level>=1&&level<=6;

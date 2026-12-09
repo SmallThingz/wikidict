@@ -75,7 +75,7 @@ export function* articleGeometryText(main) {
   let node;
   while ((node = walker.nextNode())) {
     const owner = node.parentElement;
-    if (!node.data.trim() || owner.closest('h1,.entry-language,summary,footer,script,style')) continue;
+    if (!node.data.trim() || owner.closest('h1,.entry-language,.entry-empty-notice,summary,footer,script,style')) continue;
     const style = getComputedStyle(owner);
     if (!textCanPaint(owner, style) ||
         (style.clipPath === 'inset(50%)' && owner.matches(':is(.inline-audio-control,.phonos-control) > .audio-control-status[role="status"]'))) continue;

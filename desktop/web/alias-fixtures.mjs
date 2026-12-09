@@ -4,6 +4,9 @@ const string=s=>{const b=Buffer.from(s);return Buffer.concat([u32(b.length),b]);
 export function varuint(n){const bytes=[];do{let b=n%128;n=Math.floor(n/128);if(n)b|=128;bytes.push(b);}while(n);return Buffer.from(bytes);}
 const span=(text,target='')=>Buffer.concat([Buffer.from([target?1:0,0,0]),...[text,target,'','','',''].map(string)]);
 const spans=(text,target='')=>text?Buffer.concat([u32(1),span(text,target)]):u32(0);
+export function bodylessPresentation(displayTitle='') {
+ return Buffer.concat([Buffer.from('DPR2'),spans(displayTitle),Buffer.alloc(6*4)]);
+}
 export function presentation(text='Compiled page',preamble='',linkTarget='',media=[]) {
  const block=Buffer.concat([Buffer.from([2,0,0]),spans(text,linkTarget),Buffer.from([0]),string(''),string('1'),Buffer.from([0])]);
  const section=Buffer.concat([Buffer.from([2]),string('Noun'),u32(1),block]);
