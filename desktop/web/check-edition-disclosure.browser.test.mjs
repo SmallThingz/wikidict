@@ -7596,3 +7596,26 @@ test('Back restores the German source link when the addressed English record has
       r.width>0&&r.height>0&&r.bottom>0&&r.top<innerHeight&&r.right>0&&r.left<innerWidth;
   }));
 });
+
+test('sibling review keeps the Cherokee direct destination distinct from its capitalized DAL1 alias',async()=>{
+  const {siblingCatalogFor}=await import('./check-edition-record-owners.mjs');
+  const members=await retainedCherokeeMembers(true),files=new Map(members.map(m=>[
+    (m.metadata.kind==='language'?'languages/':'')+m.name.slice('chrwiktionary-20261001-'.length),m]));
+  const origin=[...files.keys()].find(id=>files.get(id).id==='unclassified');
+  const visits=[],reads=[];
+  const catalogFor=siblingCatalogFor(origin,{edition:'chrwiktionary',date:'20261001',members:files,openIndex:id=>{
+    visits.push(id);const m=files.get(id);
+    return {index:m,source:{read(offset,length){reads.push([m.id,offset,length]);return m.source.read(offset,length);}}};
+  }});
+  const catalog=await catalogFor('abandon');
+  assert.equal(visits.length,3);assert.deepEqual(reads,[['english',5786,1430]]);
+  assert.equal(catalog.find(d=>d.id===origin).rows.length,0);
+  const target=catalog.find(d=>d.rows.length);
+  assert.equal(createHash('sha256').update(target.bytes).digest('hex'),'55f3fabedd5abe31c2520b76a39485c5aed518951b43a95b298fcc97d2e610b7');
+  const hit=await readingLink(collections(catalog),{context:origin,title:'abandon'},()=>assert.fail('No fragment requested'));
+  assert.equal(hit.dictionary,target.id);assert.equal(hit.source_edition,'chrwiktionary');
+  assert.equal(await catalogFor('abandon'),catalog);assert.equal(visits.length,3);
+  // This is a different source page, not a second spelling of the direct row.
+  await assert.rejects(catalogFor('Abandon'),/requires an alias-aware review for Abandon/);
+  assert.deepEqual(reads,[['english',5786,1430]]);
+});
