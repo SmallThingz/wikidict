@@ -48,7 +48,15 @@ export async function inspectBatch(payload) {
         const rects = [...range.getClientRects()].filter(r => r.width && r.height);
         if (!rects.length) continue;
         ++bodyNodes;
-        if (rects.some(r => r.left < -.5 || r.right > innerWidth + .5)) ++outside;
+        if (rects.some(r => r.left < -.5 || r.right > innerWidth + .5)) {
+          ++outside;
+          const {reachable,containers}=Product.measureOutsideRange(range,rects);
+          if (!reachable) {
+            problems.unreachableTextNodes=(problems.unreachableTextNodes ?? 0)+1;
+            if (problems.unreachableTextNodes<=4)
+              (problems.unreachableTextExamples ??= []).push({text:node.data.slice(0,100),containers});
+          }
+        }
         if (rects.length < 2) continue;
         for (const word of node.data.matchAll(/[\p{Script=Latin}\p{M}]{3,32}/gu)) {
           range.setStart(node, word.index); range.setEnd(node, word.index + word[0].length);
@@ -91,33 +99,11 @@ export function inspectScroll() {
   for (const node of Product.articleGeometryText(document.querySelector('main'))) {
     const owner=node.parentElement;
     const range=document.createRange(); range.selectNodeContents(node);
-    const rects=()=>[...range.getClientRects()].filter(r=>r.width && r.height);
-    const before=rects();
+    const before=[...range.getClientRects()].filter(r=>r.width && r.height);
     if (!before.some(r=>r.left<-.5 || r.right>innerWidth+.5)) continue;
     ++result.outsideNodes;
-    const clips=[];
-    for (let el=owner;el && el!==document.body;el=el.parentElement) {
-      if (getComputedStyle(el).overflowX!=='visible') clips.push(el);
-    }
-    const scrollers=clips.filter(el=>/^(auto|scroll)$/.test(getComputedStyle(el).overflowX) && el.scrollWidth>el.clientWidth+1);
-    const names=scrollers.map(el=>el.tagName.toLowerCase()).join('/') || '(none)';
+    const {reachable,containers:names}=Product.measureOutsideRange(range,before);
     result.containers[names]=(result.containers[names]||0)+1;
-    const saved=scrollers.map(el=>el.scrollLeft);
-    function visible(x) {
-      if (x<-.5 || x>innerWidth+.5) return false;
-      return clips.every(el=>{const left=el.getBoundingClientRect().left+el.clientLeft;return x>=left-1 && x<=left+el.clientWidth+1;});
-    }
-    let reachable=true;
-    for (const [i,r] of before.entries()) for (const edge of ['left','right']) {
-      const target=r[edge]; if (target>=-.5 && target<=innerWidth+.5) continue;
-      for (const el of scrollers) {
-        const box=el.getBoundingClientRect(),left=box.left+el.clientLeft;
-        const x=rects()[i][edge];
-        el.scrollLeft+=x-Math.min(Math.max(x,left+1),left+el.clientWidth-1);
-      }
-      if (!visible(rects()[i][edge])) reachable=false;
-      scrollers.forEach((el,j)=>{el.scrollLeft=saved[j];});
-    }
     if (reachable) ++result.reachableNodes;
     else if (result.unreachableExamples.length<4) result.unreachableExamples.push({text:node.data.slice(0,100),containers:names});
     const a=owner.closest('a[href^="#"]');

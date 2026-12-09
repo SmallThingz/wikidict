@@ -6535,3 +6535,57 @@ test('viewport proof distinguishes paint-only changes and blocked keyboard dispa
   await page.evaluate(()=>document.addEventListener('keydown',e=>{if(e.key==='Enter')e.preventDefault();},true));
   await assert.rejects(observe(),/Keyboard activation unconfirmed.*Wiktionary/);
 });
+
+test('edition batch attributes unreachable column text to its own entry and width',async t=>{
+  const raw=await readFile(new URL('../../compiler/src/encoder/li-medisch-reader.json',import.meta.url));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'7730d3d6c3394508bb7500d5ffb9ad972393ea63bf7295e2856cc251fbeec7b5');
+  const [entry]=JSON.parse(raw).entries, page=await auditReaderPage(t);
+  const control={title:'Control',kind:'language',language:'English',language_code:'en',sections:[],media:[],references:[]};
+  const clip=await page.addStyleTag({content:'@media(max-width:640px) {.table-scroll { overflow-x:clip !important; overflow-y:visible !important }}'});
+  const categories={};
+  for(const width of [1000,640]) {
+    await page.setViewportSize({width,height:800});
+    const [table,next]=await page.evaluate(inspectBatch,{edition:'liwiktionary',entries:[entry,control]});
+    assert.ifError(table.error);assert.ifError(next.error);
+    if(width===640) {
+      assert.ok(table.problems.outsideViewportCandidates>0);
+      assert.ok(table.problems.unreachableTextNodes>0);
+      assert.ok(table.problems.unreachableTextExamples.some(e=>e.text.trim()));
+      categories.unreachableTextNodes=1;
+    } else assert.equal(table.problems.unreachableTextNodes,undefined);
+    assert.equal(next.problems.unreachableTextNodes,undefined);
+  }
+  const coverage=editionCoverage({indexed:2,decoded:2,views:[2,2],selectedStatus:'built',
+    members:1,completedMembers:1,indexFailures:0,categories},{nativeComparison:'no-reader-row'},[['retained',{}]]);
+  assert.equal(coverage.fullLayoutAtBothWidths,true);
+  assert.equal(coverage.readerReviewPending,true);
+  // The same overflowing Reader table scrolls normally without the controlled clip.
+  await clip.evaluate(el=>el.remove());
+  const [again]=await page.evaluate(inspectBatch,{edition:'liwiktionary',entries:[entry]});
+  assert.ok(again.problems.outsideViewportCandidates>0);
+  assert.equal(again.problems.unreachableTextNodes,undefined);
+  assert.equal(await page.locator('.table-scroll').evaluateAll(nodes=>nodes.every(el=>el.scrollLeft===0)),true);
+});
+
+test('an offscreen text edge can be reached inside the visible part of a partially clipped scroller',async t=>{
+  const page=await readerPage(t);
+  const seen=await page.evaluate(async()=>{
+    const {measureOutsideRange}=await import('/check-edition-text.js');
+    const clip=document.createElement('div'), scroller=document.createElement('div'), line=document.createElement('div');
+    clip.style.cssText='position:absolute;left:300px;top:0;width:140px;overflow:clip';
+    scroller.style.cssText='width:210px;overflow-x:auto;scroll-behavior:smooth';
+    line.style.cssText='box-sizing:border-box;width:620px;padding-right:90px;text-align:right;white-space:nowrap';
+    line.append('end');scroller.append(line);clip.append(scroller);document.querySelector('main').append(clip);
+    const range=document.createRange();range.selectNodeContents(line.firstChild);
+    scroller.scrollTo({left:scroller.scrollWidth,behavior:'instant'});
+    const atEnd=range.getBoundingClientRect(), clipBox=clip.getBoundingClientRect();
+    const provenVisible=atEnd.left>=clipBox.left && atEnd.right<=Math.min(innerWidth,clipBox.right);
+    scroller.scrollTo({left:18,behavior:'instant'});
+    const before=Array.from(range.getClientRects());
+    const measured=measureOutsideRange(range,before);
+    return {measured,provenVisible,initialRight:before[0].right,window:innerWidth,scroll:scroller.scrollLeft};
+  });
+  assert.ok(seen.provenVisible && seen.initialRight>seen.window);
+  assert.equal(seen.scroll,18);
+  assert.equal(seen.measured.reachable,true);
+});
