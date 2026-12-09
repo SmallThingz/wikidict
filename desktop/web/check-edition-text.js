@@ -670,6 +670,13 @@ export function entryTextProblems(entry, renderedText, bodyNodes, alternateText 
     // Inspect the displayed spelling, never join separate disclosure states or
     // execute a parser function. Literal quotations are candidates for review.
     if (text.includes('{{')) {
+      // An omitted positional argument can survive as literal {{{1}}}.
+      // Quoted template syntax can look identical: preserve it for review.
+      for (const match of text.matchAll(/(?<!\{)\{\{\{[ \t]*[1-9][0-9]*[ \t]*\}\}\}(?!\})/gu)) {
+        problems.visiblePositionalParameterCandidates = (problems.visiblePositionalParameterCandidates ?? 0) + 1;
+        if (problems.visiblePositionalParameterCandidates <= 4)
+          (problems.visiblePositionalParameterExamples ??= []).push(match[0].slice(0,160));
+      }
       for (const match of text.matchAll(/\{\{#property:P[1-9][0-9]*\}\}/gi)) {
         problems.visiblePropertyInvocationCandidates = (problems.visiblePropertyInvocationCandidates ?? 0) + 1;
         if (problems.visiblePropertyInvocationCandidates <= 4)
