@@ -217,3 +217,29 @@ test('fragment lookup uses the same unique, visible pre-DPR5 headings as the rea
   assert.equal(await reach('Old subheading'),'Older');
   for(const fragment of ['Hidden','Duplicate','old section']) assert.equal(await reach(fragment),'Here');
 });
+
+test('a citation selects only a language that owns its generated note address', async () => {
+  const rows = [{title:'shared'}];
+  const views = collections(['local','notes','third'].map(language => member(language,rows,{language})));
+  const section = anchor => ({level:2,title:'Section',anchor,blocks:[]});
+  const record = (sections,references=[]) => ({presentation_version:'DPR5',sections,references});
+  const entries = {
+    local:record([], [{kind:'fragment', number:3}]),
+    notes:record([section('reference-3'), section('citation-reference-3')], [{number:3}]),
+    third:record([]),
+  };
+  const find = async fragment => (await readingLink(views,{title:'shared',context:'local',fragment},
+    hit => entries[hit.dictionary])).dictionary;
+  const displaced = 'citation-citation-reference-3';
+  assert.equal(await find(displaced),'notes');
+  for (const key of ['citation-' + displaced,'reference-03','reference-30','Reference-3'])
+    assert.equal(await find(key),'local',key);
+  entries.third.sections.push(section(displaced)); // Sibling authored heading before a sibling body.
+  assert.equal(await find(displaced),'third');
+  entries.local.references = [{kind:'note',number:3}];
+  assert.equal(await find('reference-3'),'local'); // Local note before either sibling.
+  entries.local.references = [];
+  entries.notes.sections = [];
+  assert.equal(await find('reference-3'),'notes');
+  assert.equal(await find('citation-reference-3'),'local'); // No displacement in this record.
+});
