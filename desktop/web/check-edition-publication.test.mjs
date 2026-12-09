@@ -110,6 +110,28 @@ test('Web intake binds sealed routing inputs even when all selected file hashes 
   for(const name of [imap,amap]) await assert.rejects(verify(sr,sr,sr,name),/metadata differs/);
 });
 
+test('source-bound Reader intake compares the whole saved execution recipe, including precise native stamps',async t=>{
+  const {edition,date,inputs,pin}=await manxSelection(new URL('../../compiler/tools/testdata/',import.meta.url));
+  const root=await mkdtemp(path.join(tmpdir(),'source-recipe-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const name='.build-inputs.json';
+  const role={ordered:['a','b'],mtime_ns:JSON.rawJSON('9007199254740992')};
+  const recipe={expansion_timeout_ms:1000,shard_pages:64,python_tooling:role};
+  async function verify(saved){
+    const body=JSON.stringify({files:inputs.toReversed(),...saved});
+    await writeFile(path.join(root,name),body);
+    const raw=JSON.stringify({edition,date,status:'empty',blobs:0,build_inputs:{files:inputs,...recipe},
+      publication_files:{[name]:{size:Buffer.byteLength(body),sha256:sha(body)}}});
+    await writeFile(path.join(root,'complete.json'),raw);
+    return verifyPublicationMetadata(root,edition,'empty',sha(raw),pin);
+  }
+  assert.deepEqual(await verify({...recipe,python_tooling:{mtime_ns:role.mtime_ns,ordered:role.ordered}}),[name]);
+  for(const altered of [{...recipe,expansion_timeout_ms:2000},{...recipe,shard_pages:true},{...recipe,shard_pages:JSON.rawJSON('64.0')},
+      {expansion_timeout_ms:1000,python_tooling:role},{...recipe,retained_runtime_source:null},
+      {...recipe,python_tooling:{...role,ordered:['b','a']}},
+      {...recipe,python_tooling:{...role,mtime_ns:JSON.rawJSON('9007199254740993')}}])
+    await assert.rejects(verify(altered),/execution recipe/);
+});
+
 test('a source-bound Manx Web generation rejects a saved compiler envelope with different routing tables',async t=>{
   const data=new URL('../../compiler/tools/testdata/',import.meta.url);
   const {edition,date,inputs,pin}=await manxSelection(data);

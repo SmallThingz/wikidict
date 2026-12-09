@@ -175,6 +175,12 @@ def verify_source_inventory(manifest, expected, *, root=None):
                      actual is None or isinstance(actual, str) and re.fullmatch('[0-9a-f]{64}', actual))
             if key not in saved or key not in inputs or not valid or actual != inputs[key]:
                 raise ValueError('Saved routing inputs differ from publication: '+key)
+        # Both callers supply the raw on-disk complete.json (before role
+        # expansion), so compare even compact references and future recipe
+        # fields. The file inventory alone is intentionally order independent.
+        if saved.keys() != inputs.keys() or any(
+                not same_build_value(value, inputs[key]) for key, value in saved.items() if key != 'files'):
+            raise ValueError('Saved execution recipe differs from publication')
     rows = inputs['files']
     # Dated WMF inputs declare their roles; pages-articles, for example, is
     # not a full-namespace source. Legacy inventories can name an XML directly.

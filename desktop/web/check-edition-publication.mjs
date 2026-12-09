@@ -31,6 +31,30 @@ function reviveBuildTime(key, value, context) {
   return value;
 }
 
+// The manifest and saved envelope use ordinary JSON values for the existing
+// schema checks. Retain just the numeric information that JS would otherwise
+// erase when comparing build options (notably nanosecond file identities).
+const recipeNumberKinds=new WeakMap();
+function reviveAuthority(key,value,context) {
+  if(typeof value==='number' && (Number.isInteger(value)||!Number.isFinite(value))){
+    const token=context.source;
+    const tag=!Number.isFinite(value)?token:/[.eE]/.test(token)?'float':!Number.isSafeInteger(value)?token:null;
+    if(tag!==null){
+      let values=recipeNumberKinds.get(this);
+      if(!values)recipeNumberKinds.set(this,values=new Map());
+      values.set(key,tag);
+    }
+  }
+  return reviveBuildTime(key,value,context);
+}
+function sameRecipe(a,b,root=false) {
+  if(a===b)return true;
+  if(!a || !b || typeof a!=='object' || typeof b!=='object' || Array.isArray(a)!==Array.isArray(b))return false;
+  const keys=Object.keys(a), an=recipeNumberKinds.get(a), bn=recipeNumberKinds.get(b);
+  return keys.length===Object.keys(b).length && keys.every(key=>Object.hasOwn(b,key) &&
+    (root && key==='files' || an?.get(key)===bn?.get(key) && sameRecipe(a[key],b[key])));
+}
+
 function validateBuildTime(value) {
   assert.ok(value === null || (typeof value === 'bigint' && value <= 0x7fffffffffffffffn),
     'Invalid publication build time');
@@ -169,7 +193,7 @@ async function checkRoutingSidecars(root, manifest, files) {
 
 function publicationInventory(bytes, edition, status, sha, sourceHash) {
   assert.equal(digest(bytes), sha, `Published manifest changed for ${edition}`);
-  const manifest = publicationJson(bytes, 'complete.json', reviveBuildTime);
+  const manifest = publicationJson(bytes, 'complete.json', sourceHash === undefined ? reviveBuildTime : reviveAuthority);
   validateBuildTime(manifest.now_unix ?? null);
   assert.equal(manifest.edition, edition, 'Publication edition differs');
   assert.equal(manifest.status, status, 'Publication status differs');
@@ -384,7 +408,7 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
   const envelope = '.build-inputs.json';
   if (sourceHash !== undefined && Object.hasOwn(files,envelope)) {
     const saved = await verifyPublishedFile(path.join(root,envelope),files[envelope],'Publication metadata differs',64*1024*1024);
-    const identity = publicationJson(saved,envelope);
+    const identity = publicationJson(saved,envelope,reviveAuthority);
     verifySourceFiles(manifest,identity?.files,sourceHash);
     for (const key of ['source','zig_sha256']) {
       if (Object.hasOwn(identity,key) || Object.hasOwn(manifest.build_inputs,key))
@@ -398,6 +422,7 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
         (key === 'auxiliary_snapshot_sha256' ? validAuxiliaryDigests(value) : value === null || validDigest(value)), message);
       assert.deepEqual(value,manifest.build_inputs[key],message);
     }
+    assert.ok(sameRecipe(identity,manifest.build_inputs,true),'Saved execution recipe differs from publication');
     evidence.verifiedMetadata.push(envelope);
   }
   if (includePageCounts && claimsPageCount) {
