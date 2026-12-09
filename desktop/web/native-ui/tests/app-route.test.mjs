@@ -391,6 +391,14 @@ for (const [state, options, reason, attempts] of [
   assert.match(h.entry.textContent, reason);
   assert.equal(h.attempts.length, attempts);
   assert.deepEqual(h.legacy, []);
+  const find=control(h.entry,'Find a word');
+  assert.equal(find.hidden,false);
+  const exit=find.onclick;
+  await exit();
+  assert.equal(h.entry.children.length,0);assert.equal(find.isConnected,false);
+  const search=h.searchPort,requests=h.requests.length;
+  await exit(); // Retired article cannot restart search.
+  assert.equal(h.searchPort,search);assert.equal(h.requests.length,requests);
 });
 
 bounded('a layout refusal can recover the same article on resize without another lookup or stale remount',async()=>{
@@ -401,8 +409,13 @@ bounded('a layout refusal can recover the same article on resize without another
   const root=h.entry.firstChild,{pager,next}=pagingControls(h),host=pager.parentNode.children[1];
   assert.equal(h.entry.dataset.nativeArticle,'error');assert.equal(host.hidden,true);
   h.notifyResize();assert.equal(h.attempts.length,1,'ignore the observer’s initial delivery');
+  const find=control(h.entry,'Find a word');
+  assert.equal(find.hidden,false);h.document.activeElement=find;
+  h.entry.focus=()=>{h.document.activeElement=h.entry;};
   reject=false;root.clientWidth=host.clientWidth=600;h.notifyResize();
   assert.equal(h.entry.firstChild,root);assert.equal(h.entry.dataset.nativeArticle,'native');
+  assert.equal(find.hidden,true);assert.equal(h.document.activeElement,h.entry);
+  const requests=h.requests.length;await find.onclick();assert.equal(h.requests.length,requests);
   next.onclick();const row=h.handles[0].firstRow;assert.ok(row>0);
   reject=true;root.clientWidth=host.clientWidth=240;h.notifyResize();h.paint();
   assert.equal(h.entry.dataset.nativeArticle,'error');assert.equal(h.handles[0].freed,1);
