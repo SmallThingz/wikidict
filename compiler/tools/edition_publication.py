@@ -940,9 +940,8 @@ def read_language_catalog(path):
     return data
 
 
-def require_completed_page_members(totals, members):
+def require_completed_page_members(totals, members, rows=None):
     """Check necessary Reader files before accepting an edition or retiring its shards."""
-    # Resume can have only the previously accepted manifest, not the checked rows.
     if not isinstance(totals, dict) or not all(type(n) is int and n >= 0 for n in
             (totals.get('expanded_pages'), totals.get('fallback_pages'), totals.get('alias_pages', 0))):
         raise ValueError('Invalid completed page counters')
@@ -955,11 +954,20 @@ def require_completed_page_members(totals, members):
     # Do not require direct records unless the selected reports imply them.
     if (aliases is None and has_aliases) or completed <= (aliases or 0):
         return
+    kinds = set()
     for name in members:
         raw = name.removesuffix('.xz')
-        if (raw in FEATURE_MEMBER_KINDS and raw != 'aliases.wikblb') or re.fullmatch(r'languages/[0-9a-f]{64}\.wikblb',raw):
-            return
-    raise ValueError('Completed pages require an ordinary dictionary member')
+        if raw in FEATURE_MEMBER_KINDS and raw != 'aliases.wikblb':
+            kinds.add(raw.removesuffix('.wikblb').replace('-', '_'))
+        elif re.fullmatch(r'languages/[0-9a-f]{64}\.wikblb', raw):
+            kinds.add('language')
+    if not kinds:
+        raise ValueError('Completed pages require an ordinary dictionary member')
+    # An ordinary file proves nothing about *other* source routes. The report
+    # is already validated; several namespaces may share one fixed-kind store.
+    for row in rows or ():
+        if row['expanded_pages'] + row['fallback_pages'] > row.get('alias_pages', 0) and row['kind'] not in kinds:
+            raise ValueError(f"Completed pages require a dictionary member of kind {row['kind']} (namespace {row['id']})")
 
 
 def check_language_members(root, files):

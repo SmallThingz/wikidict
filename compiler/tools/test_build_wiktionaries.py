@@ -4394,6 +4394,14 @@ class PublicationResumeTests(PublicationCompilerFixture):
             version=1, registry_sha256=b.sha256_file(namespace), namespaces=rows)))
         (staging/'fallback-pages.jsonl').write_text(json.dumps(dict(
             namespace=114, title='Citations:fixture', reasons=['literal_markup']))+'\n')
+        # Distinct language and citations claims need matching member types.
+        (staging/'supplemental.wikblb').unlink()
+        (staging/'citations.wikblb').write_bytes(b'WIKBLB08\x03fixture')
+        heading = b'English'
+        (staging/'languages.tsv').write_bytes(b'heading\n'+heading+b'\n')
+        (staging/'languages').mkdir(exist_ok=True)
+        (staging/'languages'/(hashlib.sha256(heading).hexdigest()+'.wikblb')).write_bytes(
+            b'WIKBLB08\x01en\0'+heading+b'\0fixture')
         # Construct this controlled raw fixture's seal after its final metadata.
         (staging/b.VERIFIED_INVENTORY_NAME).unlink()
         b.seal_verified_publication_inventory(staging)
@@ -4584,6 +4592,28 @@ class PublicationResumeTests(PublicationCompilerFixture):
                             attempt()
                         self.assertTrue((workspace/'sentinel').exists())
 
+    def test_publication_rejects_wrong_direct_kind_even_when_other_valid_members_exist(self):
+        import shutil
+        # Genuine Reader members of other kinds cannot satisfy a reported citation.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(b, 'PROJECT', root):
+                item, target, workspace, stage, namespace, hashes, identity = self.fallback_namespace_fixture(root)
+                fixtures = Path(__file__).resolve().parents[2]/'desktop/tests/fixtures'
+                shutil.copyfile(fixtures/'languages.tsv',stage/'languages.tsv')
+                (stage/'languages').mkdir(exist_ok=True)
+                english, = (fixtures/'languages').glob('*.wikblb')
+                shutil.copyfile(english,stage/'languages'/english.name)
+                (stage/'citations.wikblb').unlink()
+                shutil.copyfile(fixtures/'supplemental.wikblb',stage/'supplemental.wikblb')
+                (stage/b.VERIFIED_INVENTORY_NAME).unlink()
+                b.seal_verified_publication_inventory(stage)
+                with self.assertRaisesRegex(ValueError, 'Completed pages require.*citations'):
+                    b._publish_verified_staging(stage,target,item['wiki'],item['date'],1,
+                        auxiliary_hashes=hashes,build_identity=identity,namespace_snapshot=namespace)
+                self.assertTrue((workspace/'sentinel').is_file())
+                self.assertFalse(target.exists())
+
     def test_reported_aliases_require_the_reader_member_before_publication_or_reuse(self):
         # Both the coverage totals and the physical inventory can be valid on
         # their own while an entire redirect store is missing.
@@ -4663,7 +4693,7 @@ class PublicationResumeTests(PublicationCompilerFixture):
         # Count/publication metadata control: no external compressor process.
         for path in paths:
             raw = path.read_bytes()
-            assert raw == b'WIKBLB08\x07fixture'
+            assert raw in (b'WIKBLB08\x07fixture', b'WIKBLB08\x03fixture', b'WIKBLB08\x01en\0English\0fixture')
             target = Path(str(path)+'.xz')
             with target.open('xb') as out:
                 out.write(lzma.compress(raw, preset=0))

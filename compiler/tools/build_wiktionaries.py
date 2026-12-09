@@ -11198,7 +11198,7 @@ def _publish_verified_staging(staging, target, edition, date, compression_worker
         staging, fallback_path, build_identity, coverage['pages_seen'], namespace_snapshot, site_info_snapshot, report=namespace_report)
     if namespace_snapshot is not None and namespace_totals['fallback_pages']!=fallback_pages:raise ValueError('Namespace fallback totals differ from fallback report')
     sealed,checked_compressed=authenticated if authenticated is not None else checked_inventory()
-    require_completed_page_members(namespace_totals, sealed)
+    require_completed_page_members(namespace_totals, sealed, namespace_report['namespaces'])
     if _staged_input_guard is not None:_staged_input_guard()
     if build_identity is not None:
         # Only authenticated merged bytes may replace the owned shard recovery copies.
@@ -11447,7 +11447,7 @@ def _build_locked(items, downloads, output, zig, compression_workers=None, expan
                 or recorded_files!=inventory):
             raise ValueError('Existing output publication inventory is missing or changed')
         check_language_members(target, inventory)
-        require_completed_page_members(namespace_totals, inventory)
+        require_completed_page_members(namespace_totals, inventory, namespace_report['namespaces'])
         blobs=sum(name.endswith('.wikblb.xz') for name in inventory)
         if (type(metadata.get('blobs')) is not int or metadata['blobs']!=blobs or
                 metadata.get('status')!=('built' if blobs else 'empty')):
