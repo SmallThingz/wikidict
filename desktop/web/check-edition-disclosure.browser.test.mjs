@@ -5544,3 +5544,35 @@ test('Saved refuses a stale dated alias without reading it, then opens the survi
   assert.equal(await article.evaluate(a=>a===document.activeElement),true);
   assert.deepEqual(await page.evaluate(()=>window.saves.at(-1).saved.map(item=>item.context)),['english']);
 });
+
+test('native article bridge defers release when replacing a focused word widget triggers blur',async t=>{
+  const name='supplemental.wikblb';
+  const {source,index}=await openPublicationIndex(fileURLToPath(new URL('../tests/fixtures/',import.meta.url)),
+    name,{size:263,sha256:'65b85eeaa867d0f2f6a55be2350ea1d0cbc8d8cbe58a11ef192a8bbf06dc2b9c'});
+  const member={...index,id:'supplemental',name}, hit=exact(collections([member]),{title:'Annexe:école'});
+  const entry=await readEntry([member],hit,(_,r)=>source.read(r.offset,r.length));
+  const page=await readerPage(t);
+  const readBridge=await readFile(new URL('./native-ui/entry.mjs',import.meta.url));
+  await page.route('https://reader.test/native-ui/entry.mjs',route=>route.fulfill({contentType:'text/javascript',body:readBridge}));
+  const result=await page.evaluate(async record=>{
+    const {mountDecodedEntry}=await import('/native-ui/entry.mjs');
+    const host=document.querySelector('main'), search=document.createElement('input');
+    document.body.append(search);
+    const log=[];
+    // ABI boundary only: do not emulate the Rust layout or infer it ran. Chromium
+    // owns the focused widget, its removal, synchronous blur, and subsequent focus.
+    const abi={mountArticle(parent,json){
+      const button=document.createElement('button');button.textContent=JSON.parse(json).title;parent.append(button);
+      return {showPage(){
+        log.push('enter');parent.replaceChildren(document.createElement('button'));log.push('leave');
+      },free(){log.push('free');parent.replaceChildren();}};
+    }};
+    const article=mountDecodedEntry(abi,host,record,{width:360,height:240,onLink(){throw Error('unexpected navigation');}});
+    const word=host.firstChild;word.focus();const initial=document.activeElement.textContent;
+    word.addEventListener('blur',()=>{log.push('blur');article.dispose();search.focus();},{once:true});
+    article.showPage(360,240,1);
+    article.dispose();
+    return {log,initial,focused:document.activeElement===search,remaining:host.childElementCount};
+  },entry);
+  assert.deepEqual(result,{log:['enter','blur','leave','free'],initial:'Annexe:école',focused:true,remaining:0});
+});

@@ -2965,3 +2965,36 @@ bounded('delayed native Saved remount restores lost focus but leaves newly claim
   }finally{release.resolve();}
  }
 });
+
+bounded('leaving while a native page is replacing its widgets releases the old article after the turn', async () => {
+  const order=[];
+  let leaving;
+  const h=harness({beforeTurn() {
+    order.push('turn entered');
+    leaving=h.requestSearch();
+    order.push('route left');
+  }});
+  await h.openHit();
+  const handle=h.handles[0], free=handle.free.bind(handle);
+  handle.free=()=>{order.push('free');free();};
+  pagingControls(h).next.onclick();
+  await leaving;
+  assert.deepEqual(order,['turn entered','route left','free']);
+  assert.equal(handle.freed,1);
+  assert.equal(handle.host.firstChild,null);
+  assert.equal(h.entry.dataset.nativeArticle,undefined);
+});
+
+bounded('a second pager event inside a native page borrow does not report a failed turn', async () => {
+  const events=[];
+  const h=harness({beforeTurn(row) {
+    events.push(row);
+    if(events.length===1)pagingControls(h).next.onclick();
+  }});
+  await h.openHit();
+  const {next,feedback}=pagingControls(h);
+  next.onclick();
+  assert.deepEqual(events,[4]);
+  assert.equal(h.entry.dataset.nativeArticle,'native');
+  assert.equal(feedback.textContent,'Rows 5–8 of 10.');
+});

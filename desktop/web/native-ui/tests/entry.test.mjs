@@ -98,3 +98,35 @@ test('mount and page enforce positive i32 dimensions and a u32 row', () => {
   article.showPage(1, 1, 0);
   assert.deepEqual(calls.slice(2), [['page', ...max], ['page', 1, 1, 0]]);
 });
+
+for (const outcome of ['return','throw']) test('route disposal during a native page borrow: '+outcome, () => {
+  const {host, handle, mount} = harness();
+  const events = [], article = mount(), click = host.click;
+  const failure = new Error('page interrupted');
+  handle.free = () => events.push('free');
+  handle.showPage = () => {
+    events.push('enter');
+    article.dispose();
+    assert.equal(host.click, null, 'revoke the old listener immediately');
+    click({}); // A listener already in dispatch cannot act on a retired article.
+    assert.throws(() => article.firstRow, /disposed/i);
+    article.dispose();
+    events.push('leave');
+    if (outcome === 'throw') throw failure;
+  };
+  if (outcome === 'throw') assert.throws(() => article.showPage(300, 200, 1), e => e === failure);
+  else article.showPage(300, 200, 1);
+  article.dispose();
+  assert.deepEqual(events, ['enter','leave','free']);
+});
+
+test('an action whose owner was disposed during hit testing never navigates', () => {
+  const {host, handle, calls, mount} = harness(), article = mount();
+  handle.actionForClick = () => {
+    article.dispose();
+    assert.ok(!calls.some(([op]) => op === 'free'));
+    return {kind:'internal',target:'école',fragment:''};
+  };
+  host.click({preventDefault() { assert.fail('obsolete action consumed'); }});
+  assert.deepEqual(calls.map(([op])=>op), ['mount','add','remove','free']);
+});
