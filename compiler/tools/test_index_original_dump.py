@@ -417,6 +417,86 @@ class OriginalXmlParts(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             validated_staged_dump(items, root)
 
+    def test_measured_frame_lengths_bind_new_selection_and_borrowed_marker(self):
+        import copy
+        import json
+        from unittest.mock import patch
+        import build_wiktionaries as build
+        from index_original_dump import prepare_build_input, write_directory
+
+        wiki, date = 'streamwiktionary', '20261001'
+        source = self.base / wiki / date
+        source.mkdir(parents=True)
+        name = f'{wiki}-{date}-pages-meta-current.xml.bz2'
+        raw = b'<mediawiki>' + (b'<page>' + b'x' * 47 + b'</page>') * 6 + b'</mediawiki>'
+        packed = bz2.compress(raw)
+        (source / name).write_bytes(packed)
+        items = [dict(wiki=wiki, date=date, name=name, size=len(packed), sha1=hashlib.sha1(packed).hexdigest())]
+        stage = dict(version=build.DUMP_STAGING_VERSION, input_sha256=build.dump_input_fingerprint(items))
+        page_index = dict(bytes=1, sha256=hashlib.sha256(b'i').hexdigest())
+        desc = self.base / 'original.json'
+        with patch.object(build, 'STAGE_TARGET_BYTES', 60):
+            build._stage_seekable_dump(items, self.base, self.base, stage)
+            data = write_directory(items, self.base, desc, stage=stage, page_index=page_index)
+            with self.assertRaisesRegex(ValueError, 'frame_sizes_sha256'):
+                write_directory(items, self.base, self.base/'bad.json', stage=dict(stage,frame_sizes_sha256=None),
+                                page_index=page_index)
+        rows = data['zstd_frame_bridge']['frames']
+        self.assertGreater(len(rows), 1)
+        sizes = b''.join(size.to_bytes(8, 'big') for _, size in rows)
+        pin = hashlib.sha256(sizes).hexdigest()
+        self.assertEqual(stage['frame_sizes_sha256'], pin)
+        from page_index_audit import check_source_repack
+        repack = (self.base/'pages.xml.zst', self.base/'pages-index.txt.bz2')
+        census = dict(pages=6, decoded_xml_sha256=hashlib.sha256(raw).hexdigest())
+        check_source_repack(*repack, stage, census, len(raw), 1)
+        with self.assertRaisesRegex(ValueError, 'Repack frame sizes differ'):
+            check_source_repack(*repack, dict(stage, frame_sizes_sha256='0'*64), census, len(raw), 1)
+        # A prior marker can lack the new receipt. For an identical historical
+        # packed stream its independently reviewed map remains authoritative.
+        part = data['parts'][0]
+        reviewed = dict(pages=6, original_text_ranges=dict(xml_bytes=len(raw)),
+                        original_bzip2_blocks_sha256=hashlib.sha256(
+                            json.dumps(part['blocks'], separators=(',', ':')).encode()).hexdigest(),
+                        reviewed_zstd_stage=dict(dump_sha256=stage['dump_sha256'], frame_sizes_sha256=pin))
+        legacy = {k:v for k,v in stage.items() if k != 'frame_sizes_sha256'}
+        oldroot = self.base/'legacy'
+        with patch('index_original_dump.reviewed_archive_census', return_value=reviewed):
+            oldmarker = prepare_build_input(oldroot, desc, build.sha256_file(desc), items, self.base, legacy, page_index)
+            self.assertEqual(build.validated_staged_dump(items, oldroot)[0], oldmarker)
+        root = self.base/'borrowed'
+        marker = prepare_build_input(root, desc, build.sha256_file(desc), items, self.base, stage, page_index)
+        self.assertEqual(build.validated_staged_dump(items, root)[0]['frame_sizes_sha256'], pin)
+        for error in ('shift', 'wrong-type', 'gap', 'wrong-total'):
+            altered = copy.deepcopy(data)
+            frames = altered['zstd_frame_bridge']['frames']
+            if error == 'shift':
+                frames[0][1] += 1
+                frames[1][0] += 1
+                frames[1][1] -= 1
+            elif error == 'wrong-type':
+                frames[0][1] = float(frames[0][1])
+            elif error == 'gap':
+                frames[-1][0] += 1
+            else:
+                frames[-1][1] -= 1
+            desc.write_text(json.dumps(altered))
+            sha = build.sha256_file(desc)
+            with self.subTest(error=error):
+                with self.assertRaisesRegex(ValueError, '(?i)virtual frame'):
+                    prepare_build_input(self.base/'new', desc, sha, items, self.base, stage, page_index)
+                self.assertFalse((self.base/'new').exists())
+                ref = dict(path=str(desc), bytes=desc.stat().st_size, sha256=sha)
+                (root/'.complete.json').write_text(json.dumps(dict(marker,block_directory=ref)))
+                with self.assertRaisesRegex(ValueError, '(?i)virtual frame'):
+                    build.validated_staged_dump(items, root)
+                with patch('index_original_dump.reviewed_archive_census', return_value=reviewed):
+                    with self.assertRaisesRegex(ValueError, '(?i)virtual frame'):
+                        prepare_build_input(self.base/'new', desc, sha, items, self.base, legacy, page_index)
+                    (oldroot/'.complete.json').write_text(json.dumps(dict(oldmarker,block_directory=ref)))
+                    with self.assertRaisesRegex(ValueError, '(?i)virtual frame'):
+                        build.validated_staged_dump(items, oldroot)
+
     def test_single_archive_parallel_blocks_preserve_stream_order_and_recover_ambiguous_split(self):
         from unittest.mock import patch
         import index_original_dump as module
@@ -478,6 +558,8 @@ class OriginalXmlParts(unittest.TestCase):
             stored = write_directory(items, root, output, stage=stage, page_index=page_index)
             self.assertEqual(json.loads(output.read_bytes()), stored)
             bridge = stored['zstd_frame_bridge']
+            self.assertEqual(stage['frame_sizes_sha256'], hashlib.sha256(
+                b''.join(n.to_bytes(8, 'big') for _, n in bridge['frames'])).hexdigest())
             self.assertEqual(bridge['dump_sha256'], stage['dump_sha256'])
             self.assertEqual(bridge['offset_index_sha256'], stage['index_sha256'])
             self.assertEqual(sum(size for _, size in bridge['frames']), sum(map(len, parts)))
