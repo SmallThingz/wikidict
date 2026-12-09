@@ -1,4 +1,5 @@
 import argparse
+import bz2
 import json
 import os
 import hashlib
@@ -877,6 +878,59 @@ class CorpusPublicationTest(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(ValueError,'Zstd'): validate(args)
                         spawn.assert_not_called()
+                self.assertFalse(args.output.exists())
+
+    def test_staged_offset_index_must_address_the_measured_frames_including_the_footer(self):
+        try:
+            from compression import zstd
+        except ImportError:
+            self.skipTest('Selected Zstandard input requires Python compression.zstd')
+        # The selected member is real; table and marker below are controlled.
+        frame = (Path(__file__).with_name('testdata')/'id-frequency-201342/original.wikitext.zst').read_bytes()
+        self.assertEqual(hashlib.sha256(frame).hexdigest(),'87bc2e9bedbda661bb6687c9509297e92fac1e3b82ed65ea70998211f51fb2ae')
+        footer = zstd.compress(b'</mediawiki>')
+        edge = len(frame)
+        expected = f'0:1:member0\n{edge}:2:member1\n'.encode()
+        for mode in ('matched','misaddressed','wrong_ordinal','omitted_footer','extra_row','damaged','junk',
+                     'wrong_pin','wrong_size','missing_pin','changed_during_writer','appeared_during_writer'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
+                root=Path(td); dump=root/'pages.xml.zst'; index=root/'pages-index.txt.bz2'
+                dump.write_bytes(frame+footer)
+                (root/'dump-streams.tsv').write_text(f'# dict-dump-streams-v1\n0\t0\t{edge}\n1\t{edge}\t{len(footer)}\n')
+                (root/'page-index.tsv').write_bytes(b'# dict-page-index-v3\tmultistream-zstd\n0\t0\t1\tEntry\t\t7\t81\tT\tU\twikitext\t0\t1\t0\n')
+                offsets={'misaddressed':expected.replace(str(edge).encode(),str(edge+1).encode()),
+                         'wrong_ordinal':expected.replace(b'member1',b'member0'),
+                         'omitted_footer':expected.splitlines(keepends=True)[0],
+                         'extra_row':expected+b'0:3:member2\n'}.get(mode,expected)
+                packed=bz2.compress(offsets,compresslevel=1)
+                if mode=='damaged': packed=packed[:-1]
+                if mode=='junk': packed+=b'x'
+                if mode!='appeared_during_writer': index.write_bytes(packed)
+                from build_wiktionaries import DUMP_STAGING_VERSION
+                claimed=dict(version=DUMP_STAGING_VERSION,dump_codec='zstd',dump_stream_kind='multistream-zstd',
+                    input_sha256='a'*64,source_pages=1,dump_size=dump.stat().st_size,
+                    dump_sha256=hashlib.sha256(frame+footer).hexdigest(),
+                    index_size=len(packed)+(mode=='wrong_size'),
+                    index_sha256='b'*64 if mode=='wrong_pin' else hashlib.sha256(packed).hexdigest())
+                if mode=='missing_pin':del claimed['index_sha256']
+                (root/'.complete.json').write_text(json.dumps(claimed))
+                args=argparse.Namespace(builder='writer',verifier='unused',dump=dump,expander_root=root,
+                    output=root/'edition',report=root/'report',workers=1,verify_zstd_frames=True)
+                class AtWriter(Exception): pass
+                def writer(argv,**kw):
+                    if mode=='matched':raise AtWriter
+                    if mode.endswith('during_writer'):
+                        index.write_bytes(packed+b'!')
+                        kw['stdout'].write('pages=1 main_pages=1\n')
+                    else:self.fail('incorrect offset index admitted to writer')
+                with patch('validate_corpus.subprocess.run',side_effect=writer) as spawn:
+                    if mode=='matched':
+                        with self.assertRaises(AtWriter):validate(args)
+                        proof=json.loads((args.report/'status.json').read_text())['selected_staging_dump']['offset_index']
+                        self.assertEqual(proof,dict(bytes=len(packed),sha256=claimed['index_sha256'],matched_stream_offsets=2))
+                    else:
+                        with self.assertRaisesRegex(ValueError,'offset index'):validate(args)
+                        self.assertEqual(spawn.call_count,int(mode.endswith('during_writer')))
                 self.assertFalse(args.output.exists())
 
     def test_physical_zstd_preflight_binds_declared_staged_dump_hash_and_source_count(self):
