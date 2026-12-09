@@ -692,17 +692,19 @@ class SourcePageAudit:
         self.namespace_rows = {}
         self.redirect_rows = {}
         self.source_availability = {}
+        self.main_text_rows = {}
+        self.matched_main_text_size_rows = self.matched_main_text_bytes = 0
         self.matched_main_text_sha1_rows = 0
         self.matched_revision_sha1_rows = 0
         self.xml_other_model_source_rows = 0 if producer_page_ids is not None else None
 
     def read_member(self, xml, edition, bounds=None, id_masks=None, revision_bands=None, *, visit=None, original_slices=None,
-                    indexed_page=None, on_revision_mismatch=None):
+                    indexed_page=None, on_revision_mismatch=None, collect_sql_rows=None):
         # A diagnostic census may finish reading an original input, but it
         # still fails at EOF. Never feed questionable rows to a producer join,
         # a publication source witness, or a Reader checkpoint.
         if on_revision_mismatch is not None and any(x is not None for x in
-                (self._producer_page_ids, visit, original_slices, indexed_page)):
+                (self._producer_page_ids, visit, original_slices, indexed_page, collect_sql_rows)):
             raise ValueError('Revision diagnostics require a standalone source census')
         mismatches = 0
 
@@ -732,6 +734,8 @@ class SourcePageAudit:
                            and root.get('version') == '0.11')
         if self.namespace_authority is not None and not complete_export:
             raise ValueError('Namespace declaration comparison requires a complete 0.11 export')
+        if collect_sql_rows is not None and (self._producer_page_ids is not None or not complete_export):
+            raise ValueError('Source-only SQL comparison requires the original complete 0.11 export')
         timestamp_tag = prefix + 'timestamp'
         content_tag, page_tag, id_tag = (prefix + name for name in ('content','page','id'))
         # A complete 0.11 export gives these identity fields a specific owner.
@@ -815,21 +819,24 @@ class SourcePageAudit:
                 if revision_bands is not None and revision_id is not None:
                     observe_current_revision(revision_bands, revision_id, source='XML')
             texts = rev.findall(text_tag) if rev is not None and rev.tag == rev_tag and (check_owners or len(page.findall(rev_tag)) == 1) else ()
+            if collect_sql_rows is not None and len(texts) > 1:
+                raise ValueError(f'Ambiguous original main text at page ID {page_id}')
             text = texts[0] if len(texts) == 1 and len(texts[0]) == 0 else None
             # The Writer routes by the decoded model of the direct main slot.
             # Secondary content, a contributor field, or a matching namespace
             # histogram must never stand in for that page's own model.
             content_model = timestamp = contributor = None
-            if complete_export and self._producer_page_ids is not None:
+            if complete_export and (self._producer_page_ids is not None or collect_sql_rows is not None):
                 models = rev.findall('{*}model')
                 if len(models) != 1 or models[0].tag != model_tag or len(models[0]) or not models[0].text:
                     raise ValueError(f'Missing or ambiguous XML content model at page ID {page_id}')
                 content_model = models[0].text.encode('utf-8')
-                times = rev.findall('{*}timestamp')
-                if len(times) != 1 or times[0].tag != timestamp_tag or len(times[0]) or not times[0].text:
-                    raise ValueError(f'Missing or ambiguous XML revision timestamp at page ID {page_id}')
-                timestamp = times[0].text.encode('utf-8')
-                contributor = _revision_contributor(rev, prefix, page_id)
+                if self._producer_page_ids is not None:
+                    times = rev.findall('{*}timestamp')
+                    if len(times) != 1 or times[0].tag != timestamp_tag or len(times[0]) or not times[0].text:
+                        raise ValueError(f'Missing or ambiguous XML revision timestamp at page ID {page_id}')
+                    timestamp = times[0].text.encode('utf-8')
+                    contributor = _revision_contributor(rev, prefix, page_id)
             else:
                 models = rev.findall(model_tag) if text is not None else ()
             stored = False
@@ -849,7 +856,11 @@ class SourcePageAudit:
                 # empty stored text and non-wikitext. A revision with auxiliary slots
                 # may have an aggregate digest that does not describe any one slot.
                 slot_hash = text.get('sha1') if complete_export and stored else None
-                slot_size = canonical_slot_size(size) if complete_export and stored else None
+                slot_size = canonical_slot_size(size) if complete_export and (stored or collect_sql_rows is not None) else None
+                if collect_sql_rows is not None and size is not None and slot_size is None:
+                    raise ValueError(f'Invalid original main text byte declaration at page ID {page_id}')
+                if not stored:
+                    slot_size = None  # A stub's number describes bytes not present here.
                 if revision_proof or slot_hash or slot_size is not None:
                     revision_hash = None
                     if revision_proof:
@@ -871,6 +882,9 @@ class SourcePageAudit:
                                 matches_export_sha1(h, digest) for h in (slot_hash, revision_hash)):
                             witness = dict(slot=slot_hash, revision=revision_hash, observed=f'{digest:040x}')
                         mismatch('bytes', size, length, 'revision size', body_hashes=witness)
+                    if collect_sql_rows is not None and slot_size == length:
+                        self.matched_main_text_size_rows += 1
+                        self.matched_main_text_bytes += length
                     if revision_proof:
                         measured_size = length
                     if slot_hash or revision_hash:
@@ -899,6 +913,16 @@ class SourcePageAudit:
                 if length and not stored:
                     raise ValueError(f'Unavailable original main text carries bytes at page ID {page_id}')
                 original_slices.observe(page_id, revision_id, start, length, decode)
+            if collect_sql_rows is not None:
+                disposition = ('missing' if text is None else 'suppressed' if 'deleted' in text.attrib else
+                               'external' if 'location' in text.attrib else 'stored' if stored else 'stub')
+                self.main_text_rows[disposition] = self.main_text_rows.get(disposition, 0) + 1
+                title = fields.get('title')
+                if title is None or not title.text:
+                    raise ValueError('XML page lacks a source title for SQL comparison')
+                collect_sql_rows.add(page_id, int(ns), title.text.encode(),
+                                     b'' if 'redirect' in fields else None, revision=revision_id,
+                                     content_model=content_model, timestamp=timestamp, has_source=stored, revision_size=measured_size)
             if self._producer_page_ids is not None:
                 title = fields.get('title')
                 if title is None or not title.text:

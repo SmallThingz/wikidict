@@ -184,6 +184,8 @@ class PageIdMembership:
         self.matched_timestamps = 0
         self.matched_models = self.matched_revisions = self.matched_sizes = self.size_proof_rows = 0
 
+    identity_source = 'producer'
+
     def _observe_title(self, page_id, title):
         # Each side supplies each wiki-wide ID exactly once. Bind the literal
         # UTF-8 to its fixed-width ID so exchanging two titles changes the
@@ -199,7 +201,7 @@ class PageIdMembership:
             part = self.bands[band] = _PageBand()
         bit = 1 << (page_id & 1023)
         if part.ids & bit:
-            raise ValueError(f'Duplicate producer page ID {page_id}')
+            raise ValueError(f'Duplicate {self.identity_source} page ID {page_id}')
         # In source order this is usually an append; a disordered row shifts
         # at most one band. The stable mask gives exact ranks in either pass.
         rank = (part.ids & (bit - 1)).bit_count()
@@ -267,6 +269,9 @@ class PageIdMembership:
         """Compare, but do not consume, a sealed index before any XML pass."""
         if self.index_sha256 is None or self._sql_titles is None:
             raise ValueError('Page SQL requires a sealed producer index with local title identities')
+        return dict(self._compare_sql_rows(records, observe_page, 'producer'), page_index_sha256=self.index_sha256)
+
+    def _compare_sql_rows(self, records, observe_page, owner):
         if observe_page is not None and self._prefixes is None:
             raise ValueError('Cannot derive redirect routing without original title prefixes and source availability')
         seen = {}
@@ -280,7 +285,7 @@ class PageIdMembership:
             bit = mark_page_id(seen, band, page_id, 'SQL')
             part = self.bands.get(band)
             if part is None or not (part.owners.get(ns, 0) & bit):
-                raise ValueError(f'Page SQL ID {page_id} in namespace {ns} absent from producer index')
+                raise ValueError(f'Page SQL ID {page_id} in namespace {ns} absent from {"producer index" if owner == "producer" else owner}')
             local = key.replace(b'_', b' ')
             titles ^= _id_title_hash(page_id, local)
             if observe_page is not None:
@@ -302,10 +307,10 @@ class PageIdMembership:
         for band, part in self.bands.items():
             missing = part.ids & ~seen.get(band, 0)
             if missing:
-                raise ValueError(f'Producer page ID {(band << 10) + missing.bit_length() - 1} absent from page SQL')
+                raise ValueError(f'Page ID {(band << 10) + missing.bit_length() - 1} from {owner} absent from page SQL')
         if titles != self._sql_titles:
-            raise ValueError('Page SQL local titles differ for matched producer page IDs')
-        proof = dict(page_index_sha256=self.index_sha256, matched_pages=matched, matched_local_titles=matched,
+            raise ValueError(f'Page SQL local titles differ for matched {owner} page IDs')
+        proof = dict(matched_pages=matched, matched_local_titles=matched,
                      matched_explicit_models=models, matched_single_slot_sizes=sizes)
         if self.registry is not None:
             proof['namespace_prefixes'] = dict(registry_sha256=self.registry.sha256,
@@ -822,6 +827,19 @@ def selected_sql_input(path, edition, date, files, table, *, wire_digest=False, 
             raise ValueError(f'Invalid compressed {table} SQL') from error
         if file_binding(path) != before:
             raise ValueError(f'{label} changed during comparison')
+
+
+class ExportSqlRows(PageIdMembership):
+    """Packed identities supplied by the original XML, never a Writer index."""
+    identity_source = 'XML'
+
+    def __init__(self, registry=None):
+        super().__init__(retain_xml=False, track_sql_titles=True, namespace_registry=registry)
+
+    def compare_page_sql(self, records, *, observe_page=None):
+        if observe_page is not None:
+            raise ValueError('Original XML comparison does not derive Writer routes')
+        return self._compare_sql_rows(records, None, 'original XML')
 
 
 def verify_source_page_sql(path, edition, date, files, producer_ids, *, observe_page=None):
