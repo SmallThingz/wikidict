@@ -1824,6 +1824,9 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
   if(emptyOwner)destination(language,emptyOwner,legacy.get(emptyOwner)||'');
   root.append(language);
   const title = node('h1');
+  // The lookup can have the same spelling in several languages. Tag the
+  // headword, not the surrounding UI or definition prose in the source wiki.
+  title.lang = entry.language_code || '';
   if(entry.display_title?.length)title.append(spans(entry.display_title,followLink,false,explanations));
   else {
     // The lookup key can start with neutral punctuation. Use the title's

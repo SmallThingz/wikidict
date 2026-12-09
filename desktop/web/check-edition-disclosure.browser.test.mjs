@@ -5868,6 +5868,43 @@ test('Arabic entry bodies keep punctuation with the source phrase and the IPA ru
   }
 });
 
+test('same-spelling headwords keep the selected language in the stock and native route headings',async t=>{
+  const owners=await greekMembers(), views=collections(owners), page=await readerPage(t);
+  await page.evaluate(()=>{document.documentElement.lang='en';});
+  for(const file of ['article-route.mjs','entry.mjs','bindings.mjs'])
+    await page.route('https://reader.test/native-ui/'+file,route=>readFile(new URL('./native-ui/'+file,import.meta.url))
+      .then(body=>route.fulfill({contentType:'text/javascript',body})));
+  const seen=[];
+  for(const owner of owners){
+    const entry=await readEntry(owners,exact(views,{title:'Wiktionary',context:owner.id}),(d,r)=>d.source.read(r.offset,r.length));
+    const code=owner.metadata.language_code;
+    assert.equal(entry.language_code,code);assert.equal(entry.title,'Wiktionary');
+    await page.evaluate(async entry=>{
+      const main=document.querySelector('main');main.replaceChildren((await import('/renderer.js')).renderEntry(entry,()=>{}));
+      await document.fonts.ready;
+    },entry);
+    const heading=page.getByRole('heading',{name:entry.title,exact:true,level:1});
+    const tagged=()=>heading.evaluate((h,code)=>h.lang===code && h.matches(':lang('+code+')') &&
+      document.querySelector('main').matches(':lang(en)'),code);
+    const reference=await heading.screenshot({animations:'disabled'});
+    const stock=await tagged();
+    await page.evaluate(async entry=>{
+      const {createArticleRoute}=await import('/native-ui/article-route.mjs');
+      const main=document.querySelector('main');main.replaceChildren();
+      let rejectLoad; const route=createArticleRoute(()=>new Promise((_,reject)=>{rejectLoad=reject;}));
+      const mounted=route.mount({entryView:main,entry,actions:document.createElement('button')});
+      window.rejectHeadwordLoad=async()=>{rejectLoad(Error('controlled binding failure'));await mounted;};
+    },entry);
+    assert.equal(await page.locator('main').getAttribute('data-native-article'),'pending');
+    const pending=await tagged();
+    assert.ok((await heading.screenshot({animations:'disabled'})).equals(reference));
+    await page.evaluate(()=>window.rejectHeadwordLoad());
+    assert.equal(await page.locator('main').getAttribute('data-native-article'),'error');
+    seen.push([code,stock,pending,await tagged()]);
+  }
+  assert.deepEqual(seen,[['nl',true,true,true],['en',true,true,true],['de',true,true,true]]);
+});
+
 test('native loading and error headers paint the retained Arabic title without reversing its punctuation',async t=>{
   const name='arabic-visual.wikblb', root=fileURLToPath(new URL('../../android/app/src/androidTest/assets/',import.meta.url));
   const {source,index}=await openPublicationIndex(root,name,{size:4442,
