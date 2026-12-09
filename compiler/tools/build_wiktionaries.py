@@ -10721,29 +10721,132 @@ def _check_member_owner(blocks, member, digest=None):
     raise ValueError('Incomplete publication member header: ' + member)
 
 
-def _hash_blob_blocks(blocks, member=None):
+def _expected_alias_sources(report):
+    rows = report.get('namespaces') if isinstance(report, dict) else None
+    if not isinstance(rows, list) or not any(isinstance(r, dict) and 'alias_pages' in r for r in rows):
+        return None  # Do not turn a legacy report into a claim of zero aliases.
+    kinds = {name.removesuffix('.wikblb').replace('-', '_'):kind for name,kind in FEATURE_MEMBER_KINDS.items()
+             if name != 'aliases.wikblb'}
+    kinds['language'] = 1
+    expected = {}
+    for row in rows:
+        if not isinstance(row, dict) or type(row.get('alias_pages')) is not int or row['alias_pages'] < 0:
+            raise ValueError('Invalid alias coverage counter')
+        if row['alias_pages']:
+            if type(row.get('id')) is not int or not isinstance(row.get('kind'), str) or row['kind'] not in kinds:
+                raise ValueError('Invalid alias coverage owner')
+            expected[row['id'],kinds[row['kind']]] = row['alias_pages']
+    return expected
+
+
+def _check_alias_source_blocks(blocks, expected, digest=None):
+    """Count the physical DAL1 source routes while streaming the authenticated bytes.
+
+    Only framing and the source owner are examined here. Deep payload verification
+    still belongs to the native verifier. Never collect record bodies or keys.
+    """
+    remaining = expected.copy()
+    chunks = iter(blocks)
+    buf, pos, size = b'', 0, 0
+    def ready():
+        nonlocal buf, pos, size
+        if buf is None:
+            return False
+        while pos == len(buf):
+            buf = next(chunks, None)
+            if buf is None:
+                return False
+            pos = 0
+            size += len(buf)
+            if digest is not None:
+                digest.update(buf)
+        return True
+
+    def consume(n, *, keep=True):
+        nonlocal pos
+        out = bytearray() if keep else None
+        while n:
+            if not ready():
+                raise ValueError('Truncated alias source coverage record')
+            step = min(n, len(buf)-pos)
+            if keep:
+                out.extend(buf[pos:pos+step])
+            pos += step
+            n -= step
+        return out
+
+    if consume(9) != b'WIKBLB08\x08':
+        raise ValueError('Publication member does not match its compiled kind: aliases.wikblb')
+    while ready():
+        key = consume(2)
+        if key[1] != 9 or not 49 <= key[0] <= 55:
+            raise ValueError('Invalid alias source coverage key')
+        # Skip the nonempty title up to the NUL, including across hash blocks.
+        if not ready() or buf[pos] == 0:
+            raise ValueError('Empty alias source coverage title')
+        while ready():
+            end = buf.find(b'\0', pos)
+            if end >= 0:
+                pos = end+1
+                break
+            pos = len(buf)
+        else:
+            raise ValueError('Truncated alias source coverage title')
+        length = 0
+        for shift in range(0,64,7):
+            if not ready():
+                raise ValueError('Truncated alias source coverage length')
+            byte = buf[pos]
+            pos += 1
+            if (shift == 63 and byte > 1) or (shift and byte == 0):
+                raise ValueError('Invalid alias source coverage length')
+            length |= (byte & 127) << shift
+            if byte < 128:
+                break
+        if length < 15:
+            raise ValueError('Short alias source coverage envelope')
+        header = consume(9)
+        owner = (int.from_bytes(header[4:8], 'little'),header[8])
+        if header[:4] != b'DAL1' or owner[1] != key[0]-48 or remaining.get(owner,0) <= 0:
+            raise ValueError(f'Unexpected alias source coverage for namespace/kind {owner}')
+        remaining[owner] -= 1
+        consume(length-9, keep=False)
+    for owner, count in remaining.items():
+        if count:
+            raise ValueError(f'Missing alias source coverage for namespace/kind {owner}: {count} records')
+    return size
+
+
+def _hash_blob_blocks(blocks, member=None, alias_sources=None):
     digest = hashlib.sha256()
-    size = _check_member_owner(blocks, member, digest) if member else 0
-    for block in blocks:
-        digest.update(block)
-        size += len(block)
+    if member == 'aliases.wikblb' and alias_sources is not None:
+        size = _check_alias_source_blocks(blocks, alias_sources, digest)
+    else:
+        blocks = iter(blocks)
+        size = _check_member_owner(blocks, member, digest) if member else 0
+        for block in blocks:
+            digest.update(block)
+            size += len(block)
     return {'size': size, 'sha256': digest.hexdigest()}
 
 
-def _hash_raw_publication_member(name, path):
+def _hash_raw_publication_member(name, path, alias_sources=None):
     if name.endswith('.wikblb'):
         with path.open('rb') as source:
-            return _hash_blob_blocks(iter(lambda: source.read(1024 * 1024), b''), name)['sha256']
+            return _hash_blob_blocks(iter(lambda: source.read(1024 * 1024), b''), name, alias_sources)['sha256']
     return sha256_file(path)
 
 
-def _hash_existing_publication_member(name, path):
+def _hash_existing_publication_member(name, path, alias_sources=None):
     if not name.endswith('.wikblb.xz'):
         return sha256_file(path)
-    # Authenticate the compressed bytes exactly once. Stop inflating as soon
-    # as the Reader's member header has been identified; hash the unread tail.
+    # Authenticate the compressed bytes exactly once. Only alias coverage needs
+    # the complete decoded stream; for other members hash the tail unopened.
     digest = hashlib.sha256()
     with path.open('rb') as source:
+        if name == 'aliases.wikblb.xz' and alias_sources is not None:
+            _check_alias_source_blocks(_verified_xz_blocks(source, None, digest, chunk_size=1024**2), alias_sources)
+            return digest.hexdigest()
         blocks = _verified_xz_blocks(source, None, digest)
         try:
             _check_member_owner(blocks, name[:-3])
@@ -10819,14 +10922,14 @@ def seal_verified_publication_inventory(staging, *, fresh_compressed=False):
     if fresh_compressed:sync_shard_directory(staging)
 
 
-def verified_xz_record(path, expected_size, *, compressed_digest=None, member=None):
+def verified_xz_record(path, expected_size, *, compressed_digest=None, member=None, alias_sources=None):
     if type(expected_size) is not int or expected_size < 0:
         raise ValueError('Invalid verified decoded size')
     with open(path, 'rb') as source:
-        return _hash_blob_blocks(_verified_xz_blocks(source, expected_size, compressed_digest), member)
+        return _hash_blob_blocks(_verified_xz_blocks(source, expected_size, compressed_digest), member, alias_sources)
 
 
-def _verified_xz_blocks(source, expected_size, compressed_digest):
+def _verified_xz_blocks(source, expected_size, compressed_digest, *, chunk_size=4096):
     """Yield bounded logical bytes from every stream in an open XZ file."""
     invalid = f'Invalid verified compressed payload: {source.name}'
     size = 0
@@ -10844,7 +10947,7 @@ def _verified_xz_blocks(source, expected_size, compressed_digest):
                 if not data:
                     raise ValueError(f'{invalid}; incomplete XZ stream')
             try:
-                limit = 4096 if expected_size is None else min(1024**2, expected_size - size + 1)
+                limit = chunk_size if expected_size is None else min(1024**2, expected_size - size + 1)
                 block = decoder.decompress(data, max_length=limit)
             except lzma.LZMAError as exc:
                 raise ValueError(f'{invalid}; {exc}') from exc
@@ -10873,12 +10976,12 @@ def _verified_xz_blocks(source, expected_size, compressed_digest):
             return
 
 
-def validate_verified_publication_inventory(staging, verified_compressed=None):
-    expected, checked, _ = _verified_publication_inventories(staging, verified_compressed, allow_raw=True)
+def validate_verified_publication_inventory(staging, verified_compressed=None, *, alias_sources=None):
+    expected, checked, _ = _verified_publication_inventories(staging, verified_compressed, allow_raw=True, alias_sources=alias_sources)
     return expected, checked
 
 
-def _verified_publication_inventories(staging, verified_compressed, *, allow_raw):
+def _verified_publication_inventories(staging, verified_compressed, *, allow_raw, alias_sources=None):
     """Return the logical seal, checked XZ members and the physical inventory checked against them."""
     path=artifact_path(staging/VERIFIED_INVENTORY_NAME)
     if not path.is_file() or path.is_symlink():
@@ -10888,7 +10991,8 @@ def _verified_publication_inventories(staging, verified_compressed, *, allow_raw
     if not isinstance(saved,dict) or set(saved)!={'version','files'} or type(saved['version']) is not int or saved['version']!=1 or not isinstance(saved['files'],dict):
         raise ValueError('Invalid verified publication inventory')
     expected=saved['files']
-    actual=publication_inventory(staging,allow_raw=allow_raw,allow_fallback_pair=True,hash_member=_hash_raw_publication_member)
+    actual=publication_inventory(staging,allow_raw=allow_raw,allow_fallback_pair=True,
+        hash_member=lambda name,path:_hash_raw_publication_member(name,path,alias_sources))
     allowed=set()
     verified_compressed=verified_compressed or {};checked={}
     for name,record in expected.items():
@@ -10914,9 +11018,10 @@ def _verified_publication_inventories(staging, verified_compressed, *, allow_raw
         if name not in actual and compressed not in actual:raise ValueError('Missing verified payload: '+name)
         if name in actual and actual[name]!=record:raise ValueError('Verified raw payload changed: '+name)
         if compressed in actual:
-            if actual[compressed]!=verified_compressed.get(compressed):
+            count_compressed = name == 'aliases.wikblb' and name not in actual and alias_sources is not None
+            if count_compressed or actual[compressed] != verified_compressed.get(compressed):
                 target=artifact_path(staging/compressed);before=index_identity(target.stat())
-                decoded=verified_xz_record(target,record['size'],member=name)
+                decoded=verified_xz_record(target,record['size'],member=name,alias_sources=alias_sources if count_compressed else None)
                 if index_identity(target.stat())!=before:raise ValueError('Verified compressed payload changed while reading')
                 if decoded!=record:
                     raise ValueError('Verified decoded payload changed: '+name)
@@ -10940,10 +11045,11 @@ def validate_namespace_coverage(root, expected_rows, namespace_snapshot=None, fa
     return validate_namespace_coverage_record(read_namespace_coverage(root), expected_rows, namespace_snapshot, fallback_counts, site_info_snapshot)
 
 
-def verify_publication_dispositions(root, fallback_path, identity, pages, namespace_snapshot, site_info_snapshot):
+def verify_publication_dispositions(root, fallback_path, identity, pages, namespace_snapshot, site_info_snapshot, *, report=None):
     # Both the reviewed page list and per-namespace fallback totals must be
     # compared against one bounded read of the same namespace report.
-    report = read_namespace_coverage(root)
+    if report is None:
+        report = read_namespace_coverage(root)
     excluded = nonlexical.check_coverage(root, identity, coverage=report)
     counts, reasons = {}, {}
     fallback_pages = validate_fallback_report(fallback_path, counts, reasons, excluded=excluded)
@@ -11072,6 +11178,8 @@ def _publish_verified_staging(staging, target, edition, date, compression_worker
     coverage=validate_page_coverage(staging,require_total=True)
     fallback_raw = staging / FALLBACK_REPORT_NAME
     fallback_gzip = staging / FALLBACK_GZIP_NAME
+    namespace_report = read_namespace_coverage(staging)
+    alias_sources = _expected_alias_sources(namespace_report)
     def checked_inventory():
         fallback_part = staging / (FALLBACK_GZIP_NAME + '.part')
         if os.path.lexists(fallback_part):
@@ -11081,13 +11189,13 @@ def _publish_verified_staging(staging, target, edition, date, compression_worker
             unlink_artifact(fallback_part)
         for part in staging.rglob('*.xz.part'):
             unlink_artifact(part)
-        return validate_verified_publication_inventory(staging)
+        return validate_verified_publication_inventory(staging, alias_sources=alias_sources)
     # On gzip-only resume, authenticate and bound decoded bytes before reading
     # report records. Plain staging keeps the original validation order.
     fallback_path = fallback_gzip if not fallback_raw.exists() and fallback_gzip.is_file() else fallback_raw
     authenticated = checked_inventory() if fallback_path == fallback_gzip else None
     fallback_pages, fallback_reasons, namespace_totals = verify_publication_dispositions(
-        staging, fallback_path, build_identity, coverage['pages_seen'], namespace_snapshot, site_info_snapshot)
+        staging, fallback_path, build_identity, coverage['pages_seen'], namespace_snapshot, site_info_snapshot, report=namespace_report)
     if namespace_snapshot is not None and namespace_totals['fallback_pages']!=fallback_pages:raise ValueError('Namespace fallback totals differ from fallback report')
     sealed,checked_compressed=authenticated if authenticated is not None else checked_inventory()
     require_reported_alias_member(namespace_totals, sealed)
@@ -11316,8 +11424,9 @@ def _build_locked(items, downloads, output, zig, compression_workers=None, expan
         fallback_name,fallback_decoded=published_fallback_report(metadata)
         if fallback_decoded is not None:
             require_decoded_fallback_report(target/fallback_name, fallback_decoded)
+        namespace_report = read_namespace_coverage(target)
         fallback_pages, fallback_reasons, namespace_totals = verify_publication_dispositions(
-            target, target/fallback_name, build_identity, metadata['input_pages'], namespace, auxiliary_snapshots.get('site-info'))
+            target, target/fallback_name, build_identity, metadata['input_pages'], namespace, auxiliary_snapshots.get('site-info'), report=namespace_report)
         if (type(metadata.get('fallback_pages')) is not int or metadata['fallback_pages']!=fallback_pages or
                 namespace_totals['fallback_pages']!=fallback_pages or
                 metadata.get('namespace_coverage_totals')!=namespace_totals):
@@ -11332,7 +11441,8 @@ def _build_locked(items, downloads, output, zig, compression_workers=None, expan
         for field,name in (('page_coverage_report','page-coverage.json'),
                            ('namespace_coverage_report','namespace-coverage.json')):
             if metadata.get(field)!=name:raise ValueError('Existing output identifies a different coverage report')
-        inventory=publication_inventory(target,hash_member=_hash_existing_publication_member, existing_manifest=stored_manifest)
+        alias_sources = _expected_alias_sources(namespace_report)
+        inventory=publication_inventory(target,hash_member=lambda name,path:_hash_existing_publication_member(name,path,alias_sources), existing_manifest=stored_manifest)
         if (any(not isinstance(value,dict) or type(value.get('size')) is not int for value in recorded_files.values())
                 or recorded_files!=inventory):
             raise ValueError('Existing output publication inventory is missing or changed')
