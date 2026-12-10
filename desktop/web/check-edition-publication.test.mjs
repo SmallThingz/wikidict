@@ -5101,7 +5101,7 @@ test('dated Inuktitut owners distinguish a source placeholder from its syllabic 
   for(const [when,inv,census] of [['20260901',inventory,xml],[date,null,xml],[date,inventory,{...xml,size:1}],[date,inventory,null]])
     assert.equal(await datedSourcePartitions(wiki,when,inv,census),null);
   const empty=plan.finish(plan.start(),false);
-  assert.deepEqual([empty.expected,empty.titles,empty.directDefinitions.expected],[71,71,68]);
+  assert.deepEqual([empty.expected,empty.titles,empty.directDefinitions.expected],[163,161,160]);
   assert.ok(!empty.issues.some(x=>x.title==='ᓂᓴ'));
   assert.ok(!Object.hasOwn(empty.issues.find(x=>x.title==='inuktitut').unresolved[0],'definitions'));
   const inspect=(title,spans,{code='iu',heading=label,direct=false,level=2}={})=>{
@@ -5109,8 +5109,10 @@ test('dated Inuktitut owners distinguish a source placeholder from its syllabic 
     plan.observe(state,{kind:'language',title,language_code:code,sections:[{level,title:heading,blocks:[block]}]},'control');
     plan.validate(state,1);
     const result=plan.finish(state,false),issue=result.issues.find(x=>x.title===title);
-    assert.equal(result.directDefinitions.matched,issue?0:1);
-    return issue ? issue.examples[0]?.reason??'missing-owner' : 'matched';
+    if(issue?.examples.length)return issue.examples[0].reason;
+    if(issue?.unresolved.some(o=>o.code===code))return 'missing-owner';
+    assert.equal(result.directDefinitions.matched,1);
+    return 'matched';
   };
   const literal=[{kind:'text',text:'[1] ...'}];
   assert.equal(inspect('kuuk',literal),'matched');
@@ -5124,4 +5126,35 @@ test('dated Inuktitut owners distinguish a source placeholder from its syllabic 
   const link=[{kind:'link',text:label,target:label}];
   assert.equal(inspect('Inuktitut',link,{direct:true}),'matched');
   link[0].target='inuktitut';assert.equal(inspect('Inuktitut',link,{direct:true}),'different-definitions');
+});
+
+test('Inuktitut edition requires separate sibling owners, ordered link targets and the actual child section',async()=>{
+  const {datedSourcePartitions}=await import('./check-edition-record-owners.mjs');
+  const plan=await datedSourcePartitions('iuwiktionary','20261001',sha('selected'),{size:242457,sha1:'e40726ef1c83694113cc86e49e37dac356dc64de'});
+  const label='ᐃᓄᒃᑎᑐᑦ',en='ᖃᓪᓗᓈᑎᑐᑦ',es='ᓯᐸᐃᓂᑎᑐᑦ';
+  const entry=(title,code,sections)=>({kind:'language',title,language_code:code,sections});
+  const section=(title,blocks=[],level=2)=>({level,title,blocks});
+  const def=(...spans)=>({kind:'definition',path:'#',depth:1,spans});
+  const link=(text,target=text)=>({kind:'link',text,target}),text=t=>({kind:'text',text:t});
+  const reviewed=rows=>{
+    const state=plan.start();
+    rows.forEach(e=>plan.observe(state,e,e.language_code));plan.validate(state,rows.length);
+    return plan.finish(state,true);
+  };
+  const partial=[entry('Inuktitut','iu',[section(label,[def(link(label))])])];
+  assert.deepEqual(reviewed(partial).issues.find(x=>x.title==='Inuktitut').unresolved.map(x=>x.code),['en']);
+  assert.ok(!reviewed([...partial,entry('Inuktitut','en',[section(en,[def(link(label))])])]).issues.some(x=>x.title==='Inuktitut'));
+  const child=section('ᐅᖃᐅᓯᖅ',[def(text('ᓯᓇᖅᕈᑐᖅ'))],3),root=section(en);
+  const failure=(e)=>reviewed([e]).issues.find(x=>x.title===e.title)?.examples[0]?.reason;
+  for(const [sections,reason] of [[[root,child],null],[[child,root],'missing-subsection'],
+      [[root,section('other'),child],'missing-subsection'],[[root,child,child],'duplicate-subsection']]){
+    const e=entry('triangular','en',sections);
+    if(reason)assert.equal(failure(e),reason);
+    else assert.ok(!reviewed([e]).issues.some(x=>x.title==='triangular'));
+  }
+  const terms=[link('ᐃᓄᐃᑦ','ᐃᓄᒃ'),text(', '),link('inuit','inuk')];
+  const plural=()=>entry('personas','es',[section(es,[def(...terms)])]);
+  assert.ok(!reviewed([plural()]).issues.some(x=>x.title==='personas'));
+  terms[2].target='inuit';
+  assert.equal(failure(plural()),'different-definitions');
 });

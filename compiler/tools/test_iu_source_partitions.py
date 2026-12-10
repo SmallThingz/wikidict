@@ -27,7 +27,7 @@ class InuktitutPartitions(unittest.TestCase):
         sql = [WIKI, DATE, f'{WIKI}-{DATE}-page.sql.gz', 42, '1'*40]
         for pub in (manifest(XML), manifest(XML, sql)):
             plan = select(pub)
-            self.assertEqual((plan.expected, plan.definition_count), (71, 68))
+            self.assertEqual((plan.expected, plan.definition_count), (163, 160))
             self.assertNotIn('ᓂᓴ', plan.titles)  # Source has a plain H2, not the provider call.
             self.assertIsNone(plan.titles['inuktitut'][2]['iu'].proof)  # Interwiki action, outside flat-run proof.
             self.assertEqual(plan.titles['ᑰᒃ'][:2], (2081,10871))
@@ -56,6 +56,37 @@ class InuktitutPartitions(unittest.TestCase):
         same[0]['target'] = 'inuktitut'
         self.assertEqual(observe('Inuktitut',same,direct=True),'different-definitions')
 
+    def test_same_word_and_sense_cannot_supply_two_source_languages(self):
+        plan = select(manifest(XML))
+        page, revision, owners = plan.titles['Inuktitut']
+        self.assertEqual((page, revision, set(owners)), (2939, 11118, {'iu', 'en'}))
+        self.assertEqual(set(plan.titles['libro'][2]), {'eo', 'es'})
+        spans = [dict(kind='link', text=LABEL, target=LABEL)]
+        views = []
+        for code, missing in [('iu', ['en']), ('en', [])]:
+            view = dict(language=code)
+            plan.observe(view, dict(title='Inuktitut',kind='language',language_code=code,sections=[
+                dict(title=owners[code].section,level=2,blocks=[dict(kind='definition',depth=1,list_path='#',spans=spans)])]))
+            views.append(view)
+            issues = []; result = plan.finish(views, issues)
+            self.assertEqual(result['matched'], len(views))
+            self.assertEqual([(i['language_code'],i['reason']) for i in issues if i['title']=='Inuktitut'],
+                             [(c,'missing-owner') for c in missing])
+
+    def test_nested_sense_requires_its_own_language_and_child(self):
+        plan = select(manifest(XML))
+        owner = dict(level=2,title='ᖃᓪᓗᓈᑎᑐᑦ',blocks=[])
+        child = dict(level=3,title='ᐅᖃᐅᓯᖅ',blocks=[dict(kind='definition',depth=1,list_path='#',
+                                                            spans=[dict(kind='text',text='ᓯᓇᖅᕈᑐᖅ')])])
+        other = dict(level=2,title='Other',blocks=[])
+        for sections, reason in (([owner,child],None), ([child,owner],'missing-subsection'),
+                                 ([owner,other,child],'missing-subsection'), ([owner,child,child],'duplicate-subsection'),
+                                 ([owner,dict(child,level=4)],'missing-subsection'),
+                                 ([owner,dict(child,blocks=[])],'different-definitions')):
+            view = {}
+            plan.observe(view,dict(kind='language',title='triangular',language_code='en',sections=sections))
+            self.assertEqual(view[plan.view_key]['triangular'][1],reason)
+
     def test_normal_sealed_audit_does_not_count_an_unrelated_entry(self):
         # Controlled CLI boundary, no generated IU artifact or native run.
         with Fixture() as fixture, tempfile.TemporaryDirectory() as d:
@@ -72,7 +103,7 @@ class InuktitutPartitions(unittest.TestCase):
                 self.assertEqual(audit.main(),1)
             result = json.loads(report.read_bytes())
             self.assertTrue(result['scan_complete'])
-            self.assertEqual(result['dated_iu_source_partitions'],dict(status='different',expected=71,matched=0,
-                             titles=71,direct_definitions=dict(expected=68,matched=0)))
+            self.assertEqual(result['dated_iu_source_partitions'],dict(status='different',expected=163,matched=0,
+                             titles=161,direct_definitions=dict(expected=160,matched=0)))
             issue, = [x for x in result['issues'] if x['title']=='kuuk']
             self.assertEqual((issue['source_page'],issue['source_revision'],issue['reason']),(2080,10055,'missing-owner'))
