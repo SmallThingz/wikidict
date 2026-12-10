@@ -437,7 +437,8 @@ function searchPager(query,current,publish){
        (end<reply.total)!==!!reply.next))||
      (reply.next&&(reply.total===undefined||reply.next.query!==query||reply.next.offset!==end||!Number.isSafeInteger(reply.next.revision))))
    throw Error('Invalid search continuation');
-  const returnToNew=append&&document.activeElement===more;
+  const focused=append ? document.activeElement : null,returnToNew=append&&focused===more;
+  const replacedRow=reset&&focused?.closest('#matches .word');
   publish(reply.hits,append&&!reset);
   if(!current())return;
   shown=end;total=reply.total;next=reply.next;
@@ -448,6 +449,10 @@ function searchPager(query,current,publish){
   const progress=total!==undefined?shown+' of '+total+' suggestions':feedback;
   status(reset?('Dictionary collection changed. '+progress).trimEnd():progress);
   if(returnToNew&&current())(panel.querySelectorAll('#matches .word')[first]??document.getElementById('query'))?.focus();
+  // A reset is a different collection snapshot, not another page of the old
+  // one. If its focused row vanished, don't select a replacement by ordinal.
+  else if(replacedRow&&!replacedRow.isConnected&&current()&&document.activeElement===document.body)
+   document.getElementById('query')?.focus({preventScroll:true});
  }
  async function extend(){
   if(!current()||busy||!next)return;

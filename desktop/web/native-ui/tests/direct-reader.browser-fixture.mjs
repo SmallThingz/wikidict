@@ -17,22 +17,31 @@ export async function directMembers() {
   return members;
 }
 
-export async function serveActions(page,members,reads,{holdSecondPage=false,beforeSave,onAction}={}) {
+export async function serveActions(page,members,reads,{holdSecondPage=false,beforeSave,onAction,removeBeforeSecondPage}={}) {
   const worker=await readFile(new URL('../../import-worker.js',import.meta.url),'utf8');
   const start=worker.indexOf('const loaded=new Map();');
   assert.ok(start>=0 && worker.lastIndexOf('const loaded=new Map();')===start);
-  let state={settings:{historyLimit:0}};
+  let state={settings:{historyLimit:0}},snapshot=members;
   const action=vm.runInNewContext(worker.slice(start)+'\naction',{self:{},...api,
     async dbcall(store,mode,use) {
       if (store==='state') return use({get:()=>state,put:async value=>{await beforeSave?.(value);state=value;}});
-      assert.equal(store,'dictionaries');assert.equal(mode,'readonly');
-      return use({getAll:()=>members,get:id=>members.find(m=>m.id===id)});
+      assert.equal(store,'dictionaries');
+      if(removeBeforeSecondPage!==undefined && mode==='readwrite'){
+        // An isolated catalog snapshot: neither the original file nor IndexedDB is writable here.
+        return use({delete:id=>{assert.equal(id,removeBeforeSecondPage);snapshot=snapshot.filter(m=>m.id!==id);}});
+      }
+      assert.equal(mode,'readonly');
+      return use({getAll:()=>snapshot,get:id=>snapshot.find(m=>m.id===id)});
     },
     openSource:async({id,source})=>({read(offset,length){
       reads.push([id,offset,length]);return source.read(offset,length);
     }}),
   });
-  await page.exposeFunction('pagedAction',({type,args})=>{
+  await page.exposeFunction('pagedAction',async({type,args})=>{
+    if(removeBeforeSecondPage!==undefined && type==='search' && args.cursor?.offset===80){
+      await action('remove',{id:removeBeforeSecondPage});
+      removeBeforeSecondPage=undefined;
+    }
     onAction?.(type,args);
     return action(type,args);
   });
