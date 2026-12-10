@@ -5089,3 +5089,39 @@ test('every declared compiler plan is authenticated, including legacy and nested
   await symlink('other',path.join(root,'reports'));
   await assert.rejects(verify(),/Linked publication path/);
 });
+
+test('dated Inuktitut owners distinguish a source placeholder from its syllabic peer and a lookalike heading',async()=>{
+  const {datedPartitionInput,datedSourcePartitions}=await import('./check-edition-record-owners.mjs');
+  const {reviewedXmlMember}=await import('./check-edition-publication.mjs');
+  const wiki='iuwiktionary',date='20261001',label='ᐃᓄᒃᑎᑐᑦ';
+  const archive=[wiki,date,wiki+'-'+date+'-pages-meta-current.xml.bz2',242457,'e40726ef1c83694113cc86e49e37dac356dc64de'];
+  const xml=reviewedXmlMember({edition:wiki,date,build_inputs:{files:[archive]}});
+  assert.equal(datedPartitionInput(wiki),'iu-dated-owner/source-partitions.json');
+  const inventory=sha(JSON.stringify([archive])),plan=await datedSourcePartitions(wiki,date,inventory,xml);
+  for(const [when,inv,census] of [['20260901',inventory,xml],[date,null,xml],[date,inventory,{...xml,size:1}],[date,inventory,null]])
+    assert.equal(await datedSourcePartitions(wiki,when,inv,census),null);
+  const empty=plan.finish(plan.start(),false);
+  assert.deepEqual([empty.expected,empty.titles,empty.directDefinitions.expected],[71,71,68]);
+  assert.ok(!empty.issues.some(x=>x.title==='ᓂᓴ'));
+  assert.ok(!Object.hasOwn(empty.issues.find(x=>x.title==='inuktitut').unresolved[0],'definitions'));
+  const inspect=(title,spans,{code='iu',heading=label,direct=false,level=2}={})=>{
+    const block={kind:direct?'definition':'indent',path:direct?'#':':',depth:1,spans},state=plan.start();
+    plan.observe(state,{kind:'language',title,language_code:code,sections:[{level,title:heading,blocks:[block]}]},'control');
+    plan.validate(state,1);
+    const result=plan.finish(state,false),issue=result.issues.find(x=>x.title===title);
+    assert.equal(result.directDefinitions.matched,issue?0:1);
+    return issue ? issue.examples[0]?.reason??'missing-owner' : 'matched';
+  };
+  const literal=[{kind:'text',text:'[1] ...'}];
+  assert.equal(inspect('kuuk',literal),'matched');
+  assert.equal(inspect('ᑰᒃ',literal),'different-definitions');
+  assert.equal(inspect('kuuk',literal,{code:'ike-cans'}),'unexpected-owner');
+  assert.equal(inspect('kuuk',literal,{direct:true}),'different-definitions');
+  assert.equal(inspect('kuuk',literal,{level:3}),'missing-section');
+  const name=[{kind:'text',text:'[1] '},{kind:'text',text:'Canis lupus',italic:true}];
+  assert.equal(inspect('amaruq',name),'matched');
+  name[1].italic=false;assert.equal(inspect('amaruq',name),'different-definitions');
+  const link=[{kind:'link',text:label,target:label}];
+  assert.equal(inspect('Inuktitut',link,{direct:true}),'matched');
+  link[0].target='inuktitut';assert.equal(inspect('Inuktitut',link,{direct:true}),'different-definitions');
+});

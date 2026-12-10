@@ -1,0 +1,78 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest import mock
+
+import edition_publication
+from source_partition_review import load_inuktitut
+import verify_presentation as audit
+from test_verify_presentation import Fixture
+
+WIKI, DATE = 'iuwiktionary', '20261001'
+XML = [WIKI, DATE, f'{WIKI}-{DATE}-pages-meta-current.xml.bz2', 242457, 'e40726ef1c83694113cc86e49e37dac356dc64de']
+LABEL = 'ᐃᓄᒃᑎᑐᑦ'
+
+
+def manifest(*rows):
+    return dict(edition=WIKI, date=DATE, build_inputs=dict(files=list(rows)))
+
+
+def select(publication):
+    return load_inuktitut(publication, edition_publication.reviewed_xml_member(publication))
+
+
+class InuktitutPartitions(unittest.TestCase):
+    def test_selection_is_by_source_not_heading_or_sql(self):
+        sql = [WIKI, DATE, f'{WIKI}-{DATE}-page.sql.gz', 42, '1'*40]
+        for pub in (manifest(XML), manifest(XML, sql)):
+            plan = select(pub)
+            self.assertEqual((plan.expected, plan.definition_count), (71, 68))
+            self.assertNotIn('ᓂᓴ', plan.titles)  # Source has a plain H2, not the provider call.
+            self.assertIsNone(plan.titles['inuktitut'][2]['iu'].proof)  # Interwiki action, outside flat-run proof.
+            self.assertEqual(plan.titles['ᑰᒃ'][:2], (2081,10871))
+        for pub in (manifest(), manifest(XML,XML), manifest(XML[:-1]+['a'*40]), dict(manifest(XML), date='20260901')):
+            self.assertIsNone(select(pub))
+
+    def test_source_code_body_and_inline_runs_are_independent(self):
+        plan = select(manifest(XML))
+        def observe(title, spans, *, direct=False, code='iu', label=LABEL):
+            block = dict(kind='definition' if direct else 'indent', list_path='#' if direct else ':', depth=1, spans=spans)
+            entry = dict(title=title, kind='language', language_code=code, sections=[dict(level=2,title=label,blocks=[block])])
+            view = {}; plan.observe(view, entry)
+            return view[plan.view_key][title][1]
+        literal = [dict(kind='text',text='[1] ...')]
+        self.assertIsNone(observe('kuuk',literal))
+        self.assertEqual(observe('ᑰᒃ',literal),'different-definitions')
+        self.assertEqual(observe('kuuk',literal,code='ike-cans'),'unexpected-owner')
+        self.assertEqual(observe('kuuk',literal,label='Other'),'missing-section')
+        self.assertEqual(observe('kuuk',literal,direct=True),'different-definitions')
+        name = [dict(kind='text',text='[1] '),dict(kind='text',text='Canis lupus',italic=True)]
+        self.assertIsNone(observe('amaruq',name))
+        name[-1]['italic'] = False
+        self.assertEqual(observe('amaruq',name),'different-definitions')
+        same = [dict(kind='link',text=LABEL,target=LABEL)]
+        self.assertIsNone(observe('Inuktitut',same,direct=True))
+        same[0]['target'] = 'inuktitut'
+        self.assertEqual(observe('Inuktitut',same,direct=True),'different-definitions')
+
+    def test_normal_sealed_audit_does_not_count_an_unrelated_entry(self):
+        # Controlled CLI boundary, no generated IU artifact or native run.
+        with Fixture() as fixture, tempfile.TemporaryDirectory() as d:
+            fixture.language('Control',[Fixture.entry('other','unreviewed',language='Control')])
+            pins = {p.relative_to(fixture.root).as_posix():dict(size=p.stat().st_size,sha256=audit.file_sha256(p))
+                    for p in fixture.root.rglob('*') if p.is_file()}
+            seal = fixture.root/'complete.json'
+            seal.write_text(json.dumps(dict(manifest(XML),status='built',blobs=1,publication_files=pins)))
+            report = Path(d)/'out.json'; binary = Path(d)/'mock'; binary.touch()
+            args = ['audit','--root',str(fixture.root),'--binary',str(binary),'--report',str(report),
+                    '--publication-sha256',audit.file_sha256(seal)]
+            with mock.patch('sys.argv',args), mock.patch('builtins.print'), mock.patch.object(
+                    audit,'cli_query',side_effect=lambda _,__,op,*parts:fixture.query(op,*parts)):
+                self.assertEqual(audit.main(),1)
+            result = json.loads(report.read_bytes())
+            self.assertTrue(result['scan_complete'])
+            self.assertEqual(result['dated_iu_source_partitions'],dict(status='different',expected=71,matched=0,
+                             titles=71,direct_definitions=dict(expected=68,matched=0)))
+            issue, = [x for x in result['issues'] if x['title']=='kuuk']
+            self.assertEqual((issue['source_page'],issue['source_revision'],issue['reason']),(2080,10055,'missing-owner'))

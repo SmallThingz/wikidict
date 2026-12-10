@@ -800,6 +800,7 @@ const partitionInputs = new Map([
 ]);
 const cherokeeSenses='chr-terminal-doc/source-senses.json';
 export function datedPartitionInput(edition){
+  if(edition==='iuwiktionary')return 'iu-dated-owner/source-partitions.json';
   if(edition==='ikwiktionary')return 'ik-lexical-owners/source-partitions.json';
   return edition==='chrwiktionary' ? cherokeeSenses : partitionInputs.get(edition)?.[1];
 }
@@ -814,6 +815,22 @@ export async function datedBetawiLiteralTables(edition,date,xmlCensus) {
 
 export async function datedSourcePartitions(edition,date,inventory,xmlCensus) {
   if(date!=='20261001')return null;
+  if(edition==='iuwiktionary'){
+    if(!/^[0-9a-f]{64}$/.test(inventory??'') || xmlCensus?.sha1!=='e40726ef1c83694113cc86e49e37dac356dc64de' ||
+        xmlCensus.size!==242457)return null;
+    const doc=JSON.parse(await reviewedInput(datedPartitionInput(edition),'f75ef0b8a5a870ee34189917a4f1eb332ed5f4e051a95579195da040eaa2e97c'));
+    assert.ok(doc.edition===edition && doc.date===date && doc.xml_sha1===xmlCensus.sha1 && doc.xml_size===xmlCensus.size);
+    // Standalone provider calls only. Plain lookalike headings are not language owners.
+    return sourcePartitionReview(doc.pages.map(([, ,title,...sense])=>{
+      const owner={code:'iu',section:doc.provider[3],level:2};
+      if(sense.length){
+        const [marker,runs]=sense;
+        assert.ok(sense.length===2 && ['#',':[1]'].includes(marker),'Invalid Inuktitut source definition');
+        owner.definitions={...(marker===':[1]' && {kind:'first-sense-indent'}),count:1,sha256:definitionDigest([runs])};
+      }
+      return {title,owners:[owner]};
+    }));
+  }
   if(edition==='ikwiktionary'){
     // The reviewed single XML member identifies these source revisions;
     // separately verified SQL sidecars do not change their glosses.
