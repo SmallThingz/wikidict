@@ -107,7 +107,7 @@ class InuktitutPartitions(unittest.TestCase):
             self.assertEqual(result['dated_iu_source_partitions'],dict(status='different',expected=282,matched=0,
                              titles=273,direct_definitions=dict(expected=278,matched=0)))
             tables = result['dated_iu_translation_tables']
-            self.assertEqual((tables['status'], tables['expected'], tables['matched']), ('different', 61, 0))
+            self.assertEqual((tables['status'], tables['expected'], tables['matched']), ('different', 63, 0))
             issues = [x for x in result['issues'] if x['title']=='kuuk']
             self.assertCountEqual([x['categories'] for x in issues],
                                   [['dated-iu-source-partition'], ['dated-iu-translation-table']])
@@ -158,6 +158,59 @@ class InuktitutPartitions(unittest.TestCase):
                 self.assertEqual(reason([marker, wrap]), 'different-translation-rows')
         cells.reverse()
         self.assertEqual(reason([marker, grid]), 'different-translation-rows')
+
+    def test_unqualified_self_is_bold_text_only_on_its_own_page(self):
+        pub = manifest(XML)
+        plan = iu_translation_tables.load(pub, edition_publication.reviewed_xml_member(pub))
+        def cell(spans):
+            return dict(header=False, rowspan=1, colspan=1, spans=spans)
+        def proof(title):
+            return plan.titles[title][2]['iu'].proof[1][0][3]  # Swahili row in either June table
+        def link(word):
+            return dict(kind='link', text=word, target=word)
+        head = link('ᔅᕙᐦᐃᓕᑐᑦ')
+        sp = dict(kind='text', text=': ')
+        first = dict(kind='text', text='ju', classes='mw-selflink selflink', bold=True)
+        last = dict(first, text='ni')
+        check = iu_translation_tables.cell_matches
+        self.assertTrue(check(cell([head, sp, first, last]), [proof('juni')]))
+        self.assertFalse(check(cell([head, sp, first, last]), [proof('ᔪᓂ')]))
+        for label in [link('juni'), dict(first,text='juni',bold=False), dict(first,text='juni',target='juni'),
+                      dict(first,text='juni',classes='imitation-selflink'), dict(first,text='juni',target_fragment='Norsk')]:
+            with self.subTest(label=label):
+                self.assertFalse(check(cell([head, sp, label]), [proof('juni')]))
+        self.assertTrue(check(cell([head, sp, link('juni')]), [proof('ᔪᓂ')]))
+        self.assertFalse(check(cell([head, dict(sp,text='; '), first,last]), [proof('juni')]))
+
+    def test_grid_can_belong_to_the_iu_section_without_an_invented_sense(self):
+        pub = manifest(XML)
+        plan = iu_translation_tables.load(pub, edition_publication.reviewed_xml_member(pub))
+        title = 'ᐅᐃᒍᐃᕐᒥᐅᖅ'
+        def link(w):
+            return dict(kind='link', text=w, target=w)
+        def row(label, *terms):
+            spans = [label]
+            for i, term in enumerate(terms):
+                spans.extend([dict(kind='text',text=', ' if i else ': '), link(term)])
+            return dict(kind='list_item',list_path='*',depth=1,spans=spans)
+        label = dict(kind='text',text=title,target='',bold=True,classes='mw-selflink selflink')
+        cols = [[row(link('ᖃᓪᓗᓈᑎᑐᑦ'),'French'),row(link('ᓯᐸᐃᓂᑎᑐᑦ'),'francés','lengua francesa')], [row(label,'français')]]
+        cells = [dict(rowspan=1,colspan=1,header=False,spans=[],blocks=c) for c in cols]
+        grid = dict(kind='table',table=dict(rows=[dict(cells=cells)]))
+        expected = plan.titles[title][2]['iu'].proof
+        def check(*blocks):
+            return iu_translation_tables.check({},dict(blocks=blocks),expected)
+        self.assertIsNone(check(grid))
+        with mock.patch.dict(label,link(title)):
+            self.assertEqual(check(grid),'different-translation-rows')
+        self.assertEqual(check(grid,grid),'duplicate-translation-table')
+        for kind in ('indent','definition'):
+            extra = dict(kind=kind,spans=[dict(kind='text',text='[2] ...')])
+            self.assertEqual(check(dict(kind='container',container=dict(blocks=[extra,grid]))),'different-translation-marker')
+        view = {}
+        plan.observe(view,dict(title=title,kind='language',language_code='iu',sections=[
+            dict(level=2,title=LABEL,blocks=[]),dict(level=2,title='Other',blocks=[grid])]))
+        self.assertEqual(view[plan.view_key][title][1],'missing-translation-table')
 
     def test_translation_table_must_follow_the_same_authored_sense(self):
         pub = manifest(XML)

@@ -1,13 +1,14 @@
 """Dated Inuktitut translation actions and source-qualified literal row text."""
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from source_partition_review import IU_PROOF, Owner, SourcePartitions, flat_source_runs
 
 
 PROOF = IU_PROOF.with_name('translation-tables.json')
-HASH = '645537d071cf0d50cb45caa2abacb9fbbbbfc366ef4b423148f535c2ba9cdbd2'
+HASH = '8d2e2ee1cdb145ac35f3b072fabc185264689f5a007ba20d35efb1feb83149a0'
 
 
 def cell_matches(cell, expected):
@@ -33,22 +34,34 @@ def cell_matches(cell, expected):
     for line, (wanted_actions, runs) in zip(lines, expected):
         actions = []
         body_start = None
+        previous_self = False
         for i, s in enumerate(line):
             if (s['kind'] not in ('text', 'link', 'external_link') or s.get('target_fragment') is not None or
                     s.get('trail') or s.get('font_scale') == 0 or any(s.get(k) is not None for k in (
                         'ruby', 'image', 'inputbox_create', 'audio_control', 'inline_action_group', 'inline_box_group',
                         'inline_padding_group', 'clipped_absolute'))):
                 return False
-            if s['kind'] != 'text':
-                if body_start is None:
-                    body_start = i + 1
+            classes = (s.get('classes') or '').split()
+            is_self = 'mw-selflink' in classes or 'selflink' in classes
+            if is_self:
+                if (s['kind'] != 'text' or s.get('target') or not s.get('bold') or
+                        not ('mw-selflink' in classes and 'selflink' in classes)):
+                    return False
+                if previous_self:
+                    actions[-1] = ('self', actions[-1][1] + s['text'], '')
+                else:
+                    actions.append(('self', s['text'], ''))
+            elif s['kind'] != 'text':
                 actions.append((s['kind'], s['text'], s['target']))
             elif s.get('target'):
                 return False
+            if len(actions) == 1 and (is_self or s['kind'] != 'text'):
+                body_start = i + 1
+            previous_self = is_self
         if actions != wanted_actions:
             return False
-        # The provider supplies the first link. Everything after it is literal
-        # source on qualified rows; list decoration before it is not lexical text.
+        # The first token is the language label, clickable or not. Qualified rows
+        # preserve all body text after that label but ignore preceding list decoration.
         if runs is not None:
             actual = flat_source_runs(line[body_start:])
             if actual is None:
@@ -59,28 +72,36 @@ def cell_matches(cell, expected):
     return True
 
 
-def tables_in(blocks):
+def section_content(blocks):
     for b in blocks:
-        if b['kind'] == 'table':
-            yield b['table']
-        elif b['kind'] == 'container':
-            yield from tables_in(b['container']['blocks'])
+        if b['kind'] == 'container':
+            yield from section_content(b['container']['blocks'])
+        else:
+            yield b
 
 
 def check(entry, section, expected):
     # A preceding orthography table and the NavFrame's own ellipsis are not witnesses.
     (marker, marker_runs), columns = expected
-    kind, path = ('definition', '#') if marker == '#' else ('indent', ':')
-    markers = [i for i, b in enumerate(section['blocks']) if b['kind'] == kind and
-               b.get('list_path') == path and b['depth'] == 1 and flat_source_runs(b['spans']) == marker_runs]
-    if len(markers) != 1:
-        return 'different-translation-marker'
-    tables = iter(tables_in(section['blocks'][markers[0]+1:]))
-    table = next(tables, None)
+    blocks = section['blocks']
+    if marker != 'section':
+        kind, path = ('definition', '#') if marker == '#' else ('indent', ':')
+        markers = [i for i, b in enumerate(blocks) if b['kind'] == kind and
+                   b.get('list_path') == path and b['depth'] == 1 and flat_source_runs(b['spans']) == marker_runs]
+        if len(markers) != 1:
+            return 'different-translation-marker'
+        blocks = blocks[markers[0]+1:]
+    table = None
+    for block in section_content(blocks):
+        if marker == 'section' and (block['kind'] == 'definition' or
+                (block['kind'] == 'indent' and re.match(r'\s*\[[0-9]+\]', ''.join(s['text'] for s in block['spans'])))):
+            return 'different-translation-marker'
+        if block['kind'] == 'table':
+            if table is not None:
+                return 'duplicate-translation-table'
+            table = block['table']
     if table is None:
         return 'missing-translation-table'
-    if next(tables, None) is not None:
-        return 'duplicate-translation-table'
     rows = table['rows']
     if (len(rows) != 1 or len(rows[0]['cells']) != len(columns) or
             not all(cell_matches(c, col) for c, col in zip(rows[0]['cells'], columns))):
@@ -104,11 +125,19 @@ def load(publication, census):
         return actions, runs
 
     rows = [row(*value) for value in doc['rows']]
+
+    def on_page(i, title):
+        actions, runs = rows[i]
+        if any(kind == 'link' and target == title for kind, _, target in actions):
+            return [('self', label, '') if kind == 'link' and target == title else (kind, label, target)
+                    for kind, label, target in actions], runs
+        return rows[i]
+
     titles = {}
     for page, rev, title, marker, cols in doc['tables']:
-        if marker[0] not in ('#', ':[1]') or title in titles or len(cols) not in (1, 2):
+        if (marker != ['section', None] and marker[0] not in ('#', ':[1]')) or title in titles or len(cols) not in (1, 2):
             raise ValueError('Invalid dated Inuktitut translation table')
-        columns = [[rows[i] for i in col] for col in cols]
+        columns = [[on_page(i, title) for i in col] for col in cols]
         titles[title] = (page, rev, {'iu': Owner(2, doc['section'], (marker, columns), 0)})
     review = SourcePartitions(titles, 'iu_translation', PROOF, check)
     review.report_key = 'dated_iu_translation_tables'

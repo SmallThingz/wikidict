@@ -5174,7 +5174,7 @@ test('IU translation audit preserves rows even where no term is authored',async(
     review.observe(state,entry,'control');review.validate(state,1);
     assert.equal(review.finish(state,false).status,'incomplete-scan');
     const result=review.finish(state,true),issue=result.issues.find(r=>r.title===entry.title);
-    assert.equal(result.expected,61);
+    assert.equal(result.expected,63);
     if(issue)assert.deepEqual([issue.sourcePage,issue.sourceRevision],[2085,10054]);
     return issue?.examples[0]?.reason??(issue?'missing-owner':null);
   }
@@ -5262,5 +5262,35 @@ test('dated kuuk translations keep romanizations and grammatical labels beside t
     assert.equal(count(flat),1);
     su.text=', nae), ';assert.equal(count(flat),0);su.text=', su), ';
     f.italic=false;assert.equal(count(flat),0);f.italic=true;
+  }
+});
+
+test('IU grid starts at its own section and a language label can be a non-interactive self reference',async()=>{
+  const {datedIuTranslationTables}=await import('./check-edition-record-owners.mjs');
+  const plan=await datedIuTranslationTables('iuwiktionary','20261001',{size:242457,sha1:'e40726ef1c83694113cc86e49e37dac356dc64de'});
+  const page='ᐅᐃᒍᐃᕐᒥᐅᖅ',text=(text,extra)=>({kind:'text',text,...extra}),link=t=>({kind:'link',text:t,target:t});
+  const self=text(page,{bold:true,classes:'mw-selflink selflink'});
+  const line=(label,...terms)=>[label,...terms.flatMap((t,i)=>[text(i?', ':': '),link(t)])];
+  const cols=[[line(link('ᖃᓪᓗᓈᑎᑐᑦ'),'French'),line(link('ᓯᐸᐃᓂᑎᑐᑦ'),'francés','lengua francesa')],[line(self,'français')]];
+  const inspect=(blocks,sibling=[])=>{
+    const state=plan.start();
+    plan.observe(state,{kind:'language',title:page,language_code:'iu',sections:[
+      {level:2,title:'ᐃᓄᒃᑎᑐᑦ',blocks},{level:2,title:'Other',blocks:sibling}]},'control');
+    return plan.finish(state,true).issues.find(p=>p.title===page)?.examples[0]?.reason??null;
+  };
+  for(const flat of [false,true]){
+    const cells=cols.map(col=>({rowspan:1,colspan:1,header:false,...(flat
+      ? {spans:col.flatMap((sp,i)=>[...(i?[{kind:'line_break',text:'\n'}]:[]),...sp])}
+      : {spans:[],blocks:col.map(spans=>({kind:'list_item',path:'*',depth:1,spans}))})}));
+    const grid={kind:'table',table:{rows:[{cells}]}},wrap=(...blocks)=>({kind:'container',container:{blocks}});
+    assert.equal(inspect([wrap(grid)]),null);
+    assert.equal(inspect([], [grid]),'missing-translation-table');
+    assert.equal(inspect([grid,wrap(grid)]),'duplicate-translation-table');
+    assert.equal(inspect([wrap({kind:'indent',spans:[text('[2] ...')]},grid)]),'different-translation-marker');
+    const base={...self};
+    for(const change of [link(page),{bold:false},{classes:'irrelevant'},{target_fragment:'iu'},{target:page}]){
+      Object.assign(self,change);assert.equal(inspect([grid]),'different-translation-rows');
+      for(const key of Object.keys(change))delete self[key];Object.assign(self,base);
+    }
   }
 });
