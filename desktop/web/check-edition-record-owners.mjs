@@ -832,7 +832,7 @@ export async function datedSourcePartitions(edition,date,inventory,xmlCensus) {
   if(edition==='iuwiktionary'){
     if(!/^[0-9a-f]{64}$/.test(inventory??'') || xmlCensus?.sha1!=='e40726ef1c83694113cc86e49e37dac356dc64de' ||
         xmlCensus.size!==242457)return null;
-    const doc=JSON.parse(await reviewedInput(datedPartitionInput(edition),'5763dc8b7ce2d776e6e154291990cf2e5848bfde18090b2260fdb5d625a330db'));
+    const doc=JSON.parse(await reviewedInput(datedPartitionInput(edition),'8cbf4977d4af65bc5cf407c96167c8056c4e2b13c5a38aee31e02671b3feb56c'));
     assert.ok(doc.edition===edition && doc.date===date && doc.xml_sha1===xmlCensus.sha1 && doc.xml_size===xmlCensus.size);
     // Standalone provider calls only. Plain lookalike headings are not language owners.
     return sourcePartitionReview(doc.pages.map(([, ,title,...roles])=>({title,owners:roles.map(([code,...sense])=>{
