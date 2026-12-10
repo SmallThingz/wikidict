@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import iu_translation_tables
 import edition_publication
 from source_partition_review import load_inuktitut
 import verify_presentation as audit
@@ -105,5 +106,43 @@ class InuktitutPartitions(unittest.TestCase):
             self.assertTrue(result['scan_complete'])
             self.assertEqual(result['dated_iu_source_partitions'],dict(status='different',expected=163,matched=0,
                              titles=161,direct_definitions=dict(expected=160,matched=0)))
-            issue, = [x for x in result['issues'] if x['title']=='kuuk']
-            self.assertEqual((issue['source_page'],issue['source_revision'],issue['reason']),(2080,10055,'missing-owner'))
+            tables = result['dated_iu_translation_tables']
+            self.assertEqual((tables['status'], tables['expected'], tables['matched']), ('different', 7, 0))
+            issues = [x for x in result['issues'] if x['title']=='kuuk']
+            self.assertCountEqual([x['categories'] for x in issues],
+                                  [['dated-iu-source-partition'], ['dated-iu-translation-table']])
+            for issue in issues:
+                self.assertEqual((issue['source_page'],issue['source_revision'],issue['reason']),(2080,10055,'missing-owner'))
+
+    def test_kuuk_requires_translation_actions_in_their_source_cells(self):
+        def select_tables(pub):
+            return iu_translation_tables.load(pub, edition_publication.reviewed_xml_member(pub))
+        self.assertIsNone(select_tables(manifest(XML, XML)))
+        self.assertIsNone(select_tables(manifest(XML[:-1] + ['a'*40])))
+        plan = select_tables(manifest(XML))
+        cols = [[['ᐃᓯᐱᕋᓐᑐ', 'rivero'], ['ᐅᐃᒍᐃᕐᒥᐅᖅ', 'rivière', 'fleuve'], ['ᔅᕙᐦᐃᓕᑐᑦ', 'mto']],
+                [['ᑮᓱᐊ', 'mayu'], ['ᑯᕆᐊᑎᑐᑦ', '내', '수', '水', '강', '江'], ['ᓯᐸᐃᓂᑎᑐᑦ', 'río'], ['ᖃᓪᓗᓈᑎᑐᑦ', 'river']]]
+        cells = [dict(header=False, rowspan=1, colspan=1, spans=[], blocks=[
+            dict(kind='list_item', list_path='*', depth=1, spans=[dict(kind='link', text=t, target=t) for t in line])
+            for line in col]) for col in cols]
+        grid = dict(kind='table', table=dict(rows=[dict(cells=cells)]))
+        wrap = dict(kind='container', container=dict(blocks=[grid]))
+        marker = dict(kind='indent', depth=1, list_path=':', spans=[dict(kind='text', text='[1] ...')])
+
+        def reason(blocks, **fields):
+            view = {}
+            plan.observe(view, dict(title='kuuk', kind='language', language_code='iu', **fields,
+                                    sections=[dict(level=2, title=LABEL, blocks=blocks)]))
+            return view.get(plan.view_key, {}).get('kuuk', [None, 'not-observed'])[1]
+        self.assertIsNone(reason([grid, marker, wrap]))  # Ignore the earlier orthography grid.
+        self.assertEqual(reason([marker]), 'missing-translation-table')
+        self.assertEqual(reason([grid, marker]), 'missing-translation-table')
+        self.assertEqual(reason([marker, wrap, grid]), 'duplicate-translation-table')
+        self.assertEqual(reason([marker, wrap], alias='kuuk'), 'not-observed')
+        hanja = cells[1]['blocks'][1]['spans'][3]
+        self.assertEqual(hanja['target'], '水')
+        for key, value in [('text', 'su'), ('target', '수'), ('target_fragment', ''), ('font_scale', 0)]:
+            with self.subTest(key=key), mock.patch.dict(hanja, {key:value}):
+                self.assertEqual(reason([marker, wrap]), 'different-translation-rows')
+        cells.reverse()
+        self.assertEqual(reason([marker, grid]), 'different-translation-rows')

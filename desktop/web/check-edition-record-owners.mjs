@@ -1,6 +1,7 @@
 // Reviewed compiler cases are independent of the publication being inspected.
 // A title in another heading or in the shared alias store cannot satisfy them.
 import assert from 'node:assert/strict';
+import {isDeepStrictEqual} from 'node:util';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {collections,findRecord,readingLink,readEntry} from './library.js';
@@ -813,6 +814,19 @@ export async function datedBetawiLiteralTables(edition,date,xmlCensus) {
     literalGrid:{caption,sha256:grid_sha256,expand:doc.expand_label,collapse:doc.collapse_label}}]})));
 }
 
+export const iuTranslationInput='iu-dated-owner/translation-tables.json';
+export async function datedIuTranslationTables(edition,date,xml) {
+  if(edition!=='iuwiktionary' || date!=='20261001' || xml?.size!==242457 ||
+      xml.sha1!=='e40726ef1c83694113cc86e49e37dac356dc64de')return null;
+  const doc=JSON.parse(await reviewedInput(iuTranslationInput,'39cd6a57ff4f53b124f7a60204a4e431ba25c0547a3ebf575a62a420f6f3e444'));
+  const actions=([code,...terms])=>{
+    const [label,...edit]=doc.providers[code];
+    return [['link',label,label],...edit.map(url=>['external_link','here',url]),...terms.map(t=>['link',t,t])];
+  };
+  return sourcePartitionReview(doc.tables.map(([sourcePage,sourceRevision,title,cols])=>({title,sourcePage,sourceRevision,owners:[{code:'iu',section:doc.section,
+    translationRows:cols.map(col=>col.map(actions))}]})));
+}
+
 export async function datedSourcePartitions(edition,date,inventory,xmlCensus) {
   if(date!=='20261001')return null;
   if(edition==='iuwiktionary'){
@@ -1097,6 +1111,55 @@ function literalTableProblem(entry,owner,proof) {
   return seen===1 ? null : seen ? 'duplicate-table' : 'missing-table';
 }
 
+function translationCellActions(cell) {
+  if(cell.header || cell.rowspan!==1 || cell.colspan!==1 || cell.nested_table!=null)return null;
+  let lines;
+  if(cell.blocks==null) {
+    lines=[[]];
+    for(const span of cell.spans){
+      if(span.kind==='line_break' && !span.target && !span.trail)lines.push([]);
+      else lines.at(-1).push(span);
+    }
+    if(!lines.at(-1).length)lines.pop();
+  }else{
+    if(cell.spans.length || cell.blocks.some(b=>b.kind!=='list_item' || b.path!=='*' || b.depth!==1 ||
+       b.flow!=null || b.figure!=null))return null;
+    lines=cell.blocks.map(b=>b.spans);
+  }
+  const rows=[];
+  for(const line of lines){
+    const actions=[];
+    for(const s of line){
+      if(!['text','link','external_link'].includes(s.kind) || s.target_fragment!=null || s.trail || s.font_scale===0 ||
+          s.image!=null || s.ruby!=null || s.inputbox_create!=null || s.audio_control!=null ||
+          s.inline_action_group!=null || s.inline_box_group!=null || s.inline_padding_group!=null ||
+          s.clipped_absolute!=null)return null;
+      if(s.kind!=='text')actions.push([s.kind,s.text,s.target]);
+      else if(s.target)return null;
+    }
+    rows.push(actions);
+  }
+  return rows;
+}
+
+function translationTableProblem(section,expected) {
+  const markers=section.blocks.flatMap((b,i)=>b.kind==='indent' && b.path===':' && b.depth===1 &&
+    isDeepStrictEqual(flatSourceRuns(b.spans),['[1] ...',[],[]]) ? [i] : []);
+  if(markers.length!==1)return 'different-translation-marker';
+  function* grids(blocks) {
+    for(const b of blocks){
+      if(b.kind==='table')yield b.table;
+      else if(b.kind==='container')yield* grids(b.container.blocks);
+    }
+  }
+  const tables=grids(section.blocks.slice(markers[0]+1)), first=tables.next();
+  if(first.done)return 'missing-translation-table';
+  if(!tables.next().done)return 'duplicate-translation-table';
+  const rows=first.value.rows;
+  return rows.length===1 && isDeepStrictEqual(rows[0].cells.map(translationCellActions),expected)
+    ? null : 'different-translation-rows';
+}
+
 function sectionDefinitionProblem(section, proof, entry) {
   if (!proof) return null;
   if (proof.kind==='lexical-sense') return betawiDefinitionProblem(section,proof,entry);
@@ -1135,13 +1198,17 @@ export function sourcePartitionReview(cases) {
     assert.ok(nonblank(title) && !byTitle.has(title) && typeof exhaustive==='boolean' &&
       Array.isArray(owners) && owners.length,'Invalid source partition case');
     const codes=new Map(), labels=new Map(), headings=new Set();
-    for (const [i,{code,section,heading,level=2,definitions,literalGrid}] of owners.entries()) {
+    for (const [i,{code,section,heading,level=2,definitions,literalGrid,translationRows}] of owners.entries()) {
       assert.ok(nonblank(code) && nonblank(section) && !codes.has(code) && !labels.has(section) &&
         Number.isInteger(level) && level>=1 && level<=6,'Invalid or ambiguous source partition');
       if (heading!==undefined) {
         assert.ok(nonblank(heading) && !headings.has(heading),'Invalid or repeated source partition heading');
         headings.add(heading);
       }
+      if (translationRows!==undefined) assert.ok(Array.isArray(translationRows) && translationRows.length===2 &&
+        translationRows.every(col=>Array.isArray(col) && col.length && col.every(row=>Array.isArray(row) && row.length &&
+          row.every(a=>Array.isArray(a) && a.length===3 && ['link','external_link'].includes(a[0]) &&
+            nonblank(a[1]) && nonblank(a[2])))), 'Invalid translation table proof');
       if (literalGrid!==undefined) assert.ok(literalGrid && nonblank(literalGrid.caption) &&
         nonblank(literalGrid.expand) && nonblank(literalGrid.collapse) && /^[0-9a-f]{64}$/.test(literalGrid.sha256),
         'Invalid literal table proof');
@@ -1188,11 +1255,12 @@ export function sourcePartitionReview(cases) {
         ++row.unexpected;reason='unexpected-owner';
       } else {
         const stats=row.owners[own];++stats.rows;
-        const {heading,definitions,literalGrid}=cases[index].owners[own];
+        const {heading,definitions,literalGrid,translationRows}=cases[index].owners[own];
         const named=heading===undefined || entry.language===heading;
         const intactOwner=matching===1 && foreign===0 && named;
         const problem=intactOwner && (sectionDefinitionProblem(ownSection,definitions,entry) ||
-          (literalGrid && literalTableProblem(entry,ownSection,literalGrid)));
+          (literalGrid && literalTableProblem(entry,ownSection,literalGrid)) ||
+          (translationRows && translationTableProblem(ownSection,translationRows)));
         const intact=intactOwner && !problem;
         if (intact) ++stats.intact;
         if (stats.rows>1) reason='duplicate-owner';
@@ -1207,7 +1275,7 @@ export function sourcePartitionReview(cases) {
     },
     finish(state,complete) {
       const issues=[];let expected=0,matched=0,expectedDefs=0,matchedDefs=0;
-      for (const [i,{title,owners}] of cases.entries()) {
+      for (const [i,{title,owners,sourcePage,sourceRevision}] of cases.entries()) {
         const row=state[i], unresolved=[];
         for (const [j,owner] of owners.entries()) {
           const {rows,intact}=row.owners[j];++expected;
@@ -1215,7 +1283,7 @@ export function sourcePartitionReview(cases) {
           if (rows===1 && intact===1) { ++matched; matchedDefs+=n; } else unresolved.push({...owner,rows,intact});
         }
         if (unresolved.length || row.unexpected)
-          issues.push({title,unresolved,unexpected:row.unexpected,examples:row.examples});
+          issues.push({title,...(sourcePage!==undefined && {sourcePage,sourceRevision}),unresolved,unexpected:row.unexpected,examples:row.examples});
       }
       return {titles:cases.length,expected,matched,...(expectedDefs ? {directDefinitions:{expected:expectedDefs,matched:matchedDefs}} : {}),status:!complete?'incomplete-scan':issues.length?'different':'matched',issues};
     }
