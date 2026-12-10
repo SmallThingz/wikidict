@@ -53,6 +53,7 @@ export async function comparePagedResults(browser,stock,native) {
       assert.deepEqual(reads,[[dict.id,record.offset,record.length]]);assert.deepEqual(errors,[]);
     } finally { await ctx.close(); }
   }
+  await compareResetFocus(browser,stock,native);
   return reference;
 }
 
@@ -62,4 +63,42 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href===import.met
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM,headless:true});
   try {console.log(await comparePagedResults(browser,...process.argv.slice(2)));}
   finally {await browser.close();}
+}
+
+// The old row, the dock and Load more have different focus owners. A catalog
+// revision while the next reply is pending must not mix or renumber selections.
+export async function compareResetFocus(browser,stock,native){
+  const members=await directMembers();
+  const smaller=members.reduce((a,b)=>a.rows.length<b.rows.length?a:b),removed=members.find(m=>m!==smaller);
+  const before=api.searchPage(api.collections(members),'').hits,after=api.searchPage(api.collections([smaller]),'');
+  assert.ok(after.total>0 && after.total<80);
+  const stale=before.findIndex(h=>h.dictionary===removed.id);assert.ok(stale>=0);
+  const evidence={};
+  for(const width of [390,900])for(const [mode,root] of [['stock',indexURL(stock)],['native',indexURL(native)]]){
+    const ctx=await browser.newContext({viewport:{width,height:760},locale:'en-US',serviceWorkers:'block',reducedMotion:'reduce'});
+    try{
+      await ctx.route('**/*',r=>new URL(r.request().url()).origin===root.origin?r.continue():r.abort());
+      for(const focus of ['stale','dock','more']){
+        const page=await ctx.newPage(),reads=[],errors=[];
+        page.on('pageerror',e=>errors.push(e.message));
+        await serveActions(page,members,reads,{holdSecondPage:true,removeBeforeSecondPage:removed.id});
+        await page.goto(root.href);
+        const rows=page.locator('#matches .word'),more=page.getByRole('button',{name:'Load more search results',exact:true});
+        const dock=page.getByRole('button',{name:'Search',exact:true});
+        await more.press('Enter');
+        await page.waitForFunction(()=>typeof window.releaseSearchPage==='function');
+        if(focus==='stale')await rows.nth(stale).focus();
+        else if(focus==='dock')await dock.focus();
+        await page.evaluate(()=>window.releaseSearchPage());
+        await page.getByText('Dictionary collection changed.',{exact:true}).waitFor();
+        assert.deepEqual(await rows.evaluateAll(els=>els.map(el=>el.getAttribute('aria-label'))),after.hits.map(h=>'Open '+h.title));
+        const expected=focus==='stale'?page.locator('#query'):focus==='dock'?dock:rows.first();
+        assert.ok(await expected.evaluate(el=>el===document.activeElement),width+'/'+mode+'/'+focus);
+        assert.equal(await more.count(),0);assert.deepEqual(errors,[]);assert.deepEqual(reads,[]);
+        evidence[width+'/'+mode+'/'+focus]=focus==='stale'?'query':focus==='dock'?'dock':'first';
+        await page.close();
+      }
+    }finally{await ctx.close();}
+  }
+  return evidence;
 }
