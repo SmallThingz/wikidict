@@ -818,18 +818,20 @@ export async function datedSourcePartitions(edition,date,inventory,xmlCensus) {
   if(edition==='iuwiktionary'){
     if(!/^[0-9a-f]{64}$/.test(inventory??'') || xmlCensus?.sha1!=='e40726ef1c83694113cc86e49e37dac356dc64de' ||
         xmlCensus.size!==242457)return null;
-    const doc=JSON.parse(await reviewedInput(datedPartitionInput(edition),'f75ef0b8a5a870ee34189917a4f1eb332ed5f4e051a95579195da040eaa2e97c'));
+    const doc=JSON.parse(await reviewedInput(datedPartitionInput(edition),'5763dc8b7ce2d776e6e154291990cf2e5848bfde18090b2260fdb5d625a330db'));
     assert.ok(doc.edition===edition && doc.date===date && doc.xml_sha1===xmlCensus.sha1 && doc.xml_size===xmlCensus.size);
     // Standalone provider calls only. Plain lookalike headings are not language owners.
-    return sourcePartitionReview(doc.pages.map(([, ,title,...sense])=>{
-      const owner={code:'iu',section:doc.provider[3],level:2};
+    return sourcePartitionReview(doc.pages.map(([, ,title,...roles])=>({title,owners:roles.map(([code,...sense])=>{
+      assert.ok(Object.hasOwn(doc.providers,code),'Unreviewed Inuktitut source banner');
+      const owner={code,section:doc.providers[code][2],level:2};
       if(sense.length){
-        const [marker,runs]=sense;
-        assert.ok(sense.length===2 && ['#',':[1]'].includes(marker),'Invalid Inuktitut source definition');
-        owner.definitions={...(marker===':[1]' && {kind:'first-sense-indent'}),count:1,sha256:definitionDigest([runs])};
+        const [marker,runs,child]=sense;
+        assert.ok([2,3].includes(sense.length) && ['#',':[1]'].includes(marker),'Invalid Inuktitut source definition');
+        owner.definitions={...(marker===':[1]' && {kind:'first-sense-indent'}),...(child!==undefined && {child}),
+          count:1,sha256:definitionDigest([runs])};
       }
-      return {title,owners:[owner]};
-    }));
+      return owner;
+    })})));
   }
   if(edition==='ikwiktionary'){
     // The reviewed single XML member identifies these source revisions;
@@ -1098,6 +1100,21 @@ function literalTableProblem(entry,owner,proof) {
 function sectionDefinitionProblem(section, proof, entry) {
   if (!proof) return null;
   if (proof.kind==='lexical-sense') return betawiDefinitionProblem(section,proof,entry);
+  if(proof.child!==undefined){
+    let inside=false, found;
+    for(const current of entry.sections){
+      if(current===section)inside=true;
+      else if(inside){
+        if(current.level<=section.level)break;
+        if(current.level===section.level+1 && current.title===proof.child){
+          if(found)return 'duplicate-subsection';
+          found=current;
+        }
+      }
+    }
+    if(!found)return 'missing-subsection';
+    section=found;
+  }
   // The Cherokee witness is the literal [1] line, not every piece of
   // indented prose a template may also contribute to the section.
   const indented=proof.kind==='first-sense-indent';
@@ -1132,7 +1149,7 @@ export function sourcePartitionReview(cases) {
         (Array.isArray(definitions.sense?.runs) && definitions.sense.runs.length===3)) && nonblank(definitions.part) &&
         definitions.count===1, 'Invalid lexical sense proof');
       else if (definitions!==undefined) assert.ok(definitions && (definitions.kind===undefined || definitions.kind==='first-sense-indent') && Number.isSafeInteger(definitions.count) && definitions.count>0 &&
-        typeof definitions.sha256==='string' && /^[0-9a-f]{64}$/.test(definitions.sha256),'Invalid source definition proof');
+        (definitions.child===undefined || nonblank(definitions.child)) && typeof definitions.sha256==='string' && /^[0-9a-f]{64}$/.test(definitions.sha256),'Invalid source definition proof');
       codes.set(code,i);labels.set(section,{index:i,level});
     }
     byTitle.set(title,{index,codes,labels,exhaustive});

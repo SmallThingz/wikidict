@@ -289,12 +289,33 @@ def source_list_problem(section, marker, expected):
 
 
 IU_PROOF = Path(__file__).with_name('testdata') / 'iu-dated-owner/source-partitions.json'
-IU_HASH = 'f75ef0b8a5a870ee34189917a4f1eb332ed5f4e051a95579195da040eaa2e97c'
+IU_HASH = '5763dc8b7ce2d776e6e154291990cf2e5848bfde18090b2260fdb5d625a330db'
+
+
+def inuktitut_definition_problem(entry, section, sense):
+    marker, runs, *child = sense
+    if child:
+        # A subheading in a sibling language record cannot supply this sense.
+        found = None
+        inside = False
+        for current in entry['sections']:
+            if current is section:
+                inside = True
+            elif inside:
+                if current['level'] <= section['level']:
+                    break
+                if current['level'] == section['level'] + 1 and current['title'] == child[0]:
+                    if found is not None:
+                        return 'duplicate-subsection'
+                    found = current
+        if found is None:
+            return 'missing-subsection'
+        section = found
+    return source_list_problem(section, marker, [runs])
 
 
 def load_inuktitut(publication, census):
-    # Only standalone calls of the dated Template:-iu- establish these owners.
-    # Its label also occurs in plain headings which do NOT establish code iu.
+    # Standalone calls of the dated providers, not plain lookalike headings.
     if (publication.get('edition'), publication.get('date')) != ('iuwiktionary', '20261001') or not census:
         return None
     if (census.get('size'), census.get('sha1')) != (242457, 'e40726ef1c83694113cc86e49e37dac356dc64de'):
@@ -306,14 +327,18 @@ def load_inuktitut(publication, census):
     if (doc['edition'], doc['date'], doc['xml_size'], doc['xml_sha1']) != (
             publication['edition'], publication['date'], census['size'], census['sha1']):
         raise ValueError('Inuktitut source selection differs')
-    section = doc['provider'][3]
     titles = {}
-    for page, revision, title, *sense in doc['pages']:
-        if title in titles or (sense and (len(sense) != 2 or sense[0] not in ('#', ':[1]'))):
-            raise ValueError('Invalid Inuktitut source partition')
-        titles[title] = (page, revision, {'iu': Owner(2, section, sense or None, int(bool(sense)))})
-    return SourcePartitions(titles, 'iu', IU_PROOF, lambda entry, owner, sense:
-                            source_list_problem(owner, sense[0], [sense[1]]))
+    for page, revision, title, *roles in doc['pages']:
+        owners = {}
+        for code, *sense in roles:
+            if (code in owners or (sense and (len(sense) not in (2, 3)
+                    or sense[0] not in ('#', ':[1]') or (len(sense) == 3 and not sense[2])))):
+                raise ValueError('Invalid Inuktitut source partition')
+            owners[code] = Owner(2, doc['providers'][code][2], sense or None, int(bool(sense)))
+        if title in titles or not owners:
+            raise ValueError('Invalid Inuktitut source page')
+        titles[title] = (page, revision, owners)
+    return SourcePartitions(titles, 'iu', IU_PROOF, inuktitut_definition_problem)
 
 
 def load_zhuang(publication, census):
