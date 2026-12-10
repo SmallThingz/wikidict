@@ -5101,7 +5101,7 @@ test('dated Inuktitut owners distinguish a source placeholder from its syllabic 
   for(const [when,inv,census] of [['20260901',inventory,xml],[date,null,xml],[date,inventory,{...xml,size:1}],[date,inventory,null]])
     assert.equal(await datedSourcePartitions(wiki,when,inv,census),null);
   const empty=plan.finish(plan.start(),false);
-  assert.deepEqual([empty.expected,empty.titles,empty.directDefinitions.expected],[171,169,168]);
+  assert.deepEqual([empty.expected,empty.titles,empty.directDefinitions.expected],[282,273,278]);
   assert.ok(!empty.issues.some(x=>x.title==='ᓂᓴ'));
   assert.ok(!Object.hasOwn(empty.issues.find(x=>x.title==='inuktitut').unresolved[0],'definitions'));
   const inspect=(title,spans,{code='iu',heading=label,direct=false,level=2}={})=>{
@@ -5208,5 +5208,34 @@ test('IU translations must have their reviewed destination senses, not just clic
     const state=plan.start();plan.observe(state,e,'control');
     assert.equal(plan.finish(state,true).issues.find(i=>i.title==='rivière')?.examples[0].reason??null,
       missing?'different-definitions':null);
+  }
+});
+
+test('Inuktitut compound headings, literal bullets and qualified sibling links survive dated intake',async()=>{
+  const {datedSourcePartitions}=await import('./check-edition-record-owners.mjs');
+  const plan=await datedSourcePartitions('iuwiktionary','20261001',sha('selection'),{size:242457,sha1:'e40726ef1c83694113cc86e49e37dac356dc64de'});
+  const inspect=(title,code,label,spans,kind='definition',path='#',extra=[])=>{
+    const state=plan.start();
+    plan.observe(state,{title,kind:'language',language_code:code,sections:[{level:2,title:label,blocks:[{kind,path,depth:1,spans},...extra]}]},'control');
+    plan.validate(state,1);
+    const r=plan.finish(state,true);return [r.issues.find(i=>i.title===title)?.examples[0]?.reason??null,r.matched,r.directDefinitions.matched];
+  };
+  const link=t=>({kind:'link',text:t,target:t}),comma={kind:'text',text:', '};
+  const returns=[link('ᐋᓯᕙᖅ'),comma,link('aasivaq')],kl='Greenlandic ᐊᑯᑭᑦᑐᑦ / akukittut';
+  assert.deepEqual(inspect('aasiak','kl',kl,returns),[null,1,1]);
+  assert.deepEqual(inspect('aasiak','kl','Greenlandic',returns),['missing-section',0,0]);
+  assert.deepEqual(inspect('pes','cs','ᑦᓰᑭᐊ / tsiikia',[link('ᕿᖕᒥᖅ')],'list_item','*'),[null,1,0]);
+  assert.deepEqual(inspect('pes','cs','ᑦᓰᑭᐊ / tsiikia',[link('ᕿᖕᒥᖅ')]),['different-list-items',0,0]);
+  for(const extra of [{kind:'definition',path:'#',depth:1,spans:[link('ᕿᖕᒥᖅ')]},
+    {kind:'indent',path:':',depth:1,spans:[{kind:'text',text:'[1] ...'}]}])
+    assert.deepEqual(inspect('pes','cs','ᑦᓰᑭᐊ / tsiikia',[link('ᕿᖕᒥᖅ')],'list_item','*',[extra]),['different-list-items',0,0]);
+  const fragment='ᐃᓄᒃᑎᑐᑦ / inuktitut';
+  for(const split of [true,false]){
+    const dest=t=>({...link(t),...(split?{target_fragment:fragment}:{target:t+'#'+fragment})});
+    const spans=[dest('ᔪᓂ'),comma,dest('juni')];
+    assert.deepEqual(inspect('juni','sw','ᔅᕙᐦᐃᓕᑐᑦ',spans),[null,1,1]);
+    assert.deepEqual(inspect('juni','iu','ᐃᓄᒃᑎᑐᑦ',spans),['different-definitions',0,0]);
+    spans[2]=link('juni');
+    assert.deepEqual(inspect('juni','sw','ᔅᕙᐦᐃᓕᑐᑦ',spans),['different-definitions',0,0]);
   }
 });

@@ -832,17 +832,21 @@ export async function datedSourcePartitions(edition,date,inventory,xmlCensus) {
   if(edition==='iuwiktionary'){
     if(!/^[0-9a-f]{64}$/.test(inventory??'') || xmlCensus?.sha1!=='e40726ef1c83694113cc86e49e37dac356dc64de' ||
         xmlCensus.size!==242457)return null;
-    const doc=JSON.parse(await reviewedInput(datedPartitionInput(edition),'8cbf4977d4af65bc5cf407c96167c8056c4e2b13c5a38aee31e02671b3feb56c'));
+    const doc=JSON.parse(await reviewedInput(datedPartitionInput(edition),'3030686e4394eb6ad8339d417eac4061fe43d6a2897a4d8ea34fe41cef646f39'));
     assert.ok(doc.edition===edition && doc.date===date && doc.xml_sha1===xmlCensus.sha1 && doc.xml_size===xmlCensus.size);
     // Standalone provider calls only. Plain lookalike headings are not language owners.
-    return sourcePartitionReview(doc.pages.map(([, ,title,...roles])=>({title,owners:roles.map(([code,...sense])=>{
+    return sourcePartitionReview(doc.pages.map(([sourcePage,sourceRevision,title,...roles])=>({title,sourcePage,sourceRevision,owners:roles.map(([code,...sense])=>{
       assert.ok(Object.hasOwn(doc.providers,code),'Unreviewed Inuktitut source banner');
       const owner={code,section:doc.providers[code][2],level:2};
       if(sense.length){
         const [marker,runs,child]=sense;
-        assert.ok([2,3].includes(sense.length) && ['#',':[1]'].includes(marker),'Invalid Inuktitut source definition');
-        owner.definitions={...(marker===':[1]' && {kind:'first-sense-indent'}),...(child!==undefined && {child}),
-          count:1,sha256:definitionDigest([runs])};
+        assert.ok([2,3].includes(sense.length) && ['#',':[1]','*'].includes(marker),'Invalid Inuktitut source list');
+        const list={count:1,sha256:definitionDigest([runs]),...(runs[1].some(a=>a.length===4) && {linkParts:true})};
+        if(marker==='*'){
+          assert.equal(child,undefined,'Source bullet must be direct');
+          owner.bulletItems=list;
+        }
+        else owner.definitions={...list,...(marker===':[1]' && {kind:'first-sense-indent'}),...(child!==undefined && {child})};
       }
       return owner;
     })})));
@@ -1178,14 +1182,17 @@ function sectionDefinitionProblem(section, proof, entry) {
     if(!found)return 'missing-subsection';
     section=found;
   }
-  // The Cherokee witness is the literal [1] line, not every piece of
-  // indented prose a template may also contribute to the section.
-  const indented=proof.kind==='first-sense-indent';
-  const definitions=section.blocks.filter(b=>indented
-    ? b.kind==='indent' && /^\s*\[1\]/u.test(b.spans.map(s=>s.text).join(''))
-    : b.kind==='definition');
-  return definitions.length===proof.count && definitions.every(b=>b.depth===1 && b.path===(indented ? ':' : '#')) &&
-    definitionDigest(definitions.map(b=>flatSourceRuns(b.spans)))===proof.sha256 ? null : 'different-definitions';
+  const indent=proof.kind==='first-sense-indent';
+  return sourceListMatches(section,proof,indent?'indent':'definition',indent?':':'#') ? null : 'different-definitions';
+}
+
+function sourceListMatches(section,proof,kind,path) {
+  // For [1] count only authored first-sense lines, not incidental indentation.
+  const firstSense=b=>b.kind==='indent' && /^\s*\[1\]/u.test(b.spans.map(s=>s.text).join(''));
+  if(kind==='list_item' && section.blocks.some(b=>b.kind==='definition' || firstSense(b)))return false;
+  const items=section.blocks.filter(b=>b.kind===kind && (kind!=='indent' || firstSense(b)));
+  return items.length===proof.count && items.every(b=>b.depth===1 && b.path===path) &&
+    definitionDigest(items.map(b=>flatSourceRuns(b.spans,proof.linkParts===true)))===proof.sha256;
 }
 
 // Evaluate a reviewer's source-derived partitions during ordinary decoding.
@@ -1198,13 +1205,15 @@ export function sourcePartitionReview(cases) {
     assert.ok(nonblank(title) && !byTitle.has(title) && typeof exhaustive==='boolean' &&
       Array.isArray(owners) && owners.length,'Invalid source partition case');
     const codes=new Map(), labels=new Map(), headings=new Set();
-    for (const [i,{code,section,heading,level=2,definitions,literalGrid,translationRows}] of owners.entries()) {
+    for (const [i,{code,section,heading,level=2,definitions,bulletItems,literalGrid,translationRows}] of owners.entries()) {
       assert.ok(nonblank(code) && nonblank(section) && !codes.has(code) && !labels.has(section) &&
         Number.isInteger(level) && level>=1 && level<=6,'Invalid or ambiguous source partition');
       if (heading!==undefined) {
         assert.ok(nonblank(heading) && !headings.has(heading),'Invalid or repeated source partition heading');
         headings.add(heading);
       }
+      if (bulletItems!==undefined) assert.ok(bulletItems && Number.isSafeInteger(bulletItems.count) &&
+        bulletItems.count>0 && /^[0-9a-f]{64}$/.test(bulletItems.sha256),'Invalid source bullet list proof');
       if (translationRows!==undefined) assert.ok(Array.isArray(translationRows) && translationRows.length===2 &&
         translationRows.every(col=>Array.isArray(col) && col.length && col.every(row=>Array.isArray(row) && row.length &&
           row.every(a=>Array.isArray(a) && a.length===3 && ['link','external_link'].includes(a[0]) &&
@@ -1255,10 +1264,11 @@ export function sourcePartitionReview(cases) {
         ++row.unexpected;reason='unexpected-owner';
       } else {
         const stats=row.owners[own];++stats.rows;
-        const {heading,definitions,literalGrid,translationRows}=cases[index].owners[own];
+        const {heading,definitions,bulletItems,literalGrid,translationRows}=cases[index].owners[own];
         const named=heading===undefined || entry.language===heading;
         const intactOwner=matching===1 && foreign===0 && named;
         const problem=intactOwner && (sectionDefinitionProblem(ownSection,definitions,entry) ||
+          (bulletItems && !sourceListMatches(ownSection,bulletItems,'list_item','*') && 'different-list-items') ||
           (literalGrid && literalTableProblem(entry,ownSection,literalGrid)) ||
           (translationRows && translationTableProblem(ownSection,translationRows)));
         const intact=intactOwner && !problem;
