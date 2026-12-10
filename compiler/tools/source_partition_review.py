@@ -273,23 +273,30 @@ def zhuang_definition_problem(entry, section, expected):
     return source_list_problem(section, '#', expected)
 
 
-def source_list_problem(section, marker, expected):
+def source_list_problem(section, marker, expected, *, link_parts=False):
     if marker == '#':
         kind, path = 'definition', '#'
     elif marker == ':[1]':
         kind, path = 'indent', ':'
+    elif marker == '*':
+        # This source role is bullet-only; an intact link cannot excuse a fabricated sense.
+        if any(b['kind'] == 'definition' or
+               (b['kind'] == 'indent' and ''.join(s['text'] for s in b['spans']).lstrip().startswith('[1]'))
+               for b in section['blocks']):
+            return 'different-list-items'
+        kind, path = 'list_item', '*'
     else:
         raise ValueError('Unknown source definition marker')
     actual = [b for b in section['blocks'] if b['kind'] == kind and (kind != 'indent' or
               ''.join(s['text'] for s in b['spans']).lstrip().startswith('[1]'))]
     if len(actual) != len(expected) or any(b.get('list_path') != path or b['depth'] != 1 or
-            flat_source_runs(b['spans']) != runs for b, runs in zip(actual, expected)):
-        return 'different-definitions'
+            flat_source_runs(b['spans'], link_parts=link_parts) != runs for b, runs in zip(actual, expected)):
+        return 'different-list-items' if marker == '*' else 'different-definitions'
     return None
 
 
 IU_PROOF = Path(__file__).with_name('testdata') / 'iu-dated-owner/source-partitions.json'
-IU_HASH = '8cbf4977d4af65bc5cf407c96167c8056c4e2b13c5a38aee31e02671b3feb56c'
+IU_HASH = '3030686e4394eb6ad8339d417eac4061fe43d6a2897a4d8ea34fe41cef646f39'
 
 
 def inuktitut_definition_problem(entry, section, sense):
@@ -311,7 +318,7 @@ def inuktitut_definition_problem(entry, section, sense):
         if found is None:
             return 'missing-subsection'
         section = found
-    return source_list_problem(section, marker, [runs])
+    return source_list_problem(section, marker, [runs], link_parts=any(len(a) == 4 for a in runs[1]))
 
 
 def load_inuktitut(publication, census):
@@ -332,9 +339,9 @@ def load_inuktitut(publication, census):
         owners = {}
         for code, *sense in roles:
             if (code in owners or (sense and (len(sense) not in (2, 3)
-                    or sense[0] not in ('#', ':[1]') or (len(sense) == 3 and not sense[2])))):
+                    or sense[0] not in ('#', ':[1]', '*') or (len(sense) == 3 and (not sense[2] or sense[0] == '*'))))):
                 raise ValueError('Invalid Inuktitut source partition')
-            owners[code] = Owner(2, doc['providers'][code][2], sense or None, int(bool(sense)))
+            owners[code] = Owner(2, doc['providers'][code][2], sense or None, int(bool(sense) and sense[0] != '*'))
         if title in titles or not owners:
             raise ValueError('Invalid Inuktitut source page')
         titles[title] = (page, revision, owners)

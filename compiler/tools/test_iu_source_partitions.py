@@ -28,7 +28,7 @@ class InuktitutPartitions(unittest.TestCase):
         sql = [WIKI, DATE, f'{WIKI}-{DATE}-page.sql.gz', 42, '1'*40]
         for pub in (manifest(XML), manifest(XML, sql)):
             plan = select(pub)
-            self.assertEqual((plan.expected, plan.definition_count), (171, 168))
+            self.assertEqual((plan.expected, plan.definition_count), (282, 278))
             self.assertNotIn('ᓂᓴ', plan.titles)  # Source has a plain H2, not the provider call.
             self.assertIsNone(plan.titles['inuktitut'][2]['iu'].proof)  # Interwiki action, outside flat-run proof.
             self.assertEqual(plan.titles['ᑰᒃ'][:2], (2081,10871))
@@ -104,8 +104,8 @@ class InuktitutPartitions(unittest.TestCase):
                 self.assertEqual(audit.main(),1)
             result = json.loads(report.read_bytes())
             self.assertTrue(result['scan_complete'])
-            self.assertEqual(result['dated_iu_source_partitions'],dict(status='different',expected=171,matched=0,
-                             titles=169,direct_definitions=dict(expected=168,matched=0)))
+            self.assertEqual(result['dated_iu_source_partitions'],dict(status='different',expected=282,matched=0,
+                             titles=273,direct_definitions=dict(expected=278,matched=0)))
             tables = result['dated_iu_translation_tables']
             self.assertEqual((tables['status'], tables['expected'], tables['matched']), ('different', 7, 0))
             issues = [x for x in result['issues'] if x['title']=='kuuk']
@@ -164,3 +164,53 @@ class InuktitutPartitions(unittest.TestCase):
         # Keep the exact label and the other script; change only one destination.
         spans[1]['target'] = 'inuk'
         self.assertEqual(check('runa', spans), 'different-definitions')
+
+    def test_compound_provider_heading_and_bulleted_body_keep_their_own_roles(self):
+        plan = select(manifest(XML))
+        def observe(title, code, label, *blocks):
+            view = {}
+            entry = dict(title=title, kind='language', language_code=code,
+                         sections=[dict(title=label, level=2, blocks=list(blocks))])
+            plan.observe(view, entry)
+            return view[plan.view_key][title][1]
+        label = 'Greenlandic ᐊᑯᑭᑦᑐᑦ / akukittut'
+        block = dict(kind='definition', depth=1, list_path='#', spans=[dict(kind='link', text='ᐋᓯᕙᖅ', target='ᐋᓯᕙᖅ'),
+                     dict(kind='text', text=', '), dict(kind='link', text='aasivaq', target='aasivaq')])
+        self.assertIsNone(observe('aasiak', 'kl', label, block))
+        self.assertEqual(observe('aasiak', 'kl', 'Greenlandic', block), 'missing-section')
+        self.assertEqual(observe('aasiak', 'kl', label.split(' ', 1)[1], block), 'missing-section')
+        label = 'ᑦᓰᑭᐊ / tsiikia'
+        bullet = dict(kind='list_item', depth=1, list_path='*', spans=[dict(kind='link', text='ᕿᖕᒥᖅ', target='ᕿᖕᒥᖅ')])
+        self.assertIsNone(observe('pes', 'cs', label, bullet))
+        self.assertEqual(observe('pes', 'cs', label, dict(bullet, kind='definition', list_path='#')), 'different-list-items')
+        self.assertEqual(observe('pes', 'cs', label, bullet, dict(bullet, kind='definition', list_path='#')), 'different-list-items')
+        extra = dict(kind='indent', depth=1, list_path=':', spans=[dict(kind='text', text='[1] ...')])
+        self.assertEqual(observe('pes', 'cs', label, bullet, extra), 'different-list-items')
+        self.assertEqual(plan.titles['pes'][2]['cs'].senses, 0)
+
+    def test_language_siblings_cannot_borrow_each_others_fragment_definitions(self):
+        plan = select(manifest(XML))
+        fragment = 'ᐃᓄᒃᑎᑐᑦ / inuktitut'
+        owners = plan.titles['juni'][2]
+        self.assertEqual(set(owners), {'iu', 'no', 'sv', 'sw'})
+        def result(code, split, wrong=False):
+            spans = []
+            for title in ('ᔪᓂ', 'juni'):
+                if spans:
+                    spans.append(dict(kind='text', text=', '))
+                s = dict(kind='link', text=title, target=title)
+                address = fragment if not wrong or title!='juni' else 'ᐃᓄᒃᑎᑐᑦ'
+                if split:
+                    s['target_fragment'] = address
+                else:
+                    s['target'] += '#' + address
+                spans.append(s)
+            section = dict(level=2, title=owners[code].section,
+                           blocks=[dict(kind='definition', depth=1, list_path='#', spans=spans)])
+            view = {}; plan.observe(view, dict(kind='language', title='juni', language_code=code, sections=[section]))
+            return view[plan.view_key]['juni'][1]
+        for code in ('no', 'sv', 'sw'):
+            for split in (True, False):
+                self.assertIsNone(result(code, split))
+                self.assertEqual(result(code, split, True), 'different-definitions')
+        self.assertEqual(result('iu', True), 'different-definitions')  # Its original definition is a literal ellipsis.
