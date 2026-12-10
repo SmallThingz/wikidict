@@ -818,14 +818,19 @@ export const iuTranslationInput='iu-dated-owner/translation-tables.json';
 export async function datedIuTranslationTables(edition,date,xml) {
   if(edition!=='iuwiktionary' || date!=='20261001' || xml?.size!==242457 ||
       xml.sha1!=='e40726ef1c83694113cc86e49e37dac356dc64de')return null;
-  const doc=JSON.parse(await reviewedInput(iuTranslationInput,'645537d071cf0d50cb45caa2abacb9fbbbbfc366ef4b423148f535c2ba9cdbd2'));
+  const doc=JSON.parse(await reviewedInput(iuTranslationInput,'8d2e2ee1cdb145ac35f3b072fabc185264689f5a007ba20d35efb1feb83149a0'));
   const rows=doc.rows.map(([code,terms,runs])=>{
     const [label,...edit]=doc.providers[code];
     return {actions:[['link',label,label],...edit.map(url=>['external_link','here',url]),...terms.map(t=>['link',t,t])],
       ...(runs && {runs})};
   });
+  const onPage=(i,title)=>{
+    const row=rows[i];
+    return row.actions.some(([kind,,target])=>kind==='link' && target===title)
+      ? {...row,actions:row.actions.map(a=>a[0]==='link' && a[2]===title ? ['self',a[1],''] : a)} : row;
+  };
   return sourcePartitionReview(doc.tables.map(([sourcePage,sourceRevision,title,marker,cols])=>({title,sourcePage,sourceRevision,owners:[{code:'iu',section:doc.section,
-    translationRows:{marker,columns:cols.map(col=>col.map(i=>rows[i]))}}]})));
+    translationRows:{marker,columns:cols.map(col=>col.map(i=>onPage(i,title)))}}]})));
 }
 
 export async function datedSourcePartitions(edition,date,inventory,xmlCensus) {
@@ -1134,16 +1139,22 @@ function translationCellMatches(cell,expected) {
   if(lines.length!==expected.length)return false;
   for(const [j,line] of lines.entries()){
     const actions=[];
-    let bodyStart;
+    let bodyStart, previousSelf=false;
     for(const [i,s] of line.entries()){
       if(!['text','link','external_link'].includes(s.kind) || s.target_fragment!=null || s.trail || s.font_scale===0 ||
           s.image!=null || s.ruby!=null || s.inputbox_create!=null || s.audio_control!=null ||
           s.inline_action_group!=null || s.inline_box_group!=null || s.inline_padding_group!=null ||
           s.clipped_absolute!=null)return false;
-      if(s.kind!=='text'){
-        bodyStart??=i+1;
-        actions.push([s.kind,s.text,s.target]);
-      }else if(s.target)return false;
+      const classes=(s.classes??'').split(/\s+/u);
+      const self=classes.includes('mw-selflink') || classes.includes('selflink');
+      if(self){
+        if(s.kind!=='text' || s.target || !s.bold || !classes.includes('mw-selflink') || !classes.includes('selflink'))return false;
+        if(previousSelf)actions.at(-1)[1]+=s.text;
+        else actions.push(['self',s.text,'']);
+      }else if(s.kind!=='text')actions.push([s.kind,s.text,s.target]);
+      else if(s.target)return false;
+      if(actions.length===1 && (self || s.kind!=='text'))bodyStart=i+1;
+      previousSelf=self;
     }
     const {actions:wanted,runs}=expected[j];
     if(!isDeepStrictEqual(actions,wanted))return false;
@@ -1158,20 +1169,31 @@ function translationCellMatches(cell,expected) {
 }
 
 function translationTableProblem(section,{marker:[marker,runs],columns}) {
-  const direct=marker==='#', kind=direct?'definition':'indent', path=direct?'#':':';
-  const markers=section.blocks.flatMap((b,i)=>b.kind===kind && b.path===path && b.depth===1 &&
-    isDeepStrictEqual(flatSourceRuns(b.spans),runs) ? [i] : []);
-  if(markers.length!==1)return 'different-translation-marker';
-  function* grids(blocks) {
+  let blocks=section.blocks;
+  if(marker!=='section'){
+    const direct=marker==='#', kind=direct?'definition':'indent', path=direct?'#':':';
+    const markers=blocks.flatMap((b,i)=>b.kind===kind && b.path===path && b.depth===1 &&
+      isDeepStrictEqual(flatSourceRuns(b.spans),runs) ? [i] : []);
+    if(markers.length!==1)return 'different-translation-marker';
+    blocks=blocks.slice(markers[0]+1);
+  }
+  function* content(blocks) {
     for(const b of blocks){
-      if(b.kind==='table')yield b.table;
-      else if(b.kind==='container')yield* grids(b.container.blocks);
+      if(b.kind==='container')yield* content(b.container.blocks);
+      else yield b;
     }
   }
-  const tables=grids(section.blocks.slice(markers[0]+1)), first=tables.next();
-  if(first.done)return 'missing-translation-table';
-  if(!tables.next().done)return 'duplicate-translation-table';
-  const rows=first.value.rows;
+  let table;
+  for(const b of content(blocks)){
+    if(marker==='section' && (b.kind==='definition' ||
+        (b.kind==='indent' && /^\s*\[[0-9]+\]/u.test(b.spans.map(s=>s.text).join('')))))return 'different-translation-marker';
+    if(b.kind==='table'){
+      if(table)return 'duplicate-translation-table';
+      table=b.table;
+    }
+  }
+  if(!table)return 'missing-translation-table';
+  const rows=table.rows;
   return rows.length===1 && rows[0].cells.length===columns.length && rows[0].cells.every((c,i)=>translationCellMatches(c,columns[i]))
     ? null : 'different-translation-rows';
 }
@@ -1226,12 +1248,13 @@ export function sourcePartitionReview(cases) {
       }
       if (bulletItems!==undefined) assert.ok(bulletItems && Number.isSafeInteger(bulletItems.count) &&
         bulletItems.count>0 && /^[0-9a-f]{64}$/.test(bulletItems.sha256),'Invalid source bullet list proof');
-      if (translationRows!==undefined) assert.ok(Array.isArray(translationRows.marker) && ['#',':[1]'].includes(translationRows.marker[0]) &&
-        translationRows.marker[1]?.length===3 &&
+      if (translationRows!==undefined) assert.ok(Array.isArray(translationRows.marker) && translationRows.marker.length===2 &&
+        (translationRows.marker[0]==='section' ? translationRows.marker[1]===null :
+          ['#',':[1]'].includes(translationRows.marker[0]) && translationRows.marker[1]?.length===3) &&
         Array.isArray(translationRows.columns) && [1,2].includes(translationRows.columns.length) &&
         translationRows.columns.every(col=>Array.isArray(col) && col.length && col.every(({actions,runs})=>Array.isArray(actions) && actions.length &&
-          (runs===undefined || (Array.isArray(runs) && runs.length===3)) && actions.every(a=>Array.isArray(a) && a.length===3 && ['link','external_link'].includes(a[0]) &&
-            nonblank(a[1]) && nonblank(a[2])))), 'Invalid translation table proof');
+          (runs===undefined || (Array.isArray(runs) && runs.length===3)) && actions.every(a=>Array.isArray(a) && a.length===3 && nonblank(a[1]) &&
+            (a[0]==='self' ? a[1]===title && a[2]==='' : ['link','external_link'].includes(a[0]) && nonblank(a[2]))))), 'Invalid translation table proof');
       if (literalGrid!==undefined) assert.ok(literalGrid && nonblank(literalGrid.caption) &&
         nonblank(literalGrid.expand) && nonblank(literalGrid.collapse) && /^[0-9a-f]{64}$/.test(literalGrid.sha256),
         'Invalid literal table proof');
