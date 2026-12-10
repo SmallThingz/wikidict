@@ -33,6 +33,7 @@ from pathlib import Path
 import edition_publication
 import manx_source_partitions
 import ik_source_partitions
+import iu_translation_tables
 import source_partition_review
 import missing_snapshot
 from missing_snapshot import script_error_span
@@ -2079,7 +2080,7 @@ def run_audit(args, report_files):
                 census = reviewed_xml if reviewed_xml is not None else edition_publication.reviewed_xml_member(publication)
                 partition_reviews = tuple(plan for load in (
                     ik_source_partitions.load, source_partition_review.load_inuktitut, source_partition_review.load_betawi, source_partition_review.load_zhuang,
-                    source_partition_review.load_betawi_tables) if (plan := load(publication, census)) is not None)
+                    source_partition_review.load_betawi_tables, iu_translation_tables.load) if (plan := load(publication, census)) is not None)
                 partition_reviews += manx_source_partitions.load(publication, census)
                 direct_title_spec = (census or {}).get('required_direct_titles')
                 direct_title_proof = dated_direct_titles(census)
@@ -2459,7 +2460,7 @@ def run_audit(args, report_files):
             print(f'AUDIT_INDEX_CLEANUP error {type(error).__name__}: {error}', file=sys.stderr)
             cleanup_failed = True
     if args.summary_json:
-        summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'dated_direct_titles', 'dated_interlanguage_body_actions', 'dated_ik_source_partitions', 'dated_iu_source_partitions', 'dated_bew_source_partitions', 'dated_bew_literal_tables', 'dated_za_source_partitions', 'dated_gv_direct_nouns', 'dated_gv_word_parts', 'error', 'attempted_xml_revision', 'records', 'empty_language_records',
+        summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'dated_direct_titles', 'dated_interlanguage_body_actions', 'dated_ik_source_partitions', 'dated_iu_source_partitions', 'dated_iu_translation_tables', 'dated_bew_source_partitions', 'dated_bew_literal_tables', 'dated_za_source_partitions', 'dated_gv_direct_nouns', 'dated_gv_word_parts', 'error', 'attempted_xml_revision', 'records', 'empty_language_records',
                                           'search_keys_sha256', 'redirect_edges_sha256', 'alias_view_counts_sha256', 'direct_language_redirects',
                                           'section_destinations_sha256', 'direct_body_destinations', 'direct_definition_runs', 'direct_tables', 'sense_owners', 'direct_noun_lists', 'reviewed_body_images', 'language_catalog_sha256', 'shared_redirect_edge_variants',
                                           'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',

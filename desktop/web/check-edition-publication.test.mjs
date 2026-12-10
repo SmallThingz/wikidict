@@ -5158,3 +5158,40 @@ test('Inuktitut edition requires separate sibling owners, ordered link targets a
   terms[2].target='inuit';
   assert.equal(failure(plural()),'different-definitions');
 });
+
+test('IU translation audit preserves rows even where no term is authored',async()=>{
+  const {datedIuTranslationTables}=await import('./check-edition-record-owners.mjs');
+  const xml={size:242457,sha1:'e40726ef1c83694113cc86e49e37dac356dc64de'};
+  const review=await datedIuTranslationTables('iuwiktionary','20261001',xml);
+  assert.equal(await datedIuTranslationTables('iuwiktionary','20261001',{...xml,size:0}),null);
+  assert.equal(await datedIuTranslationTables('iuwiktionary','20260901',xml),null);
+  const marker={kind:'indent',depth:1,path:':',spans:[{kind:'text',text:'[1] ...'}]};
+  const rows=[[['ᐃᓯᐱᕋᓐᑐ'],['ᐅᐃᒍᐃᕐᒥᐅᖅ'],['ᔅᕙᐦᐃᓕᑐᑦ']],[['ᑯᕆᐊᑎᑐᑦ'],['ᓯᐸᐃᓂᑎᑐᑦ'],['ᖃᓪᓗᓈᑎᑐᑦ','kiss']]];
+  const link=t=>({kind:'link',target:t,text:t});
+  function inspect(blocks,extra={}){
+    const state=review.start(),entry={kind:'language',title:'kunippuq',language_code:'iu',
+      sections:[{level:2,title:'ᐃᓄᒃᑎᑐᑦ',blocks}],...extra};
+    review.observe(state,entry,'control');review.validate(state,1);
+    assert.equal(review.finish(state,false).status,'incomplete-scan');
+    const result=review.finish(state,true),issue=result.issues.find(r=>r.title===entry.title);
+    assert.equal(result.expected,7);
+    if(issue)assert.deepEqual([issue.sourcePage,issue.sourceRevision],[2085,10054]);
+    return issue?.examples[0]?.reason??(issue?'missing-owner':null);
+  }
+  for(const flat of [false,true]){
+    const cells=rows.map(col=>({header:false,colspan:1,rowspan:1,spans:[],
+      blocks:col.map(row=>({kind:'list_item',depth:1,path:'*',spans:row.map(link)}))}));
+    if(flat)for(const c of cells){
+      c.spans=c.blocks.flatMap((b,i)=>[...(i?[{kind:'line_break',text:'\n'}]:[]),...b.spans]);delete c.blocks;
+    }
+    const table={kind:'table',table:{rows:[{cells}]}},body={kind:'container',container:{blocks:[table]}};
+    assert.equal(inspect([marker,body]),null);
+    assert.equal(inspect([body,marker]),'missing-translation-table');
+    assert.equal(inspect([marker,body,table]),'duplicate-translation-table');
+    assert.equal(inspect([marker,body],{redirect:'other'}),'missing-owner');
+    assert.equal(inspect([marker,body],{language_code:'en'}),'unexpected-owner');
+    const first=flat?cells[0].spans:cells[0].blocks[0].spans;
+    first.splice(1,0,link('kiss')); // An empty [[]] must not gain a clickable translation.
+    assert.equal(inspect([marker,body]),'different-translation-rows');
+  }
+});
