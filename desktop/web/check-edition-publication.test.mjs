@@ -5174,13 +5174,13 @@ test('IU translation audit preserves rows even where no term is authored',async(
     review.observe(state,entry,'control');review.validate(state,1);
     assert.equal(review.finish(state,false).status,'incomplete-scan');
     const result=review.finish(state,true),issue=result.issues.find(r=>r.title===entry.title);
-    assert.equal(result.expected,7);
+    assert.equal(result.expected,61);
     if(issue)assert.deepEqual([issue.sourcePage,issue.sourceRevision],[2085,10054]);
     return issue?.examples[0]?.reason??(issue?'missing-owner':null);
   }
   for(const flat of [false,true]){
     const cells=rows.map(col=>({header:false,colspan:1,rowspan:1,spans:[],
-      blocks:col.map(row=>({kind:'list_item',depth:1,path:'*',spans:row.map(link)}))}));
+      blocks:col.map(row=>({kind:'list_item',depth:1,path:'*',spans:[link(row[0]),{kind:'text',text:': '},...row.slice(1).map(link)]}))}));
     if(flat)for(const c of cells){
       c.spans=c.blocks.flatMap((b,i)=>[...(i?[{kind:'line_break',text:'\n'}]:[]),...b.spans]);delete c.blocks;
     }
@@ -5237,5 +5237,30 @@ test('Inuktitut compound headings, literal bullets and qualified sibling links s
     assert.deepEqual(inspect('juni','iu','ᐃᓄᒃᑎᑐᑦ',spans),['different-definitions',0,0]);
     spans[2]=link('juni');
     assert.deepEqual(inspect('juni','sw','ᔅᕙᐦᐃᓕᑐᑦ',spans),['different-definitions',0,0]);
+  }
+});
+
+test('dated kuuk translations keep romanizations and grammatical labels beside the right terms',async()=>{
+  const {datedIuTranslationTables}=await import('./check-edition-record-owners.mjs');
+  const plan=await datedIuTranslationTables('iuwiktionary','20261001',{size:242457,sha1:'e40726ef1c83694113cc86e49e37dac356dc64de'});
+  const link=text=>({kind:'link',text,target:text}), text=(text,extra)=>({kind:'text',text,...extra});
+  const row=(label,...terms)=>({kind:'list_item',path:'*',depth:1,spans:[link(label),text(': '),...terms]});
+  const f=text('f',{italic:true}), su=text(', su), ');
+  const fr=row('ᐅᐃᒍᐃᕐᒥᐅᖅ',link('rivière'),text(' '),f,text('., '),link('fleuve'),text(' '),text('m',{italic:true}));
+  const ko=row('ᑯᕆᐊᑎᑐᑦ',link('내'),text(' (nae), '),link('수'),text(' ('),link('水'),su,link('강'),text(' ('),link('江'),text(', gang)  '));
+  const cols=[[row('ᐃᓯᐱᕋᓐᑐ',link('rivero')),fr,row('ᔅᕙᐦᐃᓕᑐᑦ',link('mto'))],
+    [row('ᑮᓱᐊ',link('mayu')),ko,row('ᓯᐸᐃᓂᑎᑐᑦ',link('río')),row('ᖃᓪᓗᓈᑎᑐᑦ',link('river'))]];
+  function count(flat){
+    const cells=cols.map(blocks=>({header:false,colspan:1,rowspan:1,...(flat?
+      {spans:blocks.flatMap((b,i)=>[...(i?[{kind:'line_break',text:'\n'}]:[]),...b.spans])}:{spans:[],blocks})}));
+    const state=plan.start();
+    plan.observe(state,{kind:'language',title:'kuuk',language_code:'iu',sections:[{title:'ᐃᓄᒃᑎᑐᑦ',level:2,blocks:[
+      {kind:'indent',path:':',depth:1,spans:[text('[1] ...')]},{kind:'table',table:{rows:[{cells}]}}]}]},'control');
+    return plan.finish(state,true).matched;
+  }
+  for(const flat of [false,true]){
+    assert.equal(count(flat),1);
+    su.text=', nae), ';assert.equal(count(flat),0);su.text=', su), ';
+    f.italic=false;assert.equal(count(flat),0);f.italic=true;
   }
 });

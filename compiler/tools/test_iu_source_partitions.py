@@ -107,7 +107,7 @@ class InuktitutPartitions(unittest.TestCase):
             self.assertEqual(result['dated_iu_source_partitions'],dict(status='different',expected=282,matched=0,
                              titles=273,direct_definitions=dict(expected=278,matched=0)))
             tables = result['dated_iu_translation_tables']
-            self.assertEqual((tables['status'], tables['expected'], tables['matched']), ('different', 7, 0))
+            self.assertEqual((tables['status'], tables['expected'], tables['matched']), ('different', 61, 0))
             issues = [x for x in result['issues'] if x['title']=='kuuk']
             self.assertCountEqual([x['categories'] for x in issues],
                                   [['dated-iu-source-partition'], ['dated-iu-translation-table']])
@@ -120,11 +120,19 @@ class InuktitutPartitions(unittest.TestCase):
         self.assertIsNone(select_tables(manifest(XML, XML)))
         self.assertIsNone(select_tables(manifest(XML[:-1] + ['a'*40])))
         plan = select_tables(manifest(XML))
-        cols = [[['ᐃᓯᐱᕋᓐᑐ', 'rivero'], ['ᐅᐃᒍᐃᕐᒥᐅᖅ', 'rivière', 'fleuve'], ['ᔅᕙᐦᐃᓕᑐᑦ', 'mto']],
-                [['ᑮᓱᐊ', 'mayu'], ['ᑯᕆᐊᑎᑐᑦ', '내', '수', '水', '강', '江'], ['ᓯᐸᐃᓂᑎᑐᑦ', 'río'], ['ᖃᓪᓗᓈᑎᑐᑦ', 'river']]]
-        cells = [dict(header=False, rowspan=1, colspan=1, spans=[], blocks=[
-            dict(kind='list_item', list_path='*', depth=1, spans=[dict(kind='link', text=t, target=t) for t in line])
-            for line in col]) for col in cols]
+        def link(t):
+            return dict(kind='link', text=t, target=t)
+        def text(t, **extra):
+            return dict(kind='text', text=t, **extra)
+        def row(label, *terms):
+            return dict(kind='list_item', list_path='*', depth=1, spans=[link(label), text(': '), *terms])
+        fr = row('ᐅᐃᒍᐃᕐᒥᐅᖅ', link('rivière'), text(' '), text('f', italic=True), text('., '),
+                 link('fleuve'), text(' '), text('m', italic=True))
+        ko = row('ᑯᕆᐊᑎᑐᑦ', link('내'), text(' (nae), '), link('수'), text(' ('), link('水'),
+                 text(', su), '), link('강'), text(' ('), link('江'), text(', gang)  '))
+        cols = [[row('ᐃᓯᐱᕋᓐᑐ', link('rivero')), fr, row('ᔅᕙᐦᐃᓕᑐᑦ', link('mto'))],
+                [row('ᑮᓱᐊ', link('mayu')), ko, row('ᓯᐸᐃᓂᑎᑐᑦ', link('río')), row('ᖃᓪᓗᓈᑎᑐᑦ', link('river'))]]
+        cells = [dict(header=False, rowspan=1, colspan=1, spans=[], blocks=col) for col in cols]
         grid = dict(kind='table', table=dict(rows=[dict(cells=cells)]))
         wrap = dict(kind='container', container=dict(blocks=[grid]))
         marker = dict(kind='indent', depth=1, list_path=':', spans=[dict(kind='text', text='[1] ...')])
@@ -139,13 +147,59 @@ class InuktitutPartitions(unittest.TestCase):
         self.assertEqual(reason([grid, marker]), 'missing-translation-table')
         self.assertEqual(reason([marker, wrap, grid]), 'duplicate-translation-table')
         self.assertEqual(reason([marker, wrap], alias='kuuk'), 'not-observed')
-        hanja = cells[1]['blocks'][1]['spans'][3]
+        # Preserve all the targets while losing only the reading or its grammatical qualifier.
+        for span, change in [(ko['spans'][3], dict(text=', ')), (fr['spans'][4], dict(italic=False))]:
+            with mock.patch.dict(span, change):
+                self.assertEqual(reason([marker, wrap]), 'different-translation-rows')
+        hanja = ko['spans'][6]
         self.assertEqual(hanja['target'], '水')
         for key, value in [('text', 'su'), ('target', '수'), ('target_fragment', ''), ('font_scale', 0)]:
             with self.subTest(key=key), mock.patch.dict(hanja, {key:value}):
                 self.assertEqual(reason([marker, wrap]), 'different-translation-rows')
         cells.reverse()
         self.assertEqual(reason([marker, grid]), 'different-translation-rows')
+
+    def test_translation_table_must_follow_the_same_authored_sense(self):
+        pub = manifest(XML)
+        plan = iu_translation_tables.load(pub, edition_publication.reviewed_xml_member(pub))
+        def observe(title, block):
+            view = {}
+            plan.observe(view, dict(kind='language', title=title, language_code='iu',
+                         sections=[dict(title=LABEL, level=2, blocks=[block])]))
+            return view[plan.view_key][title][1]
+        direct = dict(kind='definition', depth=1, list_path='#', spans=[dict(kind='text', text='...')])
+        self.assertEqual(observe('qallunaatitut', direct), 'missing-translation-table')
+        self.assertEqual(observe('kuuk', direct), 'different-translation-marker')
+        species = dict(kind='text', text='Canis lupus', italic=True)
+        wolf = dict(kind='indent', depth=1, list_path=':', spans=[dict(kind='text', text='[1] '), species])
+        self.assertEqual(observe('amaruq', wolf), 'missing-translation-table')
+        species['italic'] = False
+        self.assertEqual(observe('amaruq', wolf), 'different-translation-marker')
+
+    def test_sun_grid_does_not_require_or_allow_a_synthetic_second_column(self):
+        pub = manifest(XML)
+        plan = iu_translation_tables.load(pub, edition_publication.reviewed_xml_member(pub))
+        def link(t):
+            return dict(kind='link', text=t, target=t)
+        def row(label, term, gender=None):
+            spans = [link(label), dict(kind='text', text=' : '), link(term)]
+            if gender:
+                spans += [dict(kind='text', text=' '), dict(kind='text', text=gender, italic=True)]
+            return dict(kind='list_item', depth=1, list_path='*', spans=spans)
+        blocks = [row('ᐊᑕᖐᔪᖅ', '☉'), row('ᓯᐸᐃᓂᑎᑐᑦ', 'sol', 'm'), row('ᐅᐃᒍᐃᕐᒥᐅᖅ', 'soleil', 'm'),
+                  row('ᖃᓪᓗᓈᑎᑐᑦ', 'sun')]
+        cell = dict(header=False, colspan=1, rowspan=1, spans=[], blocks=blocks)
+        cells = [cell]
+        section = dict(level=2, title=LABEL, blocks=[
+            dict(kind='definition', depth=1, list_path='#', spans=[dict(kind='text', text='...')]),
+            dict(kind='table', table=dict(rows=[dict(cells=cells)]))])
+        entry = dict(kind='language', language_code='iu', title='siqiniq', sections=[section])
+        view = {}
+        plan.observe(view, entry)
+        self.assertIsNone(view[plan.view_key]['siqiniq'][1])
+        cells.append(dict(cell, blocks=[]))
+        plan.observe(view, entry)
+        self.assertEqual(view[plan.view_key]['siqiniq'][1], 'different-translation-rows')
 
     def test_distinct_language_destinations_keep_their_own_return_senses(self):
         plan = select(manifest(XML))
