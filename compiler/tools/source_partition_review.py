@@ -289,7 +289,7 @@ def source_list_problem(section, marker, expected):
 
 
 IU_PROOF = Path(__file__).with_name('testdata') / 'iu-dated-owner/source-partitions.json'
-IU_HASH = '5763dc8b7ce2d776e6e154291990cf2e5848bfde18090b2260fdb5d625a330db'
+IU_HASH = '8cbf4977d4af65bc5cf407c96167c8056c4e2b13c5a38aee31e02671b3feb56c'
 
 
 def inuktitut_definition_problem(entry, section, sense):

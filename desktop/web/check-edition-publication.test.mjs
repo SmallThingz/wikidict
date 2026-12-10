@@ -5101,7 +5101,7 @@ test('dated Inuktitut owners distinguish a source placeholder from its syllabic 
   for(const [when,inv,census] of [['20260901',inventory,xml],[date,null,xml],[date,inventory,{...xml,size:1}],[date,inventory,null]])
     assert.equal(await datedSourcePartitions(wiki,when,inv,census),null);
   const empty=plan.finish(plan.start(),false);
-  assert.deepEqual([empty.expected,empty.titles,empty.directDefinitions.expected],[163,161,160]);
+  assert.deepEqual([empty.expected,empty.titles,empty.directDefinitions.expected],[171,169,168]);
   assert.ok(!empty.issues.some(x=>x.title==='ᓂᓴ'));
   assert.ok(!Object.hasOwn(empty.issues.find(x=>x.title==='inuktitut').unresolved[0],'definitions'));
   const inspect=(title,spans,{code='iu',heading=label,direct=false,level=2}={})=>{
@@ -5193,5 +5193,20 @@ test('IU translation audit preserves rows even where no term is authored',async(
     const first=flat?cells[0].spans:cells[0].blocks[0].spans;
     first.splice(1,0,link('kiss')); // An empty [[]] must not gain a clickable translation.
     assert.equal(inspect([marker,body]),'different-translation-rows');
+  }
+});
+
+test('IU translations must have their reviewed destination senses, not just clickable labels',async()=>{
+  const {datedSourcePartitions}=await import('./check-edition-record-owners.mjs');
+  const plan=await datedSourcePartitions('iuwiktionary','20261001',sha('selection'),{size:242457,sha1:'e40726ef1c83694113cc86e49e37dac356dc64de'});
+  const link=t=>({kind:'link',text:t,target:t});
+  const spans=[link('ᑰᒃ'),{kind:'text',text:', '},link('kuuk'),{kind:'text',text:' '},link('Ainngmka')];
+  const e={title:'rivière',kind:'language',language_code:'fr',sections:[{level:2,title:'ᐅᐃᒍᐃᕐᒥᐅᖅ',
+    blocks:[{kind:'definition',path:'#',depth:1,spans}]}]};
+  for(const missing of [false,true]){
+    if(missing)spans.splice(-2); // Still points to kuuk; loses a different authored action.
+    const state=plan.start();plan.observe(state,e,'control');
+    assert.equal(plan.finish(state,true).issues.find(i=>i.title==='rivière')?.examples[0].reason??null,
+      missing?'different-definitions':null);
   }
 });

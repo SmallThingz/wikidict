@@ -28,7 +28,7 @@ class InuktitutPartitions(unittest.TestCase):
         sql = [WIKI, DATE, f'{WIKI}-{DATE}-page.sql.gz', 42, '1'*40]
         for pub in (manifest(XML), manifest(XML, sql)):
             plan = select(pub)
-            self.assertEqual((plan.expected, plan.definition_count), (163, 160))
+            self.assertEqual((plan.expected, plan.definition_count), (171, 168))
             self.assertNotIn('ᓂᓴ', plan.titles)  # Source has a plain H2, not the provider call.
             self.assertIsNone(plan.titles['inuktitut'][2]['iu'].proof)  # Interwiki action, outside flat-run proof.
             self.assertEqual(plan.titles['ᑰᒃ'][:2], (2081,10871))
@@ -104,8 +104,8 @@ class InuktitutPartitions(unittest.TestCase):
                 self.assertEqual(audit.main(),1)
             result = json.loads(report.read_bytes())
             self.assertTrue(result['scan_complete'])
-            self.assertEqual(result['dated_iu_source_partitions'],dict(status='different',expected=163,matched=0,
-                             titles=161,direct_definitions=dict(expected=160,matched=0)))
+            self.assertEqual(result['dated_iu_source_partitions'],dict(status='different',expected=171,matched=0,
+                             titles=169,direct_definitions=dict(expected=168,matched=0)))
             tables = result['dated_iu_translation_tables']
             self.assertEqual((tables['status'], tables['expected'], tables['matched']), ('different', 7, 0))
             issues = [x for x in result['issues'] if x['title']=='kuuk']
@@ -146,3 +146,21 @@ class InuktitutPartitions(unittest.TestCase):
                 self.assertEqual(reason([marker, wrap]), 'different-translation-rows')
         cells.reverse()
         self.assertEqual(reason([marker, grid]), 'different-translation-rows')
+
+    def test_distinct_language_destinations_keep_their_own_return_senses(self):
+        plan = select(manifest(XML))
+        label = 'ᑮᓱᐊ'
+        def check(title, spans):
+            view = {}
+            section = dict(title=label, level=2, blocks=[dict(kind='indent', depth=1, list_path=':', spans=spans)])
+            plan.observe(view, dict(kind='language', title=title, language_code='qu', sections=[section]))
+            return view[plan.view_key][title][1]
+        spans = [dict(kind='text', text='[1] ')]
+        for target, separator in [('ᐃᓄᒃ', ', '), ('inuk', '; '), ('ᐃᓄᐃᑦ', ', '), ('inuit', '')]:
+            spans.append(dict(kind='link', text=target, target=target))
+            if separator:
+                spans.append(dict(kind='text', text=separator))
+        self.assertIsNone(check('runa', spans))
+        # Keep the exact label and the other script; change only one destination.
+        spans[1]['target'] = 'inuk'
+        self.assertEqual(check('runa', spans), 'different-definitions')
