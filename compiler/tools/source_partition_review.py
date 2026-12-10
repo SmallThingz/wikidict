@@ -270,11 +270,50 @@ ZHUANG_HASH = '57e54088353c841f42e4361feb75f77368b9c538a753a5c74c3a462660e8bea0'
 def zhuang_definition_problem(entry, section, expected):
     # Source numbered lists sit directly under the reviewed language banner.
     # Definitions in sibling/child sections are not its authored list.
-    actual = [b for b in section['blocks'] if b['kind'] == 'definition']
-    if (len(actual) != len(expected) or any(b.get('list_path') != '#' or b['depth'] != 1 or
-            flat_source_runs(b['spans']) != runs for b, runs in zip(actual, expected))):
+    return source_list_problem(section, '#', expected)
+
+
+def source_list_problem(section, marker, expected):
+    if marker == '#':
+        kind, path = 'definition', '#'
+    elif marker == ':[1]':
+        kind, path = 'indent', ':'
+    else:
+        raise ValueError('Unknown source definition marker')
+    actual = [b for b in section['blocks'] if b['kind'] == kind and (kind != 'indent' or
+              ''.join(s['text'] for s in b['spans']).lstrip().startswith('[1]'))]
+    if len(actual) != len(expected) or any(b.get('list_path') != path or b['depth'] != 1 or
+            flat_source_runs(b['spans']) != runs for b, runs in zip(actual, expected)):
         return 'different-definitions'
     return None
+
+
+IU_PROOF = Path(__file__).with_name('testdata') / 'iu-dated-owner/source-partitions.json'
+IU_HASH = 'f75ef0b8a5a870ee34189917a4f1eb332ed5f4e051a95579195da040eaa2e97c'
+
+
+def load_inuktitut(publication, census):
+    # Only standalone calls of the dated Template:-iu- establish these owners.
+    # Its label also occurs in plain headings which do NOT establish code iu.
+    if (publication.get('edition'), publication.get('date')) != ('iuwiktionary', '20261001') or not census:
+        return None
+    if (census.get('size'), census.get('sha1')) != (242457, 'e40726ef1c83694113cc86e49e37dac356dc64de'):
+        return None
+    raw = IU_PROOF.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != IU_HASH:
+        raise ValueError('Changed Inuktitut source partition proof')
+    doc = json.loads(raw)
+    if (doc['edition'], doc['date'], doc['xml_size'], doc['xml_sha1']) != (
+            publication['edition'], publication['date'], census['size'], census['sha1']):
+        raise ValueError('Inuktitut source selection differs')
+    section = doc['provider'][3]
+    titles = {}
+    for page, revision, title, *sense in doc['pages']:
+        if title in titles or (sense and (len(sense) != 2 or sense[0] not in ('#', ':[1]'))):
+            raise ValueError('Invalid Inuktitut source partition')
+        titles[title] = (page, revision, {'iu': Owner(2, section, sense or None, int(bool(sense)))})
+    return SourcePartitions(titles, 'iu', IU_PROOF, lambda entry, owner, sense:
+                            source_list_problem(owner, sense[0], [sense[1]]))
 
 
 def load_zhuang(publication, census):
