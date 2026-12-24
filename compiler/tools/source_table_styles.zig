@@ -231,9 +231,54 @@ pub fn vediIconAlignment(
     return if (computed.specified and !computed.unresolved) computed.value else null;
 }
 
+// Complete namespace 8 census from the KAA 20261001 XML, independent
+// of payload offsets, compression, and the title lookup hash table.
+const kaa_interface = [_]struct { title: []const u8, id: u64, revision: u64 }{
+    .{ .title = "MediaWiki:Mainpage", .id = 6098, .revision = 17688 },
+    .{ .title = "MediaWiki:Edittools", .id = 6136, .revision = 28086 },
+    .{ .title = "MediaWiki:Common.css", .id = 6238, .revision = 22340 },
+    .{ .title = "MediaWiki:BabelConfig.json", .id = 6316, .revision = 27643 },
+    .{ .title = "MediaWiki:Gadgets-definition", .id = 6325, .revision = 37973 },
+    .{ .title = "MediaWiki:Gadget-HotCat", .id = 6326, .revision = 27780 },
+    .{ .title = "MediaWiki:Gadget-HotCat.js", .id = 6327, .revision = 27781 },
+    .{ .title = "MediaWiki:Gadget-HotCat.js/local defaults", .id = 6328, .revision = 27782 },
+    .{ .title = "MediaWiki:Gadget-HizliBilgi", .id = 6329, .revision = 27784 },
+    .{ .title = "MediaWiki:Gadget-HizliBilgi.js", .id = 6330, .revision = 27853 },
+    .{ .title = "MediaWiki:Tagline", .id = 6331, .revision = 27787 },
+    .{ .title = "MediaWiki:Gadget-UTCLiveClock", .id = 7225, .revision = 30873 },
+    .{ .title = "MediaWiki:Gadget-UTCLiveClock-pagestyles.css", .id = 7226, .revision = 30874 },
+    .{ .title = "MediaWiki:Gadget-UTCLiveClock.css", .id = 7227, .revision = 30875 },
+    .{ .title = "MediaWiki:Gadget-UTCLiveClock.js", .id = 7229, .revision = 30877 },
+    .{ .title = "MediaWiki:April", .id = 10392, .revision = 36778 },
+};
+
+fn kaaInterfaceComplete(index: []const u8, kind: dump_source.PageIndexKind) !bool {
+    var rows = std.mem.splitScalar(u8, index, '\n');
+    var count: usize = 0;
+    while (rows.next()) |line| {
+        if (line.len == 0 or line[0] == '#') continue;
+        const row = try dump_source.parsePageIndexLine(kind, line);
+        if (row.ns != 8) continue;
+        if (count >= kaa_interface.len) return false;
+        const expected = kaa_interface[count];
+        if (row.page_id != expected.id or row.revision_id != expected.revision or
+            !std.mem.eql(u8, row.title, expected.title)) return false;
+        count += 1;
+    }
+    return count == kaa_interface.len;
+}
+
+fn kaaAbsentGadget(name: []const u8) bool {
+    for ([_][]const u8{ "LanguagesAndScripts.css", "MonobookSmallerHeadings.css", "Palette.css", "Site.css" }) |missing|
+        if (std.mem.eql(u8, name, missing)) return true;
+    return false;
+}
+
 fn defaultGadgetInputs(
     a: std.mem.Allocator,
     namespace_name: []const u8,
+    wiki: []const u8,
+    date: []const u8,
     source: *dump_source.SourceReader,
     page_index: []const u8,
     title_index: dump_source.PageTitleIndex,
@@ -250,6 +295,14 @@ fn defaultGadgetInputs(
         }
         return null;
     };
+    // The retained KAA definition names four CSS pages that were never
+    // present in this revision domain. Only a complete matching census
+    // proves they contribute no declarations. No synthetic sheets are added.
+    const kaa = std.mem.eql(u8, wiki, "kaawiktionary") and std.mem.eql(u8, date, "20261001") and
+        std.mem.eql(u8, namespace_name, "MediaWiki") and definition.proof.page_id == 6325 and
+        definition.proof.revision_id == 37973 and std.mem.eql(u8, &definition.proof.decoded_source_sha256,
+            "9288d71d7a0b6fbd9bfd1333cf7725b5622d808152c8eca956ffbf143a4c90f8") and
+        try kaaInterfaceComplete(page_index, title_index.kind);
     const modules = try default_gadgets.selectAlloc(a, definition.css, .{});
     var sources: std.ArrayList(encoder.table_style_profile.Source) = .empty;
     var proofs: std.ArrayList(GadgetStyleSource) = .empty;
@@ -258,8 +311,10 @@ fn defaultGadgetInputs(
         if (sources.items.len == 1024) return error.InvalidTableStylesSource;
         const page_title = try std.fmt.allocPrint(a, "{s}:Gadget-{s}", .{namespace_name, page});
         if (page_title.len > 4096) return error.InvalidTableStylesSource;
-        const sheet = (try readIndexedStyleSource(a, source, page_index, title_index, page_title, "css", 8)) orelse
+        const sheet = (try readIndexedStyleSource(a, source, page_index, title_index, page_title, "css", 8)) orelse {
+            if (kaa and kaaAbsentGadget(page)) continue;
             return error.MissingDefaultGadgetStylesheet;
+        };
         total = std.math.add(usize, total, sheet.css.len) catch return error.StyleProfileLimit;
         if (total > max_source_bytes) return error.StyleProfileLimit;
         // No response URL or resource bytes are invented. The indexed CSS is
@@ -268,14 +323,16 @@ fn defaultGadgetInputs(
         try proofs.append(a, .{ .module = module.name, .definition_line = module.definition_line,
             .unknown_applicability = module.unknown_applicability, .indexed = sheet.proof });
     };
-    return .{ .proof = .{ .definition = definition.proof, .sheets = try proofs.toOwnedSlice(a) }, .sources = try sources.toOwnedSlice(a) };
+    var proof: DefaultGadgetsProof = .{ .definition = definition.proof, .sheets = try proofs.toOwnedSlice(a) };
+    if (kaa) proof.selection = "KAA 20261001 complete 16-page MediaWiki census: absent LanguagesAndScripts.css, MonobookSmallerHeadings.css, Palette.css, Site.css";
+    return .{ .proof = proof, .sources = try sources.toOwnedSlice(a) };
 }
 fn retainGadgetProof(a: std.mem.Allocator, proof: DefaultGadgetsProof) !DefaultGadgetsProof {
     const sheets = try a.dupe(GadgetStyleSource, proof.sheets);
     for (sheets) |*sheet| sheet.module = try a.dupe(u8, sheet.module);
     // All indexed title/timestamp strings borrow the ordinary page-index map,
     // just like Common.css provenance. Module names borrow the copied arena.
-    return .{ .definition = proof.definition, .sheets = sheets };
+    return .{ .definition = proof.definition, .sheets = sheets, .selection = proof.selection };
 }
 
 pub const Authority = struct {
@@ -475,7 +532,7 @@ pub fn observeWithImportsForTargetWithIdRootFont(
     // environment. The ordinary snapshot-free route uses the retained defaults.
     // The article collection supplements the ordinary baseline. Its captured
     // cascade is selected for matching article revisions only.
-    const gadget_inputs = if (joined == null) try defaultGadgetInputs(sa, spec.name, source, page_index, title_index) else null;
+    const gadget_inputs = if (joined == null) try defaultGadgetInputs(sa, spec.name, namespaces.wiki, namespaces.dump_date, source, page_index, title_index) else null;
     // Move the fresh Joined profile into the sole Authority owner below. Proof
     // slices borrow its arena; do not separately deinit the copied Joined.
     var profile = if (joined) |value| value.profile else profile: {
@@ -723,6 +780,26 @@ test "ordinary indexed default gadget loader retains complete selected KU CSS in
     try std.testing.expectEqual(@as(u64, 6614169), proof.sheets[2].indexed.revision_id);
     try std.testing.expect(std.mem.indexOf(u8, site, "break-inside: avoid") != null);
     try std.testing.expect(authority.provenance.stylesheet_imports == null);
+}
+
+test "KAA absent default gadget styles require the complete retained MediaWiki census" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var index: std.ArrayList(u8) = .empty;
+    for (kaa_interface) |page| {
+        const row = try std.fmt.allocPrint(a, "0\t1\t{s}\t\t{d}\t{d}\t2026-09-01T00:00:00Z\tFixture\twikitext\t8\t1\t0\n",
+            .{ page.title, page.id, page.revision });
+        try index.appendSlice(a, row);
+    }
+    try std.testing.expect(try kaaInterfaceComplete(index.items, .raw_xml));
+    const after_first = (std.mem.indexOfScalar(u8, index.items, '\n') orelse unreachable) + 1;
+    try std.testing.expect(!try kaaInterfaceComplete(index.items[after_first..], .raw_xml));
+    try index.appendSlice(a, "0\t1\tMediaWiki:Gadget-Site.css\t\t999\t999\t2026-09-01T00:00:00Z\tFixture\tcss\t8\t1\t0\n");
+    try std.testing.expect(!try kaaInterfaceComplete(index.items, .raw_xml));
+    try std.testing.expect(kaaAbsentGadget("Site.css"));
+    try std.testing.expect(!kaaAbsentGadget("UTCLiveClock.css"));
+    try std.testing.expect(!kaaAbsentGadget("Unknown.css"));
 }
 
 test "ordinary default gadget CSS precedes Common and missing redirected or wrong model styles refuse" {
