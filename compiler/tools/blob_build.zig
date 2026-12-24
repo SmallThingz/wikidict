@@ -79146,6 +79146,26 @@ test "IU dated owner authenticates role and preserves registry conflict vetoes" 
     }
 }
 
+test "IU dated owner binds localized div banners to their exact providers" {
+    const F = IuCategoryBannerTest;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var ns = try namespace_registry.Registry.init(arena.allocator(), F.ns_source);
+    defer ns.deinit();
+    var registry = language_registry.Registry.empty(arena.allocator());
+    defer registry.deinit();
+    try registry.addTsv(F.registry_source);
+    for ([_]struct { code: []const u8, page: u64, revision: u64, source: []const u8 }{
+        .{ .code = "cs", .page = 2912, .revision = 8780, .source = "<includeonly>[[Category:ᑦᓰᑭᐊ / tsiikia]]</includeonly>__NOEDITSECTION__\n==<div id=\"toc\" class=\"toccolours\" ><big><big><big> ᑦᓰᑭᐊ / tsiikia </big></big></big></div>==\n<br>" },
+        .{ .code = "kl", .page = 2284, .revision = 8784, .source = "<includeonly>[[Category:ᐊᑯᑭᑦᑐᑦ / akukittut]] </includeonly>__NOEDITSECTION__\n==<div id=\"toc\" class=\"toccolours\" ><big><big><big> Greenlandic <small><small><small>'''ᐊᑯᑭᑦᑐᑦ / akukittut'''</small></small></small> </big></big></big></div>==\n<br><noinclude>\n<!--[[Category:Language templates]] Please translate \"language templates\" and remove this warning-->\n</noinclude><noinclude>\n\n\n</noinclude>" },
+    }) |role| {
+        const proof = source_language_banner.inuktitutDatedHeading(role.source, &ns, null, &registry, role.code, role.page, role.revision) orelse return error.TestUnexpectedResult;
+        try registry.addSourceLanguageBanner(role.code, proof);
+        try std.testing.expect(registry.matchesSourceLanguageBanner(role.code, proof.heading, 2));
+        try std.testing.expect(source_language_banner.inuktitutDatedHeading(role.source, &ns, null, &registry, role.code, role.page, role.revision + 1) == null);
+    }
+}
+
 test "IU dated owner separates authentic dual body and leaves plain headings unowned" {
     const F=IuDatedOwnerTest; const io=std.testing.io;
     var arena=std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a=arena.allocator();
@@ -79158,9 +79178,17 @@ test "IU dated owner separates authentic dual body and leaves plain headings uno
     // This deterministic fixture is not a captured expanded-page claim.
     const body=try F.F.expanded(a,try F.F.expanded(a,F.paired,"iu",F.F.iu),"en",F.F.en);
     try writer.addExpandedPage(a,.{.id=0,.kind=.language},"Inuktitut",body,F.paired,null);
+    const spelling = "{{i-ᐃ|[[ᑲᓇᑕ]]|'''kanata'''}}\n{{-iu-}}\n#ᐃᓅᖃᑎᒌᑦ ᐃᓕᖅᑯᓯᖃᑎᒌᒃᑐᑦ ᑲᓇᑕ. ᐅᓐᓂᖅᑐᖅ [[ᐅᐃᒍᐃᕐᒥᐅᖅ]] [[ᖃᓪᓗᓈᑎᑐᑦ]] [[ᐃᓄᒃᑎᑐᑦ]].";
+    const table = "{|id=toc style=\"margin-left: 0.5em; float: right;\"\n|- style=\"background:#D2D8E6\"\n|colspan=\"7\" align=\"center\" bgcolor=\"#D2D8E6\"| ...\n|- style=\"text-align:center;\"\n|\n|- style=\"text-align:center;\"|\n|bgcolor=\"#ffffff\"| <div style=\"text-align: center;\"><span style=\"font-size:larger\">ᑎᑎᕋᐅᓯᖅ ᓄᑖᖅ</span></div>\n|bgcolor=\"#bfbfbf\"| <div style=\"text-align: center;\"><span style=\"font-size:larger\"><span style=\"font-size:larger\">inuujingajut</span></span></div>\n|- style=\"text-align:center;\"\n|bgcolor=\"#ffffff\"| [[ᑲᓇᑕ]]\n|bgcolor=\"#efefef\"| '''kanata'''\n|-\n|colspan=\"5\" bgcolor=\"#aaaaaa\"| \n|}\n<br clear=\"all\">";
+    const marker = spelling[std.mem.indexOf(u8, spelling, "{{-iu-}}").?..];
+    const expanded = try F.F.expanded(a, try std.mem.concat(a, u8, &.{ table, "\n", marker }), "iu", F.F.iu);
+    try writer.addExpandedPage(a, .{ .id = 0, .kind = .language }, "kanata", expanded, spelling, null);
     for(F.plain,0..) |raw,i| try writer.addExpandedPage(a,.{.id=0,.kind=.language},try std.fmt.allocPrint(a,"plain-{d}",.{i}),raw,raw,null);
     try writer.addExpandedPage(a,.{.id=0,.kind=.language},"headingless",F.headingless,F.headingless,null);
     _=try writer.finish(codes);
+    const spelled = try GaHtmlLanguageBoundaryFixture.requiredEntry(io, a, output, registry.resolve("iu").?.heading, "kanata");
+    try std.testing.expectEqualStrings("iu", spelled.language_code);
+    try F.absent(io, a, output, &registry, "ike-cans", "kanata");
     for([_][]const u8{"iu","en"}) |code| {
         const owner=registry.resolve(code).?.heading;
         const entry=try GaHtmlLanguageBoundaryFixture.requiredEntry(io,a,output,owner,"Inuktitut");

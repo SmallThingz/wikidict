@@ -3485,6 +3485,34 @@ const TigrinyaAmTranslation = struct {
     }
 };
 
+// A single IU spelling table may precede the authenticated -iu- marker.
+// Match its two positional arguments against the expanded cells. Neither a
+// lookalike heading nor the table alone can grant an owner.
+fn iuSpellingPrelude(original: []const u8, rendered: []const u8) bool {
+    const call = std.mem.trim(u8, original, " \t\r\n");
+    const name = "{{ᐃ-i|";
+    if (call.len > 4096 or (!std.mem.startsWith(u8, call, name) and !std.mem.startsWith(u8, call, "{{i-ᐃ|"))) return false;
+    const pair = blobs.wikitext_syntax.balanced(call, 0) orelse return false;
+    if (pair.end != call.len or pair.inner_end <= name.len) return false;
+    const args = call[name.len..pair.inner_end];
+    if (std.mem.indexOfAny(u8, args, "{}=\r\n") != null) return false;
+    const split = std.mem.indexOfScalar(u8, args, '|') orelse return false;
+    var table = std.mem.trim(u8, rendered, " \t\r\n");
+    if (std.mem.endsWith(u8, table, "__NOEDITSECTION__"))
+        table = std.mem.trimEnd(u8, table[0 .. table.len - "__NOEDITSECTION__".len], " \t\r\n");
+    if (!std.mem.startsWith(u8, table, "{|id=toc style=\"margin-left: 0.5em; float: right;\"\n") or
+        std.mem.count(u8, table, "{|") != 1 or std.mem.count(u8, table, "|}") != 1) return false;
+    const marker = "\n|bgcolor=\"#ffffff\"| ";
+    const pos = std.mem.lastIndexOf(u8, table, marker) orelse return false;
+    const tail = table[pos + marker.len ..];
+    var cursor: usize = 0;
+    for ([_][]const u8{ args[0..split], "\n|bgcolor=\"#efefef\"| ", args[split + 1 ..], "\n|-\n|colspan=\"5\" bgcolor=\"#aaaaaa\"| \n|}\n<br clear=\"all\">" }) |part| {
+        if (!std.mem.startsWith(u8, tail[cursor..], part)) return false;
+        cursor += part.len;
+    }
+    return cursor == tail.len;
+}
+
 fn rawPrefixBannerLanguage(codes: LanguageCodes, raw: []const u8, raw_sections: []const language_source.Section, rendered: []const language_source.Section, paired_prefix: bool) ?ResolvedLanguage {
     if (raw_sections.len == 0 or rendered.len == 0) return null;
     const first = raw_sections[0];
@@ -8456,7 +8484,17 @@ fn processMain(
                         !source_missing.unknown and !source_missing.lost_missing_range and
                         calibratedBoundaryRangesClean(source_missing, 0, page_prefix.len) and
                         sourceCategoryHeaderRangesClean(source_missing, section));
-                if (dated_scope_clean) resolved = rawPrefixBannerLanguage(codes, raw, raw_sections.items, page_sections.items, paired_prefix);
+                if (dated_scope_clean) {
+                    var banner_source = raw;
+                    if (dated_banner and raw_sections.items.len == 1 and page_sections.items.len == 1 and
+                        !raw_conflicts.present and !sections.mixed_levels)
+                    {
+                        const start = @intFromPtr(raw_sections.items[0].source.ptr) - @intFromPtr(raw.ptr);
+                        if (start <= raw.len and iuSpellingPrelude(raw[0..start], page_prefix))
+                            banner_source = raw[start..];
+                    }
+                    resolved = rawPrefixBannerLanguage(codes, banner_source, raw_sections.items, page_sections.items, paired_prefix);
+                }
                 source_banner_scoped_owner = resolved != null and raw_sections.items.len != 0 and
                     (paired_prefix or sourceBannerPairMatches(codes, raw_sections.items[0], section));
             }

@@ -140,14 +140,34 @@ pub fn parse(source: []const u8, ns: *const namespaces.Registry, behavior: ?*con
 // the same label authored as an ordinary H2 receives no new authority.
 pub fn inuktitutDatedTemplate(ns: *const namespaces.Registry, role: []const u8) bool {
     return std.mem.eql(u8, ns.wiki, "iuwiktionary") and std.mem.eql(u8, ns.content_language, "iu") and
-        std.mem.eql(u8, ns.dump_date, "20261001") and std.mem.eql(u8, role, "-iu-") and
+        std.mem.eql(u8, ns.dump_date, "20261001") and
+        (std.mem.eql(u8, role, "-iu-") or std.mem.eql(u8, role, "-cs-") or std.mem.eql(u8, role, "-kl-")) and
         std.mem.eql(u8, &std.fmt.bytesToHex(ns.source_sha256, .lower), "e725f1fa7326980c8885ae8602eed7947ba84d98732c520cb753dc100bc55e4d");
 }
 
 pub fn inuktitutDatedHeading(source: []const u8, ns: *const namespaces.Registry, behavior: ?*const Behavior,
     registry: *const languages.Registry, code: []const u8, page: u64, revision: u64) ?languages.SourceLanguageBanner
 {
-    if (!inuktitutDatedTemplate(ns, "-iu-") or !std.mem.eql(u8, code, "iu") or
+    if (!inuktitutDatedTemplate(ns, "-iu-")) return null;
+    // These providers put their hidden category before the edit switch and
+    // wrap the localized name in a display-only div. Bind the complete body.
+    for ([_]struct { code: []const u8, page: u64, revision: u64, digest: []const u8, label: []const u8 }{
+        .{ .code = "cs", .page = 2912, .revision = 8780, .digest = "d3f1236e52dd47e76dc83cf5b64643668298d7b7d9492bb3e7afb56530a8c489", .label = "ᑦᓰᑭᐊ / tsiikia" },
+        .{ .code = "kl", .page = 2284, .revision = 8784, .digest = "39fbb5bb362b07195691f7414d036016fbdd57658d36d5fc5b3a312eeb15f165", .label = "ᐊᑯᑭᑦᑐᑦ / akukittut" },
+    }) |role| {
+        if (!std.mem.eql(u8, code, role.code)) continue;
+        if (role.page != page or role.revision != revision or !categoryRoleHash(source, role.digest) or
+            !registry.sourceBannerCategoryNameCompatible(code, role.label)) return null;
+        const close = std.mem.indexOf(u8, source, "</includeonly>") orelse return null;
+        const line = std.mem.indexOfScalar(u8, source, '\n') orelse return null;
+        const end = std.mem.indexOfScalarPos(u8, source, line + 1, '\n') orelse return null;
+        const heading = syntax.controlHeading(source[line + 1 .. end], null) orelse return null;
+        return .{ .heading = heading.title, .level = heading.level, .target = role.label, .label = role.label,
+            .authority = .category_declaration, .emitted_prefix = .{
+                .category = source["<includeonly>".len..close], .suffix = "__NOEDITSECTION__", .newline_before_heading = true,
+            } };
+    }
+    if (!std.mem.eql(u8, code, "iu") or
         page != 2009 or revision != 9683 or source.len != 135 or
         !categoryRoleHash(source, "232ca9f5dc9a36c94cdd6d32b4b89ea3cb6f810f099bd3f6ebd3d8a0b2adab08")) return null;
     var proof = categoryLinkedBoundary(source, ns, behavior, registry, code) orelse return null;
