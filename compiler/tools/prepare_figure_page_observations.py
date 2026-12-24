@@ -23,6 +23,7 @@ MAX_MANIFEST = 1024 * 1024
 # These exact packers emitted this same contract before verification changed.
 # Keep their generator attribution and fully replay the unmodified captures.
 COMPATIBLE_PACKERS = (
+    '193045ffcfa1577eb2affd0d0b28b02e6dc2797499434ec90bcf8e59c7d8327b',
     '84366ca6e1854caed3988118f1161554de2863275c9568a2800b6daf59108608',
     'd4fc1865f5897a855e9fb10c5aa0db47c4f55646b40b1c72aa016e2c03c25be6',
 )
@@ -1384,6 +1385,15 @@ def validate_figure_style_operations(value, source, page, *, caption_bare_br=Fal
             not isinstance(page.get('page_styles'), dict) or
             not isinstance(page.get('outer_context'), dict)):
         raise ValueError('Figure styles require explicit own page styles and context')
+    paired = caption_bare_br and 'figure_style_assets' in page
+    if paired:
+        known = page.get('occurrences')
+        if (page.get('source_element_relations') is not True or not isinstance(known, list) or len(known) != 1 or
+                not isinstance(known[0], dict) or known[0].get('missing_content') is not True or
+                len(value) < 2 or sum(isinstance(item, dict) and item.get('media_kind') == 'missing' and
+                (item.get('start'), item.get('end')) == (known[0].get('start'), known[0].get('end'))
+                for item in value) != 1):
+            raise ValueError('Paired artwork requires its Missing range and explicit Ready siblings')
     previous = 0
     missing_kind = None
     for item in value:
@@ -1392,7 +1402,9 @@ def validate_figure_style_operations(value, source, page, *, caption_bare_br=Fal
                 type(item['start']) is not int or type(item['end']) is not int or
                 not previous <= item['start'] < item['end'] <= len(source)):
             raise ValueError('Invalid Figure style operation range')
-        if missing_kind is not None and missing_kind != missing:
+        if paired and missing and (item['start'], item['end']) != (known[0]['start'], known[0]['end']):
+            raise ValueError('Unexpected additional Missing operation')
+        if not paired and missing_kind is not None and missing_kind != missing:
             raise ValueError('Mixed Figure style operation families')
         missing_kind = missing
         block = source[item['start']:item['end']]
@@ -2406,7 +2418,7 @@ def validate_document(raw, namespace, defaults):
             page_fields.add('figure_style_operations')
         if image_map_contract and 'figure_block_renditions' in page:
             page_fields.add('figure_block_renditions')
-        if image_map_contract and 'figure_style_assets' in page:
+        if (image_map_contract or relation_style_contract) and 'figure_style_assets' in page:
             page_fields.add('figure_style_assets')
         if image_map_contract and 'authored_style_operations' in page:
             page_fields.add('authored_style_operations')

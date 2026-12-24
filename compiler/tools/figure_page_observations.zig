@@ -2678,6 +2678,9 @@ const FigureStyleProof = struct {
 };
 const SelectedFigureStyle = struct { proof: FigureStyleProof, contexts: []const profile.FigureObservedContext };
 fn figureStyleRangeShape(value: Value, source: []const u8) ![]const Value {
+    return figureStyleRangeShapeIn(value, source, false);
+}
+fn figureStyleRangeShapeIn(value: Value, source: []const u8, paired_assets: bool) ![]const Value {
     if (value != .array or value.array.items.len == 0 or value.array.items.len > 64) return invalid;
     var previous: usize = 0;
     var missing_kind: ?bool = null;
@@ -2685,7 +2688,7 @@ fn figureStyleRangeShape(value: Value, source: []const u8) ![]const Value {
         if (item != .object or (item.object.count() != 2 and item.object.count() != 3)) return invalid;
         const is_missing = item.object.count() == 3;
         if (is_missing and !equal(try string(item, "media_kind"), "missing")) return invalid;
-        if (missing_kind) |prior| { if (prior != is_missing) return invalid; }
+        if (missing_kind) |prior| { if (!paired_assets and prior != is_missing) return invalid; }
         missing_kind = is_missing;
         const start = try field(item, "start"); const end = try field(item, "end");
         if (start != .integer or end != .integer or start.integer < 0 or end.integer <= start.integer or
@@ -6218,6 +6221,15 @@ fn pairedMissingOperation(page: RawPage) bool {
         !page.text_class_scope or page.namespace_id != 0 or page.occurrences.len != 1) return false;
     const occurrence = page.occurrences[0];
     const operations = page.figure_style_operations orelse return false;
+    if (page.figure_style_assets != null) {
+        if (!occurrence.missing_content or operations.len < 2 or operations.len > 64) return false;
+        var found = false;
+        for (operations) |range| if (range.media_kind == .missing) {
+            if (found or range.start != occurrence.start or range.end != occurrence.end) return false;
+            found = true;
+        };
+        return found;
+    }
     return occurrence.missing_content and operations.len == 1 and operations[0].media_kind == .missing and
         operations[0].start == occurrence.start and operations[0].end == occurrence.end;
 }
@@ -6523,7 +6535,7 @@ pub const Book = struct {
                 });
             if (page_shape.object.get("figure_style_operations")) |operations| {
                 if ((!image_map_contract and !missing_operation_contract and !relation_style_contract and !yi_style_page) or !has_page_styles or !page.text_class_scope or page.outer_context == null) return invalid;
-                _ = try figureStyleRangeShape(operations, source_and_html.source);
+                _ = try figureStyleRangeShapeIn(operations, source_and_html.source, relation_style_contract and page.figure_style_assets != null and pairedMissingOperation(page));
                 if (page.figure_style_operations == null) return invalid;
                 if (missing_operation_contract) for (page.figure_style_operations.?) |operation| {
                     if (operation.media_kind != .missing) return invalid;
@@ -6536,7 +6548,7 @@ pub const Book = struct {
                 };
             }
             if (page_shape.object.get("figure_style_assets")) |assets_shape| {
-                if (!image_map_contract or !has_page_styles or page.figure_style_operations == null or
+                if ((!image_map_contract and !(relation_style_contract and pairedMissingOperation(page))) or !has_page_styles or page.figure_style_operations == null or
                     !page.text_class_scope or page.outer_context == null or page.figure_style_assets == null or
                     assets_shape != .object or assets_shape.object.count() != 2 or
                     assets_shape.object.get("responses") == null or assets_shape.object.get("receipt") == null) return invalid;
@@ -6659,6 +6671,30 @@ pub const Book = struct {
                         else try selectedGetCaptionCorrespondence(a, ns, source_and_html.source, source_and_html.html, observed_nodes.items, selected);
                         if (currentGetLiteral(page)) try currentLiteralFrame(page, source_and_html.html, observed_nodes.items, selected);
                         break :get selected;
+                    } else if (relation_style_contract and page.figure_style_assets != null and pairedMissingOperation(page)) paired: {
+                        // The page contains exactly one designated Missing range. Each
+                        // Ready sibling must separately prove ordinary source emission,
+                        // then join to its own unique rendered frame and graphic.
+                        const images = try a.alloc(FigureStyleRange, ranges.len - 1);
+                        var ready_count: usize = 0;
+                        var missing_index: usize = 0;
+                        for (ranges, 0..) |range, i| {
+                            if (range.media_kind == .missing) {
+                                missing_index = i;
+                            } else {
+                                images[ready_count] = range;
+                                ready_count += 1;
+                            }
+                        }
+                        const missing = try figureStyleFlowSourceProofsIn(a, ns, source_and_html.source, ranges[missing_index..][0..1], false, true);
+                        const ready = try figureStyleSourceProofs(a, ns, source_and_html.source, images);
+                        const selected = try a.alloc(FigureStyleProof, ranges.len);
+                        @memcpy(selected[0..missing_index], ready[0..missing_index]);
+                        selected[missing_index] = missing[0];
+                        @memcpy(selected[missing_index + 1 ..], ready[missing_index..]);
+                        try figureStyleCandidates(a, ns, source_and_html.html, observed_nodes.items, selected);
+                        for (selected) |proof| if (proof.candidates.len != 1) return invalid;
+                        break :paired selected;
                     } else if ((relation_style_contract or yi_style_page) and ranges.len != 0 and ranges[0].media_kind == .missing) relation: {
                         const selected = try figureStyleFlowSourceProofsIn(a, ns, source_and_html.source, ranges, false, true);
                         try figureStyleCandidates(a, ns, source_and_html.html, observed_nodes.items, selected);
@@ -37005,6 +37041,15 @@ test "paired WMF9 Missing direction requires the same operation and unselected o
     try std.testing.expect(!pairedMissingOperation(page));
     page.source_element_relations = true;
     try std.testing.expect(pairedMissingOperation(page));
+    var artwork = page;
+    artwork.figure_style_operations = &.{ .{ .start = 1, .end = 9 }, .{ .start = 10, .end = 30, .media_kind = .missing } };
+    try std.testing.expect(!pairedMissingOperation(artwork));
+    artwork.figure_style_assets = .{ .responses = &.{figure_asset_ltr_svg}, .receipt = "{}" };
+    try std.testing.expect(pairedMissingOperation(artwork));
+    artwork.figure_style_operations = &.{ .{ .start = 1, .end = 9 }, .{ .start = 10, .end = 31, .media_kind = .missing } };
+    try std.testing.expect(!pairedMissingOperation(artwork));
+    artwork.figure_style_operations = &.{ .{ .start = 1, .end = 9, .media_kind = .missing }, .{ .start = 10, .end = 30, .media_kind = .missing } };
+    try std.testing.expect(!pairedMissingOperation(artwork));
     page.outer_context.?.selected_body = .full_get_root;
     try std.testing.expect(!pairedMissingOperation(page));
     page.outer_context.?.selected_body = null;

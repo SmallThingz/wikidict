@@ -7202,7 +7202,7 @@ fn staticRtlPaintRun(owner: Span, body: []const u8) ?Span {
     var it = (std.unicode.Utf8View.init(leaf.text) catch return null).iterator();
     var after_letter = false;
     while (it.nextCodepoint()) |cp| {
-        if (cp == '-' and after_letter) {
+        if ((cp == '-' or cp == ' ') and after_letter) {
             after_letter = false;
             continue;
         }
@@ -15366,6 +15366,49 @@ pub const Renderer = struct {
         return disjointSpanQueryClasses(self.a, page, begin, begin + token.len, prefix, self.context.namespace_catalog);
     }
 
+    const icon_prefix = "<span style=\"position:relative;top:-1px; padding-right: 0.4em;\">[[";
+    const icon_suffix = "-ltr-progressive.svg|12px|link=]]</span>";
+    const list_icon = icon_prefix ++ "Gepokan:OOjs UI icon listBullet" ++ icon_suffix;
+    const book_icon = icon_prefix ++ "Berkas:OOjs UI icon book" ++ icon_suffix;
+
+    // Unknown dependency locations elsewhere do not identify an image.
+    // Bind this entire literal occurrence to the active source without
+    // issuing a page class proof or changing the original MissingText.
+    fn literalHeaderIcon(self: *const Renderer, token: []const u8) bool {
+        const ns = self.context.namespace_catalog orelse return false;
+        const root = self.native_inline_motion_root orelse return false;
+        if (!std.mem.eql(u8, ns.dump_date, "20261001")) return false;
+        const expected = if (std.mem.eql(u8, ns.wiki, "bewwiktionary") and std.mem.eql(u8, ns.content_language, "bew"))
+            list_icon
+        else if (std.mem.eql(u8, ns.wiki, "bjnwiktionary") and std.mem.eql(u8, ns.content_language, "bjn"))
+            book_icon
+        else return false;
+        if (!std.mem.eql(u8, token, expected)) return false;
+        const original = self.nativeOriginalCopiedRange(root.source, token) orelse return false;
+        return noLiParentSourceRange(root.source, original) and std.mem.eql(u8, original, token);
+    }
+
+    // The list heading has a closed HTML chain. Retain all actual node
+    // classes, including alternative ancestors, only for this one query.
+    fn listIconClasses(self: *Renderer, state: NativeInlineMotionState,
+        element: *const table_style_profile.TextElement) Error!?[]const u8
+    {
+        var next = switch (state) { .proved => |value| value.last, else => return null };
+        const names = [_][]const u8{ "span", "span", "div", "div", "div" };
+        const classes = [_][]const u8{ "", "list-box-title", "list-box-header", "list-box", "" };
+        for (names, classes) |name, class| {
+            const current = next orelse return null;
+            if (current.origin != .html) return null;
+            const opening = syntax.tagAt(current.opening, 0) orelse return null;
+            if (!opening.is(name) or !htmlNestedAttributes(opening.attrs, &.{ "style", "class" }) or
+                !std.mem.eql(u8, opening.attr("class") orelse "", class)) return null;
+            next = current.previous;
+        }
+        if (next != null) return null;
+        return self.negativePaintQueryTokens(native_source_root_class_tokens ++
+            " list-box list-box-header list-box-title", element, false);
+    }
+
     fn positionedInlineImage(self: *Renderer, tracked: MissingText, at: usize, tag: syntax.Tag, pair: syntax.Pair,
         effective: Style, inherited: Style, depth: usize, css: []const u8) Error!bool
     {
@@ -15380,7 +15423,7 @@ pub const Renderer = struct {
             if (@import("builtin").is_test) std.debug.print("POSITIONED_IMAGE_GUARD reason=entry_state tracked_unknown={any}\n", .{tracked.unknown});
             return false;
         }
-        if (tracked.unknown) {
+        if (tracked.unknown and !self.literalHeaderIcon(tracked.bytes[at..pair.end])) {
             if (@import("builtin").is_test) std.debug.print("POSITIONED_IMAGE_GUARD reason=tracked_unknown\n", .{});
             return false;
         }
@@ -15416,10 +15459,14 @@ pub const Renderer = struct {
         const refined = if (current != null) try self.positionedImageLocalClasses(self.native_source_class_range.?, tracked.bytes[at..pair.end], prefix) else null;
         defer if (refined) |owned| self.a.free(owned);
         const peers = if (refined) |owned| owned else prefix;
+        const list_classes = if (current == null and tracked.unknown and no_script and
+            std.mem.eql(u8, tracked.bytes[at..pair.end], list_icon) and profile.page_style_parent == null and
+            !profile.globally_unresolved) try self.listIconClasses(effective.native_inline_motion, element) else null;
+        defer if (list_classes) |owned| self.a.free(owned);
         const absence: ?table_style_profile.InlineImageSourceAbsence = if (current) |node| .{
             .classes = node.complete_ancestor_classes.?, .ids = node.complete_ancestor_ids,
             .no_sup_sub = no_script, .local_ancestor_classes = peers,
-        } else null;
+        } else if (list_classes) |classes| .{ .classes = classes, .no_sup_sub = true } else null;
         var reason: table_style_profile.InlineBoxSourceDiagnostic = .none;
         var layout = (profile.relativeImageLayoutIn(self.a, &query, css, self.customParent(effective), chain, absence, &reason) catch |failure| switch (failure) {
             error.OutOfMemory => return error.OutOfMemory, else => return error.UncompiledPresentation,
@@ -21098,7 +21145,10 @@ pub const Renderer = struct {
             if (self.spans.items.len != 1 or self.spans.items[0].image != null) return self.figureUnavailable();
             result.content.missing.label = self.spans.items[0];
         }
-        if (choice.content == .image and result.content.image.sizing == .requested_fit) {
+        // Observed caption and block layouts own the media dimensions.
+        // The codec reserves intrinsic size for ordinary raster figures.
+        if (choice.content == .image and result.content.image.sizing == .requested_fit and
+            result.table_caption_layout == null and result.block_media_layout == null) {
             const image = resolved_choice.content.image;
             if (image.height_px == null and image.map == null and image.static_poster == null and image.svg_language == null) {
                 if (sizing_source.resolve_intrinsic_size_fn) |resolve| {
@@ -31856,21 +31906,57 @@ pub const Renderer = struct {
         const body = "<div class=\"mw-collapsible-content\" style=\"width:100%; overflow:auto\">";
     };
 
+    const MinNanPronunciation = struct {
+        const owner = "<div class=\"toccolours mw-collapsible mw-collapsed zhpron\" style=\"width:500px; font-size:100%; overflow: hidden\">";
+        const body = "<div class=\"mw-collapsible-content zhpron\">";
+        const title = "* [[w:Bân-lâm-gú|閩南語]]";
+    };
+
     fn localizedDivDisclosure(self: *Renderer, source: []const u8, tag: syntax.Tag, pair: syntax.Pair) Error!?Container {
         if (!tag.is("div") or source.len > 65536) return null;
         const declension = std.mem.eql(u8, source[0..tag.end], KkDeclension.owner);
-        if (!declension and !std.mem.startsWith(u8, source, "<div class=\"mw-collapsible ")) return null;
+        const pronunciation = std.mem.eql(u8, source[0..tag.end], MinNanPronunciation.owner);
+        if (!pronunciation and !declension and !std.mem.startsWith(u8, source, "<div class=\"mw-collapsible ")) return null;
         const ns = self.context.namespace_catalog orelse return null;
         const ks = std.mem.eql(u8, ns.wiki, "kswiktionary") and std.mem.eql(u8, ns.content_language, "ks");
         const zgh = std.mem.eql(u8, ns.wiki, "zghwiktionary") and std.mem.eql(u8, ns.content_language, "zgh");
         const kk = std.mem.eql(u8, ns.wiki, "kkwiktionary") and std.mem.eql(u8, ns.content_language, "kk");
-        if ((declension and !kk) or (!ks and !zgh and !kk) or
+        const min_nan = std.mem.eql(u8, ns.wiki, "zh_min_nanwiktionary") and std.mem.eql(u8, ns.content_language, "nan");
+        if (pronunciation != min_nan or (declension and !kk) or (!ks and !zgh and !kk and !min_nan) or
             !std.mem.eql(u8, ns.dump_date, "20261001") or self.context.container_disclosures != null or
             self.in_reference or self.pre_block or self.parsed_pre or self.poem_depth != 0 or self.in_template_literal_scope or
             self.body_link_target.len != 0 or self.explicit_wiki_label != null or self.navigation_target_probe != null) return null;
         const Z = ZghDisclosure;
         const labels = ns.table_caption_disclosure_labels orelse return null;
         if (!genericDisclosureLabel(labels.expand_label) or !genericDisclosureLabel(labels.collapse_label)) return null;
+        if (pronunciation) {
+            const P = MinNanPronunciation;
+            if (!std.mem.eql(u8, labels.expand_label, "Hiàn") or !std.mem.eql(u8, labels.collapse_label, "Am") or
+                !noLiParentSourceRange(self.body_missing orelse return null, source)) return null;
+            const inner = trim(source[tag.end..pair.inner_end]);
+            if (!starts(inner, P.title ++ "\n*: ")) return null;
+            const split = std.mem.indexOf(u8, inner, "<div") orelse return null;
+            const content = inner[split..];
+            if (!starts(content, P.body ++ "\n----\n\n" ++ P.title ++ "\n** ")) return null;
+            const child = syntax.tagAt(content, 0) orelse return null;
+            const close = syntax.matchingTag(content, child) orelse return null;
+            if (close.end != content.len) return null;
+            // The summary list stays visible. Preserve the rule, dialect
+            // sublists and note boxes together in the one controlled child.
+            const summary = try self.renderBodySlice(inner[0..split], false, false, null, null);
+            const details = try self.renderBodySlice(content[child.end..close.inner_end], false, false, null, null);
+            if (summary.len == 0 or details.len == 0) return error.UncompiledPresentation;
+            const blocks = try self.a.alloc(Block, summary.len + 1);
+            @memcpy(blocks[0..summary.len], summary);
+            blocks[summary.len] = .{ .kind = .container, .container = .{ .blocks = details } };
+            const box: Container = .{
+                .style = .{ .width = .{ .length = .{ .unit = .px, .value = 500 } }, .overflow = .hidden },
+                .blocks = blocks,
+                .disclosure = .{ .content_index = @intCast(summary.len), .initially_collapsed = true,
+                    .expand_label = labels.expand_label, .collapse_label = labels.collapse_label, .placement = .float_right },
+            };
+            return if (presentation_types.validContainerHeader(box)) box else error.UncompiledPresentation;
+        }
         const opening = source[0..tag.end];
         const closed = "<div class=\"mw-collapsible mw-collapsed\" style=\"";
         const open = "<div class=\"mw-collapsible \" style=\"";
@@ -56546,7 +56632,9 @@ test "static background on one Arabic bold word preserves text paint and native 
     const bytes = try codec.encodeAlloc(a, stored);
     const decoded = try codec.decodeAlloc(a, bytes, "formatting scope", .language, .{ .heading = "English", .code = "en" });
     try std.testing.expectEqualDeep(stored, decoded);
-    for ([_][]const u8{ opening ++ "<b>حالx</b></span>", opening ++ "<b>حال</b> text</span>",
+    const spaced = try renderer.renderBody("Гарәп имләсе: " ++ opening ++ "<b>موڭ زار</b></span>");
+    try FigureProducerTest.roundtrip(a, &renderer, spaced);
+    for ([_][]const u8{ opening ++ "<b>حالx</b></span>", opening ++ "<b>حال  حال</b></span>", opening ++ "<b>حال</b> text</span>",
         "<span style='background-color:#EDF0FF;padding-left:2px'><b>حال</b></span>" }) |bad| {
         var other: Renderer = .{ .a = a, .context = .{}, .content_root = .parser_output };
         try std.testing.expectError(error.UncompiledPresentation, other.renderBody(bad));
@@ -138544,6 +138632,33 @@ const LiteralCellLink72Test = struct {
 };
 
 
+test "literal header icon requires complete source and disjoint missing ranges" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try FigureProducerTest.namespaces(a, false);
+    ns.wiki = "bewwiktionary";
+    ns.content_language = "bew";
+    ns.dump_date = "20261001";
+    const input = Renderer.list_icon ++ "[[:Sablonan:w]]";
+    const token = input[0..Renderer.list_icon.len];
+    var root: NativeInlineMotionRoot = .{ .source = .{ .bytes = input, .unknown = true } };
+    var renderer: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns }, .native_inline_motion_root = &root };
+    try std.testing.expect(renderer.literalHeaderIcon(token));
+    try std.testing.expect(!renderer.literalHeaderIcon(try a.dupe(u8, token)));
+    root.source.ranges = &.{.{ .start = token.len, .end = input.len, .occurrence = 1 }};
+    try std.testing.expect(renderer.literalHeaderIcon(token));
+    root.source.ranges = &.{.{ .start = token.len - 1, .end = input.len, .occurrence = 1 }};
+    try std.testing.expect(!renderer.literalHeaderIcon(token));
+    root.source = .{ .bytes = Renderer.book_icon, .unknown = true };
+    try std.testing.expect(!renderer.literalHeaderIcon(root.source.bytes));
+    ns.wiki = "bjnwiktionary";
+    ns.content_language = "bjn";
+    try std.testing.expect(renderer.literalHeaderIcon(root.source.bytes));
+    root.source.lost_missing_range = true;
+    try std.testing.expect(!renderer.literalHeaderIcon(root.source.bytes));
+}
+
 test "image script absence is bounded by live native source custody and clears on refusal" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
     var profile = try table_style_profile.parseForTargetAlloc(a, ".Mong span{writing-mode:vertical-lr}sup,sub{line-height:1em!important}", .screen); defer profile.deinit();
@@ -143776,6 +143891,32 @@ test "KS inflection custom caption uses the localized default labels" {
     try std.testing.expectEqualStrings("پھۄہلاوُن", policy.expand_label);
     try std.testing.expectEqualStrings("بَنٛد کٔرِو", policy.collapse_label);
     try FigureProducerTest.roundtrip(a, &renderer, blocks);
+}
+
+test "Min Nan pronunciation disclosure keeps summary list outside controlled readings" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try FigureProducerTest.namespaces(a, false);
+    ns.wiki = "zh_min_nanwiktionary";
+    ns.content_language = "nan";
+    ns.dump_date = "20261001";
+    ns.table_caption_disclosure_labels = .{ .expand_label = "Hiàn", .collapse_label = "Am" };
+    const P = Renderer.MinNanPronunciation;
+    const source = P.owner ++ "\n" ++ P.title ++ "\n*: tân\n" ++ P.body ++ "\n----\n\n" ++ P.title ++ "\n** tîn</div></div>";
+    var renderer: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+    const blocks = try renderer.renderBody(source);
+    const box = blocks[0].container orelse return error.TestUnexpectedResult;
+    const policy = box.disclosure orelse return error.TestUnexpectedResult;
+    try std.testing.expect(policy.initially_collapsed and policy.content_index > 0);
+    try std.testing.expectEqualStrings("Hiàn", policy.expand_label);
+    try std.testing.expectEqualStrings("Am", policy.collapse_label);
+    try std.testing.expect(box.style.width.?.length.value == 500 and box.style.overflow == .hidden);
+    try std.testing.expect(box.blocks[policy.content_index].container.?.blocks.len >= 2);
+    try FigureProducerTest.roundtrip(a, &renderer, blocks);
+    ns.table_caption_disclosure_labels = null;
+    var missing: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+    try std.testing.expectError(error.UncompiledPresentation, missing.renderBody(source));
 }
 
 test "KK inflection disclosure retains fixed percent declension without scrolling" {

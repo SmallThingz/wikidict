@@ -25,6 +25,29 @@ def mutate(raw, change):
 
 
 class SourceLinkBoundaryTest(unittest.TestCase):
+    def test_v11_paired_artwork_ranges(self):
+        missing = b'[[File:Absent.jpg|thumb|Missing]]'
+        ready = b'[[File:Exists.jpg|thumb|Ready]]'
+        source = missing + b'\n' + ready
+        ops = [dict(start=0, end=len(missing), media_kind='missing'),
+               dict(start=len(missing) + 1, end=len(source))]
+        page = dict(text_class_scope=True, source_element_relations=True, page_styles={},
+                    outer_context={}, figure_style_assets={},
+                    occurrences=[dict(start=0, end=len(missing), missing_content=True)])
+        validate = observed.validate_figure_style_operations
+        validate(ops, source, page, caption_bare_br=True)
+        with self.assertRaises(ValueError):
+            validate(ops, source, page)
+        for invalid in (dict(page, occurrences=[]), dict(page, source_element_relations=False),
+                        dict(page, occurrences=[dict(start=1, end=len(missing), missing_content=True)])):
+            with self.assertRaises(ValueError):
+                validate(ops, source, invalid, caption_bare_br=True)
+        with self.assertRaises(ValueError):
+            validate([ops[0], dict(ops[1], media_kind='missing')], source, page, caption_bare_br=True)
+        page.pop('figure_style_assets')
+        with self.assertRaises(ValueError):
+            validate(ops, source, page, caption_bare_br=True)
+
     def test_v11_explicit_empty_thumbnail_caption(self):
         validate = observed.validate_missing_figure_style_token
         token = b'[[File:Example.jpg|thumb|]]'

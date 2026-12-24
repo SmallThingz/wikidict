@@ -1454,7 +1454,11 @@ fn attachFigurePageObservationWithNah(a: std.mem.Allocator, codes: *encoder.blob
     }
     if (page_styles) |styles| {
         if (codes.table_styles == null) {
-            if (styles.figure_styles.len != 1 or styles.figure_styles[0].proof.range.media_kind != .missing)
+            var missing_count: usize = 0;
+            for (styles.figure_styles) |entry| {
+                if (entry.proof.range.media_kind == .missing) missing_count += 1;
+            }
+            if (missing_count != 1 or (styles.figure_styles.len > 1 and styles.figure_assets.len == 0))
                 return error.InvalidFigurePageObservations;
             codes.page_style_indexed_absence = true;
             sizing_source.source_context.?.stylesheet_absence = null;
@@ -5382,7 +5386,8 @@ fn loadLocalizedDisclosureLabels(io: std.Io, a: std.mem.Allocator, root: []const
     const ks = std.mem.eql(u8, ns.wiki, "kswiktionary") and std.mem.eql(u8, ns.content_language, "ks");
     const zgh = std.mem.eql(u8, ns.wiki, "zghwiktionary") and std.mem.eql(u8, ns.content_language, "zgh");
     const kk = std.mem.eql(u8, ns.wiki, "kkwiktionary") and std.mem.eql(u8, ns.content_language, "kk");
-    if ((!ks and !zgh and !kk) or !std.mem.eql(u8, ns.dump_date, "20261001")) return;
+    const min_nan = std.mem.eql(u8, ns.wiki, "zh_min_nanwiktionary") and std.mem.eql(u8, ns.content_language, "nan");
+    if ((!ks and !zgh and !kk and !min_nan) or !std.mem.eql(u8, ns.dump_date, "20261001")) return;
     const path = try std.fs.path.join(a, &.{ root, "interface-messages.tsv" });
     defer a.free(path);
     const held = if (captured_writer_inputs) |inputs| try inputs.hold(path, "normal-disclosure-message") else null;
@@ -5396,8 +5401,8 @@ fn loadLocalizedDisclosureLabels(io: std.Io, a: std.mem.Allocator, root: []const
     const rows = namespace_registry.interface_messages;
     var messages = try rows.parseAlloc(a, bytes, .{ .wiki = ns.wiki, .dump_date = ns.dump_date, .content_language = ns.content_language }, true);
     defer rows.deinit(a, &messages);
-    const expand = (messages.get(if (ks) "ks\tcollapsible-expand" else if (kk) "kk\tcollapsible-expand" else "zgh\tcollapsible-expand") orelse return).source_raw orelse return;
-    const collapse = (messages.get(if (ks) "ks\tcollapsible-collapse" else if (kk) "kk\tcollapsible-collapse" else "zgh\tcollapsible-collapse") orelse return).source_raw orelse return;
+    const expand = (messages.get(if (ks) "ks\tcollapsible-expand" else if (kk) "kk\tcollapsible-expand" else if (min_nan) "nan\tcollapsible-expand" else "zgh\tcollapsible-expand") orelse return).source_raw orelse return;
+    const collapse = (messages.get(if (ks) "ks\tcollapsible-collapse" else if (kk) "kk\tcollapsible-collapse" else if (min_nan) "nan\tcollapsible-collapse" else "zgh\tcollapsible-collapse") orelse return).source_raw orelse return;
     const owned = ns.arena.allocator();
     ns.table_caption_disclosure_labels = .{
         .expand_label = try owned.dupe(u8, expand),

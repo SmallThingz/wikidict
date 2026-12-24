@@ -17711,6 +17711,12 @@ test "heading content destination accepts separate authored language variant hea
     try std.testing.expectEqualStrings("toc", variants.items[0].heading_content_destination);
     const malformed = head ++ "<h2 id=\"RIB++BEN\">__NOEDITSECTION__Other</h2>";
     try std.testing.expectError(error.UncompiledPresentation, observeHeadingAnchorsAlloc(a, "entry", MissingText.untracked(malformed), .{}, null, null, null, .{}, null));
+    const dotted = head ++ "<h2 id=\"C.ORI+ORI\">__NOEDITSECTION__Zentro-oriental e oriental</h2>";
+    const regions = try observeHeadingAnchorsAlloc(a, "entry", MissingText.untracked(dotted), .{}, null, null, null, .{}, null);
+    try std.testing.expectEqualStrings("C.ORI+ORI", regions.items[1].anchor);
+    try std.testing.expectEqualStrings("toc", regions.items[0].heading_content_destination);
+    const invalid_dotted = head ++ "<h2 id=\"C..ORI+ORI\">__NOEDITSECTION__Other</h2>";
+    try std.testing.expectError(error.UncompiledPresentation, observeHeadingAnchorsAlloc(a, "entry", MissingText.untracked(invalid_dotted), .{}, null, null, null, .{}, null));
     const collision = head ++ "<h2 id=\"toc\">__NOEDITSECTION__Other</h2>";
     try std.testing.expectError(error.UncompiledPresentation, observeHeadingAnchorsAlloc(a, "entry", MissingText.untracked(collision), .{}, null, null, null, .{}, null));
 }

@@ -10,7 +10,7 @@ fn safeId(id:[]const u8) bool {
 }
 fn compoundHeadingId(id: []const u8) bool {
     if (id.len > 255 or std.mem.indexOfScalar(u8, id, '+') == null) return false;
-    var parts = std.mem.splitScalar(u8, id, '+');
+    var parts = std.mem.splitAny(u8, id, "+.");
     while (parts.next()) |part| {
         if (part.len == 0) return false;
         for (part) |c| if (!std.ascii.isUpper(c)) return false;
