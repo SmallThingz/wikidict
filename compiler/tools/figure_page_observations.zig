@@ -1825,17 +1825,24 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
                 complete_missing_figures = false;
                 at = end; continue;
             }
-            // Later closed transcription text cannot hide a File or
-            // establish an ancestor of the selected operation.
-            if (v11_missing_caption and proofs.len == 1 and at > proofs[0].range.end and
-                tag.is("font") and !tag.closing and !tag.self_closing)
-            {
+            // A closed language sample before a thumbnail or transcription
+            // after it cannot supply a File or an ancestor of the operation.
+            if (v11_missing_caption and proofs.len == 1 and tag.is("font") and !tag.closing and !tag.self_closing) {
                 const attrs = try sourceInventoryWithRepeatedClass(a, tag, false);
-                const face = attrs.get("face") orelse return invalid;
-                const size = attrs.get("size") orelse return invalid;
-                if (attrs.attributes.len != 2 or face.len == 0 or size.len != 1 or size[0] < '1' or size[0] > '7') return invalid;
-                for (face) |byte| if (!std.ascii.isAlphabetic(byte) and byte != ' ') return invalid;
+                if (attrs.attributes.len != 2) return invalid;
+                if (at > proofs[0].range.end) {
+                    const face = attrs.get("face") orelse return invalid;
+                    const size = attrs.get("size") orelse return invalid;
+                    if (face.len == 0 or size.len != 1 or size[0] < '1' or size[0] > '7') return invalid;
+                    for (face) |byte| if (!std.ascii.isAlphabetic(byte) and byte != ' ') return invalid;
+                } else {
+                    const language = attrs.get("lang") orelse return invalid;
+                    if (!line_start or wiki_tables != 0 or language.len != 2 or
+                        !std.ascii.isLower(language[0]) or !std.ascii.isLower(language[1]) or
+                        !equal(attrs.get("style") orelse return invalid, "font-size:125%")) return invalid;
+                }
                 const whole = syntax.matchingTag(source, tag) orelse return invalid;
+                if (at <= proofs[0].range.end and whole.end > proofs[0].range.start) return invalid;
                 const text = source[tag.end..whole.inner_end];
                 if (!equal(source[whole.inner_end..whole.end], "</font>") or text.len == 0 or
                     std.mem.indexOfAny(u8, text, "<>[]{}&\x00\r\n_") != null) return invalid;
@@ -2557,7 +2564,7 @@ const MissingLinkStyles = struct {
 };
 const StaticPosterStyles = struct {
     profile: []const u8,
-    responses: [3][]const u8,
+    responses: []const []const u8,
     receipt: []const u8,
     defaults: []const u8,
 };
@@ -7898,23 +7905,46 @@ const static_poster_css_sha256 = [_][]const u8{
     "da9678cb2aa52dd820774f001fdc1f5a0de05b1c84d196776e3f9d3c95650e38",
 };
 
+// The supplied Simple English page loads the combined 3D + timed media
+// bundle followed by site styles. Its oldid page supplies only the outer
+// ancestry, never the poster or its CSS.
+const simple_poster_urls = [_][]const u8{
+    "https://simple.wiktionary.org/w/load.php?lang=en&modules=ext.3d.styles%7Cext.tmh.player.styles%7Cext.wikimediamessages.styles%7Cskins.vector.icons%2Cstyles%7Cskins.vector.search.codex.styles&only=styles&skin=vector-2022",
+    "https://simple.wiktionary.org/w/load.php?lang=en&modules=site.styles&only=styles&skin=vector-2022",
+};
+const simple_poster_hashes = [_][]const u8{
+    "5d2ab0fe8bf2fc746ce9d6dd7a0d354f06785d85a5eda06004c157517329ec86",
+    "9881b9af8579ba683042c22653ce221c6654745f9ef6ddc844117788e0fe8929",
+};
+
+fn simplePosterPage(wiki: []const u8, page: RawPage) bool {
+    return equal(wiki, "simplewiktionary") and page.namespace_id == 0 and page.text_class_scope and
+        page.occurrences.len == 1 and page.occurrences[0].static_poster;
+}
+
 fn staticPosterStyles(a: A, styles: StaticPosterStyles, wiki: []const u8, defaults_sha256: [32]u8) !void {
-    if (!equal(wiki, "itwiktionary") or !equal(styles.profile, "vector_3d_stl_it_v1")) return invalid;
+    const simple = equal(wiki, "simplewiktionary");
+    if ((!simple and !equal(wiki, "itwiktionary")) or
+        !equal(styles.profile, if (simple) "vector_3d_stl_simple_v1" else "vector_3d_stl_it_v1")) return invalid;
+    const urls: []const []const u8 = if (simple) &simple_poster_urls else &static_poster_urls;
+    const hashes: []const []const u8 = if (simple) &simple_poster_hashes else &static_poster_css_sha256;
+    if (styles.responses.len != urls.len) return invalid;
+    const language: []const u8 = if (simple) "en" else "it";
     var actual: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(styles.defaults, &actual, .{});
     if (!std.mem.eql(u8, &actual, &defaults_sha256)) return invalid;
     const defaults = try json(a, styles.defaults);
     const options = try field(try field(defaults, "query"), "defaultoptions");
     if (!equal(try string(defaults, "wiki"), wiki) or !equal(try string(options, "skin"), "vector-2022") or
-        !equal(try string(options, "language"), "it") or !equal(try string(options, "vector-theme"), "day")) return invalid;
+        !equal(try string(options, "language"), language) or !equal(try string(options, "vector-theme"), "day")) return invalid;
     const receipt = try json(a, styles.receipt);
     if (receipt != .object or receipt.object.count() != 2 or try field(receipt, "core") != .null) return invalid;
     const sources = try field(receipt, "sources");
-    if (sources != .array or sources.array.items.len != 3) return invalid;
-    for (styles.responses, sources.array.items, static_poster_urls, static_poster_css_sha256, 0..) |response, source, url, expected, index| {
+    if (sources != .array or sources.array.items.len != urls.len) return invalid;
+    for (styles.responses, sources.array.items, urls, hashes, 0..) |response, source, url, expected, index| {
         if (!digestMatches(response, expected)) return invalid;
         try descriptor(response, source);
-        const path = try std.fmt.allocPrint(a, "served:it-stl-head-stylesheet-{d}:it:vector-2022", .{index + 1});
+        const path = try std.fmt.allocPrint(a, "served:{s}-stl-head-stylesheet-{d}:{s}:vector-2022", .{ if (simple) "simple" else "it", index + 1, language });
         if (try number(source, "status") != 200 or !equal(try string(source, "url"), url) or
             !equal(try string(source, "final_url"), url) or !equal(try string(source, "source_path"), path)) return invalid;
         const content_type = try string(try field(source, "headers"), "content-type");
@@ -7924,7 +7954,10 @@ fn staticPosterStyles(a: A, styles: StaticPosterStyles, wiki: []const u8, defaul
 }
 fn staticPosterHeadContext(a: A, head: []const u8, content_language: []const u8) !void {
     const observed = try observedOuterPrefix(a, head, false);
-    if (!equal(content_language, "it") or observed.ancestors.len != 2) return invalid;
+    const simple = equal(content_language, "en");
+    const urls: []const []const u8 = if (simple) &simple_poster_urls else &static_poster_urls;
+    const origin: []const u8 = if (simple) "https://simple.wiktionary.org" else "https://it.wiktionary.org";
+    if ((!simple and !equal(content_language, "it")) or observed.ancestors.len != 2) return invalid;
     const root = observed.ancestors[0].attributes;
     const body = observed.ancestors[1].attributes;
     if (root.attributes.len != 3 or !equal(root.get("class") orelse "", static_poster_root_classes) or
@@ -7957,31 +7990,33 @@ fn staticPosterHeadContext(a: A, head: []const u8, content_language: []const u8)
             var stylesheet = false;
             while (rels.next()) |rel| if (std.ascii.eqlIgnoreCase(rel, "stylesheet")) { if (stylesheet) return invalid; stylesheet = true; };
             if (stylesheet) {
-                if (styles == static_poster_urls.len) return invalid;
+                if (styles == urls.len) return invalid;
                 const href = inv.get("href") orelse return invalid;
-                const url = if (std.mem.startsWith(u8, href, "/w/")) try std.mem.concat(a, u8, &.{"https://it.wiktionary.org", href}) else href;
-                if (!equal(url, static_poster_urls[styles])) return invalid;
+                const url = if (std.mem.startsWith(u8, href, "/w/")) try std.mem.concat(a, u8, &.{origin, href}) else href;
+                if (!equal(url, urls[styles])) return invalid;
                 for (inv.attributes) |attr| if (!equal(attr.name, "rel") and !equal(attr.name, "href")) return invalid;
                 styles += 1;
             }
         }
         at = tag.end;
     }
-    if (styles != static_poster_urls.len) return invalid;
+    if (styles != urls.len) return invalid;
 }
 fn staticPosterPageContext(a: A, ns: *const namespaces.Registry, page: RawPage, html: []const u8) !void {
     const response = try json(a, page.response);
     try staticPosterHeadContext(a, try string(try field(response, "parse"), "headhtml"), ns.content_language);
-    try staticPosterOuterContext(a, page.outer_context orelse return invalid);
+    const simple = equal(ns.wiki, "simplewiktionary");
+    if (!equal(ns.content_language, if (simple) "en" else "it") or (simple and !simplePosterPage(ns.wiki, page))) return invalid;
+    try staticPosterOuterContext(a, page.outer_context orelse return invalid, simple);
     try staticPosterBodyContext(a, html);
 }
 
-// This policy was checked against the complete three-response serving set and
+// This policy was checked against the complete edition-specific serving set and
 // this exact insertion chain. Minimum class membership is insufficient here.
-fn staticPosterOuterContext(a: A, outer: RawOuterContext) !void {
-    if (!equal(outer.profile, "mediawiki-vector-2022-1.48.0-wmf.4")) return invalid;
+fn staticPosterOuterContext(a: A, outer: RawOuterContext, simple: bool) !void {
+    if (!equal(outer.profile, if (simple) "mediawiki-vector-2022-1.48.0-wmf.9" else "mediawiki-vector-2022-1.48.0-wmf.4")) return invalid;
     const observed = try observedOuterPrefix(a, outer.response, true);
-    if (!equal(observed.generator, "MediaWiki 1.48.0-wmf.4") or observed.ancestors.len != 8) return invalid;
+    if (!equal(observed.generator, if (simple) "MediaWiki 1.48.0-wmf.9" else "MediaWiki 1.48.0-wmf.4") or observed.ancestors.len != 8) return invalid;
     const full_root_classes = "client-nojs vector-feature-language-in-header-enabled vector-feature-language-in-main-menu-disabled vector-feature-language-in-main-page-header-disabled vector-feature-page-tools-pinned-disabled vector-feature-toc-pinned-clientpref-1 vector-feature-main-menu-pinned-disabled vector-feature-limited-width-clientpref-1 vector-feature-limited-width-content-enabled vector-feature-custom-font-size-clientpref-1 vector-feature-appearance-pinned-clientpref-1 skin-theme-clientpref-day vector-sticky-header-enabled vector-toc-available skin-thumbsize-clientpref-standard skin-underline-clientpref-browser";
     if (!equal(observed.ancestors[0].attributes.get("class") orelse "", full_root_classes)) return invalid;
     const tags = [_][]const u8{ "div", "div", "div", "main", "div", "div" };
@@ -12038,7 +12073,7 @@ fn observedOuterContextForMissing(a: A, ns: *const namespaces.Registry, page: Ra
         "MediaWiki 1.48.0-wmf.6"
     else if (equal(outer.profile, "mediawiki-vector-2022-1.48.0-wmf.9") and
         missing_direction == null and outer.selected_body == null and outer.current_identity == null and
-        page.request.len != 0 and page.page_styles != null and
+        page.request.len != 0 and (page.page_styles != null or simplePosterPage(ns.wiki, page)) and
         page.missing_head_context == null and page.authored_head_context == null)
         "MediaWiki 1.48.0-wmf.9"
     else if (suppliedScreen(page)) screen: {
@@ -12554,6 +12589,27 @@ test "EL height HTML refuses changed axes classes style and duplicate image auth
     }
     const duplicate = try std.mem.concat(a,u8,&.{html,html});
     try std.testing.expectError(error.InvalidFigurePageObservations,observedImages(a,&ns,duplicate,document.pages[0].occurrences));
+}
+
+test "v11 missing thumbnail permits closed language sample before file only" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, @embedFile("testdata/figure-page-observations/th-missing-width/namespace-registry.tsv")); defer ns.deinit();
+    const suffix = "\n[[File:Absent.png|thumb|Caption]]";
+    const sample = "<font lang=\"ja\" style=\"font-size:125%\">い</font>";
+    const body = sample ++ suffix;
+    const selected = [_]FigureStyleRange{.{ .start = sample.len + 1, .end = body.len, .media_kind = .missing }};
+    _ = try figureStyleFlowSourceProofsIn(a, &ns, body, &selected, false, true);
+    try std.testing.expectError(invalid, figureStyleFlowSourceProofsIn(a, &ns, body, &selected, false, false));
+    for ([_][]const u8{
+        "<font lang='ja' style='font-size:125%'>い",
+        "<font lang='ja' style='font-size:125%'>[[File:B.png]]</font>",
+        "<font lang='ja' style='display:none'>い</font>",
+        "<font lang='ja' style='font-size:125%' id='sample'>い</font>",
+    }) |bad| {
+        const changed = try std.mem.concat(a, u8, &.{ bad, suffix });
+        const range = [_]FigureStyleRange{.{ .start = bad.len + 1, .end = changed.len, .media_kind = .missing }};
+        try std.testing.expectError(invalid, figureStyleFlowSourceProofsIn(a, &ns, changed, &range, false, true));
+    }
 }
 
 test "missing Book authored widths bind exact source options and observed Figure classes" {
@@ -13373,6 +13429,14 @@ test "static STL Book head context binds exact stylesheet order and source defau
     const head = try std.fmt.allocPrint(a,
         "<!DOCTYPE html><html class=\"{s}\" lang=\"it\" dir=\"ltr\"><head><meta name=\"generator\" content=\"MediaWiki current observation\"><link rel=\"stylesheet\" href=\"{s}\"><link rel=\"stylesheet\" href=\"{s}\"><link rel=\"stylesheet\" href=\"{s}\"></head><body class=\"mediawiki ltr sitedir-ltr mw-hide-empty-elt action-view skin-vector-2022 ns-0 ns-subject mw-editable page-prova rootpage-prova skin--responsive skin-vector skin-vector-search-vue\">",
         .{static_poster_root_classes, hrefs[0], hrefs[1], hrefs[2]});
+    const simple_head = try std.fmt.allocPrint(a,
+        "<!DOCTYPE html><html class=\"{s}\" lang=\"en\" dir=\"ltr\"><head><meta name=\"generator\" content=\"MediaWiki 1.48.0-wmf.9\"><link rel=\"stylesheet\" href=\"{s}\"><link rel=\"stylesheet\" href=\"{s}\"></head><body class=\"mediawiki ltr sitedir-ltr mw-hide-empty-elt action-view skin-vector-2022 ns-0 ns-subject mw-editable page-connector rootpage-connector skin--responsive skin-vector skin-vector-search-vue\">",
+        .{ static_poster_root_classes, try std.mem.replaceOwned(u8, a, simple_poster_urls[0], "&", "&amp;"),
+            try std.mem.replaceOwned(u8, a, simple_poster_urls[1], "&", "&amp;") });
+    try staticPosterHeadContext(a, simple_head, "en");
+    try std.testing.expectError(invalid, staticPosterHeadContext(a, simple_head, "it"));
+    const swapped = try std.mem.replaceOwned(u8, a, simple_head, "simple.wiktionary.org", "it.wiktionary.org");
+    try std.testing.expectError(invalid, staticPosterHeadContext(a, swapped, "en"));
     try staticPosterHeadContext(a, head, "it");
     for ([_][2][]const u8{
         .{"skin-theme-clientpref-day", "skin-theme-clientpref-night"},
@@ -16538,7 +16602,7 @@ test "v9 independently validates existing served Missing page styles and withhol
     var files = try F.registry(a, &ns); defer files.deinit();
     var doc = try F.document(a);
     const poster_styles = doc.static_poster_styles.?;
-    const served: MissingServedSet = .{ .responses = &poster_styles.responses, .receipt = poster_styles.receipt };
+    const served: MissingServedSet = .{ .responses = poster_styles.responses, .receipt = poster_styles.receipt };
     doc.missing_link_styles = .{ .profile = missing_observed_set_profile, .defaults = poster_styles.defaults, .served_set = served };
     const pages = try a.dupe(RawPage, doc.pages); doc.pages = pages; pages[0].page_styles = served;
     const encoded = try F.bytes(a, doc);

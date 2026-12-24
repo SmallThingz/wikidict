@@ -24,6 +24,37 @@ def mutate(raw, change):
     return observed.encoded(value)
 
 
+class StaticPosterStylesTest(unittest.TestCase):
+    def test_simple_poster_requires_ordered_english_css_and_defaults(self):
+        from unittest.mock import patch
+
+        wiki = 'simplewiktionary'
+        defaults = observed.encoded(dict(wiki=wiki, query=dict(defaultoptions={
+            'skin': 'vector-2022', 'vector-theme': 'day', 'language': 'en'})))
+        # Keep the production CSS hashes pinned. Only this synthetic fixture
+        # substitutes tiny responses for the two served stylesheet bodies.
+        sheets = ['.mw-3d-wrapper{position:relative}', '.thumbinner{min-width:100px}']
+        pins = [(observed.digest(text.encode()), url) for text, (_, url) in
+                zip(sheets, observed.SIMPLE_POSTER_STYLES, strict=True)]
+        sources = [dict(url=url, final_url=url, sha256=digest, bytes=len(sheets[i]), status=200,
+                        headers={'content-type': 'text/css'},
+                        source_path=f'served:simple-stl-head-stylesheet-{i + 1}:en:vector-2022')
+                   for i, (digest, url) in enumerate(pins)]
+        styles = dict(profile='vector_3d_stl_simple_v1', responses=sheets, defaults=defaults.decode(),
+                      receipt=json.dumps(dict(core=None, sources=sources)))
+        with patch.object(observed, 'SIMPLE_POSTER_STYLES', pins):
+            observed.validate_static_poster_styles(styles, defaults, wiki)
+            for changed in (dict(profile=observed.STATIC_POSTER_PROFILE), dict(responses=sheets[::-1]),
+                            dict(responses=sheets[:1]), dict(receipt=styles['receipt'].replace(':en:', ':it:'))):
+                with self.assertRaises(ValueError):
+                    observed.validate_static_poster_styles(styles | changed, defaults, wiki)
+            with self.assertRaises(ValueError):
+                observed.validate_static_poster_styles(styles, defaults, 'itwiktionary')
+            wrong = defaults.replace(b'"en"', b'"it"')
+            with self.assertRaises(ValueError):
+                observed.validate_static_poster_styles(styles | dict(defaults=wrong.decode()), wrong, wiki)
+
+
 class IdenticalMissingPairTest(unittest.TestCase):
     def test_ordered_pair(self):
         token = b'[[File:a.jpg|thumb|Name]]'

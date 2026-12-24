@@ -3128,8 +3128,13 @@ pub const Registry = struct {
                     // Italian WMF5 87f + ThreeD43498 keeps the same STL handler,
                     // thumbnail wrapper, badge and parser style hook as f458 +
                     // ThreeD59f. This covers only the selected static poster.
+                    // Simple's WMF9 stream authenticates ThreeD 490b98a8.
+                    // Its full-page observation separately proves the PNG,
+                    // checked 4:3 box, wrapper, label and stylesheet set.
                     const poster_epoch = equal(batch_core, current_core) or
-                        (italian_wmf5_document and equal(batch_core, wmf5_imageinfo_core));
+                        (italian_wmf5_document and equal(batch_core, wmf5_imageinfo_core)) or
+                        (wmf9 and equal(batch_core, wmf9_core) and equal(ns.wiki, "simplewiktionary") and
+                            equal(ns.content_language, "en") and equal(ns.dump_date, "20261001"));
                     const proven = gif and poster_epoch and
                         fact.state == .unsupported and width == 5120 and height == 2880 and
                         std.ascii.endsWithIgnoreCase(fact.canonical_file, ".stl");

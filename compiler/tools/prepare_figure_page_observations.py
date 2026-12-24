@@ -23,6 +23,7 @@ MAX_MANIFEST = 1024 * 1024
 # These exact packers emitted this same contract before verification changed.
 # Keep their generator attribution and fully replay the unmodified captures.
 COMPATIBLE_PACKERS = (
+    '0afb84611b5742a3b36428a142801a2fa5b5bc3f770a8f443620ba9945fd4a28',
     '9561332217de19075292d76984f07b01e72b982663575d545ee00f3f4194310f',
     '193045ffcfa1577eb2affd0d0b28b02e6dc2797499434ec90bcf8e59c7d8327b',
     '84366ca6e1854caed3988118f1161554de2863275c9568a2800b6daf59108608',
@@ -355,22 +356,34 @@ STATIC_POSTER_STYLES = (
 )
 
 
+SIMPLE_POSTER_STYLES = (
+    ('5d2ab0fe8bf2fc746ce9d6dd7a0d354f06785d85a5eda06004c157517329ec86',
+     'https://simple.wiktionary.org/w/load.php?lang=en&modules=ext.3d.styles%7Cext.tmh.player.styles%7Cext.wikimediamessages.styles%7Cskins.vector.icons%2Cstyles%7Cskins.vector.search.codex.styles&only=styles&skin=vector-2022'),
+    ('9881b9af8579ba683042c22653ce221c6654745f9ef6ddc844117788e0fe8929',
+     'https://simple.wiktionary.org/w/load.php?lang=en&modules=site.styles&only=styles&skin=vector-2022'),
+)
+
+
 def validate_static_poster_styles(value, defaults, wiki):
+    if wiki == 'simplewiktionary':
+        expected_profile, styles, site, lang = 'vector_3d_stl_simple_v1', SIMPLE_POSTER_STYLES, 'simple', 'en'
+    else:
+        expected_profile, styles, site, lang = STATIC_POSTER_PROFILE, STATIC_POSTER_STYLES, 'it', 'it'
     # Package the exact closed observation set. Native Book still owns complete
     # source/HTML/cascade applicability and Registry/file/message qualification.
     if (not isinstance(value, dict) or set(value) != {'profile', 'responses', 'receipt', 'defaults'} or
-            value.get('profile') != STATIC_POSTER_PROFILE or wiki != 'itwiktionary' or
-            not isinstance(value.get('responses'), list) or len(value['responses']) != 3 or
+            value.get('profile') != expected_profile or wiki not in ('itwiktionary', 'simplewiktionary') or
+            not isinstance(value.get('responses'), list) or len(value['responses']) != len(styles) or
             any(not isinstance(raw, str) or not 0 < len(raw.encode()) <= MAX_RESPONSE
                 for raw in [*value['responses'], value.get('receipt'), value.get('defaults')]) or
             value['defaults'].encode() != defaults):
         raise ValueError('Invalid static-poster stylesheet context')
     receipt = decode(value['receipt'])
     if (not isinstance(receipt, dict) or set(receipt) != {'core', 'sources'} or receipt['core'] is not None or
-            not isinstance(receipt['sources'], list) or len(receipt['sources']) != 3):
+            not isinstance(receipt['sources'], list) or len(receipt['sources']) != len(styles)):
         raise ValueError('Invalid static-poster stylesheet receipt')
     for index, (response, source, (expected_hash, expected_url)) in enumerate(
-            zip(value['responses'], receipt['sources'], STATIC_POSTER_STYLES), 1):
+            zip(value['responses'], receipt['sources'], styles), 1):
         raw = response.encode()
         if not isinstance(source, dict) or digest(raw) != expected_hash:
             raise ValueError('Unreviewed static-poster stylesheet bytes')
@@ -378,14 +391,14 @@ def validate_static_poster_styles(value, defaults, wiki):
         headers = source.get('headers')
         if (type(source.get('status')) is not int or source['status'] != 200 or
                 source.get('url') != expected_url or source.get('final_url') != expected_url or
-                source.get('source_path') != f'served:it-stl-head-stylesheet-{index}:it:vector-2022' or
+                source.get('source_path') != f'served:{site}-stl-head-stylesheet-{index}:{lang}:vector-2022' or
                 not isinstance(headers, dict) or not isinstance(headers.get('content-type'), str) or
                 headers['content-type'].split(';')[0].strip() != 'text/css'):
             raise ValueError('Wrong static-poster stylesheet request or response')
     selected = decode(defaults)
     options = selected.get('query', {}).get('defaultoptions', {})
     if (selected.get('wiki') != wiki or options.get('skin') != 'vector-2022' or
-            options.get('language') != 'it' or options.get('vector-theme') != 'day'):
+            options.get('language') != lang or options.get('vector-theme') != 'day'):
         raise ValueError('Wrong static-poster stylesheet default context')
 
 
@@ -1035,7 +1048,10 @@ def validate_outer_context(value, page, wiki, parsed, *, literal_region=False):
     if (not literal_region and isinstance(value, dict) and
             value.get('profile') == 'mediawiki-vector-2022-1.48.0-wmf.9' and
             set(value) == {'profile', 'receipt', 'response'} and
-            page.get('request') and page.get('page_styles') is not None and
+            page.get('request') and (page.get('page_styles') is not None or (
+                wiki == 'simplewiktionary' and page.get('text_class_scope') is True and
+                page.get('namespace_id') == 0 and len(page.get('occurrences', [])) == 1 and
+                isinstance(page['occurrences'][0], dict) and page['occurrences'][0].get('static_poster') is True)) and
             page.get('missing_head_context') is None and page.get('authored_head_context') is None):
         generator = 'MediaWiki 1.48.0-wmf.9'
     sd_ready = not literal_region and isinstance(value, dict) and selected_sd_ready_outer(wiki, page, value)
@@ -2569,7 +2585,9 @@ def validate_document(raw, namespace, defaults):
                     type(poster) is not bool or
                     (poster and (not poster_contract or not text_scope or page['namespace_id'] != 0 or
                                  page.get('outer_context') is None or
-                                 page['outer_context'].get('profile') != 'mediawiki-vector-2022-1.48.0-wmf.4' or
+                                 page['outer_context'].get('profile') != (
+                                     'mediawiki-vector-2022-1.48.0-wmf.9' if doc['wiki'] == 'simplewiktionary'
+                                     else 'mediawiki-vector-2022-1.48.0-wmf.4') or
                                  item.get('width') or item.get('anchor_attributes') or item.get('height', False))) or
                     type(item.get('height', False)) is not bool or
                     (item.get('height', False) and (item.get('width') or item.get('anchor_attributes'))) or
