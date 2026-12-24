@@ -139,7 +139,18 @@ _PREVIOUS_PREPARERS = ('d7269c44f12e95f2f73768f5c53b203a14b400f6c0264dfd09665cb2
 
 
 def compatible_producer(old, current):
-    return old == current or any(old == {**current, Path(__file__).name:version} for version in _PREVIOUS_PREPARERS)
+    if old == current:
+        return True
+    # The SQL mirror option changed transport only. The selected manifest,
+    # verified SQL, parser and writer identities must still match exactly.
+    downloader = 'download_wiktionaries.py'
+    preparer = Path(__file__).name
+    previous = '326b5ddffbb701a8a61a5805ddb760261731effb3dcaf08a506dd4a6d55cf2e8'
+    if any(old == {**current, preparer: version} for version in (*_PREVIOUS_PREPARERS, previous)):
+        return True
+    return (current.get(downloader) == 'f432bf071d54933aa365817503eb60251dc71179c818d2d36db619a70a0ecbc8'
+            and old == {**current, preparer: previous,
+                        downloader: 'd29c38550b57b92810aae1ff85f29f3b8bd8a65dc1c9f5e1228ad2c2bc95cf86'})
 
 
 _TREE_HEADER = b"# CategoryTree v2: category_db_key\tscope(main|pages)\tmember_titles...\n"

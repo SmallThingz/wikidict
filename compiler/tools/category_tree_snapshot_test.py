@@ -35,6 +35,17 @@ def sql_dump(path, table, columns, records):
 
 
 class CategorySnapshotTest(unittest.TestCase):
+    def test_sql_mirror_transport_preserves_only_the_known_category_producer(self):
+        key = 'download_wiktionaries.py'
+        current = {key: 'f432bf071d54933aa365817503eb60251dc71179c818d2d36db619a70a0ecbc8',
+                   'prepare_auxiliary_snapshots.py': 'new', 'category_tree_snapshot.py': 'writer'}
+        old = {**current, key: 'd29c38550b57b92810aae1ff85f29f3b8bd8a65dc1c9f5e1228ad2c2bc95cf86',
+               'prepare_auxiliary_snapshots.py': '326b5ddffbb701a8a61a5805ddb760261731effb3dcaf08a506dd4a6d55cf2e8'}
+        self.assertTrue(preparer.compatible_producer(old, current))
+        for name in old:
+            self.assertFalse(preparer.compatible_producer({**old, name: 'other'}, current))
+        self.assertFalse(preparer.compatible_producer(old, {**current, key: 'other'}))
+
     def setUp(self):
         self.scratch = Path(__file__).resolve().parents[2] / '.tmp'
         self.scratch.mkdir(exist_ok=True)
