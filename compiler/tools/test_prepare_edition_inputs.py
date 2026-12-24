@@ -45,6 +45,28 @@ class EditionInputsTests(unittest.TestCase):
         # SQL ImageInfo has its own API and tuple verification suite.
         self.figure = self.enterContext(patch.object(prep.figures, 'prepare_for_build', return_value={}))
 
+    def test_dated_project_rename_requires_paired_live_aliases(self):
+        api = self.api['query']
+        api['general']['wikiid'] = 'madwiktionary'
+        inventory = list(api['namespaces'].values())
+        for ns, prefix, canonical in ((4, '', 'Project'), (5, "Pakanḍhâ'ânna ", 'Project talk')):
+            row = dict(id=ns, name=prefix + "Wikioca'", canonical=canonical, case='case-sensitive')
+            api['namespaces'][str(ns)] = row
+            inventory.append(dict(row, name=prefix + 'Wikikamus'))
+            api['namespacealiases'].append(dict(id=ns, alias=prefix + 'Wikikamus'))
+        def render(date='20261001'):
+            return prep.namespaces.render('madwiktionary', date, api, inventory)
+        data, roles = render()
+        self.assertEqual(roles['4']['name'], 'Wikikamus')
+        self.assertIn(b"Wikioca'", data)
+        self.assertEqual(api['namespaces']['4']['name'], "Wikioca'")
+        with self.assertRaises(ValueError): render('20260901')
+        api['namespaces']['4']['case'] = 'first-letter'
+        with self.assertRaises(ValueError): render()
+        api['namespaces']['4']['case'] = 'case-sensitive'
+        api['namespacealiases'].pop()
+        with self.assertRaises(ValueError): render()
+
     def make_inputs(self):
         ns = {str(key): dict(id=key, name=name, canonical=name, case='case-sensitive')
               for key, name in ((0, ''), (10, 'Template'), (14, 'Category'))}
@@ -89,6 +111,19 @@ class EditionInputsTests(unittest.TestCase):
             prep.main([str(self.downloads), self.wiki, self.digest, '--output', str(self.output),
                        '--primary-sources', str(self.primary)])
         return json.loads(output.getvalue().splitlines()[-1])
+
+    def test_reuse_verified_pre_rename_registry_without_rewriting_provenance(self):
+        self.run_cli()
+        path = self.root / 'namespace-registry.manifest.json'
+        prior = json.loads(path.read_text())
+        prior['generator_sha256'] = '31986aee35996a443f9d56c1b618d878030f832638aabb51bfd3cdc41addd5ef'
+        path.write_text(json.dumps(prior))
+        self.assertEqual(prep.namespaces.build(self.root), prior)
+        self.assertEqual(path.read_text(), json.dumps(prior))
+        for field in ('output_sha256', 'generator_sha256', 'semantic_policy_sha256'):
+            path.write_text(json.dumps(dict(prior, **{field: '0' * 64})))
+            with self.assertRaisesRegex(ValueError, 'provenance differs'):
+                prep.namespaces.build(self.root)
 
     def test_offline_replay_and_builder_flags(self):
         flags = self.run_cli()

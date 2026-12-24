@@ -70,16 +70,28 @@ def render(wiki,date,api,inventory):
         if type(ns) is not int or ns in dated:raise ValueError('Invalid or duplicate dated namespace ID')
         dated[ns]=record
     if not dated or set(dated)!=set(byid):raise ValueError('Dated XML and API namespace ID sets disagree')
-    for record in inventory:
-        actual=byid.get(record['id'])
-        if actual is None or actual.get('name',actual.get('*',''))!=record['name'] or actual.get('case')!=record['case']:
-            raise ValueError('Dated XML and current namespace capture disagree')
     alias_by_id={ns:[] for ns in byid}
     for row in aliases:
         if not isinstance(row,dict) or type(row.get('id')) is not int or row['id'] not in byid:raise ValueError('Invalid namespace alias target')
         name=field(row.get('alias',row.get('*')))
         if not name:raise ValueError('Empty namespace alias')
         alias_by_id[row['id']].append(name)
+    # Preserve dated project names only if both are still exact aliases of
+    # their original IDs. Keep the new project spellings as input aliases.
+    renamed={4:('Wikikamus',"Wikioca'",'Project'),5:("Pakanḍhâ'ânna Wikikamus","Pakanḍhâ'ânna Wikioca'",'Project talk')}
+    changes={ns for ns,row in byid.items() if row.get('name',row.get('*',''))!=dated[ns]['name']}
+    if changes:
+        if (wiki,date)!=('madwiktionary','20261001') or changes!=set(renamed):
+            raise ValueError('Dated XML and current namespace capture disagree')
+        for ns,(old,new,canonical) in renamed.items():
+            row=byid[ns]
+            if (dated[ns]['name']!=old or row.get('name')!=new or row.get('canonical')!=canonical
+                    or old not in alias_by_id[ns] or any(old in names or new in names for other,names in alias_by_id.items() if other!=ns)):
+                raise ValueError('Unverified project namespace rename')
+            byid[ns]=dict(row,name=old)
+            alias_by_id[ns]=[name for name in alias_by_id[ns] if name!=old]+[new]
+    if any(row.get('case')!=dated[ns]['case'] for ns,row in byid.items()):
+        raise ValueError('Dated XML and current namespace capture disagree')
     for row in byid.values():
         for name in (row.get('name',row.get('*','')),row.get('canonical',row.get('name',row.get('*',''))),*alias_by_id[row['id']]):
             field(name)
@@ -117,8 +129,16 @@ def build(capture):
               'supplementary_api_scope':record['siteinfo_temporal_scope'],'source_dump_files':[record['source_xml']],'roles':roles}
     target=capture/'namespace-registry.tsv';provenance=capture/'namespace-registry.manifest.json'
     if target.exists() and target.read_bytes()!=output:raise ValueError('Existing registry differs; use a new capture/output directory')
-    if provenance.exists() and json.loads(provenance.read_text())!=manifest:raise ValueError('Existing registry provenance differs; use a new capture/output directory')
-    if target.exists() and provenance.exists():return manifest
+    if provenance.exists():
+        prior=json.loads(provenance.read_text())
+        # Preserve the recorded generator only for complete, byte-identical
+        # projections made before or during the project name migration.
+        if target.exists() and isinstance(prior,dict) and prior.get('generator_sha256') in (
+                '31986aee35996a443f9d56c1b618d878030f832638aabb51bfd3cdc41addd5ef',
+                'dfe12658788172d56f094bb79b984465ce23799f024ca50f34e4b8c656a13fec'):
+            manifest['generator_sha256']=prior['generator_sha256']
+        if prior!=manifest:raise ValueError('Existing registry provenance differs; use a new capture/output directory')
+        if target.exists():return manifest
     temp=target.with_suffix('.part');temp.write_bytes(output);os.replace(temp,target)
     temp=provenance.with_suffix('.part');temp.write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n');os.replace(temp,provenance)
     return manifest
