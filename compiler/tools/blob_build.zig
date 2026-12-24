@@ -5352,6 +5352,34 @@ fn loadBewCaptionDisclosureSources(
     return true;
 }
 
+// ZGH translation and KS inflection DIVs provide the visible caption, but leave the
+// two state labels to the edition's localized MediaWiki interface.
+fn loadLocalizedDisclosureLabels(io: std.Io, a: std.mem.Allocator, root: []const u8, ns: *namespace_registry.Registry) !void {
+    const ks = std.mem.eql(u8, ns.wiki, "kswiktionary") and std.mem.eql(u8, ns.content_language, "ks");
+    const zgh = std.mem.eql(u8, ns.wiki, "zghwiktionary") and std.mem.eql(u8, ns.content_language, "zgh");
+    if ((!ks and !zgh) or !std.mem.eql(u8, ns.dump_date, "20261001")) return;
+    const path = try std.fs.path.join(a, &.{ root, "interface-messages.tsv" });
+    defer a.free(path);
+    const held = if (captured_writer_inputs) |inputs| try inputs.hold(path, "normal-disclosure-message") else null;
+    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(64 * 1024 * 1024)) catch |err| {
+        if (held) |record| captured_writer_inputs.?.fail(record, err) catch {};
+        if (err == error.FileNotFound) return;
+        return err;
+    };
+    defer a.free(bytes);
+    if (held) |record| try captured_writer_inputs.?.acceptBytes(record, bytes);
+    const rows = namespace_registry.interface_messages;
+    var messages = try rows.parseAlloc(a, bytes, .{ .wiki = ns.wiki, .dump_date = ns.dump_date, .content_language = ns.content_language }, true);
+    defer rows.deinit(a, &messages);
+    const expand = (messages.get(if (ks) "ks\tcollapsible-expand" else "zgh\tcollapsible-expand") orelse return).source_raw orelse return;
+    const collapse = (messages.get(if (ks) "ks\tcollapsible-collapse" else "zgh\tcollapsible-collapse") orelse return).source_raw orelse return;
+    const owned = ns.arena.allocator();
+    ns.table_caption_disclosure_labels = .{
+        .expand_label = try owned.dupe(u8, expand),
+        .collapse_label = try owned.dupe(u8, collapse),
+    };
+}
+
 fn loadTableCaptionDisclosureLabels(
     a: std.mem.Allocator,
     namespaces: *namespace_registry.Registry,
@@ -7302,6 +7330,7 @@ fn runBlobBuild(io: std.Io, a: std.mem.Allocator, args: []const []const u8, opti
     const site_mainpage = try loadSiteMainPage(io, a, options.expander_root, &namespaces);
     try loadManualAutomaticIdentity(io, a, options.expander_root, &namespaces, page_index.bytes, title_index);
     try loadTableCaptionDisclosureLabels(a, &namespaces, &dump, page_index.bytes, title_index);
+    try loadLocalizedDisclosureLabels(io, a, options.expander_root, &namespaces);
     defer if (site_mainpage) |site| a.free(site.title);
     var setup_sizing_started: ?ParentProfileStamp = if (profile_enabled) ParentProfileStamp.now(io) else null;
     errdefer if (setup_sizing_started) |started| {

@@ -31585,6 +31585,76 @@ pub const Renderer = struct {
         }
     };
 
+    const KsInflection = struct {
+        const owner = "<div class=\"mw-collapsible mw-collapsed\" style=\"padding: 4px; border: 1px solid #a2a9b1; text-align: center; font-size: 95%;width:30%;\">";
+        const title = "<div style=\"line-height: 1.6em; font-weight: bold; background-color: #ccf;\"><div style=\"margin: 0 4em\">";
+        const body = "<div class=\"mw-collapsible-content\" style=\"font-size: 100%;\">";
+    };
+
+    const ZghDisclosure = struct {
+        const translations = "margin-top: 5px; border: 1px solid var(--border-color-base, #a2a9b1);";
+        const related = "margin-bottom: 5px; border: 1px solid #aaa;";
+        const title = "<div class=\"mw-collapsible-title\" style=\"padding: 10px; background-color: var(--background-color-interactive-subtle--active, #dadde3); color: var(--color-base, #202122); text-align: left; line-height: 1em; font-weight: bold; font-size: 80%;\">";
+        const body = "<div class=\"mw-collapsible-content\" style=\"background-color: var(--background-color-warning-subtle, #fdf2d5); text-align: left; border-top: 1px solid var(--border-color-base, #a2a9b1);\">";
+        const related_title = "<div class=\"mw-collapsible-title\" style=\"padding: 10px; background-color: #efefef; text-align: left; line-height: 1em; font-weight: bold; font-size: 80%; \">";
+        const related_body = "<div class=\"mw-collapsible-content\" style=\"background-color: #f7f8ff; text-align: left; border-top: 1px solid #aaa;\">";
+    };
+
+    fn localizedDivDisclosure(self: *Renderer, source: []const u8, tag: syntax.Tag, pair: syntax.Pair) Error!?Container {
+        if (!tag.is("div") or source.len > 65536 or !std.mem.startsWith(u8, source, "<div class=\"mw-collapsible ")) return null;
+        const ns = self.context.namespace_catalog orelse return null;
+        const ks = std.mem.eql(u8, ns.wiki, "kswiktionary") and std.mem.eql(u8, ns.content_language, "ks");
+        const zgh = std.mem.eql(u8, ns.wiki, "zghwiktionary") and std.mem.eql(u8, ns.content_language, "zgh");
+        if ((!ks and !zgh) or
+            !std.mem.eql(u8, ns.dump_date, "20261001") or self.context.container_disclosures != null or
+            self.in_reference or self.pre_block or self.parsed_pre or self.poem_depth != 0 or self.in_template_literal_scope or
+            self.body_link_target.len != 0 or self.explicit_wiki_label != null or self.navigation_target_probe != null) return null;
+        const Z = ZghDisclosure;
+        const labels = ns.table_caption_disclosure_labels orelse return null;
+        if (!genericDisclosureLabel(labels.expand_label) or !genericDisclosureLabel(labels.collapse_label)) return null;
+        const opening = source[0..tag.end];
+        const closed = "<div class=\"mw-collapsible mw-collapsed\" style=\"";
+        const open = "<div class=\"mw-collapsible \" style=\"";
+        const collapsed = std.mem.startsWith(u8, opening, closed);
+        const style = if (collapsed) opening[closed.len..] else if (std.mem.startsWith(u8, opening, open)) opening[open.len..] else return null;
+        const is_translation = std.mem.eql(u8, style, Z.translations ++ "\">");
+        if (ks) {
+            if (!std.mem.eql(u8, opening, KsInflection.owner)) return null;
+        } else if (!is_translation and !std.mem.eql(u8, style, Z.related ++ "\">")) return null;
+        const inner = trim(source[tag.end..pair.inner_end]);
+        if (!std.mem.startsWith(u8, inner, if (ks) KsInflection.title else if (is_translation) Z.title else Z.related_title)) return null;
+        const heading = syntax.tagAt(inner, 0) orelse return null;
+        const heading_pair = syntax.matchingTag(inner, heading) orelse return null;
+        const content = trim(inner[heading_pair.end..]);
+        if (!std.mem.startsWith(u8, content, if (ks) KsInflection.body else if (is_translation) Z.body else Z.related_body)) return null;
+        const child = syntax.tagAt(content, 0) orelse return null;
+        const child_pair = syntax.matchingTag(content, child) orelse return null;
+        if (child_pair.end != content.len or !noLiParentSourceRange(self.body_missing orelse return null, opening)) return null;
+        // Render the two original ranges separately. A rich heading can emit
+        // several blocks, so only the following content owns the toggle.
+        const caption = try self.renderBodySlice(inner[0..heading_pair.end], false, false, null, null);
+        const children = try self.renderBodySlice(content, false, false, null, null);
+        const blocks = try self.a.alloc(Block, caption.len + 1);
+        @memcpy(blocks[0..caption.len], caption);
+        blocks[caption.len] = if (children.len == 1 and children[0].container != null) children[0] else
+            .{ .kind = .container, .container = .{ .blocks = children } };
+        var margins = presentation_types.StyleEdges.all(.{ .unit = .px, .value = 0 });
+        if (is_translation) margins.top.value = 5 else margins.bottom.value = 5;
+        const result: Container = .{
+            .style = if (ks) .{
+                .padding = presentation_types.StyleEdges.all(.{ .unit = .px, .value = 4 }),
+                .width = .{ .length = .{ .unit = .percent, .value = 30 } },
+                .border = .{ .solid = .{ .width = .{ .unit = .px, .value = 1 }, .color = .{ .rgb = "#a2a9b1" } } },
+                .text_align = .center, .owner_font_scale = 0.95,
+            } else .{ .margins = margins, .border = .{ .solid = .{ .width = .{ .unit = .px, .value = 1 },
+                .color = .{ .rgb = if (is_translation) "#a2a9b1" else "#aaaaaa" } } } },
+            .blocks = blocks,
+            .disclosure = .{ .content_index = @intCast(caption.len), .initially_collapsed = collapsed,
+                .expand_label = labels.expand_label, .collapse_label = labels.collapse_label, .placement = if (ks) .float_left else .float_right },
+        };
+        return if (presentation_types.validContainerHeader(result)) result else error.UncompiledPresentation;
+    }
+
     fn ksTranslationDisclosure(self: *Renderer, source: []const u8, tag: syntax.Tag) Error!?Container {
         const K = KsTranslation;
         if (!tag.is("div") or source.len > 65536 or !std.mem.startsWith(u8, source, K.owner)) return null;
@@ -48383,6 +48453,8 @@ pub const Renderer = struct {
                     try self.appendBlockBudgeted(&blocks,owned_heading);
                 } else if (try self.measuredFlexTreeSource(wrapper_source[0..pair.end], tag, pair)) |flex_tree| {
                     try self.appendBlockBudgeted(&blocks, .{ .kind = .container, .container = flex_tree });
+                } else if (try self.localizedDivDisclosure(wrapper_source[0..pair.end], tag, pair)) |zgh_box| {
+                    try self.appendBlockBudgeted(&blocks, .{ .kind = .container, .container = zgh_box });
                 } else if (try self.ksTranslationDisclosure(wrapper_source[0..pair.end], tag)) |translations| {
                     try self.appendBlockBudgeted(&blocks, .{ .kind = .container, .container = translations });
                 } else if (try self.translatedCardSource(wrapper_source[0..pair.end], tag, pair)) |card| {
@@ -143038,6 +143110,56 @@ test "observed fixed atom callback emits only the exact agreeing owner and leave
         fixture.tracked.bytes[fixture.pair.end..].ptr);
     try std.testing.expect(fixture.renderer.context.figure_sizing.?.resolve_authored_element_style_fn == null);
     try presentation_types.validateInlineBoxGroupTree(owner, 0, 0);
+}
+
+test "KS inflection custom caption uses the localized default labels" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try FigureProducerTest.namespaces(a, true);
+    ns.wiki = "kswiktionary";
+    ns.content_language = "ks";
+    ns.dump_date = "20261001";
+    ns.table_caption_disclosure_labels = .{ .expand_label = "پھۄہلاوُن", .collapse_label = "بَنٛد کٔرِو" };
+    const K = Renderer.KsInflection;
+    const source = K.owner ++ "\n" ++ K.title ++ "گَرٕ ہٕنٛدؠ رٟپؠ</div></div>" ++ K.body ++ "\n{|\n! حالَتھ\n|-\n| [[گَرٕ]]\n|}\n</div>\n</div>";
+    var renderer: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+    const blocks = try renderer.renderBody(source);
+    const policy = blocks[0].container.?.disclosure.?;
+    try std.testing.expect(policy.initially_collapsed and policy.content_index > 0);
+    try std.testing.expectEqualStrings("پھۄہلاوُن", policy.expand_label);
+    try std.testing.expectEqualStrings("بَنٛد کٔرِو", policy.collapse_label);
+    try FigureProducerTest.roundtrip(a, &renderer, blocks);
+}
+
+test "ZGH translation and related disclosures preserve captions and localized controls" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try FigureProducerTest.namespaces(a, false);
+    ns.wiki = "zghwiktionary";
+    ns.content_language = "zgh";
+    ns.dump_date = "20261001";
+    const Z = Renderer.ZghDisclosure;
+    const first = "<div class=\"mw-collapsible mw-collapsed\" style=\"" ++ Z.translations ++ "\">\n" ++ Z.title ++
+        "1. ⵉⴳ ⵉⵡⴰⵜⵙ ⵜⵉⵇⵔⵉⵜ.</div>\n" ++ Z.body ++ "\n* [[ô#fr|ô]]\n</div></div>";
+    const second = "<div class=\"mw-collapsible \" style=\"" ++ Z.related ++ "\">\n" ++ Z.related_title ++
+        "—</div>\n" ++ Z.related_body ++ "\n* [[ⴰ]]\n</div></div>";
+    var absent: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+    try std.testing.expectError(error.UncompiledPresentation, absent.renderBody(first));
+    ns.table_caption_disclosure_labels = .{ .expand_label = "ⴼⵙⵉ", .collapse_label = "ⵙⵎⵓⵏ" };
+    for ([_][]const u8{ first, second }, 0..) |source, i| {
+        var renderer: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+        const blocks = try renderer.renderBody(source);
+        try std.testing.expectEqual(@as(usize, 1), blocks.len);
+        const box = blocks[0].container orelse return error.TestUnexpectedResult;
+        const policy = box.disclosure orelse return error.TestUnexpectedResult;
+        try std.testing.expect(policy.initially_collapsed == (i == 0));
+        try std.testing.expectEqualStrings("ⴼⵙⵉ", policy.expand_label);
+        try std.testing.expectEqualStrings("ⵙⵎⵓⵏ", policy.collapse_label);
+        try std.testing.expect(policy.content_index > 0 and box.blocks[policy.content_index].container != null);
+        try FigureProducerTest.roundtrip(a, &renderer, blocks);
+    }
 }
 
 test "KS translation custom toggle binds only its own list and preserves links" {
