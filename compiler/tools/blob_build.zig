@@ -12688,7 +12688,7 @@ fn teCategoryOwnerCase(value: TeCategoryCase) !void {
             switch (@typeInfo(T)) {
                 .@"struct" => |info| inline for (info.field_names) |name| try self.visit(alloc, @TypeOf(@field(item, name)), @field(item, name)),
                 .pointer => |info| {
-                    if (info.size == .one and info.child == encoder.presentation_types.TableBlockViewport)
+                    if (info.size == .one)
                         return self.visit(alloc, info.child, item.*);
                     if (info.size != .slice) @compileError("Unsupported TE category witness pointer");
                     if (info.child != u8) for (item) |child| try self.visit(alloc, info.child, child);

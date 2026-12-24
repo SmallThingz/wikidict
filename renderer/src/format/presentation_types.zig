@@ -4459,6 +4459,7 @@ fn headingTextMatchesTitle(spans: anytype, title: []const u8, trim_edges: bool) 
 }
 
 pub fn validHeadingContentDestination(section: anytype) bool {
+    if (comptime !@hasField(@TypeOf(section), "heading_content_destination")) return true;
     const id = headingContentDestination(section);
     if (id.len == 0) return true;
     if (!validInlineDestinationId(id) or section.level<1 or section.level>6 or section.title.len==0 or

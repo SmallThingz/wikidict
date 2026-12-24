@@ -122735,7 +122735,7 @@ test "retained TH nested literal grids use native implied cell boundaries withou
     try std.testing.expectEqualStrings("x", paired_rows[0].cells[1].body);
     var fostered: std.ArrayList(Block) = .empty;
     const native = (try renderer.htmlTable(shorthand, &fostered, false, .{}, null, null, table_tag,
-        null, .{ .style = .{}, .formatting = .{} })) orelse return error.TestUnexpectedResult;
+        null, .{ .style = .{}, .formatting = .{} }, null)) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(usize, 0), fostered.items.len);
     try std.testing.expectEqual(@as(usize, 1), native.rows.len);
     try std.testing.expectEqual(@as(usize, 2), native.rows[0].cells.len);
@@ -122744,7 +122744,7 @@ test "retained TH nested literal grids use native implied cell boundaries withou
     try std.testing.expectEqualDeep(Span{ .text = "x" }, native.rows[0].cells[1].spans[0]);
     var explicit_fostered: std.ArrayList(Block) = .empty;
     const explicit_native = (try renderer.htmlTable(explicit, &explicit_fostered, false, .{}, null, null, table_tag,
-        null, .{ .style = .{}, .formatting = .{} })) orelse return error.TestUnexpectedResult;
+        null, .{ .style = .{}, .formatting = .{} }, null)) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(usize, 0), explicit_fostered.items.len);
     // Compare every field, including body/actions/styles and native shape.
     try std.testing.expectEqualDeep(explicit_native, native);
