@@ -1290,10 +1290,29 @@ fn v11LiteralFontCategory(tag: syntax.Tag) bool {
     return std.mem.count(u8, tag.attrs, "[") == 2 and std.mem.count(u8, tag.attrs, "]") == 2;
 }
 
+fn sourceDivFinalQuote(tag: syntax.Tag) bool {
+    if (!tag.is("div") or tag.closing or tag.self_closing or tag.attrs.len <= 10 or
+        !std.mem.startsWith(u8, tag.attrs, " class=\"") or !std.mem.endsWith(u8, tag.attrs, "\"\"")) return false;
+    const value = tag.attrs[8 .. tag.attrs.len - 2];
+    if (!std.ascii.isAlphabetic(value[0]) or value[value.len - 1] == ' ') return false;
+    for (value) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '-' and byte != ' ') return false;
+    return equal(tag.attr("class") orelse return false, value);
+}
+
 fn missingStyleSourceAttributesIn(a: A, tag: syntax.Tag, v11_source: bool) !void {
     if (std.mem.indexOfAny(u8, tag.attrs, "{}<>\x00") != null or
         (std.mem.indexOfAny(u8, tag.attrs, "[]") != null and !(v11_source and v11LiteralFontCategory(tag))) or
         (tag.closing and std.mem.trim(u8, tag.attrs, " \t\r\n").len != 0)) return invalid;
+    // A sole two-letter language token has a closed lexical boundary.
+    // No language state comes from this scan. The returned HTML still
+    // needs quoted attributes and the usual independently observed tree.
+    if (v11_source and tag.is("span") and !tag.closing and !tag.self_closing and
+        tag.attrs.len == 8 and std.mem.startsWith(u8, tag.attrs, " lang=") and
+        std.ascii.isLower(tag.attrs[6]) and std.ascii.isLower(tag.attrs[7])) return;
+    // In a source DIV with one quoted class list, a single stray
+    // trailing quote introduces no further name, element or file.
+    // As above, this supplies no class metadata to the style resolver.
+    if (v11_source and sourceDivFinalQuote(tag)) return;
     // Ordinary duplicate CLASS syntax is discarded here. No value/identity or
     // inheritance is issued from it; the complete observed tree stays strict.
     const attributes = try inventorySourceMode(a, tag, true, true, false, v11_source);
@@ -1312,6 +1331,15 @@ fn styleSourceLabelMode(a: A, ns: *const namespaces.Registry, input: []const u8,
 fn styleSourceLabelSourceMode(a: A, ns: *const namespaces.Registry, input: []const u8, caption_only: bool, depth: usize,
     authored_nowiki: bool, bare_br: bool, implicit_external_source: bool, v11_source: bool) anyerror!void {
     if (depth >= 16 or std.mem.indexOfAny(u8, input, "{}\x00") != null) return invalid;
+    if (caption_only and bare_br and std.ascii.endsWithIgnoreCase(input, "</small>")) {
+        const at = std.mem.indexOfScalar(u8, input, '<') orelse return invalid;
+        if (at == 0 or input[at - 1] != ' ' or input.len - at <= 15 or
+            !std.ascii.startsWithIgnoreCase(input[at..], "<small>")) return invalid;
+        const inner = input[at + 7 .. input.len - 8];
+        if (std.mem.trim(u8, inner, " ").len == 0 or std.mem.indexOfAny(u8, inner, "<>|") != null) return invalid;
+        try styleSourceLabelIn(a, ns, input[0..at], true, depth + 1, false, true);
+        return styleSourceLabelIn(a, ns, inner, true, depth + 1, false, true);
+    }
     if (bare_br) {
         // Refusal-only lexical placement: a shortened InlineIterator node must
         // not hide an outer bracket around a later BR. No bracket match is
@@ -1468,7 +1496,8 @@ fn v11MissingWikiTableSourceAttributes(a: A, raw: []const u8) !void {
     if (std.mem.indexOfScalar(u8, raw, '\n') != null) return invalid;
     const trimmed = std.mem.trim(u8, raw, " \t\r");
     const before_row = if (std.mem.endsWith(u8, trimmed, "|-")) trimmed[0 .. trimmed.len - 2]
-        else if (std.mem.endsWith(u8, trimmed, "\" |")) trimmed[0 .. trimmed.len - 1] else trimmed;
+        else if (std.mem.endsWith(u8, trimmed, "\" |") or std.mem.endsWith(u8, trimmed, "\"|"))
+            trimmed[0 .. trimmed.len - 1] else trimmed;
     const attributes = std.mem.trim(u8, before_row, " \t\r");
     // Bare numeric presentation hints can close an opening line without
     // contributing any class, link or element. Do not relax HTML inventories.
@@ -1484,6 +1513,21 @@ fn v11MissingWikiTableSourceAttributes(a: A, raw: []const u8) !void {
         std.mem.indexOfAny(u8, tag.attrs, "[]{}<>\x00") != null) return invalid;
     const parsed = try inventoryModeIn(a, tag, true, true, true);
     for (parsed.attributes) |attribute| if (attribute.name.len >= 2 and std.ascii.eqlIgnoreCase(attribute.name[0..2], "on")) return invalid;
+}
+
+// A dangling opener followed by one plain assignment can survive as
+// an independent two-line paragraph before a list. This grants no parser
+// operation or global closure. Require that exact paragraph in the DOM.
+fn v11DanglingAssignment(rest: []const u8) ?[]const u8 {
+    if (!std.mem.startsWith(u8, rest, "{{") or std.mem.indexOfAny(u8, rest[2..], "{}") != null) return null;
+    const end = std.mem.indexOf(u8, rest, "\n* ") orelse return null;
+    const arg = std.mem.indexOf(u8, rest[0..end], "\n| ") orelse return null;
+    const sep = std.mem.indexOfPos(u8, rest[0..end], arg + 3, " = ") orelse return null;
+    for ([_][]const u8{ rest[2..arg], rest[arg + 3 .. sep], rest[sep + 3 .. end] }) |word| {
+        if (word.len == 0 or word.len > 64) return null;
+        for (word) |letter| if (!std.ascii.isAlphabetic(letter)) return null;
+    }
+    return rest[0..end];
 }
 
 // Unclosed, unpiped File targets and a lone unclosed REF can survive
@@ -1513,13 +1557,38 @@ fn v11MissingLiteralLines(ns: *const namespaces.Registry, source: []const u8, st
     return source[start .. at - 1];
 }
 
+const literalEmptyTableBullet = "*[[]] :";
+
 fn v11ObservedLiteralLines(a: A, html: []const u8, nodes: []const ObservedSiblingNode, lines: []const u8) !void {
     var matches: usize = 0;
+    if (equal(lines, literalEmptyTableBullet)) {
+        // The empty target renders as plain punctuation, including the
+        // parser's nonbreaking space. Require one childless LI in a cell.
+        if (std.mem.count(u8, html, "[[]]") != 1) return invalid;
+        for (nodes) |node| {
+            if (!node.tag.is("li") or node.first_child != null or node.attributes.attributes.len != 0) continue;
+            const end = node.inner_end orelse return invalid;
+            if (end > html.len or node.tag.end > end) return invalid;
+            if (!equal(html[node.tag.end..end], "[[]]&#160;:")) continue;
+            var parent = node.parent;
+            for ([_][]const u8{ "ul", "td", "tr", "tbody", "table" }) |name| {
+                const index = parent orelse return invalid;
+                if (index >= nodes.len or !nodes[index].tag.is(name)) return invalid;
+                parent = nodes[index].parent;
+            }
+            return;
+        }
+        return invalid;
+    }
     for (nodes) |node| {
         if (!node.tag.is("p") or node.first_child != null or node.parent != 0) continue;
         const end = node.inner_end orelse return invalid;
         if (end > html.len or node.tag.end > end) return invalid;
         const raw = html[node.tag.end..end];
+        if (std.mem.startsWith(u8, lines, "{{")) {
+            if (std.mem.endsWith(u8, raw, "\n") and equal(raw[0 .. raw.len - 1], lines)) matches += 1;
+            continue;
+        }
         if (std.mem.indexOf(u8, raw, "[[") == null or std.mem.indexOfScalar(u8, raw, '<') != null) continue;
         const decoded = std.mem.trimEnd(u8, try decodedAttribute(a, raw), "\n");
         if (std.mem.endsWith(u8, decoded, lines) and (decoded.len == lines.len or decoded[decoded.len - lines.len - 1] == '\n'))
@@ -1738,6 +1807,8 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
         if (options_start < range.start or options_start + node.text.len > range.end or std.mem.indexOfAny(u8, node.text, if (ready_caption or v11_missing_caption) "{}\r\n" else "{}<>\r\n") != null) return invalid;
         var caption_at: usize = 0;
         while (syntax.delimiter(node.text, "|", caption_at)) |separator| caption_at = separator + 1;
+        const trailing_width = if (v11_missing_caption and !ready_caption) missingTrailingWidth(node.text) else null;
+        if (trailing_width != null) caption_at = "thumb|".len;
         const empty_alt = if (v11_missing_caption) compiler.emptyMissingThumbnailAlt(node.text) else null;
         const alt_label = if (v11_missing_caption) empty_alt orelse compiler.rightMissingThumbnailAlt(node.text) else null;
         if (empty_alt != null or (v11_missing_caption and compiler.rightEmptyMissingWidth(node.text) != null)) caption_at = 0;
@@ -1753,11 +1824,12 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
                 .{ .namespace_catalog = ns })) orelse return invalid;
             for (caption_shape.nodes) |caption_node| if (caption_node.kind == .span or caption_node.kind == .line_break or
                 caption_node.kind == .link) { mixed_caption = true; };
-        } else if (!empty_caption) try styleSourceLabelIn(a, ns, node.text[caption_at..], true, 0, false, v11_missing_caption);
+        } else if (!empty_caption) try styleSourceLabelIn(a, ns, if (trailing_width) |item| item.caption else node.text[caption_at..], true, 0, false, v11_missing_caption);
         const observed_file = if (ready_native) |native| try readyFigureCanonicalFile(a, ns, native.files, canonical) else null;
         if (!ordered_pair) for (proofs[0..index]) |old| { if (equal(old.observed_canonical_file orelse old.canonical_file, observed_file orelse canonical)) return invalid; };
         proof.* = .{ .range = range, .canonical_file = canonical, .observed_canonical_file = observed_file, .options_start = options_start,
-            .options_end = options_start + node.text.len, .caption_start = options_start + caption_at, .empty_caption = empty_caption, .alt_label = alt_label, .v11_missing_left = v11_missing_caption };
+            .options_end = options_start + node.text.len, .caption_start = options_start + caption_at,
+            .leading_caption_end = if (trailing_width) |item| options_start + caption_at + item.caption.len else null, .empty_caption = empty_caption, .alt_label = alt_label, .v11_missing_left = v11_missing_caption };
     }
     if (ready_caption and !mixed_caption and ready_native == null) return invalid;
     var complete_missing_figures = !ready_caption and !switched and !category_switches;
@@ -1803,6 +1875,16 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
         if (line_start and std.mem.startsWith(u8, source[at..], "|}")) {
             if (wiki_tables == 0) return invalid;
             wiki_tables -= 1; at += 2; continue;
+        }
+        if (v11_missing_caption and proofs.len == 1 and line_start and wiki_tables == 0 and
+            at > proofs[0].range.end and proofs[0].v11_literal_lines == null and source[at] == '{')
+        {
+            const lines = v11DanglingAssignment(source[at..]) orelse return invalid;
+            for (tags) |active| if (active != 0) return invalid;
+            proofs[0].v11_literal_lines = lines;
+            complete_missing_figures = false;
+            at += lines.len;
+            continue;
         }
         if (source[at] == '{' or source[at] == '}' or source[at] == 0) return invalid;
         if (source[at] == '<') {
@@ -1905,7 +1987,10 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
                 }
                 if (tag.closing or !tag.self_closing or (tag.is("references") and tag.attrs.len != 0)) return invalid;
             } else if (tag.is("br") or tag.is("hr")) {
-                if (tag.closing) return invalid;
+                // In ordinary prose, the renderer emits a line break for
+                // a bare </br>. It has no body and cannot own a File.
+                // Caption tokens keep their separate, stricter grammar.
+                if (tag.closing and !(v11_missing_caption and std.ascii.eqlIgnoreCase(source[at..tag.end], "</br>"))) return invalid;
             } else {
                 const index = missingStyleBodyTag(tag) orelse return invalid;
                 if (tag.self_closing) return invalid;
@@ -1926,6 +2011,15 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
         {
             complete_missing_figures = false;
             at += 1; continue;
+        }
+        if (v11_missing_caption and proofs.len == 1 and line_start and wiki_tables == 1 and
+            at > proofs[0].range.end and proofs[0].v11_literal_lines == null and
+            std.mem.startsWith(u8, source[at..], literalEmptyTableBullet ++ "\n") and
+            std.mem.count(u8, source, "[[]]") == 1)
+        {
+            proofs[0].v11_literal_lines = source[at..][0..literalEmptyTableBullet.len];
+            complete_missing_figures = false;
+            at += literalEmptyTableBullet.len; continue;
         }
         if (v11_missing_caption and proofs.len == 1 and line_start and wiki_tables == 0 and
             at > proofs[0].range.end and proofs[0].v11_literal_lines == null)
@@ -2603,6 +2697,7 @@ const Occurrence = struct {
     canonical_file: []const u8,
     original_options: []const u8,
     missing_empty_caption: bool = false,
+    missing_trailing_width: bool = false,
     width: ?u32,
     height: ?HeightEvidence = null,
     svg_language: ?SvgLanguageEvidence = null,
@@ -7147,13 +7242,17 @@ pub const Book = struct {
                 // Only the v11 source/HTML operation proof can extend the old
                 // caption-bearing selection grammar for this exact occurrence.
                 var empty_caption = false;
+                var trailing_width = false;
                 if (relation_style_contract and occurrence.missing_content) if (page_styles) |styles|
                     for (styles.figure_styles) |proof| {
-                        if (proof.empty_caption and proof.v11_missing_left and proof.candidates.len != 0 and
+                        if (proof.v11_missing_left and proof.candidates.len != 0 and
                             proof.range.media_kind == .missing and proof.range.start == occurrence.start and
-                            proof.range.end == occurrence.end and equal(proof.canonical_file, canonical)) empty_caption = true;
+                            proof.range.end == occurrence.end and equal(proof.canonical_file, canonical)) {
+                            empty_caption = proof.empty_caption;
+                            trailing_width = proof.leading_caption_end != null;
+                        }
                     };
-                selected.* = .{ .canonical_file = canonical, .original_options = options, .missing_empty_caption = empty_caption, .svg_language = svg_language, .svg_upright_fit = svg_upright_fit,
+                selected.* = .{ .canonical_file = canonical, .original_options = options, .missing_empty_caption = empty_caption, .missing_trailing_width = trailing_width, .svg_language = svg_language, .svg_upright_fit = svg_upright_fit,
                     .width = if (occurrence.width and svg_language == null) image.width else null,
                     .height = if (occurrence.height) .{ .requested_height = image.height,
                         .original_width = occurrence.original_width, .observed_width = image.width } else null,
@@ -9884,8 +9983,36 @@ fn missingThumbnailOptionsForObservation(registry: *const namespaces.image_optio
     return thumbnail_seen and width_seen != observed.default_size and right_seen == observed.right and center_seen == observed.centered and left_seen == observed.left;
 }
 
+// A final width is not the caption. Only the complete v11 operation
+// proof may select this shape, with the original spelling and the
+// observed width checked again against native image options.
+fn missingTrailingWidth(options: []const u8) ?struct { caption: []const u8, width: []const u8 } {
+    const prefix = "thumb|";
+    if (compiler.rightEmptyMissingWidth(options) != null) return null;
+    if (!std.mem.startsWith(u8, options, prefix) or !std.mem.endsWith(u8, options, "px")) return null;
+    const end = std.mem.indexOfScalarPos(u8, options, prefix.len, '|') orelse return null;
+    const caption = options[prefix.len..end];
+    if (caption.len == 0 or caption.len != std.mem.trim(u8, caption, " \t").len or
+        std.mem.indexOfAny(u8, caption, "<>[]{}=\r\n") != null) return null;
+    const width = options[end + 1 .. options.len - 2];
+    if (width.len == 0 or width.len > 8 or width[0] == '0') return null;
+    for (width) |byte| if (!std.ascii.isDigit(byte)) return null;
+    return .{ .caption = caption, .width = width };
+}
+
 fn missingThumbnailOptionsForOccurrence(registry: *const namespaces.image_options.Registry, options: []const u8, occurrence: Occurrence) bool {
     const observed = occurrence.missing_content orelse return false;
+    if (occurrence.missing_trailing_width) {
+        if (occurrence.missing_empty_caption or observed.default_size or observed.right or observed.centered or
+            observed.left or observed.alt_proven or !equal(options, occurrence.original_options)) return false;
+        const item = missingTrailingWidth(options) orelse return false;
+        if (registry.match(item.caption, .image) != null or observed.data_width > 16_777_216 or
+            (std.fmt.parseInt(u32, item.width, 10) catch return false) != observed.data_width) return false;
+        const thumb = registry.match("thumb", .image) orelse return false;
+        const size = registry.match(options[options.len - item.width.len - 2 ..], .image) orelse return false;
+        return equal(thumb.id, "img_thumbnail") and thumb.value == null and equal(size.id, "img_width") and
+            equal(size.value orelse return false, item.width);
+    }
     if (!occurrence.missing_empty_caption and observed.alt_proven) {
         const value = compiler.rightMissingThumbnailAlt(options) orelse return false;
         if (!equal(options, occurrence.original_options) or !observed.default_size or !observed.right or
@@ -12259,6 +12386,14 @@ fn appendAuthoredSourceAttributeTokensMode(a: A, result: *std.ArrayList(u8), sou
             if (cursor < source.len and !std.ascii.isWhitespace(source[cursor]) and
                 std.mem.indexOfScalar(u8, ">/|!", source[cursor]) == null and
                 !adjacentQuotedSourceAttributes(source, cursor)) {
+                // Both inventories keep the entire class value. The only
+                // extra byte permitted before the tag end is one quote.
+                if (!style_values and equal(name, "class") and at >= 5 and source[cursor] == '"' and
+                    std.mem.eql(u8, source[at - 5 .. at], "<div "))
+                {
+                    const tag = syntax.tagAt(source, at - 5) orelse return invalid;
+                    if (tag.end == cursor + 2 and sourceDivFinalQuote(tag)) continue;
+                }
                 diagnostics.logLine("figure observation source-class refused phase=quoted_attribute_boundary source_offset={d} class_offset={d} following_byte=0x{x}", .{ cursor, at, source[cursor] });
                 return invalid;
             }
@@ -12589,6 +12724,29 @@ test "EL height HTML refuses changed axes classes style and duplicate image auth
     }
     const duplicate = try std.mem.concat(a,u8,&.{html,html});
     try std.testing.expectError(error.InvalidFigurePageObservations,observedImages(a,&ns,duplicate,document.pages[0].occurrences));
+}
+
+test "v11 missing thumbnail binds plain caption before final width" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, @embedFile("testdata/figure-page-observations/th-missing-width/namespace-registry.tsv")); defer ns.deinit();
+    const behavior = @embedFile("testdata/figure-page-observations/th-missing-width/behavior-switches.tsv");
+    var options = try namespaces.image_options.Registry.init(a, @embedFile("testdata/figure-page-observations/th-missing-width/image-options.tsv"), ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256, Testing.hash(behavior)); defer options.deinit();
+    const raw = "thumb|កុរ|300px";
+    try std.testing.expect(missingTrailingWidth("thumb|right|300px") == null);
+    const source = "[[File:Absent.png|" ++ raw ++ "]]";
+    const proofs = try figureStyleFlowSourceProofsIn(a, &ns, source, &.{.{ .start = 0, .end = source.len, .media_kind = .missing }}, false, true);
+    try std.testing.expectEqualStrings("កុរ", source[proofs[0].caption_start..proofs[0].leading_caption_end.?]);
+    var occurrence: Occurrence = .{ .original_options = raw, .canonical_file = proofs[0].canonical_file, .anchor = null, .width = null,
+        .missing_content = .{ .label = "Absent.png", .href = "//commons.wikimedia.org/wiki/Special:UploadWizard?wpDestFile=Absent.png",
+            .data_width = 300, .default_size = false, .element = .{ .attributes = &.{} } } };
+    try std.testing.expect(!missingThumbnailOptionsForOccurrence(&options, raw, occurrence));
+    occurrence.missing_trailing_width = true;
+    try std.testing.expect(missingThumbnailOptionsForOccurrence(&options, raw, occurrence));
+    try std.testing.expect(!missingThumbnailOptionsForOccurrence(&options, "thumb|other|300px", occurrence));
+    for ([_][]const u8{ "thumb|300px|300px", "thumb|left|300px", "thumb||300px", "thumb|Caption|301px", "thumb|A|B|300px" }) |bad| {
+        occurrence.original_options = bad;
+        try std.testing.expect(!missingThumbnailOptionsForOccurrence(&options, bad, occurrence));
+    }
 }
 
 test "v11 missing thumbnail permits closed language sample before file only" {
@@ -20067,6 +20225,32 @@ test "v11 preserves strict relation operation context paint and independent Miss
     files.missing_files = missing;
 }
 
+test "v11 Missing source accepts a single bare span language only during lexical census" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
+    const tag = syntax.tagAt("<span lang=fr>", 0).?;
+    try missingStyleSourceAttributesIn(a, tag, true);
+    try std.testing.expectError(invalid, missingStyleSourceAttributesIn(a, tag, false));
+    try std.testing.expectError(invalid, inventoryModeIn(a, tag, true, true, false));
+    for ([_][]const u8{ "<span lang=x>", "<span lang=frx>", "<span lang=f1>", "<div lang=fr>",
+        "<span lang=fr onclick='x'>", "<span lang=fr lang='xx'>" }) |bad|
+        try std.testing.expectError(invalid, missingStyleSourceAttributesIn(a, syntax.tagAt(bad, 0).?, true));
+}
+
+test "v11 Missing source permits one stray final quote on a plain DIV class" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
+    const tag = syntax.tagAt("<div class=\"TBox-content c-2\"\">", 0).?;
+    var classes: std.ArrayList(u8) = .empty;
+    try appendAuthoredSourceClasses(a, &classes, "<div class=\"TBox-content c-2\"\">");
+    try std.testing.expectEqualStrings("TBox-content c-2", std.mem.trim(u8, classes.items, " "));
+    try std.testing.expectError(invalid, appendAuthoredSourceClasses(a, &classes, "<span class=\"TBox-content c-2\"\">"));
+    try missingStyleSourceAttributesIn(a, tag, true);
+    try std.testing.expectError(invalid, missingStyleSourceAttributesIn(a, tag, false));
+    try std.testing.expectError(invalid, inventoryModeIn(a, tag, true, true, false));
+    for ([_][]const u8{ "<div class=\"A\"\"\">", "<div class=\"A\" onclick=\"x\"\">",
+        "<div class=\"[[File:X]]\"\">", "<span class=\"A\"\">" }) |bad|
+        try std.testing.expectError(invalid, missingStyleSourceAttributesIn(a, syntax.tagAt(bad, 0).?, true));
+}
+
 test "v11 Missing source permits only captured empty caption or bare top level BR while old grammars refuse" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
     var ns = try namespaces.Registry.init(a, @embedFile("testdata/figure-page-observations/el-height/namespace-registry.tsv")); defer ns.deinit();
@@ -20077,6 +20261,15 @@ test "v11 Missing source permits only captured empty caption or bare top level B
         try std.testing.expectError(invalid, figureStyleOperationProofs(a, &ns, supplied.source, ranges));
         const proofs = try figureStyleFlowSourceProofsIn(a, &ns, supplied.source, ranges, false, true);
         try std.testing.expectEqual(@as(usize, 1), proofs.len);
+        for ([_][]const u8{ "</br>", "</BR>" }) |br| {
+            const body = try std.mem.concat(a, u8, &.{ supplied.source, "\n#* First", br, "Second\n" });
+            const extended = try figureStyleFlowSourceProofsIn(a, &ns, body, ranges, false, true);
+            try std.testing.expectEqualDeep(proofs[0].range, extended[0].range);
+        }
+        for ([_][]const u8{ "</hr>", "</br class=x>", "</br/>" }) |bad| {
+            const body = try std.mem.concat(a, u8, &.{ supplied.source, "\n#* First", bad, "Second\n" });
+            try std.testing.expectError(invalid, figureStyleFlowSourceProofsIn(a, &ns, body, ranges, false, true));
+        }
         try std.testing.expectEqual(page.page_id == 59754, proofs[0].empty_caption);
         var nodes: std.ArrayList(ObservedSiblingNode) = .empty;
         _ = try observedTextClassScopeWithElements(a, &ns, supplied.html, &nodes);
@@ -20096,6 +20289,9 @@ test "v11 Missing source permits only captured empty caption or bare top level B
         }
     };
     try styleSourceLabelIn(a, &ns, "before [[Target|label]]<br>after", true, 0, false, true);
+    try styleSourceLabelIn(a, &ns, "caption <SMALL>([[Target]])</SMALL>", true, 0, false, true);
+    for ([_][]const u8{ "caption <small></small>", "caption <small>[[open</small>", "caption <small a=x>text</small>", "caption <small>a|b</small>" }) |bad|
+        try std.testing.expectError(invalid, styleSourceLabelIn(a, &ns, bad, true, 0, false, true));
     for ([_][]const u8{ "<BR>", "<br/>", "<br />", "<br class=x>", "</br>", "<span>x</span>", "[[Target|label<br>]]", "[https://example.test label<br>]", "[https://example.test [[Target|label]] text<br>]", "[//example.test label<br>]", "[note<br>]" }) |bad|
         try std.testing.expectError(invalid, styleSourceLabelIn(a, &ns, bad, true, 0, false, true));
 }
@@ -20472,6 +20668,10 @@ test "v11 Missing census binds table delimiters numeric headers and literal cate
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
     const a = arena.allocator();
     try v11MissingWikiTableSourceAttributes(a, "cellspacing=\"0\" border=\"0\" |");
+    try v11MissingWikiTableSourceAttributes(a, " border=\"0\" width=\"100%\" class=\"translations\"|");
+    for ([_][]const u8{ "border=\"0\"||", "border=\"0\"| text", "border=\"0|", "onclick=\"run()\"|",
+        "title=\"[[File:Hidden.svg]]\"|", "class=\"first\" id=\"1\" id=\"2\"|" }) |attrs|
+        try std.testing.expectError(invalid, v11MissingWikiTableSourceAttributes(a, attrs));
     for ([_][]const u8{ "border=\"0\" ||", "border=\"0\" | text", "border=\"0 |" }) |attrs|
         try std.testing.expectError(invalid, v11MissingWikiTableSourceAttributes(a, attrs));
     for ([_][]const u8{
@@ -20575,6 +20775,53 @@ test "v11 source WikiTable permits only closed quoted adjacency and an empty tra
     const missing_close = try std.mem.concat(a, u8, &.{missing_close_prefix, token});
     try std.testing.expectError(invalid, figureStyleFlowSourceProofsIn(a, &ns, missing_close,
         &.{.{ .start = missing_close_prefix.len, .end = missing_close.len, .media_kind = .missing }}, false, true));
+}
+
+test "v11 literal empty table bullet requires exact unlinked cell text" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, namespaces.english_test_fixture); defer ns.deinit();
+    const token = "[[File:Absent.svg|thumb|caption]]";
+    const prefix = token ++ "\n{| class=\"translations\"\n|-\n|\n";
+    const body = prefix ++ "*[[]] :\n|}";
+    const ranges = [_]FigureStyleRange{.{ .start = 0, .end = token.len, .media_kind = .missing }};
+    const proof = (try figureStyleFlowSourceProofsIn(a, &ns, body, &ranges, false, true))[0];
+    const lines = proof.v11_literal_lines orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("*[[]] :", lines);
+    try std.testing.expect(!proof.complete_missing_figure_source);
+    try std.testing.expectError(invalid, figureStyleFlowSourceProofsIn(a, &ns, body, &ranges, false, false));
+    try std.testing.expectError(invalid, figureStyleFlowSourceProofsIn(a, &ns, prefix ++ "*[[]] : extra\n|}", &ranges, false, true));
+    try std.testing.expectError(invalid, figureStyleFlowSourceProofsIn(a, &ns, token ++ "\n*[[]] :\n", &ranges, false, true));
+    for ([_][]const u8{ "[[]]&#160;:", "[[]] :", "[[]]&#160;:[[]]", "<span>[[]]&#160;:</span>" }, 0..) |content, i| {
+        const html = try std.mem.concat(a, u8, &.{
+            "<div class=\"mw-content-ltr mw-parser-output\" lang=\"en\" dir=\"ltr\"><table><tbody><tr><td><ul><li>",
+            content, "</li></ul></td></tr></tbody></table></div>",
+        });
+        var nodes: std.ArrayList(ObservedSiblingNode) = .empty;
+        _ = try observedTextClassScopeWithElements(a, &ns, html, &nodes);
+        if (i == 0) try v11ObservedLiteralLines(a, html, nodes.items, lines)
+        else try std.testing.expectError(invalid, v11ObservedLiteralLines(a, html, nodes.items, lines));
+    }
+}
+
+test "v11 dangling assignment requires an exact standalone returned paragraph after the Figure" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, namespaces.english_test_fixture); defer ns.deinit();
+    const token = "[[File:Missing.svg|thumb|Test]]";
+    const lines = "{{Orto\n| Sauni = JDes";
+    const source = token ++ "\n" ++ lines ++ "\n* item";
+    const ranges = [_]FigureStyleRange{.{ .start = 0, .end = token.len, .media_kind = .missing }};
+    const proofs = try figureStyleFlowSourceProofsIn(a, &ns, source, &ranges, false, true);
+    try std.testing.expect(!proofs[0].complete_missing_figure_source);
+    try std.testing.expectEqualStrings(lines, proofs[0].v11_literal_lines.?);
+    const html = "<div class=\"mw-content-ltr mw-parser-output\" lang=\"en\" dir=\"ltr\"><p>" ++ lines ++ "\n</p></div>";
+    var nodes: std.ArrayList(ObservedSiblingNode) = .empty;
+    _ = try observedTextClassScopeWithElements(a, &ns, html, &nodes);
+    try v11ObservedLiteralLines(a, html, nodes.items, lines);
+    try std.testing.expectError(invalid, v11ObservedLiteralLines(a, html, nodes.items, lines ++ "X"));
+    for ([_][]const u8{ lines ++ "}}\n* item", lines ++ "\n* item}}", lines ++ "\nplain",
+        "{{Orto\n| x = [[File:X]]\n* item", "{{Orto\n| x = <b>y</b>\n* item", "{{\n| x = y\n* item" }) |bad|
+        try std.testing.expect(v11DanglingAssignment(bad) == null);
 }
 
 test "v11 standalone note Figure and witnessed literal broken targets grant no global closure" {

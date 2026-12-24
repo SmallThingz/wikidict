@@ -14407,7 +14407,14 @@ pub const Renderer = struct {
         const label = scope.ordinary_label orelse return false;
         const token = scope.ordinary_token orelse return false;
         const local_help = allow_quote_copy and effective.superscript and self.localHelpToken(token);
-        if (tracked.unknown and !local_help) return false;
+        // A missing range elsewhere on the page can leave the whole body
+        // unknown. Require the complete rounded token at its physical source.
+        const local_token = local_help or (!allow_quote_copy and blk: {
+            const root = self.native_inline_motion_root orelse break :blk false;
+            const body = self.wikiCellCurrentBodyRange(root.source, token) orelse break :blk false;
+            break :blk std.mem.eql(u8, body, token);
+        });
+        if (tracked.unknown and !local_token) return false;
         const digest = scope.rounded_box_token_hash orelse return false;
         const current_digest = roundedInlineBoxTokenDigest(token);
         if (!std.mem.eql(u8, &digest, &current_digest)) return false;
@@ -14416,7 +14423,7 @@ pub const Renderer = struct {
             label.ptr != tracked.bytes.ptr or label.len != tracked.bytes.len) return false;
         const motion = switch (effective.native_inline_motion) { .proved => |value| value, else => return false };
         if (!self.native_inline_motion_active or self.native_inline_motion_root != motion.root or
-            self.native_inline_motion_epoch != motion.epoch or motion.epoch == 0 or (motion.root.source.unknown and !local_help)) return false;
+            self.native_inline_motion_epoch != motion.epoch or motion.epoch == 0 or (motion.root.source.unknown and !local_token)) return false;
         if (!noLiParentSourceRange(motion.root.source, token)) {
             const map = self.decoratedLinkMap(token) orelse return false;
             // A copied rounded link must be wholly unchanged. Only dotted
@@ -14447,7 +14454,7 @@ pub const Renderer = struct {
             if (remaining == 0) return false;
             remaining -= 1;
             const held = current.tracked orelse return false;
-            if (held.bytes.ptr != current.source.ptr or held.bytes.len != current.source.len or (held.unknown and !local_help) or
+            if (held.bytes.ptr != current.source.ptr or held.bytes.len != current.source.len or (held.unknown and !local_token) or
                 !noLiParentSourceRange(held, label)) return false;
             if (current == issuing_frame) {
                 if (!noLiParentSourceRange(held, token)) return false;
@@ -57487,6 +57494,34 @@ test "rounded badge in a copied definition detail keeps one authored Afrikaans a
     const input = "'''volg'''\n\n:[[Wiktionary:Oorganklik en onoorganklik|<span style=\"background-color: #f8f9fa;border-radius: 2px;border: 1px solid #c8ccd1;padding: 0 0.2em 0 0.1em;font-style: italic\">Oorganklik</span>]].";
     var renderer: Renderer = .{ .a = a, .context = .{ .title = "volg" } };
     const blocks = try renderer.renderBody(input);
+    try std.testing.expect(!renderer.fallbacks.unrepresented_inline_geometry);
+    var count: usize = 0;
+    for (blocks) |block| for (block.spans) |span| {
+        if (span.inline_box_group) |box| {
+            count += 1;
+            try std.testing.expect(span.kind == .link);
+            try std.testing.expectEqualStrings("Wiktionary:Oorganklik en onoorganklik", span.target);
+            try std.testing.expectEqualStrings("#f8f9fa", span.background.?);
+            try std.testing.expectEqual(@as(f32, 2), box.radius.?.value);
+            try std.testing.expectEqual(@as(usize, 1), box.spans.len);
+            try std.testing.expectEqualStrings("Oorganklik", box.spans[0].text);
+        }
+    };
+    try std.testing.expectEqual(@as(usize, 1), count);
+    const stored = try FormattingScopeTest.encode(a, &renderer, blocks);
+    const codec = @import("blob_encoder").presentation_codec;
+    const bytes = try codec.encodeAlloc(a, stored);
+    const decoded = try codec.decodeAlloc(a, bytes, "formatting scope", .language, .{ .heading = "English", .code = "en" });
+    try std.testing.expectEqualDeep(stored, decoded);
+}
+
+test "rounded badge in an unknown body detail keeps one authored Afrikaans action" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const input = ":[[Wiktionary:Oorganklik en onoorganklik|<span style=\"background-color: #f8f9fa;border-radius: 2px;border: 1px solid #c8ccd1;padding: 0 0.2em 0 0.1em;font-style: italic\">Oorganklik</span>]].";
+    var renderer: Renderer = .{ .a = a, .context = .{ .title = "volg" } };
+    const blocks = try renderer.renderBodyWithHeadingOffsets(.{ .bytes = input, .unknown = true });
     try std.testing.expect(!renderer.fallbacks.unrepresented_inline_geometry);
     var count: usize = 0;
     for (blocks) |block| for (block.spans) |span| {

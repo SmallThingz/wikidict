@@ -23,6 +23,7 @@ MAX_MANIFEST = 1024 * 1024
 # These exact packers emitted this same contract before verification changed.
 # Keep their generator attribution and fully replay the unmodified captures.
 COMPATIBLE_PACKERS = (
+    '0317edbf15082a2f362015aebced60bdad31f3670f1264910e9d516229d58319',
     '0afb84611b5742a3b36428a142801a2fa5b5bc3f770a8f443620ba9945fd4a28',
     '9561332217de19075292d76984f07b01e72b982663575d545ee00f3f4194310f',
     '193045ffcfa1577eb2affd0d0b28b02e6dc2797499434ec90bcf8e59c7d8327b',
@@ -1265,6 +1266,16 @@ def validate_figure_style_assets(value, page, parsed, sources, wiki):
 def validate_missing_figure_style_token(block, *, caption_bare_br=False):
     # Only structural packaging. Native proof additionally closes the whole
     # ordinary-emission domain, canonical collisions and every DOM candidate.
+    # Independently close both sides of one attribute-free SMALL suffix.
+    if caption_bare_br and block.lower().endswith(b'</small>]]'):
+        at = block.lower().find(b'<small>')
+        if at <= 0 or block[at - 1:at] != b' ' or b'<' in block[:at]:
+            raise ValueError('Invalid SMALL caption prefix')
+        inner = block[at + 7:-10]
+        if not inner.strip() or any(ch in inner for ch in (b'<', b'>', b'|')):
+            raise ValueError('Invalid SMALL caption suffix')
+        validate_missing_figure_style_token(block[:at] + b']]', caption_bare_br=True)
+        block = block[:at] + inner + b']]'
     structural = block.replace(b'<br>', b'') if caption_bare_br else block
     if (not block.startswith(b'[[') or not block.endswith(b']]') or
             any(token in structural for token in (b'{', b'}', b'<', b'>', b'\n', b'\r'))):
