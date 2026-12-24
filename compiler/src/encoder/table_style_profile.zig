@@ -14147,6 +14147,16 @@ const Builder = struct {
         while (try parts.nextAlloc(self.a)) |part| {
             var selector_value = try self.figureSelector(part, conditional);
             const raw = trim(part);
+            // Hover changes the target state, never a required ancestor ID.
+            // Keep the uncertain match and rank. Only retain negative evidence
+            // from an otherwise fully parsed descendant or child selector.
+            const hover = "a:hover";
+            if (selector_value.uncertain and selector_value.necessary_ancestor_ids.len == 0 and
+                raw.len > hover.len and std.ascii.endsWithIgnoreCase(raw, hover) and
+                (std.ascii.isWhitespace(raw[raw.len - hover.len - 1]) or raw[raw.len - hover.len - 1] == '>'))
+            {
+                selector_value.necessary_ancestor_ids = try self.textNecessaryAncestorIds(raw[0 .. raw.len - ":hover".len]);
+            }
             const language_compound = if (selector_value.language_range == null and (!conditional or inherited_family_only))
                 try self.languageClassCompound(raw) else null;
             if (!conditional) if (language_compound) |compound| {

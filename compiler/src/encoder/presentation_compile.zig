@@ -784,7 +784,20 @@ fn generatedLabelSlice(original: Span, text: []const u8) Error!Span {
 pub fn emptyMissingThumbnailAlt(options: []const u8) ?[]const u8 {
     const prefix = "thumb|alt=";
     if (!std.mem.startsWith(u8, options, prefix)) return null;
-    const value = options[prefix.len..];
+    return plainMissingThumbnailAlt(options[prefix.len..]);
+}
+
+// The independent caption remains in the ordinary observed style pipeline.
+pub fn rightMissingThumbnailAlt(options: []const u8) ?[]const u8 {
+    const prefix = "thumb|right|alt=";
+    if (!std.mem.startsWith(u8, options, prefix)) return null;
+    const rest = options[prefix.len..];
+    const end = std.mem.indexOfScalar(u8, rest, '|') orelse return null;
+    if (!std.mem.eql(u8, rest[0..end], rest[end + 1 ..])) return null;
+    return plainMissingThumbnailAlt(rest[0..end]);
+}
+
+fn plainMissingThumbnailAlt(value: []const u8) ?[]const u8 {
     if (value.len == 0 or std.mem.trim(u8, value, " ").len != value.len or std.mem.indexOfAny(u8, value, "|[]{}<>&'") != null) return null;
     for (value) |byte| if (byte < 0x20 or byte == 0x7f) return null;
     return value;
@@ -5375,9 +5388,14 @@ pub fn nativeSourceClassProofWithExteriorAlloc(a: A, source: MissingText, profil
     return proof;
 }
 pub fn nativeSourceClassRangeCurrent(range: NativeSourceClassRange, current: MissingText, profile: ?*const table_style_profile.Profile) bool {
+    return nativeRangeMatches(range, current, profile, null);
+}
+
+fn nativeRangeMatches(range: NativeSourceClassRange, current: MissingText, profile: ?*const table_style_profile.Profile,
+    checked: ?*const NativeSourceClassProof) bool {
     const proof = range.proof;
     if (profile != proof.profile or proof.profile.page_style_parent != null or proof.profile.reading_target != .screen or
-        !proof.inventory.current() or !nativeSourceClassClean(proof.source) or !nativeSourceClassClean(range.prepared) or
+        (checked != proof and !proof.inventory.current()) or !nativeSourceClassClean(proof.source) or !nativeSourceClassClean(range.prepared) or
         !nativeSourceClassClean(current) or current.bytes.ptr != range.prepared.bytes.ptr or current.bytes.len != range.prepared.bytes.len or
         range.start > proof.source.bytes.len or current.bytes.len > proof.source.bytes.len - range.start or
         proof.source_snapshot.len != proof.source.bytes.len or proof.source_snapshot.ptr == proof.source.bytes.ptr) return false;
@@ -7179,6 +7197,23 @@ fn staticInlineOrdinarySpan(span: Span) bool {
         span.pending_bidi_scope == null and span.image == null and span.ruby == null and span.inline_padding_group == null and
         span.inline_action_group == null and span.pending_figure == null and span.pending_container == null;
 }
+// A help marker has a single declaring action and a single text child.
+// Identical script flags ensure the child uses the declaring baseline.
+fn staticDottedHelpLink(owner: Span, box: presentation_types.InlineBoxGroup(Span)) bool {
+    if (owner.kind != .link or owner.target.len == 0 or owner.foreground == null or owner.background != null or
+        owner.tooltip == null or owner.tooltip.?.len == 0 or owner.inline_style == null or owner.inline_style.?.cursor != .help or
+        owner.flags.subscript or box.radius != null or box.overlays.len != 0 or box.spans.len != 1 or
+        box.border.top != .none or box.border.right != .none or box.border.left != .none or box.border.bottom != .dotted) return false;
+    const child = box.spans[0];
+    if (child.kind != .text or child.target.len != 0 or child.text.len == 0 or child.inline_box_group != null or
+        !std.meta.eql(owner.flags, child.flags) or !Renderer.sameFigurePreparationValue(owner.foreground, child.foreground) or
+        !Renderer.sameFigurePreparationValue(owner.tooltip, child.tooltip)) return false;
+    const line = box.border.bottom.dotted;
+    if (line.color != .current_color or line.width.unit != .px or line.width.value != 1) return false;
+    inline for (.{ "top", "right", "bottom", "left" }) |side| if (@field(box.padding, side).value != 0) return false;
+    return true;
+}
+
 fn staticDashedLinkLabel(owner: Span, box: presentation_types.InlineBoxGroup(Span)) bool {
     if (owner.kind != .link or owner.target.len == 0 or owner.background == null or box.radius != null or box.overlays.len != 0 or
         box.spans.len != 1 or box.spans[0].kind != .text or box.spans[0].target.len != 0 or box.spans[0].text.len == 0 or
@@ -7336,7 +7371,8 @@ fn validateInlineBoxRunStructure(values: []const Span) Error!void {
                 try scanStaticInlineFrame(&paragraph, span, 0, &remaining);
                 continue;
             }
-            if (span.flags.superscript or span.flags.subscript) return error.UncompiledPresentation;
+            const dotted_help = span.flags.superscript and staticDottedHelpLink(span, group.*);
+            if ((span.flags.superscript and !dotted_help) or span.flags.subscript) return error.UncompiledPresentation;
             if (group.spans.len == 0) {
                 // This exact zero-advance top edge has no text to add to the
                 // paragraph's bidi scan. Continue checking all later siblings.
@@ -7349,7 +7385,7 @@ fn validateInlineBoxRunStructure(values: []const Span) Error!void {
             const circle_label = topEdgeWithCircle(span, group.*);
             for (group.spans, 0..) |item, i| {
                 const child = if (circle_label and i == 1) fixedCircleLeaf(item).? else item;
-                if (!staticInlineOrdinarySpan(child) or child.inline_box_group != null or child.flags.superscript or child.flags.subscript or
+                if (!staticInlineOrdinarySpan(child) or child.inline_box_group != null or (child.flags.superscript and !dotted_help) or child.flags.subscript or
                     !inlineBoxWireMetricEqual(span, child))
                     return error.UncompiledPresentation;
                 try label.text(child.text);
@@ -10583,6 +10619,7 @@ pub const Renderer = struct {
     literal_subject: ?LiteralSubject = null,
     literal_subject_work: ?*LiteralSubjectWork = null,
     native_source_class_range: ?NativeSourceClassRange = null,
+    checked_class_inventory: ?*const NativeSourceClassProof = null,
     native_quote_source: ?*const NativeQuoteSourceDomain = null,
     decorated_link_quotes: ?*const DecoratedLinkQuotes = null,
     root_language_quote_source: ?*const RootLanguageQuoteDomain = null,
@@ -13844,6 +13881,41 @@ pub const Renderer = struct {
                             tags[0..complete.len], paint, profile_diagnostic, &self.inline_box_direction_detail);
                     }
                 };
+                // The ordinary SUP link carries one classless DIV/SUP/SPAN
+                // declaration chain. The generated anchor may be missing or
+                // redirected. Its native classes and all actual text nodes
+                // contribute to this negative selector inventory.
+                if (static_decoration and !rounded_decoration and !phonos and !solid_padded and
+                    complete.len == 3 and live_owner != null and style.kind == .link and style.superscript and
+                    self.content_root == .parser_output and self.explicit_wiki_label != null and
+                    tag.attr("title") != null and std.ascii.findIgnoreCase(css, "dotted") != null and
+                    self.native_article_host != null and self.native_article_host.?.active_whole_page and
+                    self.native_article_host.?.matchesActive(self, self.native_article_host.?.source) and
+                    nativeSourceClassClean(self.native_article_host.?.source) and
+                    profile.?.page_style_parent == null and !profile.?.globally_unresolved)
+                {
+                    const held = style.native_inline_motion.proved;
+                    var entry = held.last;
+                    const known = for ([_][]const u8{ "span", "sup", "div" }) |name| {
+                        const current = entry orelse break false;
+                        if (current.origin != .html) break false;
+                        const opening_tag = syntax.tagAt(current.opening, 0) orelse break false;
+                        if (!opening_tag.is(name) or !htmlNestedAttributes(opening_tag.attrs, &.{ "style", "title" })) break false;
+                        entry = current.previous;
+                    } else entry == null;
+                    if (known) {
+                        const classes = try self.negativePaintQueryTokens(native_source_root_class_tokens ++
+                            " new mw-redirect mw-selflink selflink extiw", element, false);
+                        defer if (classes) |values| self.a.free(values);
+                        const ids = try self.negativePaintQueryTokens("", element, true);
+                        defer if (ids) |values| self.a.free(values);
+                        var scoped = query_element.*;
+                        scoped.complete_ancestor_classes = classes;
+                        scoped.complete_ancestor_ids = ids;
+                        break :selected profile.?.resolveStaticInlineDecorationWithDirectionDiagnosticIn(self.a,
+                            &scoped, css, self.customParent(style), rtl, complete, profile_diagnostic, &self.inline_box_direction_detail);
+                    }
+                }
                 if (solid_padded) break :selected profile.?.resolveSolidPaddedInlineDecorationIn(self.a, query_element, css, self.customParent(style), rtl, complete, profile_diagnostic, &self.inline_box_direction_detail);
                 if (phonos) break :selected profile.?.resolvePhonosInlineDecorationIn(self.a, query_element, css, self.customParent(style), rtl, complete, profile_diagnostic, &self.inline_box_direction_detail, shadow.?);
                 if (rounded_decoration) break :selected profile.?.resolveRoundedInlineDecorationIn(self.a, query_element, css, self.customParent(style), rtl, complete);
@@ -14312,7 +14384,7 @@ pub const Renderer = struct {
             return try classes.toOwnedSlice(self.a);
         }
         if (self.native_source_class_range) |range| {
-            if (range.proof.revision_exterior_tags != null and nativeSourceClassRangeCurrent(range, held.root.source, self.context.table_styles))
+            if (range.proof.revision_exterior_tags != null and nativeRangeMatches(range, held.root.source, self.context.table_styles, self.checked_class_inventory))
                 query.source_static_exterior_tags = range.proof.revision_exterior_tags;
         }
         query.source_nonlink_element = true;
@@ -14929,7 +15001,11 @@ pub const Renderer = struct {
             std.mem.eql(u8, token, "<span class=\"example-select\" style=\"background-color:#EDF0FF\"><b></b></span>");
         var omission_style = effective;
         if (empty_example) omission_style.classes = inherited.classes;
-        if (!tracked.unknown and !source.unknown and
+        // A page-wide unknown dependency may coexist with the complete
+        // original empty placeholder on a proved list line. Use the same
+        // ownership witness as source_scope and retain the neutrality check.
+        if (((!tracked.unknown and !source.unknown) or
+            (empty_example and self.staticListOriginal(tracked, token, false) != null)) and
             (empty_example or (body.len == 0 and htmlNestedAttributes(tag.attrs, &.{"style"}))) and
             staticEmptyFrameCanOmit(emitted, interval, omission_style, inherited)) {
             self.spans.items.len = before;
@@ -15117,15 +15193,25 @@ pub const Renderer = struct {
                         std.mem.indexOfScalar(u8, token.target, '\\') != null or
                         std.mem.indexOf(u8, token.target, "__") != null or
                         trim(token.text).len != token.text.len or !observedReadyCaptionPlainText(token.text)) return false;
-                    const colon = std.mem.indexOfScalar(u8, token.target, ':') orelse return false;
-                    const spec = registry.byName(token.target[0..colon]) orelse return false;
-                    const title = token.target[colon + 1 ..];
-                    if (spec.id < 0 or spec.id == 6 or title.len == 0 or
-                        trim(title).len != title.len or title[0] == '#') return false;
-                    // Recognized namespace prefixes precede current-wiki and
-                    // interwiki dispatch. Namespace 14 emits metadata only;
-                    // other admitted namespaces take the ordinary local-link
-                    // path. File/virtual/unknown prefixes earn no closure here.
+                    if (std.mem.indexOfScalar(u8, token.target, ':')) |colon| {
+                        const spec = registry.byName(token.target[0..colon]) orelse return false;
+                        const title = token.target[colon + 1 ..];
+                        if (spec.id < 0 or spec.id == 6 or title.len == 0 or
+                            trim(title).len != title.len or title[0] == '#') return false;
+                        // Recognized namespace prefixes precede current-wiki and
+                        // interwiki dispatch. Namespace 14 emits metadata only;
+                        // other admitted namespaces take the ordinary local-link
+                        // path. File/virtual/unknown prefixes earn no closure here.
+                    } else {
+                        // A local section link displaying the exact entry name cannot
+                        // dispatch to a File or interwiki prefix. Keep aliases opaque.
+                        const hash = std.mem.indexOfScalar(u8, token.target, '#') orelse return false;
+                        const title = token.target[0..hash];
+                        const section = token.target[hash + 1 ..];
+                        if (!std.mem.eql(u8, title, token.text) or registry.ofTitle(title).id != 0 or
+                            section.len == 0 or trim(section).len != section.len or
+                            std.mem.indexOfScalar(u8, section, '#') != null or !observedReadyCaptionPlainText(section)) return false;
+                    }
                 }
                 at += links.cursor;
             } else {
@@ -15325,8 +15411,11 @@ pub const Renderer = struct {
         const static_candidate = static_kind != .none;
         const dashed_hint = static_kind == .dashed;
         const dashed_action_candidate = static_candidate and dashed_hint and self.decoratedLinkSourceCurrent(tracked, at, pair, effective, true);
-        const rounded_action_candidate = static_kind == .known and !dashed_hint and self.decoratedLinkSourceCurrent(tracked, at, pair, effective, false);
-        const linked_decoration = rounded_action_candidate or dashed_action_candidate;
+        const dotted_action_candidate = static_kind == .known and tag.attr("title") != null and
+            std.ascii.findIgnoreCase(own_css, "dotted") != null and std.ascii.findIgnoreCase(own_css, "border-radius") == null and
+            self.decoratedLinkSourceCurrent(tracked, at, pair, effective, true);
+        const rounded_action_candidate = static_kind == .known and !dashed_hint and !dotted_action_candidate and self.decoratedLinkSourceCurrent(tracked, at, pair, effective, false);
+        const linked_decoration = rounded_action_candidate or dashed_action_candidate or dotted_action_candidate;
         if (static_candidate and !linked_decoration and (effective.kind != .text or effective.target.len != 0)) {
             // A linked declaring owner remains on its existing action/font
             // path. The new plain-text slice carrier grants it no geometry.
@@ -15359,7 +15448,7 @@ pub const Renderer = struct {
         }
         if (static_candidate and ((nested_label and phonos == null and (rounded_action_candidate or
             (circle_source == null and !bold_link_source and !try self.staticInlineEmphasisLabel(tracked, tag, pair, effective, false)))) or
-            effective.direction.len != 0 or effective.captured_direction != null or effective.superscript or effective.subscript or
+            effective.direction.len != 0 or effective.captured_direction != null or (effective.superscript and !dotted_action_candidate) or effective.subscript or
             (!linked_decoration and (effective.kind != .text or effective.target.len != 0)))) {
             self.tracePresentationRejection("static_inline_box", "unsupported_source_scope", tracked.bytes, at, 0, error.UncompiledPresentation);
             return error.UncompiledPresentation;
@@ -15449,6 +15538,12 @@ pub const Renderer = struct {
                 content.ranges.len != 0 or content.bytes.len == 0) return error.UncompiledPresentation;
             var nodes: ir.InlineIterator = .{ .input = content.bytes, .renderer_boundaries = true };
             while (nodes.next()) |node| if (node.kind != .text) return error.UncompiledPresentation;
+        }
+        if (dotted_action_candidate) {
+            const title = try self.semanticAttribute(tag, "title") orelse return error.UncompiledPresentation;
+            if (box.position != .static or !box.static_decoration or box.cursor != .help or nested_label or
+                effective.tooltip == null or !std.mem.eql(u8, title, effective.tooltip.?) or
+                !self.decoratedLinkSourceCurrent(tracked, at, pair, effective, true)) return error.UncompiledPresentation;
         }
         if (dashed_action_candidate or box.dashed_link_background != null) {
             if (!dashed_action_candidate or box.dashed_link_background == null or effective.background == null or
@@ -15581,6 +15676,8 @@ pub const Renderer = struct {
         const emitted = self.spans.items[before];
         if (box.radius != null and box.radius.?.unit == .percent and (children.len != 1 or
             !std.mem.eql(u8, children[0].text, body) or group.overlays.len != 0)) return error.UncompiledPresentation;
+        if (dotted_action_candidate and (!staticDottedHelpLink(emitted, group.*) or
+            !std.mem.eql(u8, body, group.spans[0].text))) return error.UncompiledPresentation;
         if (dashed_action_candidate and !staticDashedLinkLabel(emitted, group.*)) return error.UncompiledPresentation;
         if (circle_source) |texts| {
             if (!topEdgeWithCircle(emitted, group.*) or !std.mem.eql(u8, children[0].text, texts[0]) or
@@ -19392,8 +19489,11 @@ pub const Renderer = struct {
                     !std.mem.eql(u8, &source_context.namespace_sha256, &namespaces.source_sha256) or
                     chosen != .thumbnail or (horizontal != null and !std.mem.eql(u8, horizontal.?, "img_right") and !observed_center and !observed_left) or image.height_px != null or
                     ((observed_center or observed_left or (observed_right and missing.link_paint == null)) and image.width_px == null and !observed_style) or
-                    (alt != null and !(observed_style and observed_default and caption.len == 0 and missing.anchor_title != null and
-                    std.mem.eql(u8, alt.?, missing.label) and std.mem.eql(u8, emptyMissingThumbnailAlt(raw) orelse "", missing.label))) or
+                    (alt != null and !(observed_style and observed_default and missing.anchor_title != null and
+                    std.mem.eql(u8, alt.?, missing.label) and
+                    ((caption.len == 0 and std.mem.eql(u8, emptyMissingThumbnailAlt(raw) orelse "", missing.label)) or
+                    (observed_right and std.mem.eql(u8, caption, missing.label) and
+                    std.mem.eql(u8, rightMissingThumbnailAlt(raw) orelse "", missing.label))))) or
                     image.border or image.svg_language != null or upright_present or width_option_count > 1 or
                     missing.data_width == 0 or missing.data_width > 16_777_216 or
                     missing.data_width != missing_width or
@@ -32360,7 +32460,7 @@ pub const Renderer = struct {
         if (!host.native_paragraph_css_subjects or self.context.observe_structure_only or self.content_root != .parser_output or
             self.native_inline_motion_root != held.root or self.native_inline_motion_epoch != held.epoch or held.epoch == 0 or
             held.root.reference != null or !host.matchesActive(self, held.root.source) or
-            !nativeSourceClassRangeCurrent(range, held.root.source, profile) or self.typed_table_depth != 1 or
+            !nativeRangeMatches(range, held.root.source, profile, self.checked_class_inventory) or self.typed_table_depth != 1 or
             self.table_viewport_cell_source != null or self.in_reference or self.in_template_literal_scope or
             self.media_depth != 0 or self.poem_depth != 0 or self.ruby_depth != 0 or self.pre_block or self.parsed_pre or
             self.figure_caption_depth != 0 or self.figure_implicit_list_context or self.html_list_item_flow or
@@ -36694,7 +36794,7 @@ pub const Renderer = struct {
         // and unitless line-height both require complete native declarations.
         const candidate = candidate: {
             if (self.content_root == .parser_output) if (self.native_source_class_range) |range| {
-                if (nativeSourceClassRangeCurrent(range, root.source, self.context.table_styles)) break :candidate true;
+                if (nativeRangeMatches(range, root.source, self.context.table_styles, self.checked_class_inventory)) break :candidate true;
             };
             for (0..root.source.bytes.len) |at|
                 if (std.ascii.startsWithIgnoreCase(root.source.bytes[at..], "padding") or
@@ -45561,10 +45661,22 @@ pub const Renderer = struct {
     // Keep references, media, Poem state and budgets on this Renderer, while
     // restoring the lexical pre state at every independently owned fragment.
     pub fn renderBodyWithFragmentPreAndMissing(self: *Renderer, tracked: MissingText, context: FragmentPreContext) Error![]const Block {
+        // A fragment borrows one immutable stylesheet inventory. Check the
+        // deep snapshot at both boundaries instead of walking every rule for
+        // every tag. Each query still checks its own source, range and profile.
+        const previous_inventory = self.checked_class_inventory;
+        defer self.checked_class_inventory = previous_inventory;
+        const retained = if (self.native_source_class_range) |range|
+            if (nativeSourceClassRangeCurrent(range, tracked, self.context.table_styles)) range else null
+        else null;
+        self.checked_class_inventory = if (retained) |range| range.proof else null;
         const previous = self.body_missing;
         self.body_missing = tracked;
         defer self.body_missing = previous;
-        return self.renderBodyWithFragmentPre(tracked.bytes, context);
+        const result = try self.renderBodyWithFragmentPre(tracked.bytes, context);
+        if (retained) |range| if (!nativeSourceClassRangeCurrent(range, tracked, self.context.table_styles))
+            return error.UncompiledPresentation;
+        return result;
     }
     fn cssScopeSourcePolicyAuthority(self: *Renderer, tag: syntax.Tag, attributes: FormattingAttributes) Error!bool {
         const css = (try self.semanticAttribute(tag, "style")) orelse "";
@@ -50055,7 +50167,7 @@ pub const Renderer = struct {
         const root = self.native_inline_motion_root orelse return false;
         if (self.content_root != .parser_output or self.in_reference or self.native_inline_motion_epoch == 0 or
             root.reference != null or !NativeArticleHost.sameSource(root.source, range.prepared) or
-            !nativeSourceClassRangeCurrent(range, range.prepared, self.context.table_styles) or
+            !nativeRangeMatches(range, range.prepared, self.context.table_styles, self.checked_class_inventory) or
             self.native_quote_source != quotes or !nativeSourceClassClean(original) or
             !self.nativeQuoteContainingSourcesClean(original.bytes) or
             !nativeQuoteInlineDomainsClean(input_domain, original.bytes)) return false;
@@ -50122,7 +50234,7 @@ pub const Renderer = struct {
         return self.content_root == .parser_output and !self.in_reference and
             self.native_inline_motion_epoch != 0 and root.reference == null and
             NativeArticleHost.sameSource(root.source, range.prepared) and
-            nativeSourceClassRangeCurrent(range, range.prepared, self.context.table_styles) and
+            nativeRangeMatches(range, range.prepared, self.context.table_styles, self.checked_class_inventory) and
             nativeSourceClassClean(original) and self.nativeQuoteContainingSourcesClean(original.bytes) and
             nativeQuoteInlineDomainsClean(input_domain, original.bytes) and
             self.pagePreflightCopyOwned(range.prepared.bytes, original.bytes);
@@ -50240,7 +50352,7 @@ pub const Renderer = struct {
             !NativeArticleHost.sameSource(state.root.source, range.prepared)) {
             nativeSourceClassQueryMark(diagnostic, .root, null); return null;
         }
-        if (!nativeSourceClassRangeCurrent(range, range.prepared, profile)) {
+        if (!nativeRangeMatches(range, range.prepared, profile, self.checked_class_inventory)) {
             nativeSourceClassQueryMark(diagnostic, .currentness, null); return null;
         }
         const opening = (try self.nativeSourceClassOpening(tag, state.last)) orelse {
@@ -55982,6 +56094,36 @@ test "native inline box retains Japanese pitch empty child geometry fonts action
     try std.testing.expectEqualSlices(u8, bytes, try codec.encodeAlloc(a, decoded));
 }
 
+test "dotted help action keeps single superscript label and tooltip through codec" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var renderer: Renderer = .{ .a = a, .context = .{} };
+    const blocks = try renderer.renderBody("Tarjamahan<sup>[[Citakan:tarjamahan|<span style='color:#6B5A40; cursor: help; border-bottom: 1px dotted;' title='Klik pikeun pitulung'>[?]</span>]]</sup>");
+    try std.testing.expect(!renderer.fallbacks.unrepresented_inline_geometry);
+    var count: usize = 0;
+    for (blocks[0].spans) |span| if (span.inline_box_group) |box| {
+        count += 1;
+        try std.testing.expect(staticDottedHelpLink(span, box.*) and span.flags.superscript);
+        try std.testing.expectEqualStrings("Citakan:tarjamahan", span.target);
+        try std.testing.expectEqualStrings("Klik pikeun pitulung", span.tooltip.?);
+        try std.testing.expectEqualStrings("[?]", box.spans[0].text);
+        var changed = span;
+        changed.flags.superscript = false;
+        try std.testing.expect(!staticDottedHelpLink(changed, box.*));
+        changed = span;
+        changed.tooltip = null;
+        try std.testing.expect(!staticDottedHelpLink(changed, box.*));
+    };
+    try std.testing.expectEqual(@as(usize, 1), count);
+    const stored = try FormattingScopeTest.encode(a, &renderer, blocks);
+    const codec = @import("blob_encoder").presentation_codec;
+    const bytes = try codec.encodeAlloc(a, stored);
+    const decoded = try codec.decodeAlloc(a, bytes, "formatting scope", .language, .{ .heading = "English", .code = "en" });
+    try std.testing.expectEqualDeep(stored, decoded);
+    try std.testing.expectEqualSlices(u8, bytes, try codec.encodeAlloc(a, decoded));
+}
+
 test "dotted inline label retains upright owner italic child help cursor and neighboring link through codec" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -56041,6 +56183,32 @@ test "dotted inline label retains upright owner italic child help cursor and nei
     try std.testing.expectError(error.UncompiledPresentation, positioned.renderBody(annotation));
 }
 
+test "empty example placeholder retains surrounding text under unknown dependency locations" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const opening = "<span class=\"example-select\" style=\"background-color:#EDF0FF\">";
+    var source = MissingText.untracked("*before" ++ opening ++ "<b></b></span>after");
+    source.unknown = true;
+    var renderer: Renderer = .{ .a = a, .context = .{}, .content_root = .parser_output };
+    renderer.context.title = "суган";
+    renderer.native_body_language = "tt";
+    var host: NativeArticleHost = .{ .renderer = &renderer, .source = source, .title = "суган", .language_code = "tt",
+        .active_source = source, .active_snapshot = NativeArticleHost.snapshot(source),
+        .active_whole_page = true, .native_paragraph_css_subjects = true };
+    renderer.native_article_host = &host;
+    const blocks = try renderer.renderBodyWithHeadingOffsets(source);
+    try std.testing.expectEqual(@as(usize, 1), blocks.len);
+    try std.testing.expectEqualStrings("beforeafter", try plainText(a, blocks[0].spans));
+    try FigureProducerTest.roundtrip(a, &renderer, blocks);
+    for ([_][]const u8{ "<b>x</b>", "<b title='note'></b>", "<b>[[link]]</b>" }) |body| {
+        var bad = MissingText.untracked(try std.mem.concat(a, u8, &.{ opening, body, "</span>" }));
+        bad.unknown = true;
+        var other: Renderer = .{ .a = a, .context = .{}, .content_root = .parser_output };
+        try std.testing.expectError(error.UncompiledPresentation, other.renderBodyWithMissing(bad));
+    }
+}
+
 test "static background on one Arabic bold word preserves text paint and native bidi through codec" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -56092,6 +56260,28 @@ test "native inline box refuses invented empty child ownership and unsupported n
     const spans = try protected.parseSpans("<nowiki>" ++ InlineBoxProducerTest.pitch ++ "</nowiki>", .{});
     for (spans) |span| try std.testing.expect(span.inline_box_group == null);
     try std.testing.expectEqualStrings(InlineBoxProducerTest.pitch, try flattened(a, spans));
+}
+
+test "dotted help action checks relevant inherited decorations on its actual chain" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const source = "<div style='font-size:120%;margin:10px 0;'>Tarjamahan<sup>[[Citakan:tarjamahan|<span style='color:#6B5A40;cursor:help;border-bottom:1px dotted' title='Klik pikeun pitulung'>[?]</span>]]</sup></div>";
+    const tracked = MissingText.untracked(source);
+    for ([_][]const u8{ ".usermessage{text-decoration:blink}#editpage a:hover{text-decoration:underline}", "sup{text-decoration:underline}" }, 0..) |css, i| {
+        var profile = try table_style_profile.parseForTargetAlloc(a, css, .screen);
+        defer profile.deinit();
+        var renderer: Renderer = .{ .a = a, .content_root = .parser_output, .native_body_language = "",
+            .context = .{ .title = "koropak", .table_styles = &profile, .text_paint_styles = &profile } };
+        var host: NativeArticleHost = .{ .renderer = &renderer, .source = tracked, .title = "koropak", .language_code = "",
+            .active_source = tracked, .active_snapshot = NativeArticleHost.snapshot(tracked),
+            .active_whole_page = true, .native_paragraph_css_subjects = true };
+        renderer.native_article_host = &host;
+        if (i == 0) {
+            _ = try renderer.renderBodyWithMissing(tracked);
+            try std.testing.expect(!renderer.fallbacks.unrepresented_inline_geometry);
+        } else try std.testing.expectError(error.UncompiledPresentation, renderer.renderBodyWithMissing(tracked));
+    }
 }
 
 test "reference identity fast paths remain exact" {
@@ -145248,6 +145438,29 @@ test "positioned image namespace-bound plain links refute only disjoint label an
     var enclosing_facts = facts;
     enclosing_facts.local_ancestor_classes = enclosing_classes;
     try std.testing.expect(try profile.relativeImageLayoutIn(a, &element, css, .{}, &.{css}, enclosing_facts, null) == null);
+}
+
+test "positioned image excludes a disjoint local script section link with an exact title label" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var registry = try @import("namespace_registry").Registry.init(a, DisjointNamespaceSpanFixture.namespace_bytes);
+    defer registry.deinit();
+    const link = "[[ꦲꦧꦁ#Basa Jawa|ꦲꦧꦁ]]";
+    const page = "<span style='font-weight:normal;'>(<span class='Java'>" ++ link ++ "</span>)</span>ICON";
+    const classes = (try Renderer.disjointSpanQueryClasses(a, page, page.len - 4, page.len, null, &registry)).?;
+    try std.testing.expect(!table_style_profile.Profile.hasClass(classes, "Java"));
+    var profile = try table_style_profile.parseForTargetAlloc(a, ".Java{line-height:2em}", .screen);
+    defer profile.deinit();
+    const element: table_style_profile.TextElement = .{ .tag = "span" };
+    const css = "position:relative;top:-1px; padding-right: 0.4em;";
+    var facts: table_style_profile.InlineImageSourceAbsence = .{ .classes = "mw-parser-output Java",
+        .local_ancestor_classes = classes, .no_sup_sub = true };
+    try std.testing.expect(try profile.relativeImageLayoutIn(a, &element, css, .{}, &.{css}, facts, null) != null);
+    facts.local_ancestor_classes = facts.classes;
+    try std.testing.expect(try profile.relativeImageLayoutIn(a, &element, css, .{}, &.{css}, facts, null) == null);
+    try std.testing.expect(!Renderer.disjointSpanBodyClosed(link, null));
+    for ([_][]const u8{ "[[x#|x]]", "[[x#y#z|x]]", "[[x#y|z]]", "[[File:x#y|File:x]]", "[[x# y|x]]" }) |bad|
+        try std.testing.expect(!Renderer.disjointSpanBodyClosed(bad, &registry));
 }
 
 test "positioned image namespace closure refuses File unknown and nonliteral label effects" {
