@@ -625,6 +625,7 @@ fn visitRubyFallbackInner(spans: anytype, context: anytype, comptime emit: anyty
         if (comptime @hasField(@TypeOf(span), "clipped_absolute")) if (span.clipped_absolute) |group| {
             if (gap or ruby_depth != 0 or inside_group or budget.inline_box_depth != 0 or budget.action_group_depth != 0 or
                 content_depth >= max_content_depth or !validClippedAbsoluteInlineOwner(span)) return error.InvalidPresentation;
+            if (group.swatch != null) continue;
             const own_action = InlinePaddingGroupAction.from(span);
             const before_text = budget.actual_text_leaves;
             if (own_action != null) budget.action_group_depth += 1;
@@ -1373,6 +1374,14 @@ pub fn validateInlineBoxGroupTree(owner: anytype, content_depth: usize, ruby_dep
         false, .{}, null, false, &budget, false) catch return error.InvalidPresentation;
 }
 
+/// An empty, painted counterpart to the clipped text carrier. Dimensions
+/// describe the content box. A uniform solid border surrounds the fill.
+pub const AbsoluteSwatch = struct {
+    fill: []const u8,
+    border_color: []const u8,
+    border_width: StyleLength,
+};
+
 /// A source-proved absolute inline box with an empty clip, overflow hidden,
 /// nowrap, zero border/padding and auto insets. Original ordered occurrence is
 /// its static-position anchor; clipping does not erase box or scroll geometry.
@@ -1387,10 +1396,24 @@ pub fn ClippedAbsoluteInlineFor(comptime Child: type) type {
         // Proved static-position parent direction, not child first-strong/UI.
         // No inherited/default value is valid for this unpublished carrier.
         static_parent_direction: ContainerStaticDirection,
+        // The distinct painted variant has no clip, content, padding or margin.
+        swatch: ?AbsoluteSwatch = null,
         width: StyleLength,
         height: StyleLength,
         margin: ContainerMargins,
         children: []const Child,
+        pub fn jsonStringify(self: @This(), jw: anytype) !void {
+            try jw.beginObject();
+            inline for (.{ "static_parent_direction", "width", "height", "margin", "children" }) |field| {
+                try jw.objectField(field);
+                try jw.write(@field(self, field));
+            }
+            if (self.swatch) |paint| {
+                try jw.objectField("swatch");
+                try jw.write(paint);
+            }
+            try jw.endObject();
+        }
     };
 }
 pub const ClippedAbsoluteInline = ClippedAbsoluteInlineFor(Span);
@@ -1405,6 +1428,17 @@ pub fn validClippedAbsoluteInlineChild(span: anytype) bool {
 }
 pub fn validClippedAbsoluteInline(value: anytype) bool {
     if (value.static_parent_direction != .ltr and value.static_parent_direction != .rtl) return false;
+    if (value.swatch) |paint| {
+        if (value.children.len != 0 or !isCanonicalRgb(paint.fill) or !isCanonicalRgb(paint.border_color)) return false;
+        for ([_]StyleLength{ value.width, value.height, paint.border_width }) |length| {
+            if (length.unit != .px or !validStyleLength(length) or length.value <= 0) return false;
+        }
+        inline for (.{ "top", "right", "bottom", "left" }) |edge| {
+            const margin = @field(value.margin, edge);
+            if (margin != .length or margin.length.unit != .px or margin.length.value != 0) return false;
+        }
+        return true;
+    }
     if (!validStyleLength(value.width) or !validStyleLength(value.height) or
         value.children.len == 0 or value.children.len > max_presentation_items) return false;
     inline for (.{ "top", "right", "bottom", "left" }) |edge| {
@@ -1427,6 +1461,15 @@ pub fn validClippedAbsoluteInlineOwner(span: anytype) bool {
     if (comptime @hasField(@TypeOf(span), "clipped_absolute")) {
         const value = span.clipped_absolute.?.*;
         if (!validClippedAbsoluteInline(value)) return false;
+        if (value.swatch != null) {
+            if (!std.mem.eql(u8, @tagName(span.kind), "text")) return false;
+            inline for (.{ "language", "classes", "direction", "explanation" }) |field|
+                if (comptime @hasField(@TypeOf(span), field)) if (@field(span, field).len != 0) return false;
+            inline for (.{ "tooltip", "foreground", "background", "font_scale", "font_features", "font_family", "link_paint", "inline_style" }) |field|
+                if (comptime @hasField(@TypeOf(span), field)) if (@field(span, field) != null) return false;
+            inline for (comptime std.meta.tags(RubyFallbackDecoration.Field)) |flag| if (RubyFallbackDecoration.flag(span, flag)) return false;
+            if (comptime @hasField(@TypeOf(span), "role")) if (!std.mem.eql(u8, @tagName(span.role), "normal")) return false;
+        }
         if (comptime @hasField(@TypeOf(span), "direction")) if (span.direction.len != 0 and
             !std.mem.eql(u8, span.direction, @tagName(value.static_parent_direction))) return false;
         if (InlinePaddingGroupAction.from(span)) |action| for (value.children) |child| action.check(child) catch return false;

@@ -114,6 +114,40 @@ test('zero-advance current-color top edge between Japanese text and a separately
   ])assert.throws(()=>decodeSpans(wire([invalid])));
 });
 
+test('DPRY empty absolute swatches paint the content box without taking over adjacent text',()=>dom(()=>{
+  const stored=values=>wire(values,{flags:128});
+  const mark=({owner=run({text:''}),marker=2,direction=1,width=length(12),height=length(9),fill='#ff9966',edge='#333333',stroke=length(1)}={})=>
+    cat(owner.subarray(0,-1),[marker,direction],width,height,string(fill),string(edge),stroke);
+  const label=run({kind:1,text:'orange',target:'orange'});
+  for(const direction of [1,2]){
+    const values=decodeSpans(stored([mark({direction}),label]));
+    const figure=values[0].clipped_absolute;
+    assert.equal(figure.static_parent_direction,direction===1?'ltr':'rtl');
+    assert.deepEqual(figure.children,[]);
+    const nodes=all(spans(values,()=>{}));
+    const swatch=nodes.find(n=>n.className?.includes('compiled-absolute-swatch'));
+    assert.equal(swatch.attributes['aria-hidden'],'true');
+    assert.equal(swatch.textContent,'');
+    assert.equal(swatch.style.width,'12px');assert.equal(swatch.style.height,'9px');
+    assert.equal(swatch.style.backgroundColor,'#ff9966');
+    assert.equal(swatch.style.border,'1px solid #333333');
+    assert.equal(nodes.find(n=>n.tagName==='A').textContent,'orange');
+    for(const invalid of [{children:[values[1]]},{containing_block:'article_exterior'},
+        {swatch:{...figure.swatch,fill:'red'}},{swatch:{...figure.swatch,extra:true}}]){
+      assert.throws(()=>spans([{...values[0],clipped_absolute:{...figure,...invalid}}],()=>{}));
+    }
+    figure.margin.top.length.value=1;
+    assert.throws(()=>spans(values,()=>{}));
+  }
+  for(const mutation of [{marker:3},{direction:0},{direction:5},{width:length(0)},{height:length(1,1)},
+      {stroke:length(0)},{stroke:length(1,1)},{fill:'#ABCDEF'},{edge:'red'},{owner:run({text:'x'})},
+      {owner:run({text:'',kind:1,target:'outer'})},{owner:run({text:'',background:'#000000'})}]){
+    assert.throws(()=>decodeSpans(stored([mark(mutation)])));
+  }
+  assert.throws(()=>decodeSpans(wire([mark()],{flags:0})));
+  assert.throws(()=>decodeSpans(stored([mark().subarray(0,-2)])));
+}));
+
 test('DPRY clipped absolute distinguishes initial and article exterior on each occurrence',()=>{
   const hidden='Tooltip time to peak concentrations';
   const clip=(direction,children=[run({text:hidden})])=>cat(run({text:''}).subarray(0,-1),[1,direction],

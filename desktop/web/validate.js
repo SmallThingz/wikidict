@@ -1020,7 +1020,7 @@ export function validateTableDisclosure(table){
 export function validateClippedSpan(span) {
   const fail=()=>{throw Error('Invalid compiled clipped absolute inline');};
   const value=span.clipped_absolute;
-  containerObject(value,['static_parent_direction','containing_block','width','height','margin','children'],['static_parent_direction','width','height','margin','children']);
+  containerObject(value,['static_parent_direction','containing_block','width','height','margin','children','swatch'],['static_parent_direction','width','height','margin','children']);
   if(value.containing_block!==undefined&&!['initial','article_exterior'].includes(value.containing_block))fail();
   if(!['ltr','rtl'].includes(value.static_parent_direction)||
      (span.direction&&span.direction!==value.static_parent_direction)||span.text!==''||(span.trail??'')!=='')fail();
@@ -1042,6 +1042,24 @@ export function validateClippedSpan(span) {
     containerObject(unit,['length'],['length']);
     containerObject(unit.length,['unit','value'],['unit','value']);
     if(!['px','em'].includes(unit.length.unit)||!Number.isFinite(unit.length.value)||Math.abs(unit.length.value)>3.4028234663852886e38)fail();
+  }
+  if(value.swatch!=null){
+    if(value.containing_block!=null||!Array.isArray(value.children)||value.children.length||
+       span.kind!=='text'||span.target!==''||(span.role??'normal')!=='normal'||(span.font_scale_basis??'context')!=='context')fail();
+    for(const key of ['direction','language','classes','explanation'])if((span[key]??'')!=='')fail();
+    for(const key of ['bold','italic','code','small','superscript','subscript','strike','underline'])if((span[key]??false)!==false)fail();
+    for(const key of ['tooltip','foreground','background','inline_style','font_scale','font_features','font_family',
+      'inputbox_create','link_paint','target_fragment'])if(span[key]!=null)fail();
+    for(const side of sides){
+      const length=value.margin[side].length;
+      if(length.unit!=='px'||length.value!==0)fail();
+    }
+    const paint=value.swatch,fields=['fill','border_color','border_width'];
+    containerObject(paint,fields,fields);
+    for(const color of [paint.fill,paint.border_color])if(typeof color!=='string'||!/^#[0-9a-f]{6}$/.test(color))fail();
+    containerLength(paint.border_width,['px']);
+    for(const length of [value.width,value.height,paint.border_width])if(length.unit!=='px'||length.value<=0)fail();
+    return;
   }
   if(!Array.isArray(value.children)||!value.children.length||value.children.length>1048576)fail();
   let body=false;

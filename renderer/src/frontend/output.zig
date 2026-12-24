@@ -154,7 +154,19 @@ const RubyFallbackView = struct {
         };
         var collect: Collect = .{ .a = a };
         errdefer collect.spans.deinit(a);
-        try RubyTypes.visitRubyVisualFallback(values, &collect, Collect.emit);
+        // Show the authored RGB in its own fill using normal terminal contrast
+        // selection. Copy and semantic text retain the original empty body.
+        var display: ?[]model.Span = null;
+        defer if (display) |items| a.free(items);
+        for (values, 0..) |span, i| if (span.clipped_absolute) |box| {
+            if (box.swatch) |paint| {
+                try RubyTypes.validateClippedAbsoluteInlineTree(span, 0, 0);
+                if (display == null) display = try a.dupe(model.Span, values);
+                display.?[i] = .{ .text = paint.fill, .background = paint.fill };
+            }
+        };
+        const visible: []const model.Span = if (display) |items| items else values;
+        try RubyTypes.visitRubyVisualFallback(visible, &collect, Collect.emit);
         return .{ .allocator = a, .values = try collect.spans.toOwnedSlice(a), .owned = true };
     }
     fn deinit(self: *RubyFallbackView) void {
@@ -11242,6 +11254,29 @@ test "inline box structural walk shares budget and rejects invalid owners and de
     try std.testing.expectError(error.InvalidPresentation, visitRubySpanLists(&.{owner}, &visitor, 0, 0, &remaining, .gap));
 }
 
+
+test "absolute color swatch shows authored RGB without adding copy text" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const zero: RubyTypes.ContainerMargin = .{ .length = .{ .unit = .px, .value = 0 } };
+    const value: RubyTypes.ClippedAbsoluteInline = .{
+        .static_parent_direction = .ltr, .width = .{ .unit = .px, .value = 68 }, .height = .{ .unit = .px, .value = 17 },
+        .margin = .{ .top = zero, .right = zero, .bottom = zero, .left = zero }, .children = &.{},
+        .swatch = .{ .fill = "#c60800", .border_color = "#000000", .border_width = .{ .unit = .px, .value = 1 } },
+    };
+    const values = [_]model.Span{ .{ .text = "red " }, .{ .clipped_absolute = &value }, .{ .text = "." } };
+    var plain: std.Io.Writer.Allocating = .init(a);
+    try spansPlainText(&plain.writer, &values);
+    try std.testing.expectEqualStrings("red .", plain.written());
+    var human: std.Io.Writer.Allocating = .init(a);
+    try spansText(&human.writer, &values, false);
+    try std.testing.expectEqualStrings("red #c60800.", human.written());
+    var painted: std.Io.Writer.Allocating = .init(a);
+    try spansText(&painted.writer, &values, true);
+    try std.testing.expect(std.mem.indexOf(u8, painted.written(), "\x1b[48;2;198;8;0m") != null);
+    try std.testing.expect(std.mem.indexOf(u8, painted.written(), "#c60800") != null);
+}
 
 test "clipped absolute terminal body omits paint while semantic text actions and codec remain complete" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();

@@ -1,0 +1,61 @@
+--- a/src/gui/text/qtextdocumentlayout.cpp
++++ b/src/gui/text/qtextdocumentlayout.cpp
+@@ -16458,6 +16458,7 @@
+     setProperty("_wikidictContainerPositioningCapability", QStringLiteral("wikidict.relative-auto/1"));
+     setProperty("_wikidictContainerAbsoluteCapability", QStringLiteral("wikidict.container-absolute/1"));
+     setProperty("_wikidictAbsoluteImageCapability", QStringLiteral("wikidict.absolute-image/1"));
++    setProperty("_wikidictAbsoluteSwatchCapability", QStringLiteral("wikidict.absolute-swatch/1"));
+ #if !defined(QT_NO_RAWFONT) && !defined(QT_NO_CSSPARSER)
+     setProperty("_wikidictContainerTranslatedAbsoluteCapability", QStringLiteral("wikidict.container-translated-absolute/1"));
+ #endif
+@@ -16630,6 +16631,50 @@
+             d->figureTableCaptionPresent || d->absoluteContainersPresent);
+         painter->restore();
+         if (!owner || !source || source->revision() != revision) return;
++    }
++    // The empty inline has no selectable glyph or advance. Read the final
++    // native line on every repaint so wrapping and zoom move its static edge.
++    const auto swatches = source->property("_wikidictAbsoluteSwatches").toList();
++    for (const auto &value : swatches) {
++        if (value.metaType().id() != QMetaType::Int) continue;
++        const int pos = value.toInt();
++        const auto block = source->findBlock(pos);
++        if (!block.isValid() || !block.isVisible() || block.position() != pos || source->frameAt(pos) != frame) continue;
++        const auto ownerData = block.blockFormat().property(QTextFormat::UserProperty + 0x59b4).toMap();
++        if (ownerData.size() != 2 || block.text().isEmpty() || ownerData.value(u"text"_s).toString() != block.text()) continue;
++        const auto payload = ownerData.value(u"source"_s).value<QJsonObject>();
++        const auto swatch = payload.value(u"swatch"_s).toObject();
++        const auto direction = payload.value(u"static_parent_direction"_s).toString();
++        const auto px = [&](const QJsonValue &raw) {
++            const auto spec = raw.toObject();
++            const auto n = spec.value(u"value"_s).toDouble();
++            if (spec.size() != 2 || spec.value(u"unit"_s) != u"px"_s || !qIsFinite(n) || n <= 0) return qreal(0);
++            const qreal used = d->scaleToDevice(n);
++            return qIsFinite(used) && used < QFIXED_MAX / 8 ? used : qreal(0);
++        };
++        const qreal w = px(payload.value(u"width"_s)), h = px(payload.value(u"height"_s));
++        const qreal border = px(swatch.value(u"border_width"_s));
++        const auto fillName = swatch.value(u"fill"_s).toString();
++        const auto edgeName = swatch.value(u"border_color"_s).toString();
++        const QColor fill(fillName), edge(edgeName);
++        if ((direction != u"ltr"_s && direction != u"rtl"_s) || w <= 0 || h <= 0 || border <= 0
++            || !fill.isValid() || !edge.isValid() || fill.name() != fillName || edge.name() != edgeName) continue;
++        const auto flow = d->logicalFlowAt(pos);
++        if (flow && (!flow->current() || flow->firstPosition() != pos)) continue;
++        const auto *textLayout = flow ? flow->textLayout() : block.layout();
++        if (!textLayout || textLayout->lineCount() == 0) continue;
++        const auto line = textLayout->lineAt(textLayout->lineCount() - 1);
++        const QPointF start = fd->position.toPointF() + textLayout->position()
++            + QPointF(line.cursorToX(line.textStart() + line.textLength()), line.y());
++        const QRectF outer(start.x() - (direction == u"rtl"_s ? w + 2 * border : 0),
++            start.y(), w + 2 * border, h + 2 * border);
++        if (context.clip.isValid() && !outer.intersects(context.clip)) continue;
++        painter->save();
++        if (context.clip.isValid()) painter->setClipRect(context.clip, Qt::IntersectClip);
++        painter->setRenderHint(QPainter::Antialiasing);
++        painter->fillRect(outer, edge);
++        painter->fillRect(outer.adjusted(border, border, -border, -border), fill);
++        painter->restore();
+     }
+     fd->size.width = width;
+ }

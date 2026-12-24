@@ -330,6 +330,16 @@ function sizeClippedBox(box,value){
   }
 }
 function clippedOccurrence(el,value,projections){
+  if(value.swatch){
+    // Keep the absolute box at its static inline position without clipping its paint.
+    el.classList.add('compiled-absolute-swatch');
+    el.setAttribute('aria-hidden','true');
+    el.dir=value.static_parent_direction;
+    sizeClippedBox(el,value);
+    el.style.backgroundColor=value.swatch.fill;
+    el.style.border=styleLength(value.swatch.border_width)+' solid '+value.swatch.border_color;
+    return el;
+  }
   el.classList.add('compiled-clipped-body');
   const exterior=value.containing_block==='article_exterior';
   el.dataset.clippedOwner=exterior?'article_exterior':'initial';
@@ -554,7 +564,7 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
     let el = node('span', span.text || '');
     const textStart=el.firstChild;
     if(span.font_family!=null)el.style.fontFamily=fontFamilyCSS(span.font_family);
-    if(span.clipped_absolute)el.append(spans(span.clipped_absolute.children,onLink,true,explanations,withinSummary,cellBackground,span));
+    if(span.clipped_absolute&&!span.clipped_absolute.swatch)el.append(spans(span.clipped_absolute.children,onLink,true,explanations,withinSummary,cellBackground,span));
     if(span.ruby!=null)el.append(rubySpans(span.ruby,onLink,explanations,withinSummary,cellBackground,span));
     if(span.inline_action_group!=null)el.append(spans(span.inline_action_group.spans,onLink,true,explanations,withinSummary,cellBackground,span));
     if(span.inline_box_group!=null){

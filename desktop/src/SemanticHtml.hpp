@@ -3590,6 +3590,29 @@ inline void normalizeImages(QTextDocument *document) {
 }
 
 inline constexpr int clippedAbsoluteProperty = QTextFormat::UserProperty + 0x58d3;
+inline constexpr int swatchProperty = QTextFormat::UserProperty + 0x59b4;
+
+inline bool validSwatch(const QJsonObject &payload) {
+    const auto px = [](const QJsonValue &field) {
+        const auto length = field.toObject();
+        const double n = length.value("value").toDouble();
+        return length.size() == 2 && length.value("unit") == "px" && n > 0 && std::isfinite(n);
+    };
+    const auto color = [](const QJsonValue &field) {
+        const auto text = field.toString();
+        return text.size() == 7 && text[0] == '#' && QColor::isValidColorName(text) && QColor(text).name() == text;
+    };
+    const auto spec = payload.value("swatch").toObject();
+    const QJsonObject zero{{"length", QJsonObject{{"unit","px"},{"value",0}}}};
+    const QJsonObject margins{{"top",zero},{"right",zero},{"bottom",zero},{"left",zero}};
+    const auto dir = payload.value("static_parent_direction");
+    return payload.size() == 6 && (dir == "ltr" || dir == "rtl")
+        && px(payload.value("width")) && px(payload.value("height"))
+        && payload.value("margin").toObject() == margins && payload.value("children") == QJsonArray{}
+        && spec.size() == 3 && color(spec.value("fill")) && color(spec.value("border_color"))
+        && px(spec.value("border_width"));
+}
+
 inline constexpr int rubyImportProperty = QTextFormat::UserProperty + 0x5813;
 inline constexpr int actionImportProperty = QTextFormat::UserProperty + 0x5814;
 inline constexpr int inlineStyleProperty = QTextFormat::UserProperty + 0x5804;
@@ -3890,6 +3913,7 @@ struct ScaleInfo {
     FontFeaturePolicy fontFeatures = FontFeaturePolicy::Legacy;
     QJsonObject inlineSpan;
     QString clippedLiteral;
+    QJsonObject swatch;
     QJsonObject compiledRuby;
     QJsonObject compiledAction;
     QVariantMap citation;
@@ -3949,12 +3973,17 @@ inline QString prepare(const QString &html, QHash<QString, ScaleInfo> &markers) 
             || (present(advisory) && !advisory.isString())
             || (hasSourceRun && (!sourceRun.isDouble() || !std::isfinite(run)
                 || run < 0 || run > std::numeric_limits<int>::max() || std::floor(run) != run))
-            || (metadataOnly && (scale != 1 || absolute || (!present(advisory) && !hasSourceRun && !hasLinkPaint && !hasInline && !hasRuby && !hasAction && !hasCitation && !value.contains("clipped_literal") && !hasGeneratedIsolate && !hasFamily && fontFeatures == FontFeaturePolicy::Legacy)
+            || (metadataOnly && (scale != 1 || absolute || (!present(advisory) && !hasSourceRun && !hasLinkPaint && !hasInline && !hasRuby && !hasAction && !hasCitation && !value.contains("clipped_literal") && !value.contains("absolute_swatch") && !hasGeneratedIsolate && !hasFamily && fontFeatures == FontFeaturePolicy::Legacy)
                 || value.contains(QStringLiteral("context_points")) || value.contains(QStringLiteral("legacy_flags"))))
             || (!basisValue.isUndefined() && (!basisValue.isString()
                 || (basisValue.toString() != QStringLiteral("context") && !absolute))))
             throw std::runtime_error("invalid renderer font-scale metadata");
         ScaleInfo info{scale, value.value(QStringLiteral("tooltip")).toString()};
+        if (value.contains("absolute_swatch")) {
+            info.swatch = value.value("absolute_swatch").toObject();
+            if (!metadataOnly || value.size() != (hasSourceRun ? 5 : 4) || !info.tooltip.isEmpty() || !validSwatch(info.swatch))
+                throw std::runtime_error("invalid absolute swatch marker");
+        }
         if (value.contains("clipped_literal")) {
             info.clippedLiteral = value.value("clipped_literal").toString();
             if (info.clippedLiteral.isEmpty() || !metadataOnly || hasRuby || hasAction || hasCitation || hasInline || hasLinkPaint)
@@ -4292,6 +4321,14 @@ inline void normalize(QTextDocument *document, const QHash<QString, ScaleInfo> &
                     format.setProperty(generatedIsolateProperty, marker->generatedIsolate);
                 }
                 if (marker->sourceRun >= 0) format.setProperty(sourceRunProperty, marker->sourceRun);
+                if (!marker->swatch.isEmpty()) {
+                    if (fragment.text() != QString(QChar(0xe000)) || format.isAnchor() || format.objectType() != QTextFormat::NoObject
+                        || document->documentLayout()->property("_wikidictAbsoluteSwatchCapability").toString() != QStringLiteral("wikidict.absolute-swatch/1"))
+                        throw std::runtime_error("absolute swatch requires a passive inline position");
+                    auto carrier = format;
+                    carrier.setProperty(swatchProperty, QVariant::fromValue(marker->swatch));
+                    emptyInlines.append({block, fragment.position() - block.position(), carrier, {}});
+                }
                 if (!marker->clippedLiteral.isEmpty()) {
                     if (fragment.text()!=marker->clippedLiteral) throw std::runtime_error("clipped source text changed");
                     format.setProperty(clippedAbsoluteProperty,marker->clippedLiteral);
@@ -4383,7 +4420,7 @@ inline void normalize(QTextDocument *document, const QHash<QString, ScaleInfo> &
     const auto finishOwners = [&] {
         if (!ownerBlock.isValid()) return;
         auto blockFormat = ownerBlock.blockFormat();
-        blockFormat.setProperty(inlineEmptyOwnersProperty, QVariantMap{{"text", ownerBlock.text()}, {"owners", owners}});
+        if (!owners.isEmpty()) blockFormat.setProperty(inlineEmptyOwnersProperty, QVariantMap{{"text", ownerBlock.text()}, {"owners", owners}});
         QTextCursor(ownerBlock).setBlockFormat(blockFormat);
     };
     for (const auto &empty : emptyInlines) {
@@ -4392,6 +4429,16 @@ inline void normalize(QTextDocument *document, const QHash<QString, ScaleInfo> &
         }
         const int offset = empty.offset - removed++;
         if (offset < 0 || offset > ownerBlock.text().size()) throw std::runtime_error("empty inline source offset escaped block");
+        if (empty.format.hasProperty(swatchProperty)) {
+            // A positioned decoration has no source character or line strut.
+            auto blockFormat = ownerBlock.blockFormat();
+            if (!offset || offset != ownerBlock.text().size() || blockFormat.hasProperty(swatchProperty))
+                throw std::runtime_error("unsupported absolute swatch position");
+            blockFormat.setProperty(swatchProperty, QVariantMap{{"text", ownerBlock.text()},
+                {"source", empty.format.property(swatchProperty)}});
+            QTextCursor(ownerBlock).setBlockFormat(blockFormat);
+            continue;
+        }
         owners.append(QVariantMap{{"offset", offset}, {"format", QVariant::fromValue(QTextFormat(empty.format))}});
         if (!empty.names.isEmpty()) {
             // Named destinations attached by Qt to our temporary first scalar

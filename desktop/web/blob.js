@@ -236,10 +236,13 @@ export function decode(bytes, metadata) {
       s.audio_control=audioControl();
       audioSpans.push(s);
     }
-    if(clippedEnabled&&presence()){
+    const clippedKind=clippedEnabled?byte():0;
+    if(clippedKind){
+      require(clippedKind===1||clippedKind===2,'Invalid clipped absolute marker');
+      if(clippedKind===2)require(!flags&&!fontFields,'Styled absolute swatch');
       require(!insideClipped&&!rubyDepth&&!boxDepth&&!actionGroupDepth,'Nested clipped absolute occurrence');
       insideClipped=true;
-      try{s.clipped_absolute=content(clippedAbsolute);}
+      try{s.clipped_absolute=content(()=>clippedAbsolute(clippedKind));}
       finally{insideClipped=false;}
       clipCount++;
       validateClippedSpan(s);
@@ -265,8 +268,15 @@ export function decode(bytes, metadata) {
   const spans=()=>list((inputBoxEnvelope?1:0)+(clippedEnabled?1:0)+(audioEnabled?1:0)+(inlineBoxGroups?41:actionGroupsEnabled?40:rubyEnabled?38:tooltips?37:componentTargets?36:referenceBlocks?35:scaled?34:painted?33:colored?32:explained?31:27),spanValue);
   const styleLength=()=>{const unit=tag(['px','em']),value=f32();require(Number.isFinite(value)&&value>=0,'Invalid style length');return {unit,value};};
   const signedLength=()=>{const unit=tag(['px','em']),value=f32();require(Number.isFinite(value),'Invalid signed length');return {unit,value};};
-  const clippedAbsolute=()=>{
+  const clippedAbsolute=kind=>{
     const flags=byte();
+    if(kind===2){
+      require(flags===1||flags===2,'Invalid swatch direction');
+      const width=styleLength(),height=styleLength();
+      const swatch={fill:rgbValue(),border_color:rgbValue(),border_width:styleLength()};
+      const margin=Object.fromEntries(['top','right','bottom','left'].map(side=>[side,{length:{unit:'px',value:0}}]));
+      return {static_parent_direction:flags===1?'ltr':'rtl',width,height,margin,children:[],swatch};
+    }
     require([1,2,5,6].includes(flags),'Invalid clipped static direction or containing block');
     const width=styleLength(),height=styleLength(),margin={};
     for(const side of ['top','right','bottom','left']){

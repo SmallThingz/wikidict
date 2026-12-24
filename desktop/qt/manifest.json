@@ -485,6 +485,20 @@
           "bytes": 1057486
         }
       ]
+    },
+    {
+      "file": "0018-absolute-swatch.patch",
+      "sha256": "84620ed539f8c98e4b3020cf5a2999ece210e4f2365b3e9c02756914b93bb2e6",
+      "bytes": 4067,
+      "files": [
+        {
+          "path": "src/gui/text/qtextdocumentlayout.cpp",
+          "new_file": false,
+          "upstream_sha256": "2ff21de3447e1b4e1f2bfe9b550b1b8780a112645eee5734fcc79e06dab57e59",
+          "qualified_sha256": "9702e51f61bb636519211954d698c89b375adc264cd1c8e7cd2db42e41946892",
+          "bytes": 1060650
+        }
+      ]
     }
   ],
   "qualification": {

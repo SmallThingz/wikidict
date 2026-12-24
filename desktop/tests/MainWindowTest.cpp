@@ -4018,6 +4018,72 @@ private slots:
         QVERIFY(window.reading_->toPlainText().contains("ordinary recovery"));
     }
 
+    void absoluteSwatchKeepsTextAndStaticEdge() {
+        MainWindow window{fixture_};
+        window.resize(960, 720);
+        window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(!window.loading_ && window.api_, 30000);
+        const auto px = [](double x) { return QJsonObject{{"unit","px"},{"value",x}}; };
+        const QJsonObject zero{{"length",px(0)}};
+        const QJsonObject margins{{"top",zero},{"right",zero},{"bottom",zero},{"left",zero}};
+        const auto plain = [](const QString &s) { return QJsonObject{{"kind","text"},{"text",s},{"target",""},{"trail",""}}; };
+        const auto body = [](const QJsonArray &spans) {
+            return QJsonArray{QJsonObject{{"kind","paragraph"},{"text_align","center"},{"spans",spans}}};
+        };
+        const double w = 1.8 * 96 / 2.54, h = .45 * 96 / 2.54;
+        for (const bool rtl : {false, true}) {
+            const auto direction = rtl ? Qt::RightToLeft : Qt::LeftToRight;
+            const QString label = rtl ? QStringLiteral("צבע") : QStringLiteral("valmuerød");
+            const QString fill = rtl ? QStringLiteral("#f4661b") : QStringLiteral("#c60800");
+            const double border = rtl ? 1 : 2.0 / 3;
+            auto mark = plain("");
+            const QJsonObject swatch{{"fill",fill},{"border_color","#000000"},{"border_width",px(border)}};
+            QJsonObject payload{{"static_parent_direction",rtl ? "rtl" : "ltr"},{"width",px(w)},{"height",px(h)},
+                {"margin",margins},{"children",QJsonArray{}},{"swatch",swatch}};
+            mark.insert("clipped_absolute",payload);
+            const auto control = body({plain(label)});
+            QVERIFY(composeReadingBlocks(window, control, direction));
+            auto *doc = window.reading_->document();
+            doc->documentLayout()->documentSize();
+            const auto before = doc->toRawText();
+            const auto controlRect = doc->documentLayout()->blockBoundingRect(doc->find(label).block());
+            QVERIFY(composeReadingBlocks(window, body({plain(label),mark}), direction));
+            doc = window.reading_->document();
+            auto *layout = doc->documentLayout();
+            layout->documentSize();
+            QCOMPARE(doc->toRawText(), before);
+            const auto block = doc->find(label).block();
+            QVERIFY(block.isValid());
+            QCOMPARE(layout->blockBoundingRect(block), controlRect);
+            const auto metrics = LogicalFlow::position(doc, doc->find(label).selectionStart());
+            QCOMPARE(metrics.status, LogicalFlow::Status::Handled);
+            QCOMPARE(metrics.values.value("lineCount").toInt(), 1);
+            const QPointF point(metrics.values.value(rtl ? "lineNaturalLeft" : "lineNaturalRight").toDouble(),
+                metrics.values.value("layoutY").toDouble() + metrics.values.value("lineY").toDouble());
+            const qreal scale = layout->paintDevice() ? layout->paintDevice()->logicalDpiY() / QFontMetricsF(QFont()).fontDpi() : 1;
+            const qreal x = point.x() - (rtl ? (w + 2 * border) * scale : 0);
+            QImage image(doc->size().toSize(),QImage::Format_ARGB32_Premultiplied);
+            image.fill(Qt::transparent);
+            { QPainter painter(&image); doc->drawContents(&painter); }
+            const QPoint center(qRound(x + (w / 2 + border) * scale), qRound(point.y() + (h / 2 + border) * scale));
+            QCOMPARE(image.pixelColor(center), QColor(fill));
+            QVERIFY(layout->anchorAt(center).isEmpty());
+            QVERIFY(image.pixelColor(qRound(x + (w + 2 * border) * scale + 2), center.y()) != QColor(fill));
+            auto linked = mark;
+            linked.insert("target","other");
+            QVERIFY_EXCEPTION_THROWN(CompiledClippedAbsolute::marker(linked,0),std::runtime_error);
+            for (const auto &bad : {px(0), px(-1), QJsonObject{{"unit","em"},{"value",2}}}) {
+                auto wrong = payload;
+                wrong.insert("width",bad);
+                auto invalid = mark;
+                invalid.insert("clipped_absolute",wrong);
+                QVERIFY_EXCEPTION_THROWN(CompiledClippedAbsolute::marker(invalid,0),std::runtime_error);
+            }
+            QVERIFY(composeReadingBlocks(window, control, direction));
+            QVERIFY(!window.reading_->document()->property("_wikidictAbsoluteSwatches").isValid());
+        }
+    }
+
     void readerHungarianClippedTooltipKeepsOriginalRangeActionAndArticleRectangle()
     {
         MainWindow window{QString()}; window.resize(1150,720); window.show();

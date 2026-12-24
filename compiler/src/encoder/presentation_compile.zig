@@ -2485,6 +2485,7 @@ pub const SpanFlags = packed struct(u8) {
     underline: bool = false,
 };
 pub const Span = struct {
+    clipped_absolute: ?*const presentation_types.ClippedAbsoluteInlineFor(Span) = null,
     inputbox_create: ?presentation_types.InputBoxCreate = null,
     static_frame_entity: ?*const StaticFrameNonbreakingEntity = null,
     ordinary_action_script: ?*OrdinaryActionScriptBinding = null,
@@ -14317,9 +14318,13 @@ pub const Renderer = struct {
         if (!self.native_inline_motion_active or self.native_inline_motion_root != motion.root or
             self.native_inline_motion_epoch != motion.epoch or motion.epoch == 0 or (motion.root.source.unknown and !local_help)) return false;
         if (!noLiParentSourceRange(motion.root.source, token)) {
-            if (!allow_quote_copy) return false;
             const map = self.decoratedLinkMap(token) orelse return false;
-            const original = map.coveredOriginal(token, map.original) orelse return false;
+            // A copied rounded link must be wholly unchanged. Only dotted
+            // and dashed labels admit a quote transformation inside the token.
+            const original = if (allow_quote_copy)
+                map.coveredOriginal(token, map.original) orelse return false
+            else
+                map.copiedOriginal(token) orelse return false;
             const physical = self.wikiCellCurrentBodyRange(motion.root.source, original) orelse return false;
             var physical_iterator: ir.InlineIterator = .{ .input = physical, .renderer_boundaries = true, .link_trail = self.context.link_trail };
             const physical_action = physical_iterator.next() orelse return false;
@@ -15851,6 +15856,7 @@ pub const Renderer = struct {
                 (profile_reason == .matched_rules_unresolved or profile_reason == .own_geometry_unresolved) and
                 try self.observedInlineBoxPositionAbsent(tracked, tag, inherited, own_css)) return false;
             if (!static_candidate and try self.positionedInlineImage(tracked, at, tag, pair, effective, inherited, depth, own_css)) return true;
+            if (tag.end == pair.inner_end and try self.definitionSwatch(tracked, at, pair, inherited)) return true;
             if (try self.observedFixedInlineBox(tracked, at, tag, pair, effective, inherited)) return true;
             const previous_native_reason = self.inline_box_native_motion_diagnostic;
             self.inline_box_native_motion_diagnostic = native_reason;
@@ -16219,6 +16225,73 @@ pub const Renderer = struct {
             if (height.* == .font_relative) height.font_relative.font = owned.font;
         }
         return owned;
+    }
+
+    // Both dated color templates emit an empty absolutely positioned SPAN
+    // at the end of an ordinary definition. Its hypothetical inline position
+    // follows the exterior space. The empty body contributes no line width.
+    const DefinitionSwatch = enum {
+        da, br,
+
+        fn source(self: @This(), token: []const u8) ?[]const u8 {
+            const begin: []const u8 = switch (self) {
+                .da => "<span id=\"ColorRect\" dir=\"ltr\" style=\"position: absolute; width: 1.8cm; height: 0.45cm; border: 0.50pt solid #000000; padding: 0cm; background: #",
+                .br => "<span dir=\"ltr\" style=\"position:absolute; width:1.8cm; height:0.45cm; border:1px solid #000; padding:0px; background-color:#",
+            };
+            const end: []const u8 = if (self == .da) "\"></span>" else "; color:#000;\"></span>";
+            if (token.len != begin.len + 6 + end.len or !std.mem.startsWith(u8, token, begin) or
+                !std.mem.endsWith(u8, token, end)) return null;
+            for (token[begin.len..][0..6]) |digit| if (!std.ascii.isHex(digit)) return null;
+            return token[begin.len - 1 ..][0..7];
+        }
+    };
+
+    fn definitionSwatch(self: *Renderer, tracked: MissingText, at: usize, pair: syntax.Pair, inherited: Style) Error!bool {
+        const ns = self.context.namespace_catalog orelse return false;
+        if (!std.mem.eql(u8, ns.dump_date, "20261001") or pair.end != tracked.bytes.len or self.inline_box_owner != null or
+            inherited.kind != .text or inherited.target.len != 0 or inherited.direction.len != 0 or
+            inherited.captured_direction != null or inherited.code or self.body_depth != 1) return false;
+        const edition: DefinitionSwatch = if (std.mem.eql(u8, ns.wiki, "dawiktionary") and std.mem.eql(u8, ns.content_language, "da")) .da
+            else if (std.mem.eql(u8, ns.wiki, "brwiktionary") and std.mem.eql(u8, ns.content_language, "br")) .br
+            else return false;
+        const token = tracked.bytes[at..pair.end];
+        const fill = edition.source(token) orelse return false;
+        const body = self.currentStaticListBody() orelse return false;
+        if (self.static_list_item.?.line[0] != '#' or token.len >= body.len or !QuoteSourceMap.cleanLocal(tracked)) return false;
+        const original = self.staticListOriginal(tracked, token, true) orelse return false;
+        if (!inlineOverlaySameSourceSlice(original, body[body.len - token.len ..]) or !std.mem.eql(u8, original, token)) return false;
+        const before = body[0 .. body.len - token.len];
+        if (std.mem.indexOfAny(u8, before, "<>") != null or !staticNumberedClosedSiblings(before, true)) return false;
+        // Do not infer CSS absence from an unbound profile. Breton has indexed
+        // absence. Danish Common.css r78603 has no matching SPAN/ColorRect
+        // geometry, parent direction or positioned OL/LI declarations.
+        switch (edition) {
+            .br => {
+                const provider = self.context.figure_sizing orelse return false;
+                const site = provider.source_context orelse return false;
+                if (site.stylesheet_absence != .indexed_common_css_absent or
+                    !std.mem.eql(u8, &ns.source_sha256, &site.namespace_sha256) or self.textPaintProfile() != null) return false;
+            },
+            .da => {
+                const profile = self.textPaintProfile() orelse return false;
+                if (profile.reading_target != .screen or profile.page_style_parent != null or
+                    profile.sources.len != 1 or profile.sources[0].unknown_applicability or
+                    !std.mem.eql(u8, &profile.sources[0].css_sha256, "cbdd3149af8fcf216dcebef9adc6b2ffbb072d22dbfc844b99e313496daed4fd")) return false;
+            },
+        }
+        const zero: presentation_types.ContainerMargin = .{ .length = .{ .unit = .px, .value = 0 } };
+        const value = try self.a.create(presentation_types.ClippedAbsoluteInlineFor(Span));
+        value.* = .{
+            .static_parent_direction = .ltr,
+            .width = .{ .unit = .px, .value = 1.8 * 96 / 2.54 },
+            .height = .{ .unit = .px, .value = 0.45 * 96 / 2.54 },
+            .margin = .{ .top = zero, .right = zero, .bottom = zero, .left = zero },
+            .children = &.{},
+            .swatch = .{ .fill = (try self.canonicalColor(fill)) orelse return false, .border_color = "#000000",
+                .border_width = .{ .unit = .px, .value = if (edition == .da) 0.5 * 96.0 / 72.0 else 1 } },
+        };
+        try self.spans.append(self.a, .{ .text = "", .clipped_absolute = value });
+        return true;
     }
 
     fn observedFixedInlineBox(self: *Renderer, tracked: MissingText, at: usize, tag: syntax.Tag, pair: syntax.Pair,
@@ -19775,9 +19848,16 @@ pub const Renderer = struct {
         if (width.len < 3 or width.len > 7 or width[0] == '0' or !std.mem.endsWith(u8, width, "px")) return false;
         for (width[0 .. width.len - 2]) |byte| if (!std.ascii.isDigit(byte)) return false;
         if (width_end != rest.len and syntax.delimiter(rest, "|", width_end + 1) != null) return false;
-        // Literal, attribute-free line breaks in the final caption cannot
-        // supply a File option. Reject every other tag and stray delimiter.
-        var cursor = width_end;
+        // HSB telefonować r15499 has one centered caption on the unindented
+        // line after the colspan cell. Only an exact enclosing pair is inert
+        // for the default File link. Keep all option checks above.
+        const caption = if (width_end == rest.len) "" else std.mem.trim(u8, rest[width_end + 1 ..], " \t");
+        const open = "<center>";
+        const close = "</center>";
+        const centered = std.mem.startsWith(u8, caption, open) and std.mem.endsWith(u8, caption, close) and
+            caption.len > open.len + close.len and std.mem.indexOfAny(u8, caption[open.len .. caption.len - close.len], "<>|") == null;
+        // Literal, attribute-free line breaks remain available in unwrapped captions.
+        var cursor = if (centered) rest.len else width_end;
         while (std.mem.indexOfAnyPos(u8, rest, cursor, "<>")) |at| {
             const tag = syntax.tagAt(rest, at) orelse return false;
             if (tag.closing or !tag.is("br") or std.mem.trim(u8, tag.attrs, " \t").len != 0) return false;
@@ -19785,9 +19865,10 @@ pub const Renderer = struct {
         }
         const start = std.mem.indexOf(u8, page, token) orelse return false;
         const end = start + token.len;
-        if (start < 2 or !std.mem.eql(u8, page[start - 2 .. start], "\n ") or
+        const separator: []const u8 = if (centered and start != 0 and page[start - 1] == '\n') "\n" else "\n ";
+        if (!std.mem.endsWith(u8, page[0..start], separator) or
             (end != page.len and page[end] != '\n') or std.mem.indexOfPos(u8, page, start + 1, token) != null) return false;
-        const line = page[0 .. start - 2];
+        const line = page[0 .. start - separator.len];
         const offset = if (std.mem.lastIndexOfScalar(u8, line, '\n')) |at| at + 1 else 0;
         const cell = std.mem.trimEnd(u8, line[offset..], " \t");
         const colspan = "| colspan=\"";
@@ -21758,8 +21839,9 @@ pub const Renderer = struct {
 
     fn mediaOptionMode(file: []const u8, gallery_mode: bool) @import("namespace_registry").image_options.Mode {
         const ext = std.fs.path.extension(file);
-        // MIDI is a nominal timed reference; it does not enter the playable media catalogue.
-        const timed = media_types.kind(file) == .audio or oneOf(ext, &.{ ".mid", ".midi", ".webm", ".ogv", ".mp4" });
+        // Nominal timed references use the authored File action and caption.
+        // Option parsing alone never admits a file to the playable media catalogue.
+        const timed = media_types.kind(file) == .audio or oneOf(ext, &.{ ".mid", ".midi", ".webm", ".ogv", ".mp4", ".mpg", ".mpeg" });
         if (gallery_mode) return if (timed) .timed_gallery else .gallery;
         if (std.ascii.eqlIgnoreCase(ext, ".pdf")) return .pdf;
         if (std.ascii.eqlIgnoreCase(ext, ".djvu") or std.ascii.eqlIgnoreCase(ext, ".djv")) return .djvu;
@@ -32292,11 +32374,13 @@ pub const Renderer = struct {
         const gd_title = "<div style=\"font-size:100%;line-height:1.6;font-weight:bold;background:transparent;text-align:left;;padding: 0px;\">";
         const gd_body = "<div class=\"mw-collapsible-content\" style=\"background:transparent;text-align:left;;padding: 0px;\">";
         const ky_owner = "<div class=\"mw-collapsible mw-collapsed\" style=\"width:65%; border:1px solid #aaaaaa; margin-top:10px; font-size:95%; font-family: sans-serif;\">";
+        const ky_inherited_owner = "<div class=\"mw-collapsible mw-collapsed\" style=\"width:65%; border:1px solid #aaaaaa; margin-top:10px; font-size:100%;\">";
         const ky_title = "<div style=\"background:#eeeeee; padding:4px 10px; font-weight:bold; text-align:left; border-bottom:1px solid #aaaaaa;\">";
         const ky_body = "<div class=\"mw-collapsible-content\" style=\"background:#F9F9F9;\">";
         const ky_related_owner = "<div class=\"mw-collapsible mw-collapsed\" style=\"width: 100%; border: 1px solid #aaaaaa; background: #F9F9F9; font-size: 92%; font-family: sans-serif;\">";
         const ky_related_title = "<div style=\"background: #DEDEDE; padding: 4px 10px; font-weight: bold; text-align: left; border-bottom: 1px solid #aaaaaa;\">";
         const ky_related_body = "<div class=\"mw-collapsible-content\" style=\"padding: 10px; background: #F9F9F9;\">";
+        const eu_owner = "<div class=\"toccolours mw-collapsible mw-collapsed\" style=\"width:500px; font-size:100%\">";
         const nah_owner = "<div class=\"toccolours mw-collapsible mw-collapsed\">";
         const nah_body = "<div class=\"mw-collapsible-content\">";
     };
@@ -32307,11 +32391,13 @@ pub const Renderer = struct {
         const opening = source[0..tag.end];
         const gd = std.mem.eql(u8, opening, F.gd_owner);
         const related = std.mem.eql(u8, opening, F.ky_related_owner);
-        const ky = related or std.mem.eql(u8, opening, F.ky_owner);
-        if (!gd and !ky and !std.mem.eql(u8, opening, F.nah_owner)) return null;
+        const inherited = std.mem.eql(u8, opening, F.ky_inherited_owner);
+        const ky = related or inherited or std.mem.eql(u8, opening, F.ky_owner);
+        const eu = std.mem.eql(u8, opening, F.eu_owner);
+        if (!gd and !ky and !eu and !std.mem.eql(u8, opening, F.nah_owner)) return null;
         const ns = self.context.namespace_catalog orelse return null;
-        if (!std.mem.eql(u8, ns.wiki, if (gd) "gdwiktionary" else if (ky) "kywiktionary" else "nahwiktionary") or
-            !std.mem.eql(u8, ns.content_language, if (gd) "gd" else if (ky) "ky" else "nah") or !std.mem.eql(u8, ns.dump_date, "20261001") or
+        if (!std.mem.eql(u8, ns.wiki, if (gd) "gdwiktionary" else if (ky) "kywiktionary" else if (eu) "euwiktionary" else "nahwiktionary") or
+            !std.mem.eql(u8, ns.content_language, if (gd) "gd" else if (ky) "ky" else if (eu) "eu" else "nah") or !std.mem.eql(u8, ns.dump_date, "20261001") or
             self.context.container_disclosures != null or self.in_reference or self.pre_block or self.parsed_pre or
             self.poem_depth != 0 or self.in_template_literal_scope or self.body_link_target.len != 0 or
             self.explicit_wiki_label != null or self.navigation_target_probe != null) return null;
@@ -32328,7 +32414,13 @@ pub const Renderer = struct {
         if (!noLiParentSourceRange(tracked, summary)) return null;
         var heading_level: ?u8 = null;
         var visible_source = inner[0..at];
-        if (gd or ky) {
+        if (eu) {
+            // The pronunciation list stays visible above the toggled details.
+            if (at == 0 or inner[0] != '\n' or inner[at - 1] != '\n' or !starts(summary, "* ") or
+                std.ascii.findIgnoreCase(summary, "<div") != null) return null;
+            var lines = std.mem.splitScalar(u8, summary, '\n');
+            while (lines.next()) |line| if (!starts(line, "* ") and !starts(line, "*:")) return null;
+        } else if (gd or ky) {
             if (!starts(summary, if (gd) F.gd_title else if (related) F.ky_related_title else F.ky_title)) return null;
             const title = syntax.tagAt(summary, 0) orelse return null;
             const end = syntax.matchingTag(summary, title) orelse return null;
@@ -32377,8 +32469,10 @@ pub const Renderer = struct {
                 .margins = if (related) null else margins,
                 .border = .{ .solid = .{ .width = .{ .unit = .px, .value = 1 }, .color = .{ .rgb = "#aaaaaa" } } },
                 .background = if (related) .{ .rgb = "#f9f9f9" } else null,
-                .font_family = .sans_serif,
-                .owner_font_scale = if (related) 0.92 else 0.95,
+                .font_family = if (inherited) null else .sans_serif,
+                .owner_font_scale = if (inherited) null else if (related) 0.92 else 0.95,
+            } else if (eu) .{
+                .width = .{ .length = .{ .unit = .px, .value = 500 } },
             } else .{},
             .blocks = blocks,
             .disclosure = .{ .content_index = @intCast(caption.len), .initially_collapsed = true,
@@ -56909,6 +57003,19 @@ test "native inline box retains Japanese pitch empty child geometry fonts action
     try std.testing.expectEqualSlices(u8, bytes, try codec.encodeAlloc(a, decoded));
 }
 
+test "absolute color swatch requires the complete empty dated template output" {
+    const da = "<span id=\"ColorRect\" dir=\"ltr\" style=\"position: absolute; width: 1.8cm; height: 0.45cm; border: 0.50pt solid #000000; padding: 0cm; background: #C60800";
+    const br = "<span dir=\"ltr\" style=\"position:absolute; width:1.8cm; height:0.45cm; border:1px solid #000; padding:0px; background-color:#F4661B; color:#000;";
+    const close = "\"></span>";
+    const S = Renderer.DefinitionSwatch;
+    try std.testing.expectEqualStrings("#C60800", S.da.source(da ++ close).?);
+    try std.testing.expectEqualStrings("#F4661B", S.br.source(br ++ close).?);
+    try std.testing.expect(S.br.source(da ++ close) == null);
+    try std.testing.expect(S.da.source(da ++ ";display:none" ++ close) == null);
+    try std.testing.expect(S.da.source(da ++ "\">&nbsp;</span>") == null);
+    try std.testing.expect(S.br.source(br ++ close ++ ".") == null);
+}
+
 test "dotted help action after unrelated missing template retains source and rejects overlap" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -56975,6 +57082,34 @@ test "dotted help action after unrelated missing template retains source and rej
     host.active_fragment.?.original_page = page;
     host.active_fragment.?.start -= 1;
     try std.testing.expect(!renderer.completeHelpPage(Renderer.su_help_token));
+}
+
+test "rounded badge in a copied definition detail keeps one authored Afrikaans action" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const input = "'''volg'''\n\n:[[Wiktionary:Oorganklik en onoorganklik|<span style=\"background-color: #f8f9fa;border-radius: 2px;border: 1px solid #c8ccd1;padding: 0 0.2em 0 0.1em;font-style: italic\">Oorganklik</span>]].";
+    var renderer: Renderer = .{ .a = a, .context = .{ .title = "volg" } };
+    const blocks = try renderer.renderBody(input);
+    try std.testing.expect(!renderer.fallbacks.unrepresented_inline_geometry);
+    var count: usize = 0;
+    for (blocks) |block| for (block.spans) |span| {
+        if (span.inline_box_group) |box| {
+            count += 1;
+            try std.testing.expect(span.kind == .link);
+            try std.testing.expectEqualStrings("Wiktionary:Oorganklik en onoorganklik", span.target);
+            try std.testing.expectEqualStrings("#f8f9fa", span.background.?);
+            try std.testing.expectEqual(@as(f32, 2), box.radius.?.value);
+            try std.testing.expectEqual(@as(usize, 1), box.spans.len);
+            try std.testing.expectEqualStrings("Oorganklik", box.spans[0].text);
+        }
+    };
+    try std.testing.expectEqual(@as(usize, 1), count);
+    const stored = try FormattingScopeTest.encode(a, &renderer, blocks);
+    const codec = @import("blob_encoder").presentation_codec;
+    const bytes = try codec.encodeAlloc(a, stored);
+    const decoded = try codec.decodeAlloc(a, bytes, "formatting scope", .language, .{ .heading = "English", .code = "en" });
+    try std.testing.expectEqualDeep(stored, decoded);
 }
 
 test "dotted help action keeps single superscript label and tooltip through codec" {
@@ -100056,6 +100191,28 @@ test "dated default thumbnail uses only the live quoted File when a language cap
     try std.testing.expect(try renderer.observedFigureAnchorAttributes(choice) == null);
 }
 
+test "HSB centered cell accepts a single bare center caption with an unchanged description link" {
+    const prefix = "{|\n| colspan=\"4\" |\n";
+    const head = "[[Image:FEMA - 9218 - Photograph by Andrea Booher taken on 06-09-1999 in South Dakota.jpg|thumb|center|150px| ";
+    const body = "<center>[1] '''telefonować'''</center>";
+    const token = head ++ body ++ "]]";
+    const page = prefix ++ token ++ "\n|-";
+    try std.testing.expect(Renderer.centeredCellThumbnail(page, token));
+    try std.testing.expect(!Renderer.centeredCellThumbnail(page ++ "\n" ++ token, token));
+    try std.testing.expect(!Renderer.centeredCellThumbnail("text\n" ++ token, token));
+    try std.testing.expect(!Renderer.centeredCellThumbnail(prefix ++ "  " ++ token, token));
+    const bad = [_][]const u8{ "<center>label", "<center>label</center> tail", "<center hidden>x</center>",
+        "<center>label</center>|link", "<center>link=X</center>", "<center><i>x</i></center>",
+        "<center>x|thumb</center>", "<center></center>", "<center>label</Center>" };
+    for (bad) |caption| {
+        const sample = try std.mem.concat(std.testing.allocator, u8, &.{ head, caption, "]]" });
+        defer std.testing.allocator.free(sample);
+        const source = try std.mem.concat(std.testing.allocator, u8, &.{ prefix, sample });
+        defer std.testing.allocator.free(source);
+        try std.testing.expect(!Renderer.centeredCellThumbnail(source, sample));
+    }
+}
+
 test "dated default thumbnail recognizes a unique centered WikiTable description link" {
     const token = "[[Image:Flower.jpg|thumb|center|150px| [1] Flower]]";
     const prefix = "{| class=\"inflection\"\n| colspan=\"6\" |\n ";
@@ -142035,6 +142192,31 @@ test "native German Opus and MIDI file references preserve original framed capti
     }
 }
 
+test "MPEG video thumbnails keep the formatted File reference without still-image sizing" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Mode = @import("namespace_registry").image_options.Mode;
+    for ([_][]const u8{ "Chimaera monstrosa.mpg", "Video.MPEG", "Video.MpG", "Video.webm" }) |file| {
+        try std.testing.expectEqual(Mode.timed, Renderer.mediaOptionMode(file, false));
+        try std.testing.expectEqual(Mode.timed_gallery, Renderer.mediaOptionMode(file, true));
+        var renderer: Renderer = .{ .a = a, .context = .{} };
+        const input = try std.fmt.allocPrint(a, "[[File:{s}|thumb|Un ratón ''Chimaera monstrosa''.]]", .{file});
+        const spans = try renderer.parseSpans(input, .{});
+        try std.testing.expectEqualStrings("Un ratón Chimaera monstrosa.", try plainText(a, spans));
+        const action = try std.fmt.allocPrint(a, "File:{s}", .{file});
+        var italic = false;
+        for (spans) |span| {
+            try std.testing.expectEqualStrings(action, span.target);
+            try std.testing.expect(span.image == null and span.pending_figure == null);
+            if (std.mem.eql(u8, span.text, "Chimaera monstrosa")) italic = span.flags.italic;
+        }
+        try std.testing.expect(italic and !renderer.fallbacks.any());
+        try std.testing.expectEqual(@as(usize, 0), renderer.media.items.len);
+    }
+    try std.testing.expectEqual(Mode.image, Renderer.mediaOptionMode("Video.mpg.png", false));
+}
+
 test "nominal MIDI timed options keep reference actions separate from audio playback admission" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
     const a = arena.allocator();
@@ -144753,6 +144935,32 @@ test "observed fixed atom callback emits only the exact agreeing owner and leave
     try presentation_types.validateInlineBoxGroupTree(owner, 0, 0);
 }
 
+test "Basque pronunciation disclosure retains visible list and localized labels through codec" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const F = Renderer.LocalizedSummary;
+    const source = F.eu_owner ++ "\n* [[Mandarinera]]\n*:<small>Pinyin</small>: ǎirén\n" ++ F.nah_body ++ "\n----\n* [[Mandarin]]\n</div></div>";
+    var ns = try FigureProducerTest.namespaces(a, true);
+    ns.wiki = "euwiktionary";
+    ns.content_language = "eu";
+    ns.dump_date = "20261001";
+    ns.table_caption_disclosure_labels = .{ .expand_label = "Zabaldu", .collapse_label = "Itxi" };
+    var r: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+    const blocks = try r.renderBody(source);
+    try std.testing.expectEqual(@as(usize, 1), blocks.len);
+    const box = blocks[0].container orelse return error.TestUnexpectedResult;
+    const policy = box.disclosure orelse return error.TestUnexpectedResult;
+    try std.testing.expect(policy.initially_collapsed and policy.content_index > 0 and policy.content_index + 1 == box.blocks.len);
+    try std.testing.expectEqualStrings("Zabaldu", policy.expand_label);
+    try std.testing.expectEqualStrings("Itxi", policy.collapse_label);
+    try std.testing.expect(box.style.width.?.length.unit == .px and box.style.width.?.length.value == 500);
+    const stored = try FormattingScopeTest.encode(a, &r, blocks);
+    const codec = @import("blob_encoder").presentation_codec;
+    const bytes = try codec.encodeAlloc(a, stored);
+    try std.testing.expectEqualDeep(stored, try codec.decodeAlloc(a, bytes, "formatting scope", .language, .{ .heading = "English", .code = "en" }));
+}
+
 test "GD and KY localized summaries preserve heading and linked caption ownership" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -144762,6 +144970,7 @@ test "GD and KY localized summaries preserve heading and linked caption ownershi
         F.gd_owner ++ F.gd_title ++ "<h4>Co-fhaclan</h4></div>" ++ F.gd_body ++ "\n* ''scoticus''\n</div></div>",
         F.ky_owner ++ F.ky_title ++ "китеп сөзүнүн [[жөндөлүш|жөндөлүшү]]</div>" ++ F.ky_body ++ "\n* [[китеп]]\n</div></div>",
         F.ky_related_owner ++ F.ky_related_title ++ "Жакын тектеш сөздөрү</div>" ++ F.ky_related_body ++ "\n* [[китепче]]\n</div></div>",
+        F.ky_inherited_owner ++ F.ky_title ++ "мен сөзүнүн жөндөлүшү</div>" ++ F.ky_body ++ "\n{|\n|-\n! [[атооч|атооч]]\n| мен\n|}\n</div></div>",
     }, 0..) |source, i| {
         var ns = try FigureProducerTest.namespaces(a, true);
         ns.wiki = if (i == 0) "gdwiktionary" else "kywiktionary";
@@ -144780,7 +144989,14 @@ test "GD and KY localized summaries preserve heading and linked caption ownershi
             try std.testing.expectEqual(@as(u32, 0), policy.content_index);
         } else {
             try std.testing.expect(blocks.len == 1 and policy.content_index > 0);
-            try std.testing.expect(box.style.width.?.length.value == (if (i == 1) @as(f32, 65) else 100));
+            try std.testing.expect(box.style.width.?.length.value == (if (i == 2) @as(f32, 100) else 65));
+            if (i == 3) {
+                try std.testing.expect(box.style.font_family == null and box.style.owner_font_scale == null);
+                try std.testing.expect(box.style.margins.?.top.value == 10);
+            } else {
+                try std.testing.expect(box.style.font_family.? == .sans_serif);
+                try std.testing.expect(box.style.owner_font_scale.? == (if (i == 1) @as(f32, 0.95) else 0.92));
+            }
         }
         try FigureProducerTest.roundtrip(a, &r, blocks);
     }

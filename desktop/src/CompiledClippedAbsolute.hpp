@@ -9,15 +9,6 @@ namespace CompiledClippedAbsolute {
 inline QString marker(const QJsonObject &carrier, int sourceRun)
 {
     const auto payload = carrier.value("clipped_absolute").toObject();
-    const auto children = payload.value("children").toArray();
-    const QJsonObject one{{"unit","px"},{"value",1}};
-    const QJsonObject minus{{"length",QJsonObject{{"unit","px"},{"value",-1}}}};
-    const QJsonObject margins{{"top",minus},{"right",minus},{"bottom",minus},{"left",minus}};
-    if (payload.size()!=5 || payload.value("static_parent_direction")!="ltr" ||
-        payload.value("width").toObject()!=one || payload.value("height").toObject()!=one ||
-        payload.value("margin").toObject()!=margins || children.size()!=1 || !children.first().isObject())
-        throw std::runtime_error("unsupported clipped absolute payload");
-    const auto child=children.first().toObject();
     const auto plain = [](const QJsonObject &obj, bool owner) {
         if (obj.value("kind")!="text" || !obj.value("text").isString()) return false;
         for (auto it=obj.begin();it!=obj.end();++it) {
@@ -29,6 +20,29 @@ inline QString marker(const QJsonObject &carrier, int sourceRun)
         }
         return true;
     };
+    if (payload.contains("swatch")) {
+        if (!plain(carrier, true) || !carrier.value("text").toString().isEmpty() || !SemanticHtml::validSwatch(payload))
+            throw std::runtime_error("invalid absolute swatch");
+        for (const auto key : {"tooltip","foreground","background","font_scale","font_features","font_family",
+                               "link_paint","inline_style","target_fragment","action","image","ruby","audio_control",
+                               "inline_padding_group","inline_action_group","inline_box_group","citation_marker"})
+            if (SemanticHtml::present(carrier.value(QLatin1String(key))))
+                throw std::runtime_error("decorated absolute swatch owner");
+        QJsonObject metadata{{"scale",1},{"tooltip",""},{"metadata_only",true},{"absolute_swatch",payload}};
+        if (sourceRun >= 0) metadata.insert("source_run",sourceRun);
+        const auto encoded = QJsonDocument(metadata).toJson(QJsonDocument::Compact)
+            .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+        return SemanticHtml::markerOpen + QString::fromLatin1(encoded) + QStringLiteral("\">&#xe000;</span>");
+    }
+    const auto children = payload.value("children").toArray();
+    const QJsonObject one{{"unit","px"},{"value",1}};
+    const QJsonObject minus{{"length",QJsonObject{{"unit","px"},{"value",-1}}}};
+    const QJsonObject margins{{"top",minus},{"right",minus},{"bottom",minus},{"left",minus}};
+    if (payload.size()!=5 || payload.value("static_parent_direction")!="ltr" ||
+        payload.value("width").toObject()!=one || payload.value("height").toObject()!=one ||
+        payload.value("margin").toObject()!=margins || children.size()!=1 || !children.first().isObject())
+        throw std::runtime_error("unsupported clipped absolute payload");
+    const auto child=children.first().toObject();
     const auto literal=child.value("text").toString();
     if (!plain(carrier,true) || !carrier.value("text").toString().isEmpty() ||
         !plain(child,false) || literal.isEmpty() || literal.size()>4096 || literal.simplified()!=literal)
@@ -39,7 +53,17 @@ inline QString marker(const QJsonObject &carrier, int sourceRun)
 
 inline void install(QTextDocument *doc, QVariantList &descriptors)
 {
+    QVariantList swatches;
     for (auto block=doc->begin(); block.isValid(); block=block.next()) {
+        const auto swatch = block.blockFormat().property(SemanticHtml::swatchProperty);
+        if (swatch.isValid()) {
+            const auto source = swatch.toMap();
+            if (source.size() != 2 || source.value("text").toString() != block.text() || block.text().isEmpty()
+                || !SemanticHtml::validSwatch(source.value("source").value<QJsonObject>())
+                || doc->frameAt(block.position()) != doc->rootFrame())
+                throw std::runtime_error("absolute swatch outside its source paragraph");
+            swatches.append(block.position());
+        }
         for (auto it=block.begin();!it.atEnd();++it) {
             const auto frag=it.fragment();
             if (!frag.isValid() || !frag.charFormat().hasProperty(SemanticHtml::clippedAbsoluteProperty)) continue;
@@ -99,5 +123,7 @@ inline void install(QTextDocument *doc, QVariantList &descriptors)
             }
         }
     }
+    if (!swatches.isEmpty() || doc->property("_wikidictAbsoluteSwatches").isValid())
+        doc->setProperty("_wikidictAbsoluteSwatches", swatches.isEmpty() ? QVariant{} : QVariant(swatches));
 }
 }

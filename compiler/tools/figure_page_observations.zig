@@ -10024,6 +10024,39 @@ fn observedImagesWithServedPaintFailureIn(a: A, ns: *const namespaces.Registry, 
     return observedImagesWithServedPaintFailureMode(a, ns, html, occurrences, paint_outer, served_profile, require_served_proof, failure, missing_operations, false, false, false);
 }
 
+// A complete inline MathML arrow is a closed text-only sibling. Accept
+// neither arbitrary foreign markup nor any HTML integration point payload.
+const ObservedMathArrow = struct {
+    const start = "<math class=\"mwe-math-element mwe-math-element-inline\" xmlns=\"http://www.w3.org/1998/Math/MathML\">" ++
+        "<mrow data-mjx-texclass=\"ORD\"><mstyle displaystyle=\"true\" scriptlevel=\"0\"><mo stretchy=\"false\">";
+    const end = "</mo></mstyle></mrow></math>";
+
+    fn size(html: []const u8) ?usize {
+        if (!std.mem.startsWith(u8, html, start)) return null;
+        const rest = html[start.len..];
+        if (!std.mem.startsWith(u8, rest, "⟵" ++ end) and !std.mem.startsWith(u8, rest, "⟶" ++ end)) return null;
+        return start.len + "⟵".len + end.len;
+    }
+};
+
+test "observed inline MathML arrows cannot contain foreign image or action bytes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, CurrentGetLiteralTesting.namespace);
+    defer ns.deinit();
+    const open = "<div><p><big><u>" ++ ObservedMathArrow.start;
+    const close = ObservedMathArrow.end ++ "</u></big></p></div>";
+    for ([_][]const u8{ "⟵", "⟶" }) |arrow| {
+        const html = try std.mem.concat(a, u8, &.{ open, arrow, close });
+        _ = try observedImagesWithServedPaintFailureMode(a, &ns, html, &.{}, null, null, false, null, &.{}, false, false, false);
+    }
+    for ([_][]const u8{ "⟵<img/>", "<a>⟶</a>", "⟶</mo><mo>", "⟶<style></style>" }) |payload| {
+        const html = try std.mem.concat(a, u8, &.{ open, payload, close });
+        try std.testing.expectError(invalid, observedImagesWithServedPaintFailureMode(a, &ns, html, &.{}, null, null, false, null, &.{}, false, false, false));
+    }
+}
+
 fn observedImagesWithServedPaintFailureMode(a: A, ns: *const namespaces.Registry, html: []const u8, occurrences: []const RawOccurrence,
     paint_outer: ?ObservedOuterContext, served_profile: ?*const profile.Profile, require_served_proof: bool, failure: ?*?MissingPaintFailure, missing_operations: []const FigureStyleProof, current_literal: bool, measured_anchor: bool, captured_yi_missing: bool) ![]const ObservedImage {
     var stack: [128]ObservedOpenNode = undefined;
@@ -10109,6 +10142,12 @@ fn observedImagesWithServedPaintFailureMode(a: A, ns: *const namespaces.Registry
                     !std.mem.startsWith(u8, html[tag.end..], "</label>")) return invalid;
                 at = tag.end + "</label>".len;
             }
+            continue;
+        }
+        if (tag.is("math") and !current_literal and depth == 4 and stack[0].tag.is("div") and
+            stack[1].tag.is("p") and stack[2].tag.is("big") and stack[3].tag.is("u"))
+        {
+            at += ObservedMathArrow.size(html[at..]) orelse return invalid;
             continue;
         }
         // This is a bounded ordinary-HTML evidence grammar. Unknown insertion

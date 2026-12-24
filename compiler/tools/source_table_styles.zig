@@ -296,6 +296,12 @@ fn interfaceCensusMatches(index: []const u8, kind: dump_source.PageIndexKind, ex
     return count == expected_count and std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), &expected);
 }
 
+fn shnAbsentGadget(name: []const u8) bool {
+    // Gadget-EditTools.css is present. The default module requests Edittools.css.
+    return std.mem.eql(u8, name, "LanguagesAndScripts.css") or std.mem.eql(u8, name, "Edittools.css") or
+        std.mem.eql(u8, name, "Palette.css");
+}
+
 fn mrAbsentGadget(name: []const u8) bool {
     return std.mem.eql(u8, name, "MonobookSmallerHeadings.css") or std.mem.eql(u8, name, "column-hacks.css");
 }
@@ -335,6 +341,12 @@ fn defaultGadgetInputs(
             "7146865a3ee0a508f1ecbade3996e32edd02d86c6294450b56f3223b5eeefe51") and
         try interfaceCensusMatches(page_index, title_index.kind, 356,
             "a54eb82c90e9f3156ae751e9d77249350fb36f0838154e23b6cc87003a8b99d8".*);
+    const shn = std.mem.eql(u8, wiki, "shnwiktionary") and std.mem.eql(u8, date, "20261001") and
+        std.mem.eql(u8, namespace_name, "မီႇတီႇယႃႇဝီႇၶီႇ") and definition.proof.page_id == 25996 and
+        definition.proof.revision_id == 293263 and std.mem.eql(u8, &definition.proof.decoded_source_sha256,
+            "31590c3eb622ce86b0fa2f3e0222550d57f1d752a945618e3ecbc52b145a1c01") and
+        try interfaceCensusMatches(page_index, title_index.kind, 190,
+            "ca60dd349cfee34734ae48ad2292f924690ade2c040413c3f5088bd53cfdc97b".*);
     const modules = try default_gadgets.selectAlloc(a, definition.css, .{});
     var sources: std.ArrayList(encoder.table_style_profile.Source) = .empty;
     var proofs: std.ArrayList(GadgetStyleSource) = .empty;
@@ -344,7 +356,7 @@ fn defaultGadgetInputs(
         const page_title = try std.fmt.allocPrint(a, "{s}:Gadget-{s}", .{namespace_name, page});
         if (page_title.len > 4096) return error.InvalidTableStylesSource;
         const sheet = (try readIndexedStyleSource(a, source, page_index, title_index, page_title, "css", 8)) orelse {
-            if ((kaa and kaaAbsentGadget(page)) or (mr and mrAbsentGadget(page))) continue;
+            if ((kaa and kaaAbsentGadget(page)) or (mr and mrAbsentGadget(page)) or (shn and shnAbsentGadget(page))) continue;
             return error.MissingDefaultGadgetStylesheet;
         };
         total = std.math.add(usize, total, sheet.css.len) catch return error.StyleProfileLimit;
@@ -813,6 +825,13 @@ test "ordinary indexed default gadget loader retains complete selected KU CSS in
     try std.testing.expectEqual(@as(u64, 6614169), proof.sheets[2].indexed.revision_id);
     try std.testing.expect(std.mem.indexOf(u8, site, "break-inside: avoid") != null);
     try std.testing.expect(authority.provenance.stylesheet_imports == null);
+}
+
+test "SHN absent default gadget sheets retain case-sensitive titles" {
+    for ([_][]const u8{ "Edittools.css", "Palette.css", "LanguagesAndScripts.css" }) |page|
+        try std.testing.expect(shnAbsentGadget(page));
+    for ([_][]const u8{ "EditTools.css", "Site.css", "DocTabs.css", "TargetedTranslations.css", "zhDialMap.css" }) |page|
+        try std.testing.expect(!shnAbsentGadget(page));
 }
 
 test "MR missing default gadget sheets require the exact interface census" {

@@ -550,9 +550,13 @@ const Encoder = struct {
             if (audio) |control| try self.audioControl(control);
         }
         if (self.clipped_absolute_enabled) {
-            try self.byte(@intFromBool(types.spanHasClippedAbsolute(value)));
-            if (comptime @hasField(@TypeOf(value), "clipped_absolute")) if (value.clipped_absolute) |clipped|
-                try self.clippedAbsolute(clipped.*, types.InlinePaddingGroupAction.from(value));
+            // 0 absent, 1 clipped semantic children, 2 painted empty swatch.
+            if (comptime @hasField(@TypeOf(value), "clipped_absolute")) {
+                if (value.clipped_absolute) |clipped| {
+                    try self.byte(if (clipped.swatch == null) 1 else 2);
+                    try self.clippedAbsolute(clipped.*, types.InlinePaddingGroupAction.from(value));
+                } else try self.byte(0);
+            } else try self.byte(0);
         }
         if (self.inputbox_create_enabled) {
             try self.byte(@intFromBool(create != null));
@@ -592,6 +596,13 @@ const Encoder = struct {
         try self.enumByte(types.ContainerStaticDirection, value.static_parent_direction);
         try self.styleLength(value.width);
         try self.styleLength(value.height);
+        if (value.swatch) |paint| {
+            if (action != null) return error.InvalidPresentation;
+            try self.string(paint.fill);
+            try self.string(paint.border_color);
+            try self.styleLength(paint.border_width);
+            return;
+        }
         // This carrier has definite signed margins. Auto has no wire spelling.
         inline for (.{ "top", "right", "bottom", "left" }) |edge| switch (@field(value.margin, edge)) {
             .length => |length| try self.containerMarginLength(length),
@@ -2734,7 +2745,12 @@ const Reader = struct {
         if (self.audio_controls and try self.presence()) result.audio_control = try self.audioControl();
         if (!types.validSpanAudioControlInBox(result, self.inline_box_audio_capability and
             self.in_inline_box_group and self.allow_box_phonos_child)) return error.InvalidPresentation;
-        if (self.clipped_absolute_enabled and try self.presence()) result.clipped_absolute = try self.clippedAbsolute(types.InlinePaddingGroupAction.from(result));
+        if (self.clipped_absolute_enabled) result.clipped_absolute = switch (try self.byte()) {
+            0 => null,
+            1 => try self.clippedAbsolute(types.InlinePaddingGroupAction.from(result)),
+            2 => try self.absoluteSwatch(),
+            else => return error.InvalidPresentation,
+        };
         if (self.inputbox_create_enabled and try self.presence()) {
             if (self.ruby_depth != 0 or self.in_inline_padding_group or self.in_inline_action_group or
                 self.in_inline_box_group or self.in_clipped_absolute) return error.InvalidPresentation;
@@ -2791,6 +2807,24 @@ const Reader = struct {
         return value;
     }
 
+    fn absoluteSwatch(self: *Reader) error{ OutOfMemory, InvalidPresentation }!*const types.ClippedAbsoluteInline {
+        if (!self.clipped_absolute_enabled or self.content_depth >= types.max_content_depth or
+            self.in_clipped_absolute or self.ruby_depth != 0 or self.in_inline_padding_group or
+            self.in_inline_action_group or self.in_inline_box_group) return error.InvalidPresentation;
+        const zero: types.ContainerMargin = .{ .length = .{ .unit = .px, .value = 0 } };
+        const value: types.ClippedAbsoluteInline = .{
+            .static_parent_direction = try self.enumValue(types.ContainerStaticDirection),
+            .width = try self.styleLength(),
+            .height = try self.styleLength(),
+            .margin = .{ .top = zero, .right = zero, .bottom = zero, .left = zero },
+            .children = &.{},
+            .swatch = .{ .fill = try self.string(), .border_color = try self.string(), .border_width = try self.styleLength() },
+        };
+        if (!types.validClippedAbsoluteInline(value)) return error.InvalidPresentation;
+        const result = try self.a.create(types.ClippedAbsoluteInline);
+        result.* = value;
+        return result;
+    }
     fn clippedAbsolute(self: *Reader, action: ?types.InlinePaddingGroupAction) error{ OutOfMemory, InvalidPresentation }!*const types.ClippedAbsoluteInline {
         if (!self.clipped_absolute_enabled or self.content_depth >= types.max_content_depth or self.remaining() < 35 or
             self.in_clipped_absolute or self.ruby_depth != 0 or self.in_inline_padding_group or
@@ -16864,6 +16898,50 @@ const ClippedAbsoluteYCodecTest = struct {
     fn reader(a: A, bytes: []const u8) Reader { var out = InlineActionCodecTest.reader(a, bytes); out.clipped_absolute_enabled = true; return out; }
 };
 
+test "absolute color swatch preserves geometry without text or action" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const T = ClippedAbsoluteYCodecTest;
+    const value: types.ClippedAbsoluteInline = .{
+        .static_parent_direction = .ltr, .width = .{ .unit = .px, .value = 68 },
+        .height = .{ .unit = .px, .value = 17 }, .margin = T.margins(0), .children = &.{},
+        .swatch = .{ .fill = "#c60800", .border_color = "#000000", .border_width = .{ .unit = .px, .value = 2.0 / 3.0 } },
+    };
+    const original = T.stored(&.{.{ .text = "red" }, .{ .clipped_absolute = &value }});
+    const bytes = try encodeAlloc(a, original);
+    try std.testing.expectEqual(clipped_absolute_feature, bytes[4]);
+    const decoded = try decodeAlloc(a, bytes, "clipped", .supplemental, null);
+    try std.testing.expectEqualDeep(original, decoded);
+    try std.testing.expectEqualSlices(u8, bytes, try encodeAlloc(a, decoded));
+    const json = try std.json.Stringify.valueAlloc(a, decoded, .{});
+    try std.testing.expectEqualDeep(original, try std.json.parseFromSliceLeaky(types.Stored, a, json, .{}));
+    for (0..10) |mode| {
+        var bad = value;
+        var owner: types.Span = .{ .clipped_absolute = &bad };
+        switch (mode) {
+            0 => bad.children = &T.children,
+            1 => bad.width.unit = .em,
+            2 => bad.height.value = 0,
+            3 => bad.margin = T.margins(-1),
+            4 => bad.swatch.?.fill = "#C60800",
+            5 => bad.swatch.?.border_color = "black",
+            6 => bad.swatch.?.border_width.value = std.math.inf(f32),
+            7 => owner.bold = true,
+            8 => owner.tooltip = "advice",
+            else => { owner.kind = .link; owner.target = "link"; },
+        }
+        try std.testing.expectError(error.InvalidPresentation, encodeAlloc(a, T.stored(&.{owner})));
+    }
+    var out = T.encoder(a);
+    defer out.deinit();
+    try out.span(types.Span{ .clipped_absolute = &value });
+    for (0..out.out.items.len) |end| {
+        var truncated = T.reader(a, out.out.items[0..end]);
+        try std.testing.expectError(error.InvalidPresentation, truncated.span());
+    }
+}
+
 test "DPRY clipped absolute retained HU text geometry and rich actions roundtrip with exact optional census" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
     const T = ClippedAbsoluteYCodecTest;
@@ -16974,6 +17052,42 @@ test "DPRY clipped absolute rejects invalid geometry child ownership counts and 
         }
         var rejected = T.reader(a, invalid);
         try std.testing.expectError(error.InvalidPresentation, rejected.clippedAbsolute(null));
+    }
+}
+
+test "absolute color swatch rejects malformed wire values and action flags" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const T = ClippedAbsoluteYCodecTest;
+    const sample: types.ClippedAbsoluteInline = .{
+        .static_parent_direction = .rtl, .width = .{ .unit = .px, .value = 68 },
+        .height = .{ .unit = .px, .value = 17 }, .margin = T.margins(0), .children = &.{},
+        .swatch = .{ .fill = "#f4661b", .border_color = "#000000", .border_width = .{ .unit = .px, .value = 1 } },
+    };
+    var out = T.encoder(a);
+    defer out.deinit();
+    try out.span(types.Span{ .clipped_absolute = &sample });
+    var control = T.reader(a, out.out.items);
+    try std.testing.expectEqualDeep(sample, (try control.span()).clipped_absolute.?.*);
+    var body = T.encoder(a);
+    defer body.deinit();
+    try body.clippedAbsolute(sample, null);
+    const start = out.out.items.len - body.out.items.len;
+    try std.testing.expectEqual(@as(u8, 2), out.out.items[start - 1]);
+    for (0..7) |mode| {
+        const bytes = try a.dupe(u8, out.out.items);
+        switch (mode) {
+            0 => bytes[start - 1] = 3,
+            1 => bytes[start] = 0,
+            2 => bytes[start + 1] = 1, // em
+            3 => bytes[start + 16] = 'F',
+            4 => bytes[start + 27] = 'x',
+            5 => @memset(bytes[bytes.len - 4 ..], 0),
+            else => bytes[2] = 1, // bold owner
+        }
+        var rejected = T.reader(a, bytes);
+        try std.testing.expectError(error.InvalidPresentation, rejected.span());
     }
 }
 

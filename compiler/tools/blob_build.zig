@@ -5390,7 +5390,8 @@ fn loadLocalizedDisclosureLabels(io: std.Io, a: std.mem.Allocator, root: []const
     const gd = std.mem.eql(u8, ns.wiki, "gdwiktionary") and std.mem.eql(u8, ns.content_language, "gd");
     const nah = std.mem.eql(u8, ns.wiki, "nahwiktionary") and std.mem.eql(u8, ns.content_language, "nah");
     const ky = std.mem.eql(u8, ns.wiki, "kywiktionary") and std.mem.eql(u8, ns.content_language, "ky");
-    if ((!ks and !zgh and !kk and !min_nan and !gd and !nah and !ky) or !std.mem.eql(u8, ns.dump_date, "20261001")) return;
+    const eu = std.mem.eql(u8, ns.wiki, "euwiktionary") and std.mem.eql(u8, ns.content_language, "eu");
+    if ((!ks and !zgh and !kk and !min_nan and !gd and !nah and !ky and !eu) or !std.mem.eql(u8, ns.dump_date, "20261001")) return;
     const path = try std.fs.path.join(a, &.{ root, "interface-messages.tsv" });
     defer a.free(path);
     const held = if (captured_writer_inputs) |inputs| try inputs.hold(path, "normal-disclosure-message") else null;
