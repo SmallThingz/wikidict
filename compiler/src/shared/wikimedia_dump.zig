@@ -373,19 +373,40 @@ fn confirmedRevisionText(page: *const PageView, rev: []const u8, tag: []const u8
         findOpen(rev, "sha1", revision_hash.close_start + "</sha1>".len) != null) return false;
     const expected = std.fmt.parseInt(u160, encoded, 36) catch return false;
     if (size > decoded and try matchesCrlfRevision(stored, size - decoded, expected)) return true;
-    // cy.wiktionary.org/w/api.php?action=query&prop=revisions&revids=1257
-    // The original 130037 bytes have 119 CRLF and 3592 LF separators.
-    // Bind the API revision hash above to the SHA-256 of its LF-normalized
-    // content. Keep the exported bytes and leave PAGESIZE unproved.
-    if (size == 130037 and decoded == 129918 and expected == 0x06b2d6efb254fd692877afb68430b6e24e77945a and
-        std.mem.eql(u8, page.revision_id_raw orelse "", "1257") and
-        std.mem.eql(u8, page.page_id_raw orelse "", "576") and
-        std.mem.eql(u8, page.ns_raw orelse "", "10"))
-    {
+    // Exact action=query revision receipts. CY and SQ exported mixed CRLF
+    // as LF. IA 25375 serves two more bytes than its own size metadata.
+    // Check both the revision identifier and decoded bytes, never infer PAGESIZE.
+    const Receipt = struct {
+        ns: []const u8, id: []const u8, revision: []const u8,
+        reported: u64, length: usize, revision_hash: u160, text_hash: []const u8,
+    };
+    const receipts = [_]Receipt{
+        // cy.wiktionary.org/w/api.php?action=query&prop=revisions&revids=1257
+        .{ .ns = "10", .id = "576", .revision = "1257", .reported = 130037, .length = 129918,
+            .revision_hash = 0x06b2d6efb254fd692877afb68430b6e24e77945a,
+            .text_hash = "4d43d0521adf004aaa269223bc904f649cb9141261bdfce0447316af1c2b7444" },
+        // ia.wiktionary.org/w/api.php?action=query&prop=revisions&revids=25375
+        .{ .ns = "102", .id = "1244", .revision = "25375", .reported = 125865, .length = 125867,
+            .revision_hash = 0x9e273353cb08d971eb6ed181a3155a201db734f3,
+            .text_hash = "3f74480adcc6814f4a8bdec8328658dca2466663a39c86432e562b216480fa69" },
+        // sq.wiktionary.org/w/api.php?action=query&prop=revisions&revids=2002
+        .{ .ns = "10", .id = "545", .revision = "2002", .reported = 133383, .length = 133267,
+            .revision_hash = 0xe1c11635908bc4b49c16cb14bc183bda4268f1d7,
+            .text_hash = "115a0e14258fcdb258e92d3c83cf5b723a1eeeda040536ac6a1d38d36efdac66" },
+        // sq.wiktionary.org/w/api.php?action=query&prop=revisions&revids=2961
+        .{ .ns = "10", .id = "1521", .revision = "2961", .reported = 242, .length = 244,
+            .revision_hash = 0xa80989aecfcc28e14239fe1a17a928b060999e66,
+            .text_hash = "e84e2e59361e67c566f528c6541f4b28e8118984773b08795beb95125b3325c9" },
+    };
+    for (receipts) |row| {
+        if (size != row.reported or decoded != row.length or expected != row.revision_hash or
+            !std.mem.eql(u8, page.revision_id_raw orelse "", row.revision) or
+            !std.mem.eql(u8, page.page_id_raw orelse "", row.id) or
+            !std.mem.eql(u8, page.ns_raw orelse "", row.ns)) continue;
         var normalized = std.crypto.hash.sha2.Sha256.init(.{});
         _ = try scanXmlText(stored, &normalized);
         const hex = std.fmt.bytesToHex(normalized.finalResult(), .lower);
-        return std.mem.eql(u8, &hex, "4d43d0521adf004aaa269223bc904f649cb9141261bdfce0447316af1c2b7444");
+        return std.mem.eql(u8, &hex, row.text_hash);
     }
     if (@max(decoded, size) - @min(decoded, size) != 1) return false;
     var hash = std.crypto.hash.Sha1.init(.{});
