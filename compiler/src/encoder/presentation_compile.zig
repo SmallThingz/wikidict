@@ -15835,13 +15835,31 @@ pub const Renderer = struct {
 
     const empty_reference_marker = "<span style=\"border-bottom: dotted 1px #555; padding-bottom: 2px;\"></span>";
 
+    fn referenceDateSuffix(suffix: []const u8) bool {
+        const end = std.mem.indexOf(u8, suffix, "&nbsp;(") orelse return false;
+        if (end == 0) return true;
+        // The citation can supply a plain Urdu author before its date.
+        const author = std.unicode.Utf8View.init(suffix[0..end]) catch return false;
+        var it = author.iterator();
+        var space = true;
+        while (it.nextCodepoint()) |cp| {
+            if (cp == ' ' and !space) {
+                space = true;
+                continue;
+            }
+            if (!(cp >= 0x621 and cp <= 0x63a or cp >= 0x641 and cp <= 0x64a or cp >= 0x679 and cp <= 0x6b7 or cp == 0x6cc)) return false;
+            space = false;
+        }
+        return !space;
+    }
+
     // An empty inline with only bottom padding has zero horizontal
     // advance. Its bottom border spans zero pixels, and vertical padding
     // on a non-replaced inline does not increase the line box height.
     fn emptyReferenceMarker(self: *Renderer, tracked: MissingText, at: usize, tag: syntax.Tag, pair: syntax.Pair, inherited: Style) Error!bool {
         if (!self.in_reference or at != 0 or tag.end != pair.inner_end or self.inline_box_owner != null or
             !std.mem.eql(u8, tracked.bytes[at..pair.end], empty_reference_marker) or
-            !nativeSourceClassClean(tracked) or !std.mem.startsWith(u8, tracked.bytes[pair.end..], "&nbsp;(")) return false;
+            !nativeSourceClassClean(tracked) or !referenceDateSuffix(tracked.bytes[pair.end..])) return false;
         const ns = self.context.namespace_catalog orelse return false;
         if (!std.mem.eql(u8, ns.wiki, "urwiktionary") or !std.mem.eql(u8, ns.content_language, "ur") or
             !std.mem.eql(u8, ns.dump_date, "20261001")) return false;
@@ -16042,14 +16060,15 @@ pub const Renderer = struct {
             var nodes: ir.InlineIterator = .{ .input = content.bytes, .renderer_boundaries = true };
             while (nodes.next()) |node| if (node.kind != .text) return error.UncompiledPresentation;
         }
-        // An IPA title describes the linked sound. Keep the normal link
-        // cursor and currentColor, without inventing a help cursor or ink.
-        const ipa_title = dotted_action_candidate and box.cursor == null and box.inherits_color and
-            !effective.superscript and tag.is("span") and htmlNestedAttributes(tag.attrs, &.{ "class", "style", "title" }) and
-            std.mem.eql(u8, tag.attr("class") orelse "", "IPA");
+        // Keep the normal link cursor when a plain or IPA label supplies a
+        // tooltip and inherits its ink. The emitted single child and the 1px
+        // currentColor dotted rule are checked by staticDottedTitleLink.
+        const link_title = dotted_action_candidate and box.cursor == null and box.inherits_color and
+            !effective.superscript and tag.is("span") and (htmlNestedAttributes(tag.attrs, &.{ "style", "title" }) or
+            (htmlNestedAttributes(tag.attrs, &.{ "class", "style", "title" }) and std.mem.eql(u8, tag.attr("class") orelse "", "IPA")));
         if (dotted_action_candidate) {
             const title = try self.semanticAttribute(tag, "title") orelse return error.UncompiledPresentation;
-            if (box.position != .static or !box.static_decoration or (!ipa_title and box.cursor != .help) or nested_label or
+            if (box.position != .static or !box.static_decoration or (!link_title and box.cursor != .help) or nested_label or
                 effective.tooltip == null or !std.mem.eql(u8, title, effective.tooltip.?) or
                 !self.decoratedLinkSourceCurrent(tracked, at, pair, effective, true)) return error.UncompiledPresentation;
         }
@@ -16185,7 +16204,7 @@ pub const Renderer = struct {
         if (box.radius != null and box.radius.?.unit == .percent and (children.len != 1 or
             !std.mem.eql(u8, children[0].text, body) or group.overlays.len != 0)) return error.UncompiledPresentation;
         if (dotted_action_candidate) {
-            const valid = if (ipa_title) emitted.inline_style == null and staticDottedTitleLink(emitted, group.*) else
+            const valid = if (link_title) emitted.inline_style == null and staticDottedTitleLink(emitted, group.*) else
                 staticDottedHelpLink(emitted, group.*);
             if (!valid or !std.mem.eql(u8, body, group.spans[0].text)) return error.UncompiledPresentation;
         }
@@ -57315,6 +57334,24 @@ test "rounded badge in a copied definition detail keeps one authored Afrikaans a
     const bytes = try codec.encodeAlloc(a, stored);
     const decoded = try codec.decodeAlloc(a, bytes, "formatting scope", .language, .{ .heading = "English", .code = "en" });
     try std.testing.expectEqualDeep(stored, decoded);
+}
+
+test "plain dotted thesaurus link retains title and inherited link cursor" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var renderer: Renderer = .{ .a = a, .context = .{} };
+    const blocks = try renderer.renderBody("* [[talkativeness|<span style='border-bottom: 1px dotted' title='excessive talk'>talkativeness</span>]]");
+    try std.testing.expect(!renderer.fallbacks.unrepresented_inline_geometry);
+    try std.testing.expectEqual(@as(usize, 1), blocks[0].spans.len);
+    const owner = blocks[0].spans[0];
+    const box = owner.inline_box_group orelse return error.TestUnexpectedResult;
+    try std.testing.expect(staticDottedTitleLink(owner, box.*));
+    try std.testing.expect(owner.inline_style == null and box.spans[0].inline_style == null);
+    try std.testing.expectEqualStrings("excessive talk", owner.tooltip.?);
+    try std.testing.expectEqualStrings("talkativeness", owner.target);
+    try std.testing.expectEqualStrings(owner.target, box.spans[0].text);
+    try FigureProducerTest.roundtrip(a, &renderer, blocks);
 }
 
 test "IPA linked dotted sound labels retain adjacent titles and normal link cursor" {
@@ -139960,6 +139997,10 @@ test "Urdu empty reference marker preserves neighboring citation and requires ze
     var baseline: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns }, .in_reference = true };
     const expected = try baseline.parseSpans(citation, .{});
     try std.testing.expectEqualDeep(expected, spans);
+    const authored = "وزیر آغا&nbsp;(1975ء)،";
+    try std.testing.expectEqualDeep(try baseline.parseSpans(authored, .{}), try renderer.parseSpans(marker ++ authored, .{}));
+    try std.testing.expect(!Renderer.referenceDateSuffix("<i>وزیر</i>&nbsp;("));
+    try std.testing.expect(!Renderer.referenceDateSuffix("وزیر آغا"));
     var geometric = try table_style_profile.parseForTargetAlloc(a, "span { display:block; }", .screen);
     defer geometric.deinit();
     renderer.context.table_styles = &geometric;
