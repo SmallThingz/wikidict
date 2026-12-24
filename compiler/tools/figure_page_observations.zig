@@ -1625,6 +1625,13 @@ fn figureStyleFlowSourceProofsWithNative(a: A, ns: *const namespaces.Registry, s
     ranges: []const FigureStyleRange, ready_caption: bool, v11_missing_caption: bool,
     selected_get: ?SelectedGetFlow, ready_native: ?ReadyFigureNativeContext) ![]FigureStyleProof
 {
+    return figureStyleFlowSourceProofsMode(a, ns, source, ranges, ready_caption, v11_missing_caption, selected_get, ready_native, false);
+}
+
+fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source: []const u8,
+    ranges: []const FigureStyleRange, ready_caption: bool, v11_missing_caption: bool,
+    selected_get: ?SelectedGetFlow, ready_native: ?ReadyFigureNativeContext, ordered_pair: bool) ![]FigureStyleProof
+{
     if (ready_caption and v11_missing_caption) return invalid;
     if (ready_native != null and (!ready_caption or v11_missing_caption or selected_get != null)) return invalid;
     if (ready_native) |native| {
@@ -1674,7 +1681,7 @@ fn figureStyleFlowSourceProofsWithNative(a: A, ns: *const namespaces.Registry, s
                 caption_node.kind == .link) { mixed_caption = true; };
         } else if (!empty_caption) try styleSourceLabelIn(a, ns, node.text[caption_at..], true, 0, false, v11_missing_caption);
         const observed_file = if (ready_native) |native| try readyFigureCanonicalFile(a, ns, native.files, canonical) else null;
-        for (proofs[0..index]) |old| if (equal(old.observed_canonical_file orelse old.canonical_file, observed_file orelse canonical)) return invalid;
+        if (!ordered_pair) for (proofs[0..index]) |old| { if (equal(old.observed_canonical_file orelse old.canonical_file, observed_file orelse canonical)) return invalid; };
         proof.* = .{ .range = range, .canonical_file = canonical, .observed_canonical_file = observed_file, .options_start = options_start,
             .options_end = options_start + node.text.len, .caption_start = options_start + caption_at, .empty_caption = empty_caption, .alt_label = alt_label, .v11_missing_left = v11_missing_caption };
     }
@@ -1704,7 +1711,16 @@ fn figureStyleFlowSourceProofsWithNative(a: A, ns: *const namespaces.Registry, s
             if (wiki_tables == 64) return invalid;
             const end = std.mem.indexOfScalarPos(u8, source, at, '\n') orelse return invalid;
             if (ready_native != null and std.mem.indexOf(u8, source[at..end], "__") != null) return invalid;
-            if (v11_missing_caption) try v11MissingWikiTableSourceAttributes(a, source[at + 2..end]) else {
+            if (ordered_pair and std.mem.startsWith(u8, source[at + 2 .. end], " align=right ")) {
+                // A bare leading alignment is a presentational hint on the
+                // intervening WikiTable. Validate the remaining quoted attributes
+                // together with it, including the ordinary duplicate-name check.
+                const attrs = source[at + 2 + " align=right ".len .. end];
+                const text = try std.fmt.allocPrint(a, "<table align=\"right\" {s}>", .{attrs});
+                const tag = syntax.tagAt(text, 0) orelse return invalid;
+                if (tag.end != text.len or tag.self_closing or std.mem.endsWith(u8, std.mem.trimEnd(u8, attrs, " \t\r"), "/")) return invalid;
+                try missingStyleSourceAttributes(a, tag);
+            } else if (v11_missing_caption) try v11MissingWikiTableSourceAttributes(a, source[at + 2..end]) else {
                 const text = try std.fmt.allocPrint(a, "<table {s}>", .{source[at + 2..end]});
                 try missingStyleSourceAttributes(a, syntax.tagAt(text, 0) orelse return invalid);
             }
@@ -1845,6 +1861,7 @@ fn figureStyleFlowSourceProofsWithNative(a: A, ns: *const namespaces.Registry, s
                 const canonical = if (ready_native) |native| try readyFigureCanonicalFile(a, ns, native.files, target)
                     else try canonicalFile(a, ns, target);
                 for (proofs, seen) |*proof, *count| if (equal(proof.observed_canonical_file orelse proof.canonical_file, canonical)) {
+                    if (ordered_pair and at != proof.range.start) continue;
                     if (at != proof.range.start or end != proof.range.end or wiki_tables != 0) return invalid;
                     // An ordinary unclosed UL does not suppress File expansion.
                     // It issues no ancestry: every other active markup scope and
@@ -1861,6 +1878,7 @@ fn figureStyleFlowSourceProofsWithNative(a: A, ns: *const namespaces.Registry, s
                 // Use the same namespace/decoding predicate as native File
                 // emission. A bare File has no thumbnail/framed format; every
                 // unselected options-bearing File withholds whole-page closure.
+                if (ordered_pair and !selected_figure and equal(canonical, proofs[0].canonical_file)) return invalid;
                 if (!selected_figure and node.link_has_pipe) complete_missing_figures = false;
             };
             if (ready_caption) {
@@ -2684,6 +2702,7 @@ fn figureStyleAssets(a: A, ns: *const namespaces.Registry, value: RawFigureStyle
 const FigureStyleRange = struct { start: usize, end: usize, media_kind: profile.FigureObservedMediaKind = .image };
 const FigureStyleCandidate = struct { frame: u32, anchor: u32, media: u32, caption: u32 };
 const FigureStyleProof = struct {
+    ordered_frame_start: ?usize = null,
     range: FigureStyleRange,
     canonical_file: []const u8,
     // Separate authenticated media identity; source token/options keep their lexical key.
@@ -3000,6 +3019,50 @@ fn figureStyleOperationProofs(a: A, ns: *const namespaces.Registry, source: []co
         else => return err,
     };
 }
+// Both source occurrences and both DOM subtrees must be identical.
+// Only the two separate style operations carry positional authority. The
+// file/options callback can return only the common media attributes.
+fn orderedMissingPair(a: A, ns: *const namespaces.Registry, source: []const u8, ranges: []const FigureStyleRange,
+    occurrences: []const RawOccurrence, html: []const u8, nodes: []const ObservedSiblingNode) ![]FigureStyleProof
+{
+    if (ranges.len != 2 or occurrences.len != 2 or ranges[0].end > ranges[1].start or
+        !equal(occurrences[0].canonical_file, occurrences[1].canonical_file)) return invalid;
+    for (ranges, occurrences) |range, occurrence| {
+        if (range.media_kind != .missing or !occurrence.missing_content or range.start != occurrence.start or
+            range.end != occurrence.end or range.start >= range.end or range.end > source.len) return invalid;
+    }
+    const token = source[ranges[0].start..ranges[0].end];
+    if (!equal(token, source[ranges[1].start..ranges[1].end]) or std.mem.count(u8, source, token) != 2) return invalid;
+    const proofs = try figureStyleFlowSourceProofsMode(a, ns, source, ranges, false, false, null, null, true);
+    const file = occurrences[0].canonical_file;
+    const prefix = "|thumb|";
+    if (token.len <= file.len + prefix.len + 4 or !equal(token[2..][0..file.len], file) or
+        !std.mem.startsWith(u8, token[file.len + 2 ..], prefix)) return invalid;
+    const caption = token[file.len + 2 + prefix.len .. token.len - 2];
+    if (std.mem.indexOfAny(u8, caption, "|[]<>{}&=\r\n") != null) return invalid;
+    try figureStyleCandidates(a, ns, html, nodes, proofs);
+    var previous: ?[]const u8 = null;
+    var frames: usize = 0;
+    for (nodes) |node| if (node.tag.is("figure")) { frames += 1; };
+    if (frames != 2) return invalid;
+    for (proofs, 0..) |*proof, index| {
+        if (!equal(proof.canonical_file, file) or proof.candidates.len != 2) return invalid;
+        const candidate = proof.candidates[index];
+        const frame = nodes[candidate.frame];
+        const label = nodes[candidate.caption];
+        if (frame.parent != 0 or label.first_child != null or
+            !equal(html[label.tag.end .. label.inner_end orelse return invalid], caption)) return invalid;
+        const close = syntax.tagAt(html, frame.inner_end orelse return invalid) orelse return invalid;
+        const bytes = html[frame.start..close.end];
+        if (previous) |first| if (!equal(first, bytes) or frame.start <= proofs[0].ordered_frame_start.?) return invalid;
+        previous = bytes;
+        proof.ordered_frame_start = frame.start;
+        proof.candidates = proof.candidates[index..][0..1];
+        proof.complete_missing_figure_source = false;
+    }
+    return proofs;
+}
+
 // A separate ordinary source/observed-owner conjunction for one centered
 // Missing Figure occupying the first complete cell of a closed root WikiTable.
 // The existing whole-flow issuer deliberately keeps its nested-source refusals.
@@ -6660,6 +6723,9 @@ pub const Book = struct {
                     logNormalMissingImportFailure(missing_direction, page.page_id, "source-and-body", err);
                     return err;
                 });
+            const ordered_pair = image_map_contract and !selectedGetRoot(page) and !has_image_map_error and
+                page.figure_style_operations != null and page.occurrences.len == 2 and
+                equal(page.occurrences[0].canonical_file, page.occurrences[1].canonical_file);
             if (page_shape.object.get("figure_style_operations")) |operations| {
                 if ((!image_map_contract and !missing_operation_contract and !relation_style_contract and !yi_style_page) or !has_page_styles or !page.text_class_scope or page.outer_context == null) return invalid;
                 _ = try figureStyleRangeShapeIn(operations, source_and_html.source, relation_style_contract and page.figure_style_assets != null and pairedMissingOperation(page));
@@ -6770,7 +6836,9 @@ pub const Book = struct {
                         // capability until the actual native option context binds it.
                         try blockMediaOperationRanges(a, ns, source_and_html.source, ranges);
                     } else {
-                    const proofs = if (selectedGetRoot(page) and ranges.len != 0 and ranges[0].media_kind == .missing) get: {
+                    const proofs = if (ordered_pair)
+                        try orderedMissingPair(a, ns, source_and_html.source, ranges, page.occurrences, source_and_html.html, observed_nodes.items)
+                    else if (selectedGetRoot(page) and ranges.len != 0 and ranges[0].media_kind == .missing) get: {
                         const selected = if (missing_direction != null)
                             (normalMissingSourceProofs(a, ns, source_and_html.source, ranges, page.occurrences) catch |err| {
                     logNormalMissingImportFailure(missing_direction, page.page_id, "operation-source", err);
@@ -6872,7 +6940,7 @@ pub const Book = struct {
             else if (page.occurrences.len == 0 and has_image_map_error) &.{} else try observedImagesWithServedPaintFailureMode(a, ns, source_and_html.html, page.occurrences,
                 if (selected_served != null) paint_outer else null,
                 if (served_profile) |*styles| styles else null, selected_served != null, null,
-                if (relation_style_contract or missing_direction != null) (if (page_styles) |styles| styles.figure_styles else &.{}) else &.{},
+                if (ordered_pair or relation_style_contract or missing_direction != null) (if (page_styles) |styles| styles.figure_styles else &.{}) else &.{},
                 currentGetLiteral(page), measured_anchor and !yi_missing, yi_missing);
             const occurrences = try a.alloc(Occurrence, page.occurrences.len);
             for (page.occurrences, occurrences, 0..) |occurrence, *selected, occurrence_index| {
@@ -6890,7 +6958,7 @@ pub const Book = struct {
                 } else if ((!occurrence.width and !occurrence.height and !occurrence.anchor_attributes and !occurrence.static_poster and occurrence.svg_language == null and occurrence.resolved_svg_language == null) or
                     (occurrence.height and (occurrence.width or occurrence.anchor_attributes or occurrence.static_poster)) or !lowerHex(occurrence.file_sha1, 40) or
                     occurrence.file_timestamp.len == 0 or occurrence.original_width == 0 or occurrence.original_height == 0) return invalid;
-                for (page.occurrences[0..occurrence_index]) |old| if (equal(old.canonical_file, occurrence.canonical_file) or
+                for (page.occurrences[0..occurrence_index]) |old| if ((!ordered_pair and equal(old.canonical_file, occurrence.canonical_file)) or
                     (old.start < occurrence.end and occurrence.start < old.end)) return invalid;
                 const canonical = try canonicalFile(a, ns, occurrence.canonical_file);
                 if (!equal(canonical, occurrence.canonical_file)) return invalid;
@@ -6926,7 +6994,7 @@ pub const Book = struct {
                 };
                 if (fact_found == occurrence.missing_content) return invalid;
                 const options = (originalOptionsWithProofs(a, ns, registry, source_and_html.source, occurrence,
-                    if (relation_style_contract and occurrence.missing_content and page_styles != null)
+                    if ((ordered_pair or relation_style_contract) and occurrence.missing_content and page_styles != null)
                         page_styles.?.figure_styles else &.{}) catch |err| {
                     logNormalMissingImportFailure(missing_direction, page.page_id, "source-options", err);
                     return err;
@@ -9083,7 +9151,7 @@ fn originalOptionsWithProofs(a: A, ns: *const namespaces.Registry, registry: ?*c
                             const file = try observedCanonicalFile(a, ns, registry, target);
                             if (equal(file, occurrence.canonical_file)) {
                                 count += 1;
-                                selected_range = at == occurrence.start and scan.cursor - token.trail.len == occurrence.end;
+                                selected_range = selected_range or (at == occurrence.start and scan.cursor - token.trail.len == occurrence.end);
                             }
                         }
                     }
@@ -9099,7 +9167,8 @@ fn originalOptionsWithProofs(a: A, ns: *const namespaces.Registry, registry: ?*c
         }
         at += 1;
     }
-    if (count != 1 or !selected_range) return invalid;
+    const expected: usize = if (proofs.len == 2 and proofs[0].ordered_frame_start != null and proofs[1].ordered_frame_start != null) 2 else 1;
+    if (count != expected or !selected_range) return invalid;
     return node.text;
 }
 fn attributeNameByte(byte: u8) bool { return std.ascii.isAlphanumeric(byte) or byte == '-' or byte == '_' or byte == ':'; }
@@ -9968,7 +10037,12 @@ fn observedImagesWithServedPaintFailureMode(a: A, ns: *const namespaces.Registry
                 if (identity) |file| if (equal(file, occurrence.canonical_file)) { anchors[index] += 1; };
             };
             if (try missingAnchorFile(a, ns, inv)) |file| {
-                for (occurrences, 0..) |occurrence, index| if (occurrence.missing_content and equal(file, occurrence.canonical_file)) { anchors[index] += 1; };
+                for (occurrences, 0..) |occurrence, index| if (occurrence.missing_content and equal(file, occurrence.canonical_file)) {
+                    if (index < missing_operations.len) if (missing_operations[index].ordered_frame_start) |start| {
+                        if (depth == 0 or stack[depth - 1].start != start) continue;
+                    };
+                    anchors[index] += 1;
+                };
             }
         }
         if (tag.is("span") and depth >= 2 and stack[depth - 1].tag.is("a") and stack[depth - 2].tag.is("figure")) {
@@ -9976,6 +10050,9 @@ fn observedImagesWithServedPaintFailureMode(a: A, ns: *const namespaces.Registry
             if (try missingAnchorFile(a, ns, anchor)) |file| {
                 for (occurrences, 0..) |occurrence, index| {
                     if (!occurrence.missing_content or !equal(file, occurrence.canonical_file)) continue;
+                    if (index < missing_operations.len) if (missing_operations[index].ordered_frame_start) |start| {
+                        if (stack[depth - 2].start != start) continue;
+                    };
                     const opening = html[stack[depth - 2].start..stack[depth - 2].tag.end];
                     var left_proofs: usize = 0;
                     var alt_label: ?[]const u8 = null;
@@ -10666,6 +10743,26 @@ test "supplied Figure Book balanced cite evidence preserves inert unknown raw an
     }
 }
 
+
+test "ordered missing pair requires exact initial WikiTable alignment and quoted remaining hints" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, namespaces.english_test_fixture); defer ns.deinit();
+    const token = "[[File:Absent.png|thumb|Name]]";
+    for ([_][]const u8{ " align=right rules=\"all\"", " align=rightx rules=\"all\"", " align=right align=\"left\"",
+        " align=right onload=\"hidden\"", " align=right rules=all", " align=right title=\"[[File:Other.png]]\"" }, 0..) |attrs, index|
+    {
+        const source = try std.mem.concat(a, u8, &.{ token, "\n{|", attrs, "\n| text\n|}\n", token });
+        const ranges = [_]FigureStyleRange{
+            .{ .start = 0, .end = token.len, .media_kind = .missing },
+            .{ .start = source.len - token.len, .end = source.len, .media_kind = .missing },
+        };
+        const checked = figureStyleFlowSourceProofsMode(a, &ns, source, &ranges, false, false, null, null, true);
+        if (index == 0) {
+            _ = try checked;
+        } else try std.testing.expectError(invalid, checked);
+    }
+}
 
 test "supplied Figure Book missing content records real label action and attributes without image dimensions" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
@@ -30017,6 +30114,38 @@ const CenteredMissingCellTesting = struct {
         return result.items;
     }
 };
+test "ordered missing pair requires two identical source and observed thumbnail occurrences" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, namespaces.english_test_fixture); defer ns.deinit();
+    const file = "File:Absent.png";
+    const token = "[[" ++ file ++ "|thumb|Name]]";
+    const source = token ++ "\n" ++ token;
+    const frame = "<figure class=\"mw-default-size\" typeof=\"mw:Error mw:File/Thumb\"><a href=\"//commons.wikimedia.org/wiki/Special:UploadWizard?wpDestFile=Absent.png&amp;uselang=en\" class=\"new\" title=\"File:Absent.png\"><span class=\"mw-file-element mw-broken-media\" data-width=\"180\">File:Absent.png</span></a><figcaption>Name</figcaption></figure>";
+    const root = "<div class=\"mw-content-ltr mw-parser-output\" lang=\"en\" dir=\"ltr\">";
+    const html = root ++ frame ++ frame ++ "</div>";
+    const nodes = try CenteredMissingCellTesting.nodes(a, &ns, html);
+    const ranges = [_]FigureStyleRange{
+        .{ .start = 0, .end = token.len, .media_kind = .missing },
+        .{ .start = token.len + 1, .end = source.len, .media_kind = .missing },
+    };
+    var occurrences: [2]RawOccurrence = undefined;
+    for (ranges, &occurrences) |range, *op| op.* = .{ .start = range.start, .end = range.end, .canonical_file = file, .missing_content = true };
+    const proofs = try orderedMissingPair(a, &ns, source, &ranges, &occurrences, html, nodes);
+    try std.testing.expect(proofs[0].ordered_frame_start == root.len and proofs[1].ordered_frame_start == root.len + frame.len);
+    for (occurrences) |op| {
+        try std.testing.expectEqualStrings("thumb|Name", try originalOptionsWithProofs(a, &ns, null, source, op, proofs));
+        try std.testing.expectError(invalid, originalOptions(a, &ns, null, source, op));
+    }
+    const images = try observedImagesWithServedPaintFailureMode(a, &ns, html, &occurrences, null, null, false, null, proofs, false, false, false);
+    try std.testing.expect(images.len == 2 and images[0].missing_content != null and images[1].missing_content != null);
+    try std.testing.expectError(invalid, orderedMissingPair(a, &ns, source, &ranges, &.{ occurrences[1], occurrences[0] }, html, nodes));
+    try std.testing.expectError(invalid, orderedMissingPair(a, &ns, token ++ "\n[[File:Absent.png|thumb|Else]]", &ranges, &occurrences, html, nodes));
+    for ([_][]const u8{ root ++ frame ++ "</div>", root ++ frame ++ frame ++ frame ++ "</div>",
+        try std.mem.replaceOwned(u8, a, html, "Name", "Else") }) |bad|
+        try std.testing.expectError(invalid, orderedMissingPair(a, &ns, source, &ranges, &occurrences, bad, try CenteredMissingCellTesting.nodes(a, &ns, bad)));
+}
+
 test "actual SR centered Missing first cell retains full source and exact containing owner" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
     const F = CenteredMissingCellTesting;

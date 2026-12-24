@@ -23,6 +23,7 @@ MAX_MANIFEST = 1024 * 1024
 # These exact packers emitted this same contract before verification changed.
 # Keep their generator attribution and fully replay the unmodified captures.
 COMPATIBLE_PACKERS = (
+    '9561332217de19075292d76984f07b01e72b982663575d545ee00f3f4194310f',
     '193045ffcfa1577eb2affd0d0b28b02e6dc2797499434ec90bcf8e59c7d8327b',
     '84366ca6e1854caed3988118f1161554de2863275c9568a2800b6daf59108608',
     'd4fc1865f5897a855e9fb10c5aa0db47c4f55646b40b1c72aa016e2c03c25be6',
@@ -2330,6 +2331,33 @@ def validate_literal_regions(regions, served, doc, defaults):
         raise ValueError('Unused literal region stylesheet response')
 
 
+def identical_missing_pair(page, source, html):
+    """Two supplied plain thumbnails, in physical source and DOM order."""
+    items = page['occurrences']
+    if len(items) != 2 or any(item.get('missing_content') is not True for item in items):
+        return False
+    first, second = items
+    if first['canonical_file'] != second['canonical_file'] or first['end'] > second['start']:
+        return False
+    if page.get('figure_style_operations') != [
+            dict(start=item['start'], end=item['end'], media_kind='missing') for item in items]:
+        return False
+    token = source[first['start']:first['end']]
+    if token != source[second['start']:second['end']] or source.count(token) != 2:
+        return False
+    plain = re.fullmatch(rb'\[\[([^|\[\]<>{}&\r\n]+)\|thumb\|([^|\[\]<>{}&=\r\n]+)\]\]', token)
+    if (not plain or plain[1] != first['canonical_file'].encode() or
+            source.count(b'[[' + plain[1]) != 2):
+        return False
+    if html.count('<figure') != 2 or html.count('</figure>') != 2:
+        return False
+    frames = re.findall(r'<figure\b[^>]*>.*?</figure>', html, re.S)
+    return (len(frames) == 2 and frames[0] == frames[1] and
+            'class="mw-file-element mw-broken-media"' in frames[0] and
+            f'title="{first["canonical_file"]}"' in frames[0] and
+            f'<figcaption>{plain[2].decode()}</figcaption>' in frames[0])
+
+
 def validate_document(raw, namespace, defaults):
     if not 0 < len(raw) <= MAX_INPUT:
         raise ValueError('Invalid observation document size')
@@ -2553,7 +2581,9 @@ def validate_document(raw, namespace, defaults):
                     not 1 <= item['original_width'] <= 4294967295 or not 1 <= item['original_height'] <= 4294967295):
                 raise ValueError('Invalid selected image occurrence identity')
             interval = item['start'], item['end']
-            if item['canonical_file'] in files or any(a < interval[1] and interval[0] < b for a, b in intervals):
+            if (any(a < interval[1] and interval[0] < b for a, b in intervals) or
+                    (item['canonical_file'] in files and
+                     not (image_map_contract and identical_missing_pair(page, source, parsed['text'])))):
                 raise ValueError('Duplicate or overlapping selected occurrence')
             files.add(item['canonical_file']); intervals.append(interval)
             proved_poster = proved_poster or poster

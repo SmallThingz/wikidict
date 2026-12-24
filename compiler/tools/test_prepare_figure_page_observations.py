@@ -24,6 +24,27 @@ def mutate(raw, change):
     return observed.encoded(value)
 
 
+class IdenticalMissingPairTest(unittest.TestCase):
+    def test_ordered_pair(self):
+        token = b'[[File:a.jpg|thumb|Name]]'
+        source = token + b'\n' + token
+        items = [dict(start=start, end=start+len(token), canonical_file='File:a.jpg', missing_content=True)
+                 for start in (0, len(token)+1)]
+        ranges = [dict(start=x['start'], end=x['end'], media_kind='missing') for x in items]
+        page = dict(occurrences=items, figure_style_operations=ranges)
+        frame = ('<figure><a title="File:a.jpg"><span class="mw-file-element mw-broken-media">'
+                 'File:a.jpg</span></a><figcaption>Name</figcaption></figure>')
+        check = observed.identical_missing_pair
+        self.assertTrue(check(page, source, frame*2))
+        for body in (frame, frame*3, frame+frame.replace('Name', 'Test')):
+            self.assertFalse(check(page, source, body))
+        for body in (source+token, source+b'[[File:a.jpg|thumb|Other]]', source.replace(b'Name', b'Test', 1)):
+            self.assertFalse(check(page, body, frame*2))
+        self.assertFalse(check(dict(page, occurrences=items[::-1]), source, frame*2))
+        self.assertFalse(check(dict(page, figure_style_operations=ranges[::-1]), source, frame*2))
+        self.assertFalse(check(dict(page, occurrences=[items[0], dict(items[1], missing_content=False)]), source, frame*2))
+
+
 class SourceLinkBoundaryTest(unittest.TestCase):
     def test_v11_paired_artwork_ranges(self):
         missing = b'[[File:Absent.jpg|thumb|Missing]]'
