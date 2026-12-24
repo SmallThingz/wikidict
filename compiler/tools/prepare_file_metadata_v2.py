@@ -102,6 +102,14 @@ def render(records):
     return raw
 
 
+# These local uploads have a description redirect to a non-File page.
+# Isolate them so resolving redirects for other files stays unchanged.
+# This selects only the request, never the existence or axes of a file.
+DIRECT_FILE_QUERIES = frozenset({
+    ('dvwiktionary', 'ފައިލު:Suvaasthi.png'),
+})
+
+
 def query_for(wiki, titles, *, figure_axes=False, figure_metadata_light=False):
     if type(figure_axes) is not bool or type(figure_metadata_light) is not bool or (figure_metadata_light and not figure_axes):
         raise ValueError('Invalid file metadata query profile')
@@ -109,6 +117,8 @@ def query_for(wiki, titles, *, figure_axes=False, figure_metadata_light=False):
               'iiprop': 'size|sha1|timestamp|canonicaltitle|mediatype'}
     if figure_axes:
         result.update(iiprop=result['iiprop']+'|mime'+('' if figure_metadata_light else '|metadata'), siprop='general|extensions', curtimestamp='1')
+        if len(titles) == 1 and (wiki, titles[0]) in DIRECT_FILE_QUERIES:
+            del result['redirects']
     return result
 
 
@@ -131,6 +141,15 @@ def title_batches(wiki, titles, limit, *, figure_axes=False, figure_metadata_lig
             base_length = len(query_url(wiki, [], figure_axes=figure_axes, figure_metadata_light=figure_metadata_light))
         if not isinstance(title, str):
             raise TypeError('File title must be text')
+        if figure_axes and (wiki, title) in DIRECT_FILE_QUERIES:
+            if batch:
+                yield batch
+                batch = []
+                titles_length = 0
+            if len(query_url(wiki, [title], figure_axes=True, figure_metadata_light=figure_metadata_light)) > MAX_URL:
+                raise ValueError('Single file title exceeds the bounded API request size')
+            yield [title]
+            continue
         # urlencode quotes the joined titles with quote_plus. Its length is
         # additive, including the escaped separator between adjacent titles.
         length = len(urllib.parse.quote_plus(title))

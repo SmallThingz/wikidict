@@ -821,6 +821,21 @@ class FigureMetadataLightTransportTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'Single file title'):
                     next(batches)
 
+    def test_figure_isolates_upload_with_non_file_description_redirect(self):
+        wiki, file = 'dvwiktionary', 'ފައިލު:Suvaasthi.png'
+        titles = ['File:A.png', file, 'File:Z.png', 'File:Z2.png']
+        for light in (False, True):
+            profile = dict(figure_axes=True, figure_metadata_light=light)
+            batches = list(v2.title_batches(wiki, iter(titles), 50, **profile))
+            self.assertEqual(batches, [titles[:1], [file], titles[2:]])
+            for batch in batches:
+                query = v2.query_for(wiki, batch, **profile)
+                self.assertEqual('redirects' in query, batch != [file])
+                self.assertIn('mime', query['iiprop'])
+                self.assertEqual(query['titles'], '|'.join(batch))
+        self.assertEqual(v2.query_for(wiki, [file])['redirects'], '1')
+        self.assertEqual(v2.query_for(WIKI, [file], figure_axes=True)['redirects'], '1')
+
     def test_default_query_url_and_batch_outputs_are_exact(self):
         from urllib.parse import urlencode
         titles = ['File:Example.ogg', 'File:Other.bin']
