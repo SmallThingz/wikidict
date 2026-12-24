@@ -274,6 +274,32 @@ fn kaaAbsentGadget(name: []const u8) bool {
     return false;
 }
 
+// Bind the ordered namespace 8 rows independently of XML offsets, compression
+// and the title index. The source identity is the decoded title, ID and revision.
+fn interfaceCensusMatches(index: []const u8, kind: dump_source.PageIndexKind, expected_count: usize, expected: [64]u8) !bool {
+    var rows = std.mem.splitScalar(u8, index, '\n');
+    var hash = std.crypto.hash.sha2.Sha256.init(.{});
+    var count: usize = 0;
+    while (rows.next()) |line| {
+        if (line.len == 0 or line[0] == '#') continue;
+        const row = try dump_source.parsePageIndexLine(kind, line);
+        if (row.ns != 8) continue;
+        if (count == expected_count) return false;
+        var ids: [48]u8 = undefined;
+        const suffix = std.fmt.bufPrint(&ids, "\t{d}\t{d}\n", .{ row.page_id, row.revision_id }) catch unreachable;
+        hash.update(row.title);
+        hash.update(suffix);
+        count += 1;
+    }
+    var digest: [32]u8 = undefined;
+    hash.final(&digest);
+    return count == expected_count and std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), &expected);
+}
+
+fn mrAbsentGadget(name: []const u8) bool {
+    return std.mem.eql(u8, name, "MonobookSmallerHeadings.css") or std.mem.eql(u8, name, "column-hacks.css");
+}
+
 fn defaultGadgetInputs(
     a: std.mem.Allocator,
     namespace_name: []const u8,
@@ -303,6 +329,12 @@ fn defaultGadgetInputs(
         definition.proof.revision_id == 37973 and std.mem.eql(u8, &definition.proof.decoded_source_sha256,
             "9288d71d7a0b6fbd9bfd1333cf7725b5622d808152c8eca956ffbf143a4c90f8") and
         try kaaInterfaceComplete(page_index, title_index.kind);
+    const mr = std.mem.eql(u8, wiki, "mrwiktionary") and std.mem.eql(u8, date, "20261001") and
+        std.mem.eql(u8, namespace_name, "मिडियाविकी") and definition.proof.page_id == 7705 and
+        definition.proof.revision_id == 29407 and std.mem.eql(u8, &definition.proof.decoded_source_sha256,
+            "7146865a3ee0a508f1ecbade3996e32edd02d86c6294450b56f3223b5eeefe51") and
+        try interfaceCensusMatches(page_index, title_index.kind, 356,
+            "a54eb82c90e9f3156ae751e9d77249350fb36f0838154e23b6cc87003a8b99d8".*);
     const modules = try default_gadgets.selectAlloc(a, definition.css, .{});
     var sources: std.ArrayList(encoder.table_style_profile.Source) = .empty;
     var proofs: std.ArrayList(GadgetStyleSource) = .empty;
@@ -312,7 +344,7 @@ fn defaultGadgetInputs(
         const page_title = try std.fmt.allocPrint(a, "{s}:Gadget-{s}", .{namespace_name, page});
         if (page_title.len > 4096) return error.InvalidTableStylesSource;
         const sheet = (try readIndexedStyleSource(a, source, page_index, title_index, page_title, "css", 8)) orelse {
-            if (kaa and kaaAbsentGadget(page)) continue;
+            if ((kaa and kaaAbsentGadget(page)) or (mr and mrAbsentGadget(page))) continue;
             return error.MissingDefaultGadgetStylesheet;
         };
         total = std.math.add(usize, total, sheet.css.len) catch return error.StyleProfileLimit;
@@ -324,6 +356,7 @@ fn defaultGadgetInputs(
             .unknown_applicability = module.unknown_applicability, .indexed = sheet.proof });
     };
     var proof: DefaultGadgetsProof = .{ .definition = definition.proof, .sheets = try proofs.toOwnedSlice(a) };
+    if (mr) proof.selection = "MR 20261001 complete 356-page interface census: absent MonobookSmallerHeadings.css, column-hacks.css";
     if (kaa) proof.selection = "KAA 20261001 complete 16-page MediaWiki census: absent LanguagesAndScripts.css, MonobookSmallerHeadings.css, Palette.css, Site.css";
     return .{ .proof = proof, .sources = try sources.toOwnedSlice(a) };
 }
@@ -780,6 +813,19 @@ test "ordinary indexed default gadget loader retains complete selected KU CSS in
     try std.testing.expectEqual(@as(u64, 6614169), proof.sheets[2].indexed.revision_id);
     try std.testing.expect(std.mem.indexOf(u8, site, "break-inside: avoid") != null);
     try std.testing.expect(authority.provenance.stylesheet_imports == null);
+}
+
+test "MR missing default gadget sheets require the exact interface census" {
+    const first = "0\t1\tमिडियाविकी:Common.css\t\t1\t2\t2026-09-01T00:00:00Z\tFixture\tcss\t8\t1\t0\n";
+    const second = "3\t1\tमिडियाविकी:Gadgets-definition\t\t7705\t29407\t2026-09-18T21:16:59Z\tFixture\twikitext\t8\t1\t0\n";
+    const expected = sha256("मिडियाविकी:Common.css\t1\t2\nमिडियाविकी:Gadgets-definition\t7705\t29407\n");
+    try std.testing.expect(try interfaceCensusMatches(first ++ second, .raw_xml, 2, expected));
+    for ([_][]const u8{ first, second ++ first, first ++ first, first ++ second ++ second }) |changed|
+        try std.testing.expect(!try interfaceCensusMatches(changed, .raw_xml, 2, expected));
+    try std.testing.expect(mrAbsentGadget("column-hacks.css"));
+    try std.testing.expect(mrAbsentGadget("MonobookSmallerHeadings.css"));
+    try std.testing.expect(!mrAbsentGadget("TabbedLanguages.css"));
+    try std.testing.expect(!mrAbsentGadget("TargetedTranslations.css"));
 }
 
 test "KAA absent default gadget styles require the complete retained MediaWiki census" {
