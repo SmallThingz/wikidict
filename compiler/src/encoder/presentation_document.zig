@@ -81,6 +81,7 @@ pub const SourceFragment = struct {
     whole_body: bool = false,
     pre: FragmentPreContext = .{},
     parser_output_range: ?ParserOutputRange = null,
+    figure_script_scope: ?*const NativeSourceClassProof = null,
 };
 
 pub const ObservedPreScope = struct {
@@ -1953,6 +1954,14 @@ fn workWithHeadingOffsetsAllocIn(a: A, title: []const u8, language: []const u8, 
         for (fragments) |fragment| {
             const tracked = fragment.missing orelse MissingText.untracked(fragment.source);
             renderer.heading_source = tracked.bytes;
+            const previous_script = renderer.figure_script_range;
+            defer renderer.figure_script_range = previous_script;
+            renderer.figure_script_range = null;
+            if (fragment.figure_script_scope) |proof| if (fragment.original_start) |start| {
+                if (tracked.bytes.len == fragment.source.len and start <= proof.source.bytes.len and
+                    fragment.source.ptr == proof.source.bytes[start..].ptr)
+                    renderer.figure_script_range = .{ .proof = proof, .start = start, .prepared = tracked };
+            };
             const previous_root = renderer.content_root;
             const previous_tables = renderer.root_wiki_table_range;
             const previous_text_scope = renderer.bounded_text_class_scope;

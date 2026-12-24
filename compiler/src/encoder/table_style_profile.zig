@@ -2418,6 +2418,7 @@ fn canAppendPageRoot(root: *const TextElement, witness: *const TextElement, budg
 }
 
 const TextSelector = struct {
+    figure_state_ancestor: ?[]const u8 = null,
     // Necessary own attribute predicate for text paint. A match alone cannot grant its rule.
     own_language_guard: ?ObservedAttributeSelector = null,
     // A known nonmatch can refuse this candidate; a match remains uncertain.
@@ -2429,6 +2430,9 @@ const TextSelector = struct {
     // Only the Figure root-direction comparison consumes this flag. It says
     // nothing about the selector's actual language match or inherited font.
     figure_direction_class_language_invariant: bool = false,
+    // Link state is independent of the parser-output direction class.
+    // Only the root comparison consumes this evidence.
+    figure_direction_class_link_invariant: bool = false,
     // Necessary own classes outside one simple :lang() predicate. This is
     // refusal-only evidence, never a language or selector-match certificate.
     caption_class_guard: []const []const u8 = &.{},
@@ -10711,7 +10715,13 @@ pub const Profile = struct {
     }
 
     pub fn resolveFigure(self: *const Profile, a: std.mem.Allocator, element: *const TextElement, font_scale: f32, rtl: bool) std.mem.Allocator.Error!FigureStyle {
-        return resolveFigureStyle(self, a, element, font_scale, rtl);
+        return resolveFigureStyle(self, a, element, font_scale, rtl, null);
+    }
+
+    pub const FigureScriptScope = struct { classes: []const u8, ids: ?[]const u8 = null };
+
+    pub fn resolveFigureScriptScope(self: *const Profile, a: std.mem.Allocator, element: *const TextElement, font_scale: f32, rtl: bool, scripts: ?FigureScriptScope) std.mem.Allocator.Error!FigureStyle {
+        return resolveFigureStyle(self, a, element, font_scale, rtl, scripts);
     }
 
     pub const FigureRootDirectionUse = enum { independent, generated_only, unresolved };
@@ -10778,7 +10788,8 @@ pub const Profile = struct {
             // change language inheritance. This proves direction independence,
             // not that the rule is absent or that its declarations are safe.
             // Keep the ordinary Figure/font cascade responsible for those effects.
-            if (rule.selector.language_range != null or rule.selector.figure_direction_class_language_invariant) continue;
+            if (rule.selector.language_range != null or rule.selector.figure_direction_class_language_invariant or
+                rule.selector.figure_direction_class_link_invariant) continue;
             // A fully inventoried caption cannot acquire a subject tag absent
             // from both its native nodes and the actual inherited ancestry.
             // This refutes an effect; it never matches a language predicate.
@@ -14193,6 +14204,22 @@ const Builder = struct {
         while (try parts.nextAlloc(self.a)) |part| {
             var selector_value = try self.figureSelector(part, conditional);
             const raw = trim(part);
+            // A bare link-state pseudo-class tests the subject alone. Retain
+            // the original match uncertainty for the actual Figure cascade.
+            selector_value.figure_direction_class_link_invariant = !conditional and
+                (std.ascii.eqlIgnoreCase(raw, ":link") or std.ascii.eqlIgnoreCase(raw, ":visited"));
+            // State remains unknown. An exact positive outer class is still
+            // necessary for a descendant link in any of these states.
+            if (selector_value.uncertain and raw.len > 1 and raw[0] == '.') {
+                if (std.mem.indexOfScalar(u8, raw, ' ')) |end| {
+                    for ([_][]const u8{ "tneg", "tpos", "tunk", "HQToggle", "NavToggle", "nyms-toggle", "usex-toggle" }) |outer| {
+                        if (!std.mem.eql(u8, raw[1..end], outer)) continue;
+                        const subject = raw[end + 1 ..];
+                        if (std.mem.eql(u8, subject, "a:visited") or std.mem.eql(u8, subject, "a:active") or
+                            std.mem.eql(u8, subject, "a:focus:not(:hover)")) selector_value.figure_state_ancestor = outer;
+                    }
+                }
+            }
             // Hover changes the target state, never a required ancestor ID.
             // Keep the uncertain match and rank. Only retain negative evidence
             // from an otherwise fully parsed descendant or child selector.
@@ -18226,7 +18253,78 @@ fn figureBorder(a: std.mem.Allocator, raw: []const u8, font_scale: f32) !?types.
     if (count != 3 or !solid or width == null or color == null) return null;
     return .{ .kind = .solid, .width = width, .color = color };
 }
-fn resolveFigureStyle(profile: *const Profile, a: std.mem.Allocator, element: *const TextElement, font_scale: f32, rtl: bool) !FigureStyle {
+// A split language owner may retain the authored script inventory without
+// retaining its box ancestry. The generated thumbnail path contributes only
+// MediaWiki classes, never title-case script codes. Keep actual matches and
+// every selector outside this exact script reset in the normal cascade.
+fn absentFigureScriptReset(selector: TextSelector, css: []const u8, scope: Profile.FigureScriptScope) bool {
+    const scripts = scope.classes;
+    if (!selector.uncertain and selector.chain.len == 2 and selector.chain[0].ids.len == 1 and
+        std.mem.eql(u8, selector.chain[0].ids[0], "p-feedback")) {
+        if (scope.ids) |ids| if (!Profile.hasClass(ids, "p-feedback")) return true;
+    }
+    if (selector.figure_state_ancestor) |name| {
+        if (!Profile.hasClass(scripts, name)) return true;
+    }
+    // Only site wrapper classes that cannot be generated by the panel,
+    // category line or thumbnail path. The in-page heading closes before
+    // the standalone thumbnail. No skin or anonymous outer proof is issued.
+    for ([_][]const u8{ "mw-heading", "mw-mirrored", "tneg", "tpos", "tunk", "deprecated", "deprecated-label",
+        "HQToggle", "NavToggle", "nyms-toggle", "usex-toggle", "mw-special-Search" }) |known| {
+        if (Profile.hasClass(scripts, known)) continue;
+        for (selector.necessary_ancestor_classes) |required| if (std.mem.eql(u8, known, required)) return true;
+        if (!selector.uncertain and selector.chain.len > 1) {
+            for (selector.chain[0 .. selector.chain.len - 1]) |part| {
+                for (part.classes) |required| if (std.mem.eql(u8, known, required)) return true;
+            }
+        }
+    }
+    if (selector.uncertain or selector.chain.len != 2 or selector.chain[0].classes.len != 1 or
+        (!std.mem.eql(u8, trim(css), "font-style: normal;") and
+            !std.mem.eql(u8, trim(css), "font-style: normal;\n\tfont-weight: normal;") and
+            !std.mem.eql(u8, trim(css), "font-style: normal;\n\tdirection: rtl;"))) return false;
+    const name = selector.chain[0].classes[0];
+    for ([_][]const u8{ "as-Beng", "IPA", "Ipach", "IPAchar", "Music", "musical", "Polyt", "polytonic", "Zname" }) |known|
+        if (std.mem.eql(u8, name, known)) return !Profile.hasClass(scripts, name);
+    const script = if (std.mem.indexOfScalar(u8, name, '-')) |at| code: {
+        if (at != 2 and at != 3) return false;
+        for (name[0..at]) |c| if (!std.ascii.isLower(c)) return false;
+        break :code name[at + 1 ..];
+    } else name;
+    if (script.len != 4 or !std.ascii.isUpper(script[0])) return false;
+    for (script[1..]) |c| if (!std.ascii.isLower(c)) return false;
+    return !Profile.hasClass(scripts, name);
+}
+
+test "split figure script reset requires absent script and exact reset" {
+    const a = std.testing.allocator;
+    const frame: TextElement = .{ .tag = "figure" };
+    var rules = try parseAlloc(a, ".Thai * { font-style: normal; }");
+    defer rules.deinit();
+    try std.testing.expect((try rules.resolveFigure(a, &frame, 1, false)).unresolved);
+    try std.testing.expect((try rules.resolveFigureScriptScope(a, &frame, 1, false, .{ .classes = "Thai" })).unresolved);
+    try std.testing.expect(!(try rules.resolveFigureScriptScope(a, &frame, 1, false, .{ .classes = "Latn" })).unresolved);
+    var reset = try parseAlloc(a, ".glk-Arab * { font-style: normal;\n\tfont-weight: normal; } .Egyd * { font-style: normal;\n\tdirection: rtl; }");
+    defer reset.deinit();
+    try std.testing.expect(!(try reset.resolveFigureScriptScope(a, &frame, 1, false, .{ .classes = "Latn" })).unresolved);
+    try std.testing.expect((try reset.resolveFigureScriptScope(a, &frame, 1, false, .{ .classes = "glk-Arab" })).unresolved);
+    try std.testing.expect((try reset.resolveFigureScriptScope(a, &frame, 1, false, .{ .classes = "Egyd" })).unresolved);
+    var heading = try parseAlloc(a, ".mw-heading * { word-break: normal; }");
+    defer heading.deinit();
+    try std.testing.expect(!(try heading.resolveFigureScriptScope(a, &frame, 1, false, .{ .classes = "Latn" })).unresolved);
+    try std.testing.expect((try heading.resolveFigureScriptScope(a, &frame, 1, false, .{ .classes = "mw-heading" })).unresolved);
+    const anchor: TextElement = .{ .tag = "a", .parent = &frame };
+    var states = try parseAlloc(a, ".tneg a:visited {color:red} .NavToggle a:focus:not(:hover) {color:green} #p-feedback a {cursor:pointer}");
+    defer states.deinit();
+    try std.testing.expect(!(try states.resolveFigureScriptScope(a, &anchor, 1, false, .{ .classes = "", .ids = "" })).unresolved);
+    try std.testing.expect((try states.resolveFigureScriptScope(a, &anchor, 1, false, .{ .classes = "tneg", .ids = "" })).unresolved);
+    try std.testing.expect((try states.resolveFigureScriptScope(a, &anchor, 1, false, .{ .classes = "", .ids = "p-feedback" })).unresolved);
+    var other = try parseAlloc(a, ".Thai * { padding: 1px; }");
+    defer other.deinit();
+    try std.testing.expect((try other.resolveFigureScriptScope(a, &frame, 1, false, .{ .classes = "Latn" })).unresolved);
+}
+
+fn resolveFigureStyle(profile: *const Profile, a: std.mem.Allocator, element: *const TextElement, font_scale: f32, rtl: bool, scripts: ?Profile.FigureScriptScope) !FigureStyle {
     if (profile.page_style_parent != null and element.page_style_root == null) return .{ .unresolved = true };
     var winners: FigureWinners = .{};
     for (profile.figure_rules) |rule| {
@@ -18242,6 +18340,7 @@ fn resolveFigureStyle(profile: *const Profile, a: std.mem.Allocator, element: *c
             if (figureTypeofUnknown(rule.selector, element)) return .{ .unresolved = true };
             try winners.declarations(a, rule);
         } else if (figureOuterSelectorUnknown(rule.selector, element)) {
+            if (scripts) |classes| if (absentFigureScriptReset(rule.selector, rule.css, classes)) continue;
             return .{ .unresolved = true };
         }
     }
@@ -22906,6 +23005,26 @@ test "table background none respects important order and leaves unsupported pain
     try std.testing.expect(unknown.unresolved);
 }
 
+
+test "Figure bare link state preserves uncertainty independent of wrapper direction" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const css = ":link { text-decoration: none; }\n:visited { text-decoration: none; }";
+    var profile = try parseForTargetAlloc(a, css, .screen);
+    defer profile.deinit();
+    try std.testing.expectEqual(@as(usize, 2), profile.figure_rules.len);
+    for (profile.figure_rules) |rule| {
+        try std.testing.expect(rule.selector.figure_direction_class_link_invariant);
+        try std.testing.expect(rule.selector.root_predicate_unresolved and rule.selector.uncertain);
+    }
+    try std.testing.expectEqual(Profile.FigureRootDirectionUse.independent,
+        profile.figureRootDirectionUseWithCompleteClasses(null, null, null, null, false, null, null, null));
+    var guarded = try parseForTargetAlloc(a, ".mw-content-rtl :visited{text-decoration:none}", .screen);
+    defer guarded.deinit();
+    try std.testing.expect(!guarded.figure_rules[0].selector.figure_direction_class_link_invariant);
+    try std.testing.expect(guarded.figureRootDirectionUseWithCompleteClasses(null, null, null, null, false, null, null, null) != .independent);
+}
 
 test "Figure bare language direction independence preserves retained French font applicability" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
@@ -43038,10 +43157,11 @@ fn staticInlineOwnerRulesWithFont(profile: *const Profile, element: *const TextE
 }
 
 fn staticInlineLocalRuleAbsent(profile: *const Profile, rule: ContainerRule, element: *const TextElement) bool {
-    const classes = element.source_inline_box_ancestor_classes orelse return false;
     if (element.alternative_ancestry != null) return false;
-    if (staticAncestorTypeAbsent(rule, element.source_static_exterior_tags)) return true;
-    if (inlineBoxInheritedSelectorAbsent(profile, rule, .{ .classes = classes, .local_box = true })) return true;
+    if (element.source_inline_box_ancestor_classes) |classes| {
+        if (staticAncestorTypeAbsent(rule, element.source_static_exterior_tags)) return true;
+        if (inlineBoxInheritedSelectorAbsent(profile, rule, .{ .classes = classes, .local_box = true })) return true;
+    }
     // This owned inline occurrence lives inside the article. A terminal root
     // condition cannot select it, even when the legacy matcher lacks a root edge.
     const index = counterResetRuleIndex(profile, rule) orelse return false;
@@ -43052,7 +43172,7 @@ fn staticInlineLocalRuleAbsent(profile: *const Profile, rule: ContainerRule, ele
         selector.necessary_sibling_ancestors.len != 0 or selector.necessary_has_next != null) return false;
     const own = selector.chain[selector.chain.len - 1];
     if (own.root_only and (inlineBoxKeyword(element.tag, &.{ "span", "i" }))) return true;
-    return own.ownMatch(element, null) == .no;
+    return element.source_inline_box_ancestor_classes != null and own.ownMatch(element, null) == .no;
 }
 
 fn staticInlineOwnerPaintIn(profile: *const Profile, a: std.mem.Allocator, element: *const TextElement,
@@ -43060,6 +43180,17 @@ fn staticInlineOwnerPaintIn(profile: *const Profile, a: std.mem.Allocator, eleme
 {
     const selected = (try staticInlineOwnerValues(a, css, environment)) orelse return null;
     return if (try staticInlineOwnerRejection(profile, a, element, css, environment, chain, null) == .none) selected else null;
+}
+
+test "static inline subject excludes root without claiming an ancestor class inventory" {
+    const a = std.testing.allocator;
+    var root = try parseForTargetAlloc(a, ":root{--wikt-palette-white:#fff}", .screen);
+    defer root.deinit();
+    const span: TextElement = .{ .tag = "span" };
+    try std.testing.expect(root.container_rules.len != 0 and staticInlineOwnerRulesAbsent(&root, &span));
+    var ancestor = try parseForTargetAlloc(a, ".Arab span{padding-right:5px}", .screen);
+    defer ancestor.deinit();
+    try std.testing.expect(!staticInlineOwnerRulesAbsent(&ancestor, &span));
 }
 
 test "captured Indonesian gender frame excludes only independently refuted own selectors" {

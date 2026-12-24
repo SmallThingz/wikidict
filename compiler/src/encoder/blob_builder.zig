@@ -9085,6 +9085,20 @@ fn processMain(
                     }
                 }
             }
+            // Preserve the original class census across a language-heading cut.
+            // This supplies no ParserOutput, table or enclosing-box authority.
+            if (codes.namespace_catalog) |ns| if (native_source_class_proof) |proof| {
+                if (std.mem.eql(u8, ns.wiki, "gdwiktionary") and std.mem.eql(u8, ns.content_language, "gd") and
+                    std.mem.eql(u8, ns.dump_date, "20261001") and std.mem.eql(u8, source_raw, source) and
+                    source.ptr == proof.source.bytes.ptr and source.len == proof.source.bytes.len and
+                    fragment.pre.initial.len == 0 and fragment.pre.trailing.len == 0 and !fragment.pre.initial_block_pre)
+                {
+                    if (fragment.original_start) |start| {
+                        if (start <= source.len and fragment.source.len <= source.len - start and
+                            fragment.source.ptr == source[start..].ptr) fragment.figure_script_scope = proof;
+                    }
+                }
+            };
             bindOwnerNativeSourceClasses(source, native_source_class_proof, fragment);
             bindOwnerTextClassTransition(source, source_raw, numbered.source, numbered.class_scope_transition, fragment);
             bindOwnerSourceElements(source, source_raw, final_source_projection, fragment);

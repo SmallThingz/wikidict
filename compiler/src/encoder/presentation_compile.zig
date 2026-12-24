@@ -7281,8 +7281,13 @@ fn staticInlineOrdinarySpan(span: Span) bool {
 // A help marker has a single declaring action and a single text child.
 // Identical script flags ensure the child uses the declaring baseline.
 fn staticDottedHelpLink(owner: Span, box: presentation_types.InlineBoxGroup(Span)) bool {
-    if (owner.kind != .link or owner.target.len == 0 or owner.foreground == null or owner.background != null or
-        owner.tooltip == null or owner.tooltip.?.len == 0 or owner.inline_style == null or owner.inline_style.?.cursor != .help or
+    if (owner.foreground == null or owner.inline_style == null or owner.inline_style.?.cursor != .help) return false;
+    return staticDottedTitleLink(owner, box);
+}
+
+fn staticDottedTitleLink(owner: Span, box: presentation_types.InlineBoxGroup(Span)) bool {
+    if (owner.kind != .link or owner.target.len == 0 or owner.background != null or
+        owner.tooltip == null or owner.tooltip.?.len == 0 or
         owner.flags.subscript or box.radius != null or box.overlays.len != 0 or box.spans.len != 1 or
         box.border.top != .none or box.border.right != .none or box.border.left != .none or box.border.bottom != .dotted) return false;
     const child = box.spans[0];
@@ -10752,6 +10757,7 @@ pub const Renderer = struct {
     literal_subject: ?LiteralSubject = null,
     literal_subject_work: ?*LiteralSubjectWork = null,
     native_source_class_range: ?NativeSourceClassRange = null,
+    figure_script_range: ?NativeSourceClassRange = null,
     checked_class_inventory: ?*const NativeSourceClassProof = null,
     native_quote_source: ?*const NativeQuoteSourceDomain = null,
     decorated_link_quotes: ?*const DecoratedLinkQuotes = null,
@@ -15134,7 +15140,13 @@ pub const Renderer = struct {
             ownership.padding.right.value == 0) nonbreakingPaintCount(tracked.bytes[tag.end..pair.inner_end]) else 0;
         // No unknown selector is declared absent here. A sole normal italic
         // reset produces the same run in either branch of the selector.
-        scoped_query.source_normal_paint_run = paint_count != 0 and !effective.italic and !inherited.italic and !self.block_formatting.italic;
+        // A single padded NBSP also has no descendant whose inherited italic
+        // could change. Keep its frame and verify the entity again on emission.
+        const padded_space = ownership.background != null and
+            (ownership.padding.left.value != 0 or ownership.padding.right.value != 0) and
+            nonbreakingPaintCount(tracked.bytes[tag.end..pair.inner_end]) == 1;
+        scoped_query.source_normal_paint_run = (paint_count != 0 or padded_space) and
+            !effective.italic and !inherited.italic and !self.block_formatting.italic;
         trace_stage = "profile_gate";
         const profile_rejection = table_style_profile.staticInlineOwnerRejection(selected, self.a, &scoped_query, css, self.customParent(effective), chain, font_receipt) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory, else => return error.UncompiledPresentation,
@@ -15919,9 +15931,14 @@ pub const Renderer = struct {
             var nodes: ir.InlineIterator = .{ .input = content.bytes, .renderer_boundaries = true };
             while (nodes.next()) |node| if (node.kind != .text) return error.UncompiledPresentation;
         }
+        // An IPA title describes the linked sound. Keep the normal link
+        // cursor and currentColor, without inventing a help cursor or ink.
+        const ipa_title = dotted_action_candidate and box.cursor == null and box.inherits_color and
+            !effective.superscript and tag.is("span") and htmlNestedAttributes(tag.attrs, &.{ "class", "style", "title" }) and
+            std.mem.eql(u8, tag.attr("class") orelse "", "IPA");
         if (dotted_action_candidate) {
             const title = try self.semanticAttribute(tag, "title") orelse return error.UncompiledPresentation;
-            if (box.position != .static or !box.static_decoration or box.cursor != .help or nested_label or
+            if (box.position != .static or !box.static_decoration or (!ipa_title and box.cursor != .help) or nested_label or
                 effective.tooltip == null or !std.mem.eql(u8, title, effective.tooltip.?) or
                 !self.decoratedLinkSourceCurrent(tracked, at, pair, effective, true)) return error.UncompiledPresentation;
         }
@@ -16056,8 +16073,11 @@ pub const Renderer = struct {
         const emitted = self.spans.items[before];
         if (box.radius != null and box.radius.?.unit == .percent and (children.len != 1 or
             !std.mem.eql(u8, children[0].text, body) or group.overlays.len != 0)) return error.UncompiledPresentation;
-        if (dotted_action_candidate and (!staticDottedHelpLink(emitted, group.*) or
-            !std.mem.eql(u8, body, group.spans[0].text))) return error.UncompiledPresentation;
+        if (dotted_action_candidate) {
+            const valid = if (ipa_title) emitted.inline_style == null and staticDottedTitleLink(emitted, group.*) else
+                staticDottedHelpLink(emitted, group.*);
+            if (!valid or !std.mem.eql(u8, body, group.spans[0].text)) return error.UncompiledPresentation;
+        }
         if (dashed_action_candidate and !staticDashedLinkLabel(emitted, group.*)) return error.UncompiledPresentation;
         if (circle_source) |texts| {
             if (!topEdgeWithCircle(emitted, group.*) or !std.mem.eql(u8, children[0].text, texts[0]) or
@@ -19780,6 +19800,7 @@ pub const Renderer = struct {
         selected_default_thumbnail: bool = false,
         authored_width_height: bool = false,
         page_style_token: ?[]const u8 = null,
+        script_classes: ?table_style_profile.Profile.FigureScriptScope = null,
         stage_options: []const u8 = "",
     };
     fn selectedDefaultThumbnailWidth(self: *const Renderer, source: SelectedDefaultThumbnails, choice: FigureChoice, tracked: MissingText, base_width: u32) ?u32 {
@@ -19829,7 +19850,17 @@ pub const Renderer = struct {
         // title). Confirmed in HSB maćeršćina r18318 and the centered table
         // thumbnail in rostlina r15452. Custom links never set this token.
         const hsb = if (self.context.namespace_catalog) |ns| std.mem.eql(u8, ns.wiki, "hsbwiktionary") else false;
-        if (!uniqueStandaloneThumbnail(page, authored) and !(hsb and centeredCellThumbnail(page, authored))) return null;
+        // The standalone Gaelic panel already proved this exact original
+        // line through its heading and live quote map. The option parser
+        // issues a default anchor token only when no custom link was set.
+        const panel = if (choice.script_classes != null and std.mem.startsWith(u8, authored, "[[Faidhle:") and
+            std.mem.endsWith(u8, authored, "]]") and std.mem.indexOfAny(u8, authored, "\r\n{}&") == null) valid: {
+            const start = std.mem.indexOf(u8, page, authored) orelse break :valid false;
+            const end = start + authored.len;
+            break :valid start > 0 and page[start - 1] == '\n' and (end == page.len or page[end] == '\n') and
+                std.mem.indexOfPos(u8, page, start + 1, authored) == null;
+        } else false;
+        if (!panel and !uniqueStandaloneThumbnail(page, authored) and !(hsb and centeredCellThumbnail(page, authored))) return null;
         if (!try file(provider.ctx, self.a, choice.file)) return null;
         if (hsb) return .{ .ctx = null, .get = languageCaptionThumbnailAttribute };
         return .{ .ctx = null, .get = defaultThumbnailAttribute };
@@ -21025,10 +21056,10 @@ pub const Renderer = struct {
         }
         const caption_font = self.figureFont(profile, caption_element, figure_font, 0.884) catch |failure| return self.figureGeometryRejected(choice, "caption_font", failure);
         const image_font = self.figureFont(profile, image_element, figure_font, if (missing != null) 0.94 else 1) catch |failure| return self.figureGeometryRejected(choice, "image_font", failure);
-        const frame_css: table_style_profile.FigureStyle = if (profile) |value| value.resolveFigure(self.a, figure_element, figure_font, rtl) catch |failure| return self.figureGeometryRejected(choice, "frame_style", failure) else .{};
-        const image_css: table_style_profile.FigureStyle = if (profile) |value| value.resolveFigure(self.a, image_element, image_font, rtl) catch |failure| return self.figureGeometryRejected(choice, "image_style", failure) else .{};
-        const caption_css: table_style_profile.FigureStyle = if (profile) |value| value.resolveFigure(self.a, caption_element, caption_font, rtl) catch |failure| return self.figureGeometryRejected(choice, "caption_style", failure) else .{};
-        const anchor_css: table_style_profile.FigureStyle = if (profile) |value| value.resolveFigure(self.a, anchor_element, figure_font, rtl) catch |failure| return self.figureGeometryRejected(choice, "anchor_style", failure) else .{};
+        const frame_css: table_style_profile.FigureStyle = if (profile) |value| value.resolveFigureScriptScope(self.a, figure_element, figure_font, rtl, choice.script_classes) catch |failure| return self.figureGeometryRejected(choice, "frame_style", failure) else .{};
+        const image_css: table_style_profile.FigureStyle = if (profile) |value| value.resolveFigureScriptScope(self.a, image_element, image_font, rtl, choice.script_classes) catch |failure| return self.figureGeometryRejected(choice, "image_style", failure) else .{};
+        const caption_css: table_style_profile.FigureStyle = if (profile) |value| value.resolveFigureScriptScope(self.a, caption_element, caption_font, rtl, choice.script_classes) catch |failure| return self.figureGeometryRejected(choice, "caption_style", failure) else .{};
+        const anchor_css: table_style_profile.FigureStyle = if (profile) |value| value.resolveFigureScriptScope(self.a, anchor_element, figure_font, rtl, choice.script_classes) catch |failure| return self.figureGeometryRejected(choice, "anchor_style", failure) else .{};
         if (image_css.min_width != null or caption_css.min_width != null or anchor_css.min_width != null or
             frame_css.unresolved or image_css.unresolved or caption_css.unresolved or anchor_css.unresolved or
             anchor_css.margins != null or anchor_css.padding != null or anchor_css.border != null or anchor_css.background != null or
@@ -21453,6 +21484,32 @@ pub const Renderer = struct {
         const caption_tags: ?[]const []const u8 = if (no_list_nodes and !self.figure_implicit_list_context and !self.html_list_item_flow and figureCaptionInlineNodes(choice.caption))
             &.{ "span", "b", "i", "strong", "em", "a", "p", "br", "small", "sup" } else null;
         var resolved_choice = choice;
+        if (self.figure_script_range) |range| script: {
+            if (self.content_root != .unknown or parent.text_element != null or self.in_reference or
+                choice.content != .image or choice.format != .thumbnail or choice.content.image.static_poster != null or
+                !nativeSourceClassClean(tracked) or !nativeSourceClassRangeCurrent(range, range.prepared, self.context.table_styles)) break :script;
+            const fragment = range.prepared.bytes;
+            const copied = if (self.selected_thumbnail_quote_source) |map| map.coveredOriginal(tracked.bytes, map.original) orelse tracked.bytes else tracked.bytes;
+            const token = self.registeredOriginalInterval(copied, fragment) orelse break :script;
+            if (@intFromPtr(token.ptr) < @intFromPtr(fragment.ptr)) break :script;
+            const at = @intFromPtr(token.ptr) - @intFromPtr(fragment.ptr);
+            if (at > fragment.len or token.len > fragment.len - at or !starts(token, "[[Faidhle:") or
+                (at != 0 and fragment[at - 1] != '\n') or (at + token.len != fragment.len and fragment[at + token.len] != '\n')) break :script;
+            var prior = std.mem.splitScalar(u8, fragment[0..at], '\n');
+            const heading = prior.next() orelse break :script;
+            if (!starts(heading, "== [[Faidhle:") or !std.mem.endsWith(u8, heading, " ==")) break :script;
+            while (prior.next()) |line| {
+                if (line.len != 0 and !starts(line, "[[Roinn-seòrsa:") and !starts(line, "[[Faidhle:")) break :script;
+                if (line.len != 0 and !std.mem.endsWith(u8, line, "]]")) break :script;
+            }
+            var classes: std.ArrayList(u8) = .empty;
+            defer classes.deinit(self.a);
+            appendNativeAuthoredSourceClasses(self.a, &classes, range.proof.source.bytes[0 .. range.start + at]) catch |failure| switch (failure) {
+                error.OutOfMemory => return error.OutOfMemory,
+                error.InvalidSourceClassInventory => break :script,
+            };
+            resolved_choice.script_classes = .{ .classes = try classes.toOwnedSlice(self.a), .ids = range.proof.ids };
+        }
         resolved_choice.selected_default_thumbnail = selected_default_width != null;
         if (observed_language) |language| resolved_choice.content.image.svg_language = language;
         const complete_caption_classes = self.figureRootCompleteClasses(tracked, choice.caption, parent);
@@ -32361,10 +32418,12 @@ pub const Renderer = struct {
         const body = "<div class=\"mw-collapsible-content\" style=\"width:100%; overflow:auto\">";
     };
 
-    const MinNanPronunciation = struct {
+    const ChinesePronunciation = struct {
         const owner = "<div class=\"toccolours mw-collapsible mw-collapsed zhpron\" style=\"width:500px; font-size:100%; overflow: hidden\">";
         const body = "<div class=\"mw-collapsible-content zhpron\">";
         const title = "* [[w:Bân-lâm-gú|閩南語]]";
+        const yue_title = "* [[w:廣府話|廣東話]]";
+        const yue_summary = yue_title ++ " <small>([[w:粵拼|粵拼]])</small>：";
     };
 
     const LocalizedSummary = struct {
@@ -32374,6 +32433,9 @@ pub const Renderer = struct {
         const gd_title = "<div style=\"font-size:100%;line-height:1.6;font-weight:bold;background:transparent;text-align:left;;padding: 0px;\">";
         const gd_body = "<div class=\"mw-collapsible-content\" style=\"background:transparent;text-align:left;;padding: 0px;\">";
         const ky_owner = "<div class=\"mw-collapsible mw-collapsed\" style=\"width:65%; border:1px solid #aaaaaa; margin-top:10px; font-size:95%; font-family: sans-serif;\">";
+        const ky_verb_style = "\" style=\"width:100%; border:1px solid #aaaaaa; margin-top:10px; font-size:90%; font-family: sans-serif; clear:both;\">";
+        const ky_verb_open = "<div class=\"mw-collapsible" ++ ky_verb_style;
+        const ky_verb_closed = "<div class=\"mw-collapsible mw-collapsed" ++ ky_verb_style;
         const ky_inherited_owner = "<div class=\"mw-collapsible mw-collapsed\" style=\"width:65%; border:1px solid #aaaaaa; margin-top:10px; font-size:100%;\">";
         const ky_title = "<div style=\"background:#eeeeee; padding:4px 10px; font-weight:bold; text-align:left; border-bottom:1px solid #aaaaaa;\">";
         const ky_body = "<div class=\"mw-collapsible-content\" style=\"background:#F9F9F9;\">";
@@ -32392,7 +32454,9 @@ pub const Renderer = struct {
         const gd = std.mem.eql(u8, opening, F.gd_owner);
         const related = std.mem.eql(u8, opening, F.ky_related_owner);
         const inherited = std.mem.eql(u8, opening, F.ky_inherited_owner);
-        const ky = related or inherited or std.mem.eql(u8, opening, F.ky_owner);
+        const verb_open = std.mem.eql(u8, opening, F.ky_verb_open);
+        const verb = verb_open or std.mem.eql(u8, opening, F.ky_verb_closed);
+        const ky = related or inherited or verb or std.mem.eql(u8, opening, F.ky_owner);
         const eu = std.mem.eql(u8, opening, F.eu_owner);
         if (!gd and !ky and !eu and !std.mem.eql(u8, opening, F.nah_owner)) return null;
         const ns = self.context.namespace_catalog orelse return null;
@@ -32465,17 +32529,18 @@ pub const Renderer = struct {
         const box: Container = .{
             // The Gaelic border-box has a zero border and a final padding of zero.
             .style = if (gd) .{ .width = .{ .length = .{ .unit = .percent, .value = 100 } }, .owner_font_scale = 0.95 } else if (ky) .{
-                .width = .{ .length = .{ .unit = .percent, .value = if (related) 100 else 65 } },
+                .width = .{ .length = .{ .unit = .percent, .value = if (related or verb) 100 else 65 } },
+                .clear = if (verb) .both else null,
                 .margins = if (related) null else margins,
                 .border = .{ .solid = .{ .width = .{ .unit = .px, .value = 1 }, .color = .{ .rgb = "#aaaaaa" } } },
                 .background = if (related) .{ .rgb = "#f9f9f9" } else null,
                 .font_family = if (inherited) null else .sans_serif,
-                .owner_font_scale = if (inherited) null else if (related) 0.92 else 0.95,
+                .owner_font_scale = if (inherited) null else if (related) 0.92 else if (verb) 0.9 else 0.95,
             } else if (eu) .{
                 .width = .{ .length = .{ .unit = .px, .value = 500 } },
             } else .{},
             .blocks = blocks,
-            .disclosure = .{ .content_index = @intCast(caption.len), .initially_collapsed = true,
+            .disclosure = .{ .content_index = @intCast(caption.len), .initially_collapsed = !verb_open,
                 .expand_label = labels.expand_label, .collapse_label = labels.collapse_label, .placement = .float_right },
         };
         if (!presentation_types.validContainerHeader(box)) return error.UncompiledPresentation;
@@ -32485,14 +32550,15 @@ pub const Renderer = struct {
     fn localizedDivDisclosure(self: *Renderer, source: []const u8, tag: syntax.Tag, pair: syntax.Pair) Error!?Container {
         if (!tag.is("div") or source.len > 65536) return null;
         const declension = std.mem.eql(u8, source[0..tag.end], KkDeclension.owner);
-        const pronunciation = std.mem.eql(u8, source[0..tag.end], MinNanPronunciation.owner);
+        const pronunciation = std.mem.eql(u8, source[0..tag.end], ChinesePronunciation.owner);
         if (!pronunciation and !declension and !std.mem.startsWith(u8, source, "<div class=\"mw-collapsible ")) return null;
         const ns = self.context.namespace_catalog orelse return null;
         const ks = std.mem.eql(u8, ns.wiki, "kswiktionary") and std.mem.eql(u8, ns.content_language, "ks");
         const zgh = std.mem.eql(u8, ns.wiki, "zghwiktionary") and std.mem.eql(u8, ns.content_language, "zgh");
         const kk = std.mem.eql(u8, ns.wiki, "kkwiktionary") and std.mem.eql(u8, ns.content_language, "kk");
         const min_nan = std.mem.eql(u8, ns.wiki, "zh_min_nanwiktionary") and std.mem.eql(u8, ns.content_language, "nan");
-        if (pronunciation != min_nan or (declension and !kk) or (!ks and !zgh and !kk and !min_nan) or
+        const yue = std.mem.eql(u8, ns.wiki, "yuewiktionary") and std.mem.eql(u8, ns.content_language, "yue");
+        if (pronunciation != (min_nan or yue) or (declension and !kk) or (!ks and !zgh and !kk and !pronunciation) or
             !std.mem.eql(u8, ns.dump_date, "20261001") or self.context.container_disclosures != null or
             self.in_reference or self.pre_block or self.parsed_pre or self.poem_depth != 0 or self.in_template_literal_scope or
             self.body_link_target.len != 0 or self.explicit_wiki_label != null or self.navigation_target_probe != null) return null;
@@ -32500,14 +32566,22 @@ pub const Renderer = struct {
         const labels = ns.table_caption_disclosure_labels orelse return null;
         if (!genericDisclosureLabel(labels.expand_label) or !genericDisclosureLabel(labels.collapse_label)) return null;
         if (pronunciation) {
-            const P = MinNanPronunciation;
-            if (!std.mem.eql(u8, labels.expand_label, "Hiàn") or !std.mem.eql(u8, labels.collapse_label, "Am") or
+            const P = ChinesePronunciation;
+            if (!std.mem.eql(u8, labels.expand_label, if (yue) "打開" else "Hiàn") or
+                !std.mem.eql(u8, labels.collapse_label, if (yue) "摺埋" else "Am") or
                 !noLiParentSourceRange(self.body_missing orelse return null, source)) return null;
             const inner = trim(source[tag.end..pair.inner_end]);
-            if (!starts(inner, P.title ++ "\n*: ")) return null;
             const split = std.mem.indexOf(u8, inner, "<div") orelse return null;
             const content = inner[split..];
-            if (!starts(content, P.body ++ "\n----\n\n" ++ P.title ++ "\n** ")) return null;
+            if (yue) {
+                // Cantonese keeps the Jyutping reading on the summary line.
+                const line = inner[0..split];
+                if (!starts(line, P.yue_summary) or line[line.len - 1] != '\n' or
+                    trim(line[P.yue_summary.len..]).len == 0 or
+                    std.mem.indexOfAny(u8, line[0 .. line.len - 1], "\r\n") != null or
+                    !starts(content, P.body ++ "\n----\n\n" ++ P.yue_title ++ "\n** ")) return null;
+            } else if (!starts(inner, P.title ++ "\n*: ") or
+                !starts(content, P.body ++ "\n----\n\n" ++ P.title ++ "\n** ")) return null;
             const child = syntax.tagAt(content, 0) orelse return null;
             const close = syntax.matchingTag(content, child) orelse return null;
             if (close.end != content.len) return null;
@@ -44958,6 +45032,10 @@ pub const Renderer = struct {
                 if (self.selected_thumbnail_binding) |binding| {
                     thumbnail_quote_input = self.registeredOriginalInterval(prepared.source.bytes, binding.owner.bytes) != null;
                 }
+                if (!thumbnail_quote_input) if (self.figure_script_range) |range| {
+                    thumbnail_quote_input = std.mem.indexOf(u8, prepared.source.bytes, "[[Faidhle:") != null and
+                        self.registeredOriginalInterval(prepared.source.bytes, range.prepared.bytes) != null;
+                };
                 if (!thumbnail_quote_input) if (self.context.figure_sizing) |provider| {
                     thumbnail_quote_input = provider.default_thumbnail_page != null and provider.default_thumbnail_file_fn != null and
                         std.mem.indexOf(u8, prepared.source.bytes, "|thumb|") != null and
@@ -57110,6 +57188,34 @@ test "rounded badge in a copied definition detail keeps one authored Afrikaans a
     const bytes = try codec.encodeAlloc(a, stored);
     const decoded = try codec.decodeAlloc(a, bytes, "formatting scope", .language, .{ .heading = "English", .code = "en" });
     try std.testing.expectEqualDeep(stored, decoded);
+}
+
+test "IPA linked dotted sound labels retain adjacent titles and normal link cursor" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var renderer: Renderer = .{ .a = a, .context = .{} };
+    const target = "Hjálp:Alþjóðlega hljóðstafrófið";
+    const opening = "[[" ++ target ++ "|<span class='IPA' style='border-bottom:1px  dotted' title=";
+    const blocks = try renderer.renderBody("<span class='IPA'>" ++ opening ++ "'fráblástur'>ʰ</span>]]" ++
+        opening ++ "'langt sérhljóð eða tvöfalt samhljóð'>ː</span>]]</span>");
+    try std.testing.expect(!renderer.fallbacks.unrepresented_inline_geometry);
+    var count: usize = 0;
+    for (blocks) |block| for (block.spans) |span| {
+        if (span.inline_box_group) |group| {
+            try std.testing.expect(staticDottedTitleLink(span, group.*));
+            try std.testing.expect(span.inline_style == null and group.spans[0].inline_style == null);
+            try std.testing.expectEqualStrings(target, span.target);
+            try std.testing.expectEqualStrings(if (count == 0) "fráblástur" else "langt sérhljóð eða tvöfalt samhljóð", span.tooltip.?);
+            try std.testing.expectEqualStrings(if (count == 0) "ʰ" else "ː", group.spans[0].text);
+            var changed = span;
+            changed.tooltip = null;
+            try std.testing.expect(!staticDottedTitleLink(changed, group.*));
+            count += 1;
+        }
+    };
+    try std.testing.expectEqual(@as(usize, 2), count);
+    try FigureProducerTest.roundtrip(a, &renderer, blocks);
 }
 
 test "dotted help action keeps single superscript label and tooltip through codec" {
@@ -100166,6 +100272,34 @@ test "complete parser output figure ancestry preserves source direction parents 
 
 }
 
+test "dated default thumbnail Gaelic panel requires a unique default file and eligible raster" {
+    const a = std.testing.allocator;
+    const token = "[[Faidhle:Example.jpg|thumb|upright=1.25|example]]";
+    const page = "== [[Faidhle:Flag.svg|75px]] Gàidhlig ==\n[[Roinn-seòrsa:Faclan Gàidhlig]]\n" ++ token ++ "\n";
+    const Control = struct {
+        fn sizing(_: ?*const anyopaque, _: A, _: []const u8, _: presentation_types.FigureFormat, _: ?u32, _: ?u32) A.Error!?presentation_types.FigureSizingPolicy { return null; }
+        fn file(_: ?*const anyopaque, _: A, name: []const u8) A.Error!bool { return std.mem.eql(u8, name, "Example.jpg"); }
+    };
+    var renderer: Renderer = .{ .a = a,
+        .context = .{ .figure_sizing = .{ .resolve_fn = Control.sizing, .default_thumbnail_file_fn = Control.file, .default_thumbnail_page = page } } };
+    var choice: Renderer.FigureChoice = .{ .file = "Example.jpg", .content = .{ .image = .{ .file = "Example.jpg" } },
+        .format = .thumbnail, .horizontal = null, .caption = "example", .default_anchor_token = token };
+    try std.testing.expect(try renderer.observedFigureAnchorAttributes(choice) == null);
+    choice.script_classes = .{ .classes = "" };
+    const attributes = (try renderer.observedFigureAnchorAttributes(choice)) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(attributes.get(attributes.ctx, "rel") == .absent and attributes.get(attributes.ctx, "role") == .unknown);
+    choice.default_anchor_token = null;
+    try std.testing.expect(try renderer.observedFigureAnchorAttributes(choice) == null);
+    choice.default_anchor_token = token;
+    choice.file = "Other.svg";
+    try std.testing.expect(try renderer.observedFigureAnchorAttributes(choice) == null);
+    choice.file = "Example.jpg";
+    renderer.context.figure_sizing.?.default_thumbnail_page = page ++ token;
+    try std.testing.expect(try renderer.observedFigureAnchorAttributes(choice) == null);
+    renderer.context.figure_sizing.?.default_thumbnail_page = "prefix " ++ token;
+    try std.testing.expect(try renderer.observedFigureAnchorAttributes(choice) == null);
+}
+
 test "dated default thumbnail uses only the live quoted File when a language caption owns equals signs" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -142407,6 +142541,33 @@ test "figure bidi source and header refusals retain local authored header and fi
     }
 }
 
+test "Tagalog padded color example retains its nonbreaking frame across an uncertain normal font reset" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const source = "kulay saging: &nbsp;<span style='background-color: #FDE29A; padding-right: 80px'>&nbsp;</span>";
+    for ([_][]const u8{ ".Tglg *{font-style:normal}", ".Tglg *{font-style:normal;padding-right:1px}" }, 0..) |css, i| {
+        var profile = try table_style_profile.parseForTargetAlloc(a, css, .screen);
+        defer profile.deinit();
+        var renderer: Renderer = .{ .a = a, .content_root = .parser_output,
+            .context = .{ .title = "saging", .text_paint_styles = &profile, .table_styles = &profile } };
+        if (i != 0) {
+            try std.testing.expectError(error.UncompiledPresentation, renderer.renderBody(source));
+            continue;
+        }
+        const blocks = try renderer.renderBody(source);
+        const spans = blocks[0].spans;
+        const owner = spans[spans.len - 1];
+        const frame = owner.inline_box_group orelse return error.TestUnexpectedResult;
+        try std.testing.expectEqualStrings("#fde29a", owner.background.?);
+        try std.testing.expect(frame.padding.right.unit == .px and frame.padding.right.value == 80);
+        try std.testing.expect(frame.padding.left.value == 0 and frame.spans.len == 1);
+        try std.testing.expectEqualStrings("\u{a0}", frame.spans[0].text);
+        try std.testing.expect(owner.static_frame_entity.?.matches(frame, &frame.spans[0]));
+        try FigureProducerTest.roundtrip(a, &renderer, blocks);
+    }
+}
+
 test "ordinary inline frame owns classifier paint, separate padding, nested labels and four destination ranges" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -144961,6 +145122,32 @@ test "Basque pronunciation disclosure retains visible list and localized labels 
     try std.testing.expectEqualDeep(stored, try codec.decodeAlloc(a, bytes, "formatting scope", .language, .{ .heading = "English", .code = "en" }));
 }
 
+test "KY verb disclosures retain both initial states, caption links and clearance" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const F = Renderer.LocalizedSummary;
+    var ns = try FigureProducerTest.namespaces(a, true);
+    ns.wiki = "kywiktionary";
+    ns.content_language = "ky";
+    ns.dump_date = "20261001";
+    ns.table_caption_disclosure_labels = .{ .expand_label = "жаюу", .collapse_label = "түрүү" };
+    for ([_][]const u8{
+        F.ky_verb_open ++ F.ky_title ++ "[[буйрук ыңгай|буйрук ыңгай]]</div>" ++ F.ky_body ++ "\n{|\n|-\n! бас\n| баскыла\n|}\n</div></div>",
+        F.ky_verb_closed ++ F.ky_title ++ "[[атоочтук|атоочтук]] жана [[чакчыл этиштер|чакчыл этиштер]]</div>" ++ F.ky_body ++ "\n* [[баскан]]\n</div></div>",
+    }, 0..) |source, index| {
+        var r: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+        const blocks = try r.renderBody(source);
+        try std.testing.expectEqual(@as(usize, 1), blocks.len);
+        const box = blocks[0].container.?;
+        const policy = box.disclosure.?;
+        try std.testing.expect(policy.initially_collapsed == (index == 1) and policy.content_index > 0);
+        try std.testing.expect(box.style.width.?.length.value == 100 and box.style.clear == .both and box.style.margins.?.top.value == 10);
+        try std.testing.expect(box.style.font_family.? == .sans_serif and box.style.owner_font_scale.? == 0.9);
+        try FigureProducerTest.roundtrip(a, &r, blocks);
+    }
+}
+
 test "GD and KY localized summaries preserve heading and linked caption ownership" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -145055,6 +145242,46 @@ test "KS inflection custom caption uses the localized default labels" {
     try FigureProducerTest.roundtrip(a, &renderer, blocks);
 }
 
+test "Cantonese pronunciation disclosure binds Jyutping summary, detail heading and localized controls" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try FigureProducerTest.namespaces(a, false);
+    ns.wiki = "yuewiktionary";
+    ns.content_language = "yue";
+    ns.dump_date = "20261001";
+    ns.table_caption_disclosure_labels = .{ .expand_label = "打開", .collapse_label = "摺埋" };
+    const P = Renderer.ChinesePronunciation;
+    const summary = P.owner ++ "\n" ++ P.yue_summary ++ "<span style=\"font-family: Consolas, monospace;\">he<sup>3</sup></span>\n";
+    const details = P.body ++ "\n----\n\n" ++ P.yue_title ++ "\n** 廣州\n*** /hɛː³³/</div></div>";
+    const source = summary ++ details;
+    var renderer: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+    const blocks = try renderer.renderBody(source);
+    const box = blocks[0].container orelse return error.TestUnexpectedResult;
+    const policy = box.disclosure orelse return error.TestUnexpectedResult;
+    try std.testing.expect(policy.initially_collapsed and policy.content_index > 0);
+    try std.testing.expectEqualStrings("打開", policy.expand_label);
+    try std.testing.expectEqualStrings("摺埋", policy.collapse_label);
+    try std.testing.expect(box.style.width.?.length.value == 500 and box.style.overflow == .hidden);
+    try std.testing.expect(box.blocks.len == policy.content_index + 1);
+    try std.testing.expect(box.blocks[policy.content_index].container.?.blocks.len >= 2);
+    try FigureProducerTest.roundtrip(a, &renderer, blocks);
+    for ([_][]const u8{
+        P.owner ++ "\n" ++ P.title ++ "\n*: tân\n" ++ details,
+        summary ++ P.body ++ "\n----\n\n" ++ P.title ++ "\n** tîn</div></div>",
+        P.owner ++ "\n" ++ P.yue_summary ++ "\n" ++ details,
+    }) |other| {
+        var refused: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+        try std.testing.expectError(error.UncompiledPresentation, refused.renderBody(other));
+    }
+    ns.table_caption_disclosure_labels = .{ .expand_label = "Hiàn", .collapse_label = "Am" };
+    var foreign: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+    try std.testing.expectError(error.UncompiledPresentation, foreign.renderBody(source));
+    ns.table_caption_disclosure_labels = null;
+    var absent: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+    try std.testing.expectError(error.UncompiledPresentation, absent.renderBody(source));
+}
+
 test "Min Nan pronunciation disclosure keeps summary list outside controlled readings" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -145064,7 +145291,7 @@ test "Min Nan pronunciation disclosure keeps summary list outside controlled rea
     ns.content_language = "nan";
     ns.dump_date = "20261001";
     ns.table_caption_disclosure_labels = .{ .expand_label = "Hiàn", .collapse_label = "Am" };
-    const P = Renderer.MinNanPronunciation;
+    const P = Renderer.ChinesePronunciation;
     const source = P.owner ++ "\n" ++ P.title ++ "\n*: tân\n" ++ P.body ++ "\n----\n\n" ++ P.title ++ "\n** tîn</div></div>";
     var renderer: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
     const blocks = try renderer.renderBody(source);

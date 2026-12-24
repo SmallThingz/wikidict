@@ -3278,6 +3278,8 @@ pub const Registry = struct {
                 digestMatches(site, "57cd978150654f7298d9343d8cf6c69d3c1f03b160cbb042589774b17c02b83c")) or
                 (equal(doc.core_revision, wmf9_core) and equal(ns.wiki, "ckbwiktionary") and
                 digestMatches(site, "8873ba247fcc951ab30227c35190226e3ed9a057f57d2c5b9a10ea4fa852f62b")) or
+                (equal(doc.core_revision, wmf9_core) and equal(ns.wiki, "gdwiktionary") and
+                digestMatches(site, "8d1b3d078bf7794bcdef807dace9f67b3f7ad163af7a417d87e5fcc877692ccc")) or
                 (equal(doc.core_revision, wmf9_core) and equal(ns.wiki, "tlwiktionary") and
                 digestMatches(site, "af534660d40b828fdbd8d40407477f7be3baf93643f675b90973bf981c50230b")) or
                 (equal(doc.core_revision, wmf9_core) and equal(ns.wiki, "hsbwiktionary") and
@@ -3335,6 +3337,11 @@ pub const Registry = struct {
     pub fn defaultThumbnailPageIndex(self: *const Registry, page_index: []const u8, defaults_sha256: ?[32]u8) bool {
         if (!self.reviewed_thumbnail_site or !self.file_authority) return false;
         const defaults = defaults_sha256 orelse return false;
+        // The three JPEG description links in Gaelic bean r67307 all
+        // carry class and href only, with no Cite rel attribute.
+        if (equal(self.namespace_catalog.wiki, "gdwiktionary"))
+            return equal(&std.fmt.bytesToHex(defaults, .lower), "2b8545f7461001048ed05a3ead79de72fdd8074bf118b1495bac041f91e25743") and
+                digestMatches(page_index, "ab967359ff4899ad26e4863718563eef6a2288459f5f9ab7a5cb5f44543cfefd");
         // Tagalog simbahan r161761 has a default description link with
         // only class and href. Bind the dated defaults and index together.
         if (equal(self.namespace_catalog.wiki, "tlwiktionary"))
