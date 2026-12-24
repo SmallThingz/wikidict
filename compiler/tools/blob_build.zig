@@ -79112,6 +79112,14 @@ test "IU dated owner authenticates role and preserves registry conflict vetoes" 
         try std.testing.expect(!registry.matchesSourceLanguageBanner("iu",F.heading,2)); registry.source_snapshot_sha256=digest;
         registry.source_snapshot_sha256.?[0]^=1;
         try std.testing.expect(!registry.matchesSourceLanguageBanner("iu",F.heading,2)); registry.source_snapshot_sha256=digest;
+        // Exercise the refreshed snapshot pin against the same disputed alias.
+        _ = try std.fmt.hexToBytes(&registry.source_snapshot_sha256.?, "dc7d872dda1bcbfb44c93e152ff51886ac008bd78d11dfcac33bbdba956e0233");
+        try std.testing.expectEqualStrings("ike-cans", registry.sourceBannerSnapshotOwner("iu", F.heading, 2).?);
+        try std.testing.expectEqualStrings("ike-cans", registry.resolve(F.label).?.code);
+        try std.testing.expect(registry.resolveTrusted(F.label) == null);
+        registry.source_snapshot_sha256.?[31] ^= 1;
+        try std.testing.expect(!registry.matchesSourceLanguageBanner("iu", F.heading, 2));
+        registry.source_snapshot_sha256 = digest;
         // Each independently added ownership veto disables the dated exception.
         const ra=registry.arena.allocator();
         try registry.local_aliases.put(ra,F.label,"en");

@@ -431,8 +431,11 @@ pub const Registry = struct {
     fn datedIuBannerAllowed(self: *const Registry, code_value: []const u8, proof: SourceLanguageBanner) bool {
         const digest = self.source_snapshot_sha256 orelse return false;
         const label = "ᐃᓄᒃᑎᑐᑦ";
-        if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), "4821403bb2b49b3215416fbe9ad2bf7281ada2f5540c2f62a289d50a5195b7e3") or
-            !std.mem.eql(u8, self.content_code orelse "", "iu") or !self.codes.contains("iu") or
+        // Both 20261001 captures retain the same untrusted syllabic alias.
+        const snapshot = std.fmt.bytesToHex(digest, .lower);
+        if (!std.mem.eql(u8, &snapshot, "4821403bb2b49b3215416fbe9ad2bf7281ada2f5540c2f62a289d50a5195b7e3") and
+            !std.mem.eql(u8, &snapshot, "dc7d872dda1bcbfb44c93e152ff51886ac008bd78d11dfcac33bbdba956e0233")) return false;
+        if (!std.mem.eql(u8, self.content_code orelse "", "iu") or !self.codes.contains("iu") or
             !std.mem.eql(u8, code_value, "iu") or proof.level != 2 or
             !std.mem.eql(u8, proof.heading, "''[[ᐃᓄᒃᑎᑐᑦ]]''") or
             !std.mem.eql(u8, proof.target, label) or !std.mem.eql(u8, proof.label, label)) return false;

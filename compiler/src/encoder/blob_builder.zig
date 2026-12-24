@@ -3858,11 +3858,31 @@ fn classificationHeadingProjectionAlloc(a: std.mem.Allocator, codes: LanguageCod
     return controlled;
 }
 
-// AY's captured -syn- emits a lower-level support heading, while syn is also
-// Senaya's ISO code. Admit only the corroborated noun/synonym shape after -ay-.
-fn corroboratedAySynonymSupport(raw: []const language_source.Section, rendered: []const language_source.Section) bool {
-    if (raw.len != 2 or rendered.len != 1 or !raw[0].hyphen_marker or !raw[1].hyphen_marker or
-        !std.mem.eql(u8, raw[0].heading, "ay") or !std.mem.eql(u8, raw[1].heading, "syn")) return false;
+fn ayHeadingLine(section: language_source.Section, expected: []const u8) bool {
+    const end = std.mem.indexOfAny(u8, section.source, "\r\n") orelse section.source.len;
+    return std.mem.eql(u8, section.source[0..end], expected);
+}
+
+// AY's -syn- and -sym- collide with ISO codes. Match each marker to its
+// active rendered heading, including their order when both occur.
+fn corroboratedAySupport(raw: []const language_source.Section, rendered: []const language_source.Section) bool {
+    if (raw.len < 2 or raw.len > 3 or !raw[0].hyphen_marker or !std.mem.eql(u8, raw[0].heading, "ay")) return false;
+    const adjective = std.mem.eql(u8, raw[1].heading, "adj");
+    const definitions = "== Jarnut’aña ==";
+    if (adjective) {
+        // aliqa has an authored L2 definition section after the adjective.
+        if (raw.len != 3 or rendered.len != 2 or !raw[1].hyphen_marker or
+            !ayHeadingLine(raw[2], definitions) or !ayHeadingLine(rendered[1], definitions) or
+            !ayHeadingLine(rendered[0], "==<big><big>[[mayjachiri|Mayjachiri]]</big></big>==")) return false;
+    } else if (rendered.len != 1) return false;
+    const has_synonym = std.mem.eql(u8, raw[1].heading, "syn");
+    const has_symbol = std.mem.eql(u8, raw[raw.len - 1].heading, "sym");
+    if (!adjective) {
+        for (raw[1..]) |marker| if (!marker.hyphen_marker) return false;
+        if (raw.len == 3 and !(has_synonym and has_symbol)) return false;
+        if (!has_synonym and !has_symbol) return false;
+    }
+    const symbol = "===<big>[[chimpu|Chimpu]]</big>===";
     const noun = "==<div><big><big>[[suti|Suti]]</big></big></div>==";
     const synonym = "===<big>[[aru masi|Aru masi]]\u{200b}naka</big>===";
     const translations = "===[[Image:Nuvola filesystems www.png|30px]] Yaqha arunaka===";
@@ -3874,17 +3894,18 @@ fn corroboratedAySynonymSupport(raw: []const language_source.Section, rendered: 
         fn accepts(_: ?*const anyopaque, _: []const u8) bool { return true; }
     }.accepts };
     const first = headings.next() orelse return false;
-    if (!std.mem.startsWith(u8, first.source, noun) or
-        (first.source.len > noun.len and first.source[noun.len] != '\n' and first.source[noun.len] != '\r')) return false;
-    const second = headings.next() orelse return false;
-    if (!std.mem.startsWith(u8, second.source, synonym) or
-        (second.source.len > synonym.len and second.source[synonym.len] != '\n' and second.source[synonym.len] != '\r')) return false;
-    if (headings.next()) |third| {
-        if (!std.mem.startsWith(u8, third.source, translations) or
-            (third.source.len > translations.len and third.source[translations.len] != '\n' and third.source[translations.len] != '\r')) return false;
+    if (adjective) {
         if (headings.next() != null) return false;
-    }
-    return true;
+        const filter = headings.heading_filter;
+        headings = language_source.Iterator.init(rendered[1].source);
+        headings.heading_filter = filter;
+        headings.all_heading_levels = true;
+        if (!ayHeadingLine(headings.next() orelse return false, definitions)) return false;
+    } else if (!ayHeadingLine(first, noun)) return false;
+    if (has_synonym and !ayHeadingLine(headings.next() orelse return false, synonym)) return false;
+    if (has_symbol and !ayHeadingLine(headings.next() orelse return false, symbol)) return false;
+    if (headings.next()) |last| return ayHeadingLine(last, translations) and headings.next() == null;
+    return has_synonym and !has_symbol;
 }
 
 fn appendClassifiedSection(a: std.mem.Allocator, codes: LanguageCodes, sections: *std.ArrayList(language_source.Section), owned_headings: *std.ArrayList([]u8), section: language_source.Section) !void {
@@ -8701,13 +8722,12 @@ fn processMain(
                 std.mem.eql(u8, raw_sections.items[1].heading, "num") and
                 page_sections.items.len == 1 and
                 std.mem.eql(u8, std.mem.trim(u8, page_sections.items[0].heading, " \t\r\n"), "<big><big>[[jakhu|Jakhu]]</big></big>");
-            const synonym_support = corroboratedAySynonymSupport(raw_sections.items, page_sections.items);
+            if (corroboratedAySupport(raw_sections.items, page_sections.items)) break :native language;
             for (raw_sections.items) |section| {
                 if (!section.hyphen_marker or
                     !(std.mem.eql(u8, section.heading, "ay") or
                         std.mem.eql(u8, section.heading, "adj") or
-                        (number_pos and std.mem.eql(u8, section.heading, "num")) or
-                        (synonym_support and std.mem.eql(u8, section.heading, "syn")))) break :native null;
+                        (number_pos and std.mem.eql(u8, section.heading, "num")))) break :native null;
             }
             for (page_sections.items) |section| {
                 const heading = std.mem.trim(u8, section.heading, " \t\r\n");
@@ -16679,7 +16699,8 @@ test "captured AY POS forms preserve declared owners and typed lexical bodies" {
             var headwords: usize = 0;
             var definitions: usize = 0;
             var actions: usize = 0;
-            var banners: usize = 0;
+            // The styled AY banner link sits inside two nested div containers.
+            const banners = ImageHeadingTestLanguages.actions(decoded, "Aymara aru");
             for (decoded.entry.sections) |section| for (section.blocks) |block| {
                 var text: std.ArrayList(u8) = .empty;
                 for (block.spans) |span| {
@@ -16692,7 +16713,6 @@ test "captured AY POS forms preserve declared owners and typed lexical bodies" {
                         actions += 1;
                         try std.testing.expect(span.kind == .link);
                     };
-                    if (std.mem.eql(u8, span.target, "Aymara aru")) banners += 1;
                 }
                 if (block.kind == .definition and text.items.len != 0) {
                     definitions += 1;
@@ -16748,6 +16768,7 @@ test "Writer AY synonym ISO collision requires the captured lower level support 
     const SenayaLanguages = struct {
         fn resolve(ctx: ?*const anyopaque, name: []const u8) ?ResolvedLanguage {
             if (std.mem.eql(u8, name, "syn") or std.mem.eql(u8, name, "Senaya")) return .{ .code = "syn", .heading = "Senaya" };
+            if (std.mem.eql(u8, name, "sym")) return .{ .code = "sym", .heading = "Maya Samo" };
             return TestLanguages.resolve(ctx, name);
         }
         fn get(ctx: ?*const anyopaque, name: []const u8) ?[]const u8 {
@@ -16773,7 +16794,20 @@ test "Writer AY synonym ISO collision requires the captured lower level support 
     const wrong_level = try AssameseSupportFixture.replaced(a, expanded, F.synonym, "==<big>[[aru masi|Aru masi]]\u{200b}naka</big>==\n");
     const comment = try AssameseSupportFixture.replaced(a, expanded, F.synonym, "<!--" ++ F.synonym ++ "-->\n");
     const protected = try AssameseSupportFixture.replaced(a, expanded, F.synonym, "<nowiki>" ++ F.synonym ++ "</nowiki>\n");
+    const symbol = "===<big>[[chimpu|Chimpu]]</big>===\n*☿\n";
+    const symbol_raw = "{{-sym-}}\n*☿\n{{-trans-}}\n";
+    const noun_prefix = F.banner ++ "\n" ++ F.noun ++ "#\n";
+    const noun_raw = "{{-ay-}}\n{{-noun-}}\n#\n";
+    const adjective = F.banner ++ "\n==<big><big>[[mayjachiri|Mayjachiri]]</big></big>==\n[[Category:Mayjachirinaka]]\n";
+    const definitions = "== Jarnut’aña ==\n# Kasi [[jaqi]].\n";
+    const adj_raw = "{{-ay-}}\n{{-adj-}}\n" ++ definitions ++ "{{-trans-}}\n";
     const cases = [_]struct { title: []const u8, source: []const u8, raw: []const u8, owner: []const u8, code: []const u8 }{
+        .{ .title = "symbol", .source = noun_prefix ++ symbol ++ F.translations, .raw = noun_raw ++ symbol_raw, .owner = "Aymar aru", .code = "ay" },
+        .{ .title = "synonym then symbol", .source = expanded ++ symbol ++ F.translations, .raw = raw ++ symbol_raw, .owner = "Aymar aru", .code = "ay" },
+        .{ .title = "symbol missing translations", .source = noun_prefix ++ symbol, .raw = noun_raw ++ symbol_raw, .owner = "Unclassified", .code = "" },
+        .{ .title = "symbol before synonym", .source = noun_prefix ++ symbol ++ F.synonym ++ F.translations, .raw = raw ++ symbol_raw, .owner = "Unclassified", .code = "" },
+        .{ .title = "adjective definitions", .source = adjective ++ definitions ++ F.translations, .raw = adj_raw, .owner = "Aymar aru", .code = "ay" },
+        .{ .title = "definitions without adjective", .source = noun_prefix ++ definitions ++ F.translations, .raw = adj_raw, .owner = "Unclassified", .code = "" },
         .{ .title = "achachi excerpt", .source = expanded, .raw = raw, .owner = "Aymar aru", .code = "ay" },
         .{ .title = "synonym with translation support", .source = with_trans, .raw = raw ++ "{{-trans-}}\n:* preserved translation control\n", .owner = "Aymar aru", .code = "ay" },
         .{ .title = "synonym without ay declaration", .source = expanded, .raw = F.raw_without_ay, .owner = "Unclassified", .code = "" },
