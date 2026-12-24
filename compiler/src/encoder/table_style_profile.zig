@@ -10715,13 +10715,17 @@ pub const Profile = struct {
     }
 
     pub fn resolveFigure(self: *const Profile, a: std.mem.Allocator, element: *const TextElement, font_scale: f32, rtl: bool) std.mem.Allocator.Error!FigureStyle {
-        return resolveFigureStyle(self, a, element, font_scale, rtl, null);
+        return resolveFigureStyle(self, a, element, font_scale, rtl, null, false);
     }
 
     pub const FigureScriptScope = struct { classes: []const u8, ids: ?[]const u8 = null };
 
     pub fn resolveFigureScriptScope(self: *const Profile, a: std.mem.Allocator, element: *const TextElement, font_scale: f32, rtl: bool, scripts: ?FigureScriptScope) std.mem.Allocator.Error!FigureStyle {
-        return resolveFigureStyle(self, a, element, font_scale, rtl, scripts);
+        return resolveFigureStyle(self, a, element, font_scale, rtl, scripts, false);
+    }
+    pub fn resolveImageOnlyAnchor(self: *const Profile, a: std.mem.Allocator, element: *const TextElement, font_scale: f32, rtl: bool, scripts: ?FigureScriptScope) std.mem.Allocator.Error!FigureStyle {
+        if (!std.ascii.eqlIgnoreCase(element.tag, "a") or element.source_key != 0) return .{ .unresolved = true };
+        return resolveFigureStyle(self, a, element, font_scale, rtl, scripts, true);
     }
 
     pub const FigureRootDirectionUse = enum { independent, generated_only, unresolved };
@@ -10895,6 +10899,11 @@ pub const Profile = struct {
     pub fn contentParentEffectsUnchanged(self: *const Profile, original: ?*const TextElement, projected: *const TextElement) bool {
         if (self.globally_unresolved) return false;
         for (self.figure_rules) |rule| {
+            // A newly generated parser-output DIV cannot be a hyperlink.
+            // Preserve uncertainty for the authored descendants and anchors.
+            if (rule.selector.figure_direction_class_link_invariant and original == null and
+                projected.ancestry_complete and projected.source_key == 0 and projected.parent == null and
+                std.ascii.eqlIgnoreCase(projected.tag, "div") and Profile.hasClass(projected.classes, "mw-parser-output")) continue;
             // This generated wrapper has no inline family. Competing rules
             // still pass through the ordinary refusal below.
             if (rule.figure_language_family_reset and original == null and projected.ancestry_complete and
@@ -14745,6 +14754,11 @@ const Builder = struct {
                 } else self.globally_unresolved = true;
                 continue;
             }
+            // A literal slash cannot begin a selector. In particular, //
+            // is not a CSS comment. The invalid qualified rule includes the
+            // complete selector list and its balanced block, already consumed
+            // above. Do not discard a following rule on the same line.
+            if (std.mem.startsWith(u8, prelude, "//")) continue;
             if (seed) {
                 try self.seedSelector(prelude);
                 continue;
@@ -18198,6 +18212,7 @@ const FigureProperty = enum {
 };
 const FigureWinner = struct { raw: []const u8, priority: Priority };
 const FigureWinners = struct {
+    image_only: bool = false,
     values: [@typeInfo(FigureProperty).@"enum".field_names.len]?FigureWinner = @splat(null),
     unresolved: bool = false,
     fn put(self: *FigureWinners, property: FigureProperty, raw: []const u8, priority: Priority) void {
@@ -18216,6 +18231,11 @@ const FigureWinners = struct {
             // uncertainty must not become box uncertainty. Font-size keeps
             // the earlier guard because it can alter descendant em geometry.
             if (std.ascii.eqlIgnoreCase(name, "font-weight") or std.ascii.eqlIgnoreCase(name, "font-style")) continue;
+            // Only a replaced image is inside this anchor. There are no
+            // glyphs to paint or decorate. Explicit borders still need their
+            // own resolved color and every geometry declaration is checked.
+            if (self.image_only and (std.ascii.eqlIgnoreCase(name, "color") or
+                std.ascii.eqlIgnoreCase(name, "text-decoration"))) continue;
             const parsed = customPriority(raw[colon + 1 ..]);
             if (parsed.unknown or rule.selector.uncertain) { self.unresolved = true; continue; }
             const priority: Priority = .{ .specificity = rule.selector.specificity, .order = order, .important = parsed.important };
@@ -18324,6 +18344,25 @@ fn absentFigureScriptReset(selector: TextSelector, css: []const u8, scope: Profi
     return !Profile.hasClass(scripts, name);
 }
 
+test "invalid double slash selector consumes its balanced rule and no neighboring rule" {
+    const a = std.testing.allocator;
+    const broken = "//li#f-disclaimer a { border:dashed 1px red; padding:0.2em; border-style; }";
+    var ignored = try parseForTargetAlloc(a, "/* note */ " ++ broken, .screen);
+    defer ignored.deinit();
+    try std.testing.expectEqual(@as(usize, 0), ignored.figure_rules.len);
+    try std.testing.expectEqual(@as(usize, 0), ignored.observed_figure_rules.len);
+    try std.testing.expectEqual(Profile.FigureRootDirectionUse.independent, ignored.figureRootDirectionUse(null));
+    var kept = try parseForTargetAlloc(a, broken ++ "figure{padding:4px}/* // */a{color:red}", .screen);
+    defer kept.deinit();
+    try std.testing.expectEqual(@as(usize, 2), kept.figure_rules.len);
+    try std.testing.expectEqualStrings("padding:4px", kept.figure_rules[0].css);
+    try std.testing.expectEqualStrings("color:red", kept.figure_rules[1].css);
+    var list = try parseForTargetAlloc(a, "//bad,figure{padding:1px}a[href='//example.org']{color:red}", .screen);
+    defer list.deinit();
+    try std.testing.expectEqual(@as(usize, 1), list.figure_rules.len);
+    try std.testing.expectEqualStrings("color:red", list.figure_rules[0].css);
+}
+
 test "split figure script reset requires absent script and exact reset" {
     const a = std.testing.allocator;
     const frame: TextElement = .{ .tag = "figure" };
@@ -18352,9 +18391,9 @@ test "split figure script reset requires absent script and exact reset" {
     try std.testing.expect((try other.resolveFigureScriptScope(a, &frame, 1, false, .{ .classes = "Latn" })).unresolved);
 }
 
-fn resolveFigureStyle(profile: *const Profile, a: std.mem.Allocator, element: *const TextElement, font_scale: f32, rtl: bool, scripts: ?Profile.FigureScriptScope) !FigureStyle {
+fn resolveFigureStyle(profile: *const Profile, a: std.mem.Allocator, element: *const TextElement, font_scale: f32, rtl: bool, scripts: ?Profile.FigureScriptScope, image_only: bool) !FigureStyle {
     if (profile.page_style_parent != null and element.page_style_root == null) return .{ .unresolved = true };
-    var winners: FigureWinners = .{};
+    var winners: FigureWinners = .{ .image_only = image_only };
     for (profile.figure_rules) |rule| {
         // Generated media boxes inherit their family by default. A competing
         // family, font shorthand or all reset remains unsupported below.
@@ -18362,6 +18401,9 @@ fn resolveFigureStyle(profile: *const Profile, a: std.mem.Allocator, element: *c
         if (rule.selector.required_own_attribute) |name| if (element.attribute_presence) |attributes| {
             if (attributes.get(attributes.ctx, name) == .absent) continue;
         };
+        if (rule.selector.figure_direction_class_link_invariant and
+            (std.ascii.eqlIgnoreCase(element.tag, "figure") or std.ascii.eqlIgnoreCase(element.tag, "figcaption") or
+            std.ascii.eqlIgnoreCase(element.tag, "img"))) continue;
         const matched = rule.selector.matchIn(element, profile.page_style_parent != null);
         if (matched == .unknown) return .{ .unresolved = true };
         if (matched == .known) {
@@ -23034,6 +23076,20 @@ test "table background none respects important order and leaves unsupported pain
 }
 
 
+test "replaced image anchor excludes text paint only and keeps geometry uncertainty" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const anchor: TextElement = .{ .tag = "a" };
+    var profile = try parseForTargetAlloc(a, ":link { text-decoration:none } :visited { color:red }", .screen);
+    defer profile.deinit();
+    try std.testing.expect(!(try profile.resolveImageOnlyAnchor(a, &anchor, 1, false, null)).unresolved);
+    try std.testing.expect((try profile.resolveFigure(a, &anchor, 1, false)).unresolved);
+    var other = try parseForTargetAlloc(a, ":link { color:red; padding:2px }", .screen);
+    defer other.deinit();
+    try std.testing.expect((try other.resolveImageOnlyAnchor(a, &anchor, 1, false, null)).unresolved);
+}
+
 test "Figure bare link state preserves uncertainty independent of wrapper direction" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -23048,6 +23104,14 @@ test "Figure bare link state preserves uncertainty independent of wrapper direct
     }
     try std.testing.expectEqual(Profile.FigureRootDirectionUse.independent,
         profile.figureRootDirectionUseWithCompleteClasses(null, null, null, null, false, null, null, null));
+    const wrapper: TextElement = .{ .tag = "div", .classes = "mw-content-ltr mw-parser-output", .ancestry_complete = true };
+    try std.testing.expect(profile.contentParentEffectsUnchanged(null, &wrapper));
+    var anchor = wrapper;
+    anchor.tag = "a";
+    try std.testing.expect(!profile.contentParentEffectsUnchanged(null, &anchor));
+    var authored = wrapper;
+    authored.source_key = 1;
+    try std.testing.expect(!profile.contentParentEffectsUnchanged(null, &authored));
     var guarded = try parseForTargetAlloc(a, ".mw-content-rtl :visited{text-decoration:none}", .screen);
     defer guarded.deinit();
     try std.testing.expect(!guarded.figure_rules[0].selector.figure_direction_class_link_invariant);
