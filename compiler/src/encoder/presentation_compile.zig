@@ -20430,11 +20430,13 @@ pub const Renderer = struct {
         var effective_parent = parent;
         inline for (.{ "bold", "italic", "code", "small", "superscript", "subscript", "strike", "underline" }) |field|
             @field(effective_parent, field) = @field(parent, field) or @field(self.block_formatting, field);
-        const frame_text_style = try self.figureTextStyle(profile, figure_element, effective_parent, query_classes);
+        const frame_text_style = self.figureTextStyle(profile, figure_element, effective_parent, query_classes) catch |failure|
+            return self.figureGeometryRejected(choice, "figure_element_paint", failure);
         result.caption_foreground = caption_css.color orelse frame_css.color orelse if (frame_text_style.foreground) |rgb| presentation_types.FigureColor{ .kind = .rgb, .value = rgb } else theme;
         if (caption_css.text_align) |value| result.caption_text_align = value;
         if (caption_css.line_height) |value| result.caption_line_height = value;
-        var caption_style = try self.figureTextStyle(profile, caption_element, frame_text_style, query_classes);
+        var caption_style = self.figureTextStyle(profile, caption_element, frame_text_style, query_classes) catch |failure|
+            return self.figureGeometryRejected(choice, "caption_element_paint", failure);
         caption_style.kind = .text; caption_style.target = ""; caption_style.self_link_target = null;
         caption_style.font_scale = caption_font; caption_style.font_scale_basis = .normal_body; caption_style.font_scale_set = true;
         // A local transparent text effect has no Span representation. Container
@@ -20493,7 +20495,7 @@ pub const Renderer = struct {
             label_style.foreground_set = true;
             missing_style = label_style;
         }
-        if (!presentation_types.validFigureGeometry(result)) return self.figureUnavailable();
+        if (!presentation_types.validFigureGeometry(result)) return self.figureUnavailableAt("geometry_invariant", choice.file, 0, 0);
         return .{ .value = result, .caption_style = caption_style, .missing_style = missing_style,
             .caption_parent = try self.issuePreparedCaptionParent(inherited.text_element, parent.text_element, figure_element, caption_element, choice.caption, root_rtl),
             .resolutions = .{ frame_css, image_css, caption_css, anchor_css },
@@ -20568,7 +20570,7 @@ pub const Renderer = struct {
             if (comptime @import("builtin").is_test) std.debug.print(
                 "FR root-language refusal stage=carrier_error error={s} source_bytes={d} tracked_bytes={d} tracked_unknown={any} lost_range={any}\n",
                 .{ @errorName(failure), source.len, tracked.bytes.len, tracked.unknown, tracked.lost_missing_range });
-            return self.figureUnavailable();
+            return self.figureUnavailableAt("root_language_carrier", source, 0, 0);
         }) orelse return null;
         const proof = selected.source_root_language.?;
         // This exact File token must survive the ordinary preparation mapping.
@@ -20580,19 +20582,19 @@ pub const Renderer = struct {
                 if (comptime @import("builtin").is_test) std.debug.print(
                     "FR root-language refusal stage=both_original_mappings_absent direct=false quoted=false caption=false source_bytes={d} selected_bytes={d} quote_domain_present={any}\n",
                     .{ source.len, selected.source.len, self.root_language_quote_source != null });
-                return self.figureUnavailable();
+                return self.figureUnavailableAt("root_language_mapping", source, 0, 0);
             };
         if (original.len == 0 or !wikiClassContains(selected.source, original)) {
             if (comptime @import("builtin").is_test) std.debug.print(
                 "FR root-language refusal stage=original_empty_or_not_contained original_bytes={d} selected_bytes={d} empty={any}\n",
                 .{ original.len, selected.source.len, original.len == 0 });
-            return self.figureUnavailable();
+            return self.figureUnavailableAt("root_language_original", source, 0, 0);
         }
         if (self.figurePageLanguage()) |language| if (!std.ascii.eqlIgnoreCase(language, proof.language)) {
             if (comptime @import("builtin").is_test) std.debug.print(
                 "FR root-language refusal stage=language_mismatch page_language={s} proof_language={s}\n",
                 .{ language, proof.language });
-            return self.figureUnavailable();
+            return self.figureUnavailableAt("root_language_mismatch", source, 0, 0);
         };
         return proof;
     }
@@ -20774,9 +20776,15 @@ pub const Renderer = struct {
         self.observed_figure_caption = prepared.observed_caption;
         defer self.observed_figure_caption = previous_observed_caption;
         const metadata_input = if (filename_caption) choice.file else metadata_caption;
-        const parsed_caption = if (choice.content == .missing) try self.captureMediaCaption(metadata_input, capture)
-        else (try self.mediaFileKindWithSpans(choice.file, metadata_input, if (choice.content.image.static_poster != null) .image else null, capture)) orelse
-            try self.captureMediaCaption(metadata_input, capture);
+        const from_media = if (choice.content == .missing) null else
+            self.mediaFileKindWithSpans(choice.file, metadata_input, if (choice.content.image.static_poster != null) .image else null, capture) catch |failure| {
+            self.tracePresentationRejection("figure_construction", "caption_media", tracked.bytes, 0, 0, failure);
+            return failure;
+        };
+        const parsed_caption = from_media orelse self.captureMediaCaption(metadata_input, capture) catch |failure| {
+            self.tracePresentationRejection("figure_construction", "caption_capture", tracked.bytes, 0, 0, failure);
+            return failure;
+        };
         if (self.observed_figure_caption) |session| for (session.links) |caption_link| {
             if (!caption_link.seen) return self.figureUnavailable();
         };
@@ -31554,6 +31562,66 @@ pub const Renderer = struct {
             self.poem_depth != 0 or self.in_template_literal_scope or self.body_link_target.len != 0 or self.explicit_wiki_label != null or
             self.navigation_target_probe != null or self.block_formatting.bold or self.block_formatting.italic) return null;
         return self.measuredFlexTreeNode(source, tag, pair, self.bodyFormattingStyle(self.body_language_direction orelse .{}), null, 0);
+    }
+
+    // فرما:trans in kswiktionary uses the header itself as a custom
+    // control. Its second class attribute contains an unfinished parameter.
+    // Consume that inert attribute only in the exact captured wrapper.
+    const KsTranslation = struct {
+        const owner = "<div class=\"toccolours mw-collapsible mw-collapsed\" style=\"width:98%; overflow:auto; background-color: #efefef\" id=\"mw-customcollapsible-";
+        const header = "\">\n<div id = \"header\" style=\"font-weight:bold;cursor: pointer;\" class=\"mw-customtoggle-";
+        const marker = "<span class = \"toggle\" style= \"float: left;\" class=\"mw-collapsible-text-{{{def|";
+        const content = "}\"><b>+</b></span></div>\n<div class=\"mw-collapsible-content\">\n<ul>\n";
+        const end = "\n</ul>\n</div></div>";
+
+        fn consume(rest: *[]const u8, prefix: []const u8) bool {
+            if (!std.mem.startsWith(u8, rest.*, prefix)) return false;
+            rest.* = rest.*[prefix.len..];
+            return true;
+        }
+        fn plain(value: []const u8) bool {
+            return value.len <= 512 and std.unicode.utf8ValidateSlice(value) and
+                std.mem.indexOfAny(u8, value, "<>\"{}[]&|\r\n\t") == null;
+        }
+    };
+
+    fn ksTranslationDisclosure(self: *Renderer, source: []const u8, tag: syntax.Tag) Error!?Container {
+        const K = KsTranslation;
+        if (!tag.is("div") or source.len > 65536 or !std.mem.startsWith(u8, source, K.owner)) return null;
+        const ns = self.context.namespace_catalog orelse return null;
+        if (!std.mem.eql(u8, ns.wiki, "kswiktionary") or !std.mem.eql(u8, ns.content_language, "ks") or
+            self.in_reference or self.pre_block or self.parsed_pre or self.poem_depth != 0 or
+            self.in_template_literal_scope or self.body_link_target.len != 0 or self.explicit_wiki_label != null or
+            self.navigation_target_probe != null or self.context.container_disclosures != null) return null;
+        var rest = source[K.owner.len..];
+        const label = rest[0 .. std.mem.indexOfScalar(u8, rest, '"') orelse return null];
+        if (!K.plain(label)) return null;
+        rest = rest[label.len..];
+        if (!K.consume(&rest, K.header) or !K.consume(&rest, label) or !K.consume(&rest, "\">") or
+            !K.consume(&rest, label) or !K.consume(&rest, K.marker)) return null;
+        const page = rest[0 .. std.mem.indexOfScalar(u8, rest, '}') orelse return null];
+        if (page.len == 0 or !K.plain(page)) return null;
+        rest = rest[page.len..];
+        if (!K.consume(&rest, K.content) or !std.mem.endsWith(u8, rest, K.end)) return null;
+        const items = rest[0 .. rest.len - K.end.len];
+        if (std.ascii.findIgnoreCase(items, "<div") != null or std.ascii.findIgnoreCase(items, "</div") != null or
+            std.ascii.findIgnoreCase(items, "<ul") != null or std.ascii.findIgnoreCase(items, "</ul") != null) return null;
+        const tracked = self.body_missing orelse return null;
+        if (!noLiParentSourceRange(tracked, source[0 .. source.len - rest.len])) return null;
+        const list = source[source.len - rest.len - "<ul>\n".len .. source.len - "\n</div></div>".len];
+        const children = try self.renderBodySlice(list, false, false, null, null);
+        const blocks = try self.a.alloc(Block, 1);
+        blocks[0] = .{ .kind = .container, .container = .{ .style = .{ .overflow = .auto }, .blocks = children } };
+        // The authored plus sign does not change between states. Keep it in
+        // the control label exactly once, alongside the optional definition.
+        const control_text = try std.mem.concat(self.a, u8, &.{ label, "+" });
+        const result: Container = .{
+            .style = .{ .width = .{ .length = .{ .unit = .percent, .value = 98 } }, .background = .{ .rgb = "#efefef" } },
+            .blocks = blocks,
+            .disclosure = .{ .content_index = 0, .initially_collapsed = true, .expand_label = control_text,
+                .collapse_label = control_text, .direction = .rtl, .placement = .float_left },
+        };
+        return if (presentation_types.validContainerHeader(result)) result else error.UncompiledPresentation;
     }
 
     fn translatedCardSource(self: *Renderer, source: []const u8, tag: syntax.Tag, pair: syntax.Pair) Error!?Container {
@@ -48315,6 +48383,8 @@ pub const Renderer = struct {
                     try self.appendBlockBudgeted(&blocks,owned_heading);
                 } else if (try self.measuredFlexTreeSource(wrapper_source[0..pair.end], tag, pair)) |flex_tree| {
                     try self.appendBlockBudgeted(&blocks, .{ .kind = .container, .container = flex_tree });
+                } else if (try self.ksTranslationDisclosure(wrapper_source[0..pair.end], tag)) |translations| {
+                    try self.appendBlockBudgeted(&blocks, .{ .kind = .container, .container = translations });
                 } else if (try self.translatedCardSource(wrapper_source[0..pair.end], tag, pair)) |card| {
                     try self.appendBlockBudgeted(&blocks, .{ .kind = .container, .container = card });
                 } else if (try self.appendEtymologyTree(&blocks, wrapper_source[tag.end..pair.inner_end], tag)) {
@@ -142968,6 +143038,38 @@ test "observed fixed atom callback emits only the exact agreeing owner and leave
         fixture.tracked.bytes[fixture.pair.end..].ptr);
     try std.testing.expect(fixture.renderer.context.figure_sizing.?.resolve_authored_element_style_fn == null);
     try presentation_types.validateInlineBoxGroupTree(owner, 0, 0);
+}
+
+test "KS translation custom toggle binds only its own list and preserves links" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try FigureProducerTest.namespaces(a, true);
+    ns.wiki = "kswiktionary";
+    ns.content_language = "ks";
+    const K = Renderer.KsTranslation;
+    const body = K.marker ++ "ژوٗنٛٹھ" ++ K.content ++ "<li>اَنٛگریٖزی : [[apple#اَنٛگریٖزی|apple]] </li>" ++ K.end;
+    inline for (.{ "", "مؠوٕ" }) |label| {
+        const source = K.owner ++ label ++ K.header ++ label ++ "\">" ++ label ++ body;
+        var renderer: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns, .title = "ژوٗنٛٹھ" } };
+        const blocks = try renderer.renderBody(source);
+        try std.testing.expectEqual(@as(usize, 1), blocks.len);
+        const box = blocks[0].container orelse return error.TestUnexpectedResult;
+        const policy = box.disclosure orelse return error.TestUnexpectedResult;
+        try std.testing.expect(policy.initially_collapsed);
+        try std.testing.expectEqualStrings(label ++ "+", policy.expand_label);
+        const entries = box.blocks[policy.content_index].container.?.blocks;
+        try std.testing.expectEqual(@as(usize, 1), entries.len);
+        var links: usize = 0;
+        for (entries[0].spans) |span| if (span.kind == .link) {
+            try std.testing.expectEqualStrings("apple#اَنٛگریٖزی", span.target);
+            links += 1;
+        };
+        try std.testing.expectEqual(@as(usize, 1), links);
+        try FigureProducerTest.roundtrip(a, &renderer, blocks);
+    }
+    var mismatch: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+    try std.testing.expectError(error.UncompiledPresentation, mismatch.renderBody(K.owner ++ K.header ++ "wrong\">" ++ body));
 }
 
 test "A1 generic disclosure source query binds authentic direct child without paint defaults" {
