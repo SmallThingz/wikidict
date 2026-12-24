@@ -3278,6 +3278,8 @@ pub const Registry = struct {
                 digestMatches(site, "57cd978150654f7298d9343d8cf6c69d3c1f03b160cbb042589774b17c02b83c")) or
                 (equal(doc.core_revision, wmf9_core) and equal(ns.wiki, "ckbwiktionary") and
                 digestMatches(site, "8873ba247fcc951ab30227c35190226e3ed9a057f57d2c5b9a10ea4fa852f62b")) or
+                (equal(doc.core_revision, wmf9_core) and equal(ns.wiki, "tlwiktionary") and
+                digestMatches(site, "af534660d40b828fdbd8d40407477f7be3baf93643f675b90973bf981c50230b")) or
                 (equal(doc.core_revision, wmf9_core) and equal(ns.wiki, "hsbwiktionary") and
                 digestMatches(site, "985ea9335c0ee8a9264ec3db783dbf46e3e8e6e21a22e369e7bd82ab38ed86d8"))),
             .image_map_no_link_policy = image_map_no_link_policy };
@@ -3333,6 +3335,11 @@ pub const Registry = struct {
     pub fn defaultThumbnailPageIndex(self: *const Registry, page_index: []const u8, defaults_sha256: ?[32]u8) bool {
         if (!self.reviewed_thumbnail_site or !self.file_authority) return false;
         const defaults = defaults_sha256 orelse return false;
+        // Tagalog simbahan r161761 has a default description link with
+        // only class and href. Bind the dated defaults and index together.
+        if (equal(self.namespace_catalog.wiki, "tlwiktionary"))
+            return equal(&std.fmt.bytesToHex(defaults, .lower), "5d1f92c77da2ccdb88c5ac16b5fd42de11425a6b28873ac8918ca23fbab3638f") and
+                digestMatches(page_index, "165ca373c5fbab351541c143e852ad344a6d181eaab3d4fbf5f6c1109fa8ac1a");
         // HSB has the same Cite selector. The pinned maćeršćina r18318
         // thumbnail links to Dataja:Ana_Dili.JPG without a rel attribute.
         if (equal(self.namespace_catalog.wiki, "hsbwiktionary"))
@@ -4332,6 +4339,35 @@ test "CKB thumbnail anchor evidence admits an inventoried SVG only after site an
     try std.testing.expect(try Registry.defaultThumbnailFile(&registry, a, file));
     try std.testing.expect(!try Registry.defaultThumbnailFile(&registry, a, "Other.svg"));
     try std.testing.expect(!registry.defaultThumbnailPageIndex("other index", @as([32]u8, @splat(0))));
+    registry.file_authority = false;
+    try std.testing.expect(!try Registry.defaultThumbnailFile(&registry, a, file));
+}
+
+test "Tagalog thumbnail anchor evidence requires dated page index and eligible raster" {
+    const a = std.testing.allocator;
+    var ns = try namespaces.Registry.init(a,
+        "# wikidict-namespace-registry-v1\n# wiki\ttlwiktionary\n# dump-date\t20261001\n# content-language\ttl\n" ++
+        "0\t\t\tcase-sensitive\t0\t1\t0\t\tmain\tdictionary_entries\n" ++
+        "6\tTalaksan\tFile\tcase-sensitive\t0\t0\t0\t\tcompile_only\tstandard_build_input\tImage\n" ++
+        "10\tPadron\tTemplate\tcase-sensitive\t1\t0\t0\t\tcompile_only\tstandard_build_input\tSuleras\n" ++
+        "14\tKategorya\tCategory\tcase-sensitive\t0\t0\t0\t\tcompile_only\tstandard_build_input\tKaurian\n");
+    defer ns.deinit();
+    const file = "Talaksan:St Mary's Catherdral, Perth.JPG";
+    const record: Record = .{ .canonical_file = file, .file_sha1 = "30706e3f093b9913ddce7af7366b340b5f81af8f",
+        .file_timestamp = "2006-07-12T08:30:29Z", .original_width = 1403, .original_height = 1659,
+        .format = .thumbnail, .width_px = 250, .height_px = null, .sizing = .requested_fit,
+        .proof_kind = "thumbnail-width-not-above-original" };
+    var registry: Registry = .{ .arena = std.heap.ArenaAllocator.init(a), .namespace_catalog = &ns,
+        .records = &.{record}, .file_authority = true, .height_bound_records = &.{.bitmap} };
+    defer registry.deinit();
+    try std.testing.expect(!try Registry.defaultThumbnailFile(&registry, a, file));
+    registry.reviewed_thumbnail_site = true;
+    try std.testing.expect(try Registry.defaultThumbnailFile(&registry, a, file));
+    try std.testing.expect(!try Registry.defaultThumbnailFile(&registry, a, "Other.JPG"));
+    try std.testing.expect(!registry.defaultThumbnailPageIndex("other index", @as([32]u8, @splat(0))));
+    var defaults_sha: [32]u8 = undefined;
+    _ = try std.fmt.hexToBytes(&defaults_sha, "5d1f92c77da2ccdb88c5ac16b5fd42de11425a6b28873ac8918ca23fbab3638f");
+    try std.testing.expect(!registry.defaultThumbnailPageIndex("other index", defaults_sha));
     registry.file_authority = false;
     try std.testing.expect(!try Registry.defaultThumbnailFile(&registry, a, file));
 }
