@@ -22674,7 +22674,7 @@ test "heading content destination keeps one literal equals after the closing bou
         .{ .kind = .line_break, .text = "\n" },
         .{ .text = " =" },
     };
-    const blocks = [_]types.Block{.{ .kind = .heading, .level = 1, .anchor = "Language_(kaa)__=", .spans = &spans }};
+    var blocks = [_]types.Block{.{ .kind = .heading, .level = 1, .anchor = "Language_(kaa)__=", .spans = &spans }};
     var sections = [_]types.Section{.{
         .level = 1, .title = "Language (kaa)\n =", .anchor = "Language_(kaa)__=", .blocks = &blocks, .heading_content_destination = "toc",
     }};
@@ -22686,6 +22686,16 @@ test "heading content destination keeps one literal equals after the closing bou
     try std.testing.expectEqualStrings("Language (kaa)\n =", section.title);
     try std.testing.expectEqualDeep(@as([]const types.Span, &spans), section.blocks[0].spans);
     try std.testing.expectEqualSlices(u8, bytes, try encodeAlloc(a, decoded));
+    blocks[0].level = 2;
+    sections[0].level = 2;
+    const second = try decodeAlloc(a, try encodeAlloc(a, stored), "entry", .supplemental, null);
+    try std.testing.expectEqualStrings("toc", second.entry.sections[0].heading_content_destination);
+    try std.testing.expectEqualDeep(@as([]const types.Span, &spans), second.entry.sections[0].blocks[0].spans);
+    blocks[0].level = 3;
+    sections[0].level = 3;
+    try std.testing.expectError(error.InvalidPresentation, encodeAlloc(a, stored));
+    blocks[0].level = 1;
+    sections[0].level = 1;
     sections[0].title = "Language (kaa)";
     try std.testing.expectError(error.InvalidPresentation, encodeAlloc(a, stored));
     sections[0].title = section.title;

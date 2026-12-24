@@ -88,7 +88,8 @@ pub fn candidate(source:[]const u8, offset:usize, catalog: ?*const Registry) !?C
         // In an asymmetric heading the extra closing '=' is body text.
         // Only bind the DIV and its invisible category, never that text.
         const ns = catalog orelse return error.UncompiledPresentation;
-        if (!std.mem.eql(u8, prefix, "=") or !std.mem.eql(u8, suffix, "==") or
+        if ((prefix.len != 1 and prefix.len != 2) or suffix.len != prefix.len + 1 or
+            !std.mem.eql(u8, prefix, suffix[0..prefix.len]) or
             !std.mem.eql(u8, ns.wiki, "kaawiktionary") or !std.mem.eql(u8, ns.dump_date, "20261001") or
             !std.mem.eql(u8, line[0..owner_end], kaa_banner)) return error.UncompiledPresentation;
     }

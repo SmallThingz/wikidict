@@ -17858,6 +17858,15 @@ test "KAA heading matches exact dated banner after traced missing links" {
     try helper.assign(a, tracked, &items, &ns);
     try std.testing.expect(items[0].fixed_banner_verified);
     try std.testing.expectEqualStrings("toc", items[0].heading_content_destination);
+    // The extra closing mark remains outside the authored banner.
+    var asymmetric = tracked;
+    asymmetric.bytes = source ++ "=";
+    var second = [_]HeadingAnchor{.{ .source_offset = prefix.len, .anchor = "Language" }};
+    try helper.assign(a, asymmetric, &second, &ns);
+    try std.testing.expect(second[0].fixed_banner_verified);
+    try std.testing.expectEqualStrings("toc", second[0].heading_content_destination);
+    asymmetric.bytes = source ++ "==";
+    try std.testing.expectError(error.UncompiledPresentation, helper.assign(a, asymmetric, &second, &ns));
     tracked.ranges = &.{.{ .start = 0, .end = link.len - 1, .occurrence = 1 }};
     try std.testing.expectError(error.UncompiledPresentation, helper.assign(a, tracked, &items, &ns));
     tracked.ranges = &.{.{ .start = 0, .end = prefix.len + 1, .occurrence = 1 }};

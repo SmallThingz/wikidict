@@ -4477,7 +4477,7 @@ pub fn validHeadingContentDestination(section: anytype) bool {
     const last = block.spans[block.spans.len - 1];
     const has_tail = !std.mem.eql(u8, @tagName(last.kind), "line_break");
     if (has_tail) {
-        if (section.level != 1 or !std.mem.eql(u8, id, "toc") or block.spans.len < 4 or
+        if (section.level > 2 or !std.mem.eql(u8, id, "toc") or block.spans.len < 4 or
             !std.mem.eql(u8, @tagName(last.kind), "text") or last.target.len != 0 or
             !std.mem.eql(u8, last.text, " =") or !validInlineDestinationFollowingRun(last)) return false;
         if (comptime @hasField(@TypeOf(last), "image")) {
