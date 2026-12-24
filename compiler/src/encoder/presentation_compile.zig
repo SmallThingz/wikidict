@@ -21091,6 +21091,58 @@ pub const Renderer = struct {
         caption: []const u8,
         proof: ?*const SourceRootLanguageProof = null,
     };
+    // The last unrecognized image option supplies the caption. A prior
+    // description is never emitted. Project only an exact, directly parsed
+    // template placeholder in that field out of the caption's local ranges.
+    // Keep the original tracked token for every source and geometry check.
+    fn visibleFigureCaptionTracking(self: *Renderer, choice: FigureChoice, tracked: MissingText) MissingText {
+        if (tracked.ranges.len == 0 or tracked.lost_missing_range or tracked.generated_source != null or
+            tracked.literal_curly_ranges.len != 0 or tracked.generated_links.len != 0 or choice.content != .image or
+            choice.format != .thumbnail or trim(choice.caption).len == 0 or choice.stage_options.len > 4096) return tracked;
+        var outer: ir.InlineIterator = .{ .input = tracked.bytes, .renderer_boundaries = true, .link_trail = self.context.link_trail };
+        const file = outer.next() orelse return tracked;
+        if (file.kind != .link or !file.link_has_pipe or file.link_label_restored_close or file.trail.len != 0 or
+            outer.cursor != tracked.bytes.len or !std.mem.eql(u8, file.text, choice.stage_options)) return tracked;
+        const options = file.text;
+        const mode = mediaOptionMode(choice.file, false);
+        var seen_format = false;
+        var last: ?[]const u8 = null;
+        var previous: ?[]const u8 = null;
+        var pos: usize = 0;
+        while (pos <= options.len) {
+            const end = syntax.delimiter(options, "|", pos) orelse options.len;
+            const part = options[pos..end];
+            if (self.mediaOption(trim(part), mode, &seen_format) == null) {
+                previous = last;
+                last = part;
+            }
+            if (end == options.len) break;
+            pos = end + 1;
+        }
+        if (!inlineOverlaySameSourceSlice(last orelse return tracked, choice.caption)) return tracked;
+        const discarded = previous orelse return tracked;
+        if (std.mem.indexOfAny(u8, discarded, "{}<>=\r\n\x00") != null) return tracked;
+        const range = tracked.ranges[0];
+        if (range.start >= range.end or range.end > tracked.bytes.len) return tracked;
+        const placeholder = tracked.bytes[range.start..range.end];
+        var single = tracked;
+        single.ranges = tracked.ranges[0..1];
+        if (!self.figureCaptionMissingTemplateLink(single, placeholder)) return tracked;
+        var fields: ir.InlineIterator = .{ .input = discarded, .renderer_boundaries = true, .link_trail = self.context.link_trail };
+        while (fields.cursor < discarded.len) {
+            const start = fields.cursor;
+            const node = fields.next() orelse return tracked;
+            if (fields.cursor <= start) return tracked;
+            if (node.kind == .link and !node.link_has_pipe and !node.link_label_restored_close and
+                inlineOverlaySameSourceSlice(discarded[start .. fields.cursor - node.trail.len], placeholder))
+            {
+                var visible = tracked;
+                visible.ranges = tracked.ranges[1..];
+                return visible;
+            }
+        }
+        return tracked;
+    }
     fn makeFigure(self: *Renderer, choice: FigureChoice, parent: Style, tracked: MissingText) Error!*const Figure {
         return self.makeFigureWithMediaStyle(choice, parent, tracked, null, null);
     }
@@ -21099,12 +21151,13 @@ pub const Renderer = struct {
         // state is preserved; known local provenance overlaps cannot grant a
         // new geometry/action association. A crossing or lost known range
         // remains a refusal even when slicing could not retain its coordinates.
+        const visible = self.visibleFigureCaptionTracking(choice, tracked);
         var recorded_inventory: FigureCaptionAuthoredInventory = .{};
-        const recorded_caption = tracked.ranges.len != 0 and !tracked.lost_missing_range and tracked.generated_source == null and
+        const recorded_caption = visible.ranges.len != 0 and !tracked.lost_missing_range and tracked.generated_source == null and
             choice.caption.len <= 4096 and figureCaptionInlineNodes(choice.caption) and
-            figureCaptionFiniteNodesTracked(self, tracked, choice.caption, &recorded_inventory, false, true);
+            figureCaptionFiniteNodesTracked(self, visible, choice.caption, &recorded_inventory, false, true);
         const missing_caption_link = recorded_caption and recorded_inventory.classes_len == 0;
-        if ((tracked.ranges.len != 0 and !recorded_caption) or tracked.literal_curly_ranges.len != 0 or tracked.generated_links.len != 0 or tracked.lost_missing_range) {
+        if ((visible.ranges.len != 0 and !recorded_caption) or tracked.literal_curly_ranges.len != 0 or tracked.generated_links.len != 0 or tracked.lost_missing_range) {
             const bits: u64 = @as(u64, @intFromBool(tracked.ranges.len != 0)) |
                 (@as(u64, @intFromBool(tracked.literal_curly_ranges.len != 0)) << 1) |
                 (@as(u64, @intFromBool(tracked.generated_links.len != 0)) << 2) |
@@ -21182,17 +21235,17 @@ pub const Renderer = struct {
         else if (parent.direction.len == 0) defaults.rtl else if (std.mem.eql(u8, parent.direction, "rtl")) true else if (std.mem.eql(u8, parent.direction, "ltr")) false else return self.figureUnavailable();
         // Both source projections are geometry-only. Caption effects are captured
         // once below; neither provisional projection may reach document output.
-        const inline_classless = missing_caption_link or figureCaptionClassless(tracked, choice.caption) or
-            figureCaptionLiteralPunctuation(tracked, choice.caption) or
-            figureCaptionLiteralPrefix(tracked, choice.caption) or
-            self.figureCaptionRuleFreeLetters(tracked, choice.caption);
-        const authored_caption = if (recorded_caption) @as(?FigureCaptionAuthoredInventory, recorded_inventory) else figureCaptionAuthoredSpan(tracked, choice.caption) orelse
-            self.figureCaptionRemoteInventory(tracked, choice.caption);
-        const old_class_inventory = inline_classless or figureCaptionClasslessDiv(tracked, choice.caption);
+        const inline_classless = missing_caption_link or figureCaptionClassless(visible, choice.caption) or
+            figureCaptionLiteralPunctuation(visible, choice.caption) or
+            figureCaptionLiteralPrefix(visible, choice.caption) or
+            self.figureCaptionRuleFreeLetters(visible, choice.caption);
+        const authored_caption = if (recorded_caption) @as(?FigureCaptionAuthoredInventory, recorded_inventory) else figureCaptionAuthoredSpan(visible, choice.caption) orelse
+            self.figureCaptionRemoteInventory(visible, choice.caption);
+        const old_class_inventory = inline_classless or figureCaptionClasslessDiv(visible, choice.caption);
         const caption_classes: ?[]const u8 = if (old_class_inventory) parent.classes else if (authored_caption) |inventory|
             try std.mem.concat(self.a, u8, &.{ parent.classes, " ", inventory.classes[0..inventory.classes_len] }) else null;
         const caption_no_language_override = old_class_inventory or if (authored_caption) |inventory| !inventory.has_language else false;
-        const caption_no_inline_style = recorded_caption or self.figureCaptionNoLists(tracked, choice.caption);
+        const caption_no_inline_style = recorded_caption or self.figureCaptionNoLists(visible, choice.caption);
         const no_list_nodes = inline_classless or caption_no_inline_style or authored_caption != null;
         const caption_tags: ?[]const []const u8 = if (no_list_nodes and !self.figure_implicit_list_context and !self.html_list_item_flow and figureCaptionInlineNodes(choice.caption))
             &.{ "span", "b", "i", "strong", "em", "a", "p", "br", "small", "sup" } else null;
@@ -32109,6 +32162,77 @@ pub const Renderer = struct {
         const body = "<div class=\"mw-collapsible-content zhpron\">";
         const title = "* [[w:Bân-lâm-gú|閩南語]]";
     };
+
+    const LocalizedSummary = struct {
+        heading: ?Block,
+        box: Container,
+        const gd_owner = "<div class=\"mw-collapsible  mw-collapsed \" style=\"box-sizing:border-box;width:100%;font-size:95%;padding:4px;border:none;padding: 0px;\">";
+        const gd_title = "<div style=\"font-size:100%;line-height:1.6;font-weight:bold;background:transparent;text-align:left;;padding: 0px;\">";
+        const gd_body = "<div class=\"mw-collapsible-content\" style=\"background:transparent;text-align:left;;padding: 0px;\">";
+        const nah_owner = "<div class=\"toccolours mw-collapsible mw-collapsed\">";
+        const nah_body = "<div class=\"mw-collapsible-content\">";
+    };
+
+    fn localizedSummaryDisclosure(self: *Renderer, source: []const u8, tag: syntax.Tag, pair: syntax.Pair) Error!?LocalizedSummary {
+        if (!tag.is("div") or source.len > 65536) return null;
+        const F = LocalizedSummary;
+        const opening = source[0..tag.end];
+        const gd = std.mem.eql(u8, opening, F.gd_owner);
+        if (!gd and !std.mem.eql(u8, opening, F.nah_owner)) return null;
+        const ns = self.context.namespace_catalog orelse return null;
+        if (!std.mem.eql(u8, ns.wiki, if (gd) "gdwiktionary" else "nahwiktionary") or
+            !std.mem.eql(u8, ns.content_language, if (gd) "gd" else "nah") or !std.mem.eql(u8, ns.dump_date, "20261001") or
+            self.context.container_disclosures != null or self.in_reference or self.pre_block or self.parsed_pre or
+            self.poem_depth != 0 or self.in_template_literal_scope or self.body_link_target.len != 0 or
+            self.explicit_wiki_label != null or self.navigation_target_probe != null) return null;
+        const labels = ns.table_caption_disclosure_labels orelse return null;
+        for ([_][]const u8{ labels.expand_label, labels.collapse_label }) |label| {
+            if (!genericDisclosureLabel(label) or trim(label).len == 0 or std.mem.indexOfAny(u8, label, "{}[]<>$") != null) return null;
+        }
+        const tracked = self.body_missing orelse return null;
+        if (!noLiParentSourceRange(tracked, opening)) return null;
+        const inner = source[tag.end..pair.inner_end];
+        const at = std.mem.indexOf(u8, inner, if (gd) F.gd_body else F.nah_body) orelse return null;
+        const summary = trim(inner[0..at]);
+        if (!noLiParentSourceRange(tracked, summary)) return null;
+        if (gd) {
+            if (!starts(summary, F.gd_title)) return null;
+            const title = syntax.tagAt(summary, 0) orelse return null;
+            const end = syntax.matchingTag(summary, title) orelse return null;
+            if (end.end != summary.len or !self.genericDisclosureCaption(summary[title.end..end.inner_end])) return null;
+        } else {
+            if (inner[0] != '\n' or inner[at - 1] != '\n' or std.mem.indexOfAny(u8, summary, "\r\n") != null) return null;
+            const heading = headingLine(summary) orelse return null;
+            if (heading.level != 5 or heading.title.len == 0) return null;
+        }
+        const content = trim(inner[at..]);
+        const child = syntax.tagAt(content, 0) orelse return null;
+        const close = syntax.matchingTag(content, child) orelse return null;
+        if (close.end != content.len or !noLiParentSourceRange(tracked, content[0..child.end])) return null;
+        // The original title stays visible, with its inherited style or heading identity.
+        // Only the second direct child participates in the disclosure.
+        const visible = try self.renderBodySlice(inner[0..at], false, false, null, null);
+        // Headings own section anchors and TOC positions at the document level.
+        // Keep the original heading as a sibling of the single controlled body.
+        if (visible.len == 0 or (!gd and (visible.len != 1 or visible[0].kind != .heading or visible[0].level != 5)))
+            return error.UncompiledPresentation;
+        const caption = if (gd) visible else visible[0..0];
+        const details = try self.renderBodySlice(content, false, false, null, null);
+        if (details.len == 0) return error.UncompiledPresentation;
+        const blocks = try self.a.alloc(Block, caption.len + 1);
+        @memcpy(blocks[0..caption.len], caption);
+        blocks[caption.len] = if (details.len == 1 and details[0].container != null) details[0] else
+            .{ .kind = .container, .container = .{ .blocks = details } };
+        const box: Container = .{
+            // The Gaelic border-box has a zero border and a final padding of zero.
+            .style = if (gd) .{ .width = .{ .length = .{ .unit = .percent, .value = 100 } }, .owner_font_scale = 0.95 } else .{},
+            .blocks = blocks,
+            .disclosure = .{ .content_index = @intCast(caption.len), .initially_collapsed = true,
+                .expand_label = labels.expand_label, .collapse_label = labels.collapse_label, .placement = .float_right },
+        };
+        if (!presentation_types.validContainerHeader(box)) return error.UncompiledPresentation;
+        return .{ .heading = if (gd) null else visible[0], .box = box };
+    }
 
     fn localizedDivDisclosure(self: *Renderer, source: []const u8, tag: syntax.Tag, pair: syntax.Pair) Error!?Container {
         if (!tag.is("div") or source.len > 65536) return null;
@@ -49141,6 +49265,9 @@ pub const Renderer = struct {
                     try self.appendBlockBudgeted(&blocks,owned_heading);
                 } else if (try self.measuredFlexTreeSource(wrapper_source[0..pair.end], tag, pair)) |flex_tree| {
                     try self.appendBlockBudgeted(&blocks, .{ .kind = .container, .container = flex_tree });
+                } else if (try self.localizedSummaryDisclosure(wrapper_source[0..pair.end], tag, pair)) |summary| {
+                    if (summary.heading) |heading_block| try self.appendBlockBudgeted(&blocks, heading_block);
+                    try self.appendBlockBudgeted(&blocks, .{ .kind = .container, .container = summary.box });
                 } else if (try self.localizedDivDisclosure(wrapper_source[0..pair.end], tag, pair)) |zgh_box| {
                     try self.appendBlockBudgeted(&blocks, .{ .kind = .container, .container = zgh_box });
                 } else if (try self.ksTranslationDisclosure(wrapper_source[0..pair.end], tag)) |translations| {
@@ -137038,6 +137165,71 @@ const MissingTemplateCaptionTest = struct {
     }
 };
 
+test "superseded figure caption preserves the visible recorded template and original ranges" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    const context = try MissingTemplateCaptionTest.contextForTest(a);
+    const old = "[[:Endrika:nbsp]]";
+    const prefix = "[[File:Equisetum arvense fr.jpg|thumb|right|[[Street]], at 10:00";
+    const start = prefix ++ old ++ "pm|";
+    const kept = "[[:Endrika:m-self]]";
+    const old_range: missing_dependency.Range = .{ .start = prefix.len, .end = prefix.len + old.len, .occurrence = 1 };
+    const visible_range: missing_dependency.Range = .{ .start = start.len, .end = start.len + kept.len, .occurrence = 2 };
+    for ([_][]const u8{ start ++ " London at night]]", start ++ kept ++ "]]" }, 0..) |source, index| {
+        const ranges = [_]missing_dependency.Range{ old_range, visible_range };
+        const tracked: MissingText = .{ .bytes = source, .ranges = ranges[0 .. index + 1], .unknown = true };
+        var actual: Renderer = .{ .a = a, .context = context };
+        var reference: Renderer = .{ .a = a, .context = context };
+        const blocks = try actual.renderBodyWithMissing(tracked);
+        const expected = try reference.renderBodyWithMissing(.{ .bytes = source, .ranges = tracked.ranges[1..], .unknown = true });
+        try std.testing.expectEqualDeep(expected, blocks);
+        try std.testing.expectEqualSlices(u8, try CenteredImageTest.encoded(a, &reference, expected), try CenteredImageTest.encoded(a, &actual, blocks));
+        const figure = try FigureProducerTest.find(blocks);
+        if (index == 0) {
+            try std.testing.expectEqualStrings("London at night", trim(try plainText(a, figure.caption)));
+        } else {
+            try std.testing.expect(figure.caption.len == 1 and figure.caption[0].kind == .link);
+            try std.testing.expectEqualStrings("Endrika:m-self", figure.caption[0].target);
+        }
+        try FigureProducerTest.roundtrip(a, &actual, blocks);
+        try std.testing.expect(tracked.unknown and tracked.ranges.len == index + 1 and tracked.ranges[0].occurrence == 1);
+    }
+}
+
+test "superseded figure caption refuses partial crossing option and stale placeholder records" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var renderer: Renderer = .{ .a = a, .context = try MissingTemplateCaptionTest.contextForTest(a) };
+    const old = "[[:Endrika:nbsp]]";
+    const start = "[[File:Example.jpg|thumb|";
+    const raw = start ++ old ++ "pm|Visible]]";
+    const good: missing_dependency.Range = .{ .start = start.len, .end = start.len + old.len, .occurrence = 1 };
+    const choice: Renderer.FigureChoice = .{ .file = "Example.jpg", .content = .{ .image = .{ .file = "Example.jpg" } },
+        .format = .thumbnail, .horizontal = null, .caption = raw[start.len + old.len + 3 .. raw.len - 2],
+        .stage_options = raw["[[File:Example.jpg|".len .. raw.len - 2] };
+    const tracked: MissingText = .{ .bytes = raw, .ranges = &.{good} };
+    try std.testing.expect(renderer.visibleFigureCaptionTracking(choice, tracked).ranges.len == 0);
+    for ([_]missing_dependency.Range{
+        .{ .start = good.start + 1, .end = good.end, .occurrence = 1 },
+        .{ .start = good.start, .end = good.end + 4, .occurrence = 1 },
+        .{ .start = good.start, .end = good.end, .occurrence = 0 },
+        .{ .start = 0, .end = 2, .occurrence = 1 },
+    }) |bad| {
+        var shifted = tracked; shifted.ranges = &.{bad};
+        try std.testing.expect(renderer.visibleFigureCaptionTracking(choice, shifted).ranges.len == 1);
+    }
+    var detached = choice; detached.caption = try a.dupe(u8, choice.caption);
+    try std.testing.expect(renderer.visibleFigureCaptionTracking(detached, tracked).ranges.len == 1);
+    var lost = tracked; lost.lost_missing_range = true;
+    try std.testing.expect(renderer.visibleFigureCaptionTracking(choice, lost).ranges.len == 1);
+    const option = start ++ "alt=" ++ old ++ "pm|Visible]]";
+    var altered = choice;
+    altered.caption = option[option.len - 9 .. option.len - 2];
+    altered.stage_options = option["[[File:Example.jpg|".len .. option.len - 2];
+    const marked: MissingText = .{ .bytes = option, .ranges = &.{.{ .start = good.start + 4, .end = good.end + 4, .occurrence = 1 }} };
+    try std.testing.expect(renderer.visibleFigureCaptionTracking(altered, marked).ranges.len == 1);
+}
+
 test "recorded template placeholder caption keeps complete retained MG body actions and codec" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
     const a = arena.allocator();
@@ -144258,6 +144450,39 @@ test "observed fixed atom callback emits only the exact agreeing owner and leave
         fixture.tracked.bytes[fixture.pair.end..].ptr);
     try std.testing.expect(fixture.renderer.context.figure_sizing.?.resolve_authored_element_style_fn == null);
     try presentation_types.validateInlineBoxGroupTree(owner, 0, 0);
+}
+
+test "GD and NAH localized summaries require edition messages and isolate the controlled child" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const F = Renderer.LocalizedSummary;
+    for ([_][]const u8{
+        F.gd_owner ++ F.gd_title ++ "Co-fhaclan</div>" ++ F.gd_body ++ "\n* ''scoticus''\n</div></div>",
+        F.nah_owner ++ "\n\n===== Nezcayōtiliztli [1] =====    \n" ++ F.nah_body ++ "\n\n[[:Nemachiyōtīlli:ahtlacatl]]\n</div></div>",
+    }, 0..) |source, i| {
+        var ns = try FigureProducerTest.namespaces(a, true);
+        ns.wiki = if (i == 0) "gdwiktionary" else "nahwiktionary";
+        ns.content_language = if (i == 0) "gd" else "nah";
+        ns.dump_date = "20261001";
+        var r: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+        const tag = syntax.tagAt(source, 0).?;
+        const pair = syntax.matchingTag(source, tag).?;
+        try std.testing.expect(try r.localizedSummaryDisclosure(source, tag, pair) == null);
+        ns.table_caption_disclosure_labels = .{ .expand_label = "test-expand", .collapse_label = "test-collapse" };
+        const blocks = try r.renderBody(source);
+        try std.testing.expectEqual(i + 1, blocks.len);
+        if (i == 1) try std.testing.expect(blocks[0].kind == .heading and blocks[0].level == 5);
+        const owner = blocks[i].container.?;
+        const policy = owner.disclosure.?;
+        try std.testing.expect(policy.initially_collapsed and (if (i == 0) policy.content_index > 0 else policy.content_index == 0));
+        try std.testing.expectEqual(owner.blocks.len - 1, @as(usize, policy.content_index));
+        try std.testing.expectEqualStrings("test-expand", policy.expand_label);
+        try std.testing.expectEqualStrings("test-collapse", policy.collapse_label);
+        try FigureProducerTest.roundtrip(a, &r, blocks);
+        ns.content_language = "en";
+        try std.testing.expect(try r.localizedSummaryDisclosure(source, tag, pair) == null);
+    }
 }
 
 test "KS inflection custom caption uses the localized default labels" {
