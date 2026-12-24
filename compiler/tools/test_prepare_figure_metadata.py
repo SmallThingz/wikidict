@@ -292,10 +292,12 @@ class Wmf9FigureTests(unittest.TestCase):
         extra = (name, 'File:Other.png')
         def batch(names):
             return plan | dict(records_count=len(inventory['titles']) + len(names),
-                               planned_requests_sha256=figure.digest(figure.encoded([list(names)])))
+                               planned_requests_sha256=figure.digest(figure.encoded([sorted(names)])))
         check(batch(extra), extra)
+        # The planner sorts remaining titles by UTF-8, irrespective of input order.
+        check(batch(extra), extra[::-1])
         with self.assertRaises(ValueError):
-            check(batch(extra), extra[::-1])
+            check(batch(extra) | dict(planned_requests_sha256=figure.digest(figure.encoded([list(extra)]))), extra)
         for invalid in ((name, name), (name, inventory['titles'][0]), tuple(f'File:{i}.png' for i in range(51))):
             with self.assertRaises(ValueError):
                 check(batch(invalid), invalid)

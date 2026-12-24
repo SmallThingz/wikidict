@@ -534,7 +534,7 @@ def require_wmf9_plan(plan, inventory, defaults_sha, *, query_titles=(), query_i
                 parents[0]['kind'] != 'complete-stream' or not isinstance(retained, list) or not retained or
                 plan.get('base_batches') != len(retained) + 1 or
                 any(item != dict(parents[0], batch=i) for i, item in enumerate(retained)) or
-                plan.get('planned_requests_sha256') != digest(encoded([list(query_titles)]))):
+                plan.get('planned_requests_sha256') != digest(encoded([sorted(query_titles)]))):
             raise ValueError('WMF9 literal File requires one complete ordered SQL parent and one fresh request')
         count += len(query_titles)
     elif query_inputs or plan.get('query_inputs') != [] or plan.get('retained') != [] or plan.get('complete_captures'):
