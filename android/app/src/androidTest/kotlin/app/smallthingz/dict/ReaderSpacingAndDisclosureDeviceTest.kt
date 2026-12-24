@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.sp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -74,8 +75,10 @@ class ReaderSpacingAndDisclosureDeviceTest {
             Box(Modifier.fillMaxSize()) {
                 val index = revision.intValue
                 val disclosure = ContainerDisclosure(0, true, "Expand $index", "Collapse $index")
+                // Match the reader's zero letter spacing. Material 3 defaults to
+                // 0.5sp tracking, which changes native line-edge fitting on some devices.
                 val format = NativeContainerTextFormat(
-                    MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface, letterSpacing = 0.sp),
                     NativeLineHeightPolicy.Normal)
                 prepareNativeContainerDisclosureToggle(disclosure, false, { activations += index },
                     format, BidiResolvedDirection.Ltr, identities[index]).Content(width)
@@ -88,6 +91,7 @@ class ReaderSpacingAndDisclosureDeviceTest {
         compose.activityRule.scenario.onActivity { activity ->
             original = disclosureView(activity.window.decorView)
             assertEquals("Expand 0", original.logicalLabel)
+            assertEquals(160, original.logicalFocusBounds().width())
             widthNode = checkNotNull(width.node)
             revision.intValue = 1
         }
@@ -95,6 +99,7 @@ class ReaderSpacingAndDisclosureDeviceTest {
         compose.activityRule.scenario.onActivity { activity ->
             val replacement = disclosureView(activity.window.decorView)
             assertEquals("Expand 1", replacement.logicalLabel)
+            assertEquals(160, replacement.logicalFocusBounds().width())
             assertNotSame(original, replacement)
             assertFalse(original.isAttachedToWindow)
             assertSame(widthNode, width.node)

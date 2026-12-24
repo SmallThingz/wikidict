@@ -1418,6 +1418,12 @@ class ContainerRelativeAutoDeviceTest {
             } }
             compose.waitForIdle()
             val view = buttons().single()
+            compose.runOnIdle {
+                // Check the control's own minima before AndroidView applies constraints.
+                val unmeasured = NativeContainerDisclosureView(view.context)
+                assertEquals(0, unmeasured.minimumWidth)
+                assertEquals(0, unmeasured.minimumHeight)
+            }
             val images = mutableListOf<Pair<Pair<Int, Int>, IntArray>>()
             var initialWidth = 0f
             for (phase in 0..6) {
@@ -1431,14 +1437,19 @@ class ContainerRelativeAutoDeviceTest {
                     assertFalse(view.isFocusableInTouchMode)
                     assertEquals(0, view.paddingLeft); assertEquals(0, view.paddingTop)
                     assertEquals(0, view.paddingRight); assertEquals(0, view.paddingBottom)
-                    assertEquals(0, view.minimumWidth); assertEquals(0, view.minimumHeight)
                     assertNull(view.background)
                     assertEquals(disclosure.expandLabel, view.logicalLabel)
                     val native = checkNotNull(value.prepared.native)
-                    val scale = if (phase == 5) 1.25f * 1.4f else 1f
-                    assertEquals(27f * scale, native.paint.textSize, .01f)
+                    // Android scales the body size nonlinearly before the owner multiplier.
+                    val density = if (phase == 5) Density(1.25f, 1.4f) else Density(1f, 1f)
+                    assertEquals(with(density) { 20.sp.toPx() } * 1.35f, native.paint.textSize, .01f)
                     assertTrue(native.paint.typeface.isBold); assertTrue(native.paint.typeface.isItalic)
                     val geometry = checkNotNull(view.currentMeasuredGeometry)
+                    // AndroidViewHolder propagates the fixed physical surface constraints.
+                    assertEquals(geometry.width, view.minimumWidth)
+                    assertEquals(geometry.height, view.minimumHeight)
+                    assertEquals(geometry.width, view.measuredWidth)
+                    assertEquals(geometry.height, view.measuredHeight)
                     assertEquals(disclosure.expandLabel, geometry.text.toString())
                     assertTrue(geometry.nodes.isEmpty()) // One real Button, no fabricated document/link node.
                     val logical = view.logicalFocusBounds()

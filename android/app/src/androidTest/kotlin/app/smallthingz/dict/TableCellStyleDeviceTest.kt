@@ -47,11 +47,17 @@ class TableCellStyleDeviceTest {
         val entry = Entry("Cell style", emptyList(), "language", "English", "en",
             listOf(Section(2, "", listOf(Block("table", 0, emptyList(), table = table)))), emptyList())
         var expectedTrackingSp = 0f
+        var expectedChildSp = 0f
         try {
             compose.activityRule.scenario.onActivity { activity -> activity.setContent {
                 CompositionLocalProvider(LocalDensity provides Density(1f, fontScale.value)) {
                     DictTheme(if (dark.value) "dark" else "light") {
-                        expectedTrackingSp = MaterialTheme.typography.bodyLarge.fontSize.value * .3f
+                        // Resolve the multipliers in physical pixels before nonlinear sp conversion.
+                        val body = MaterialTheme.typography.bodyLarge.fontSize
+                        with(LocalDensity.current) {
+                            expectedTrackingSp = (body.toPx() * .3f).toSp().value
+                            expectedChildSp = (body.toPx() * .8f).toSp().value
+                        }
                         Surface(Modifier.fillMaxSize()) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
                                 Box(Modifier.width(400.dp).height(750.dp)) {
@@ -76,17 +82,20 @@ class TableCellStyleDeviceTest {
                 assertEquals(expectedTrackingSp, layout("Tracked heading").layoutInput.style.letterSpacing.value, .001f)
                 val child = layout("Small child")
                 assertEquals(expectedTrackingSp, child.layoutInput.style.letterSpacing.value, .001f)
-                assertTrue(child.layoutInput.text.spanStyles.any { kotlin.math.abs(it.item.fontSize.value - child.layoutInput.style.fontSize.value * .8f) < .01f })
+                assertTrue(child.layoutInput.text.spanStyles.any { kotlin.math.abs(it.item.fontSize.value - expectedChildSp) < .01f })
                 assertEquals(0f, layout("Zero reset").layoutInput.style.letterSpacing.value, 0f)
                 val grid = compose.onNodeWithTag("compiled-table-grid", useUnmergedTree = true)
                 val gridBounds = grid.fetchSemanticsNode().boundsInRoot
                 val header = compose.onNodeWithTag("compiled-table-cell-root-0", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+                // The header node measures its content. The next row starts at the grid border edge.
+                val nextRow = compose.onNodeWithTag("compiled-table-cell-root-1", useUnmergedTree = true)
+                    .fetchSemanticsNode().boundsInRoot
                 val bitmap = grid.captureToImage().asAndroidBitmap()
                 try {
                     val x = ((header.left + header.right) / 2 - gridBounds.left).toInt()
-                    val bottom = (header.bottom - gridBounds.top).toInt()
+                    val bottom = (nextRow.top - gridBounds.top).toInt()
                     fun blue(y: Int) = bitmap.getPixel(x, y) and 0xffffff == 0x0000ff
-                    assertTrue("Outer double band", blue(bottom - 1))
+                    assertTrue("Outer double band at $bottom for scale=$scale night=$night", blue(bottom - 1))
                     assertFalse("Unpainted double gap", blue(bottom - 3))
                     assertTrue("Inner double band", blue(bottom - 5))
                 } finally { bitmap.recycle() }

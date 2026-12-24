@@ -78,6 +78,7 @@ class NativeInlineOverlayTextDeviceTest {
             InlineBoxBorderEdge.None, InlineBoxBorderEdge.Hidden -> NativeInlineBoxBorder(0f, Color.TRANSPARENT)
             is InlineBoxBorderEdge.Solid -> NativeInlineBoxBorder(value.width.value * zoom, Color.parseColor((value.color as InlineBoxColor.Rgb).value))
             is InlineBoxBorderEdge.Dotted -> error("No synthetic dotted border")
+            is InlineBoxBorderEdge.Dashed -> NativeInlineBoxBorder(value.width.value * zoom, Color.parseColor((value.color as InlineBoxColor.Rgb).value), dashed = true)
         }
         fun borders(value: InlineBoxBorderEdges) = NativeInlineBoxBorders(border(value.top), border(value.right), border(value.bottom), border(value.left))
         fun inset(value: InlineBoxInset?): NativeInlineBoxInset? = value?.let {

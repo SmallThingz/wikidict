@@ -2863,10 +2863,12 @@ class NativeRubyGeometryDeviceTest {
                             InlineBoxBorderEdge.None, InlineBoxBorderEdge.Hidden -> 0f
                             is InlineBoxBorderEdge.Solid -> length(value.width)
                             is InlineBoxBorderEdge.Dotted -> length(value.width)
+                            is InlineBoxBorderEdge.Dashed -> length(value.width)
                         }
                         val color = when (value) {
                             is InlineBoxBorderEdge.Solid -> value.color
                             is InlineBoxBorderEdge.Dotted -> value.color
+                            is InlineBoxBorderEdge.Dashed -> value.color
                             else -> InlineBoxColor.Transparent
                         }
                         return NativeInlineBoxBorder(width, when (color) {
@@ -2874,7 +2876,7 @@ class NativeRubyGeometryDeviceTest {
                             InlineBoxColor.Transparent -> Color.TRANSPARENT
                             is InlineBoxColor.Rgb -> Color.parseColor(color.value)
                             is InlineBoxColor.LightDark -> Color.parseColor(color.light)
-                        }, value is InlineBoxBorderEdge.Dotted)
+                        }, value is InlineBoxBorderEdge.Dotted, value is InlineBoxBorderEdge.Dashed)
                     }
                     fun borders(value: InlineBoxBorderEdges) = NativeInlineBoxBorders(border(value.top), border(value.right),
                         border(value.bottom), border(value.left))
