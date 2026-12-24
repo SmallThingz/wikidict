@@ -274,6 +274,18 @@ class AutonymCaptureTests(unittest.TestCase):
 
 
 
+class PaOAutonymTests(unittest.TestCase):
+    def test_autonyms_bind_edition_and_registry(self):
+        config = dict(core=m.BLK_CORE, wiki='blkwiktionary', content_language='blk', date='20261001',
+                      namespace_registry_sha256='997a5fc74c7a99a45e7cdfc7d00c5d568bad35c3a672fdc694c3c3779bbf287b')
+        m.validate_source_identity(config)
+        self.assertEqual(m.CURRENT_SOURCE_PROFILES[m.BLK_CORE], (m.BLK_SOURCE_PROFILE, m.TT_SOURCE_PINS))
+        for changed in (dict(wiki='mywiktionary'), dict(content_language='my'),
+                        dict(date='20260901'), dict(namespace_registry_sha256='0' * 64)):
+            with self.assertRaises(ValueError):
+                m.validate_source_identity({**config, **changed})
+
+
 class CurrentSourceContractTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)

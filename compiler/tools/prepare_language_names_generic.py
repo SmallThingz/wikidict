@@ -236,7 +236,10 @@ FJ_1926_SOURCE_PROFILE = 'cldr-71d6-fj-en-core1926-v1'
 FJ_1926_NAMESPACE_SHA256 = '754e3527169b7eeb2cbb7a55df940938da00130ab8a8dc9c0584e009e03104a5'
 SW_1926_SOURCE_PROFILE = 'cldr-71d6-sw-en-core1926-v1'
 SW_1926_NAMESPACE_SHA256 = '4492e2dfe05a13eab3be6b748b951d0e38fe7a776295f95de6f46a4c6cabc5db'
-CORE_1926_EDITIONS = {SW_1926_SOURCE_PROFILE: ('swwiktionary', 'sw', SW_1926_NAMESPACE_SHA256),
+BLK_1926_SOURCE_PROFILE = 'cldr-71d6-blk-my-en-core1926-v1'
+BLK_1926_NAMESPACE_SHA256 = '997a5fc74c7a99a45e7cdfc7d00c5d568bad35c3a672fdc694c3c3779bbf287b'
+CORE_1926_EDITIONS = {BLK_1926_SOURCE_PROFILE: ('blkwiktionary', 'blk', BLK_1926_NAMESPACE_SHA256),
+                      SW_1926_SOURCE_PROFILE: ('swwiktionary', 'sw', SW_1926_NAMESPACE_SHA256),
                       VEC_SOURCE_PROFILE: ('vecwiktionary', 'vec', VEC_NAMESPACE_SHA256),
                       FJ_1926_SOURCE_PROFILE: ('fjwiktionary', 'fj', FJ_1926_NAMESPACE_SHA256)}
 DEPLOYED_EXTENSION_PROFILES = (*GD_CHR_PROFILES, GV_SOURCE_PROFILE, *CORE_1926_EDITIONS)
@@ -250,6 +253,12 @@ def explicit_source_profile(profile):
                     {**ENGLISH_SOURCE_PATHS, 'cldr-commit.json': None,
                      'cldr-it.json': 'i18n/LanguageNames/it.json', 'cldr-vec.json': 'i18n/LanguageNames/vec.json',
                      'cldr-sw.json': 'i18n/LanguageNames/sw.json'})
+        if profile == BLK_1926_SOURCE_PROFILE:
+            return (VEC_CORE, ['blk'], VEC_CLDR_COMMIT, ('en', 'my'),
+                    {**VEC_SOURCE_PINS, 'cldr-my.json': '862cc549deaa33739cda4e009c1c54838291525ed53064d48d5139a6246ff623'},
+                    {**ENGLISH_SOURCE_PATHS, 'cldr-commit.json': None,
+                     'cldr-it.json': 'i18n/LanguageNames/it.json', 'cldr-vec.json': 'i18n/LanguageNames/vec.json',
+                     'cldr-my.json': 'i18n/LanguageNames/my.json'})
         # The same complete CLDR receipt inventory is verified for both editions.
         # Only the selected locale tables participate in fallback derivation.
         displays, locales = (['fj'], ('en',)) if profile == FJ_1926_SOURCE_PROFILE else (['it', 'vec'], ('en', 'it', 'vec'))
@@ -339,8 +348,8 @@ def explicit_source_tables(root, prefix, sources, profile):
         raise ValueError('Incomplete reviewed CLDR source tree')
     absent_locale = 'tt-cyrl' if profile in TT_PROFILES else 'fj'
     absent_locales = GV_ABSENT_LOCALES if profile == GV_SOURCE_PROFILE else ((absent_locale,) if fj_or_tt else ())
-    if profile == FJ_1926_SOURCE_PROFILE:
-        absent_locales = ('fj',)
+    if profile in (FJ_1926_SOURCE_PROFILE, BLK_1926_SOURCE_PROFILE):
+        absent_locales = (CORE_1926_EDITIONS[profile][1],)
     for locale in absent_locales:
         if any(row.get('path') == f'i18n/LanguageNames/{locale}.json' for row in tree['tree']):
             raise ValueError(f'{locale.upper()} CLDR locale absence not established')

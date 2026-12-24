@@ -60,7 +60,12 @@ GV_CORE = '6f6f13ea53ad573e23fd4b1bad51773039f18b5a'
 GV_SOURCE_PROFILE = 'core-6f6f13-gv-autonyms-v1'
 GV_IDENTITY = ('gvwiktionary', '20261001', 'gv',
                '0108c61ae876d73ab9ae01a63e448f83441eb9ed595b536c038726dae00bd464')
+BLK_CORE = '1926376d4a1eb25801d603d6df59268826efd4bb'
+BLK_SOURCE_PROFILE = 'core-192637-blk-autonyms-v1'
+BLK_IDENTITY = ('blkwiktionary', '20261001', 'blk',
+                '997a5fc74c7a99a45e7cdfc7d00c5d568bad35c3a672fdc694c3c3779bbf287b')
 CURRENT_SOURCE_PROFILES = {
+    BLK_CORE: (BLK_SOURCE_PROFILE, TT_SOURCE_PINS),
     GV_CORE: (GV_SOURCE_PROFILE, TT_SOURCE_PINS),
     CURRENT_CORE: (CURRENT_SOURCE_PROFILE, CURRENT_SOURCE_PINS),
     TT_CORE: (TT_SOURCE_PROFILE, TT_SOURCE_PINS),
@@ -391,6 +396,10 @@ def validate_tt_identity(config):
 
 
 def validate_source_identity(config):
+    if config['core'] == BLK_CORE and (
+            config['wiki'], config['date'], config['content_language'],
+            config['namespace_registry_sha256']) != BLK_IDENTITY:
+        raise ValueError('Unreviewed Pa’O autonym namespace or dump date')
     if config['core'] == GV_CORE and (
             config['wiki'], config['date'], config['content_language'],
             config['namespace_registry_sha256']) != GV_IDENTITY:
