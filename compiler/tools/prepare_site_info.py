@@ -39,6 +39,10 @@ CORE_PROFILES = (CORE, '79b81ba96674efc8a803fc956bc501d347d440d2',
                  '6e76237de1cf29c08427d191f110a2c38c2b4cf9',
                  'd1919ec5e4ebd7b0dea1ff6ea1cb4347a9349ca2')
 SCRIBUNTO = 'b109cb6e5866c13871e308859ef78249b1bd3ea2'
+# WMF9 uses the complete WMF6 API source and unchanged Scribunto leaves.
+# This reviews site-info only. HTTP observations retain their own identities.
+WMF9_SITEINFO_CORE = '1926376d4a1eb25801d603d6df59268826efd4bb'
+WMF9_SITEINFO_SCRIBUNTO = 'cd605dc74041faedf9658e913a0b9c1d4e0ae39f'
 # Abkhazian general/statistics, exact deployment and HTTP observation only.
 AB_STATISTICS_CORE = '1890c5f500f06eb212a67a0588cb36fdbe010f61'
 AB_STATISTICS_SCRIBUNTO = '0d67cf3d21d01c6a1defd4e38848daec1a13fe08'
@@ -229,7 +233,7 @@ def source_pins(core):
     if core in (
             WMF6_SITEINFO_CORE, SELECTED_JPEG_CORE, SD_FIGURE_CORE, ID_FIGURE_CORE, FJ_FIGURE_CORE,
             GD_CHR_STATISTICS_CORE, RW_FIGURE_CORE, AB_STATISTICS_CORE, DV_STATISTICS_CORE,
-            GV_STATISTICS_CORE, GV_FIGURE_CORE, GV_WMF7_FIGURE_CORE):
+            GV_STATISTICS_CORE, GV_FIGURE_CORE, GV_WMF7_FIGURE_CORE, WMF9_SITEINFO_CORE):
         return {**SOURCE_PINS, 'ApiQuerySiteinfo.php': WMF6_SITEINFO_API_SHA256}
     return SOURCE_PINS
 
@@ -283,6 +287,14 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
             or general.get('lang') != language or not reviewed_source(general.get('git-hash'), profile, wiki)):
         raise ValueError('Site-info edition/language/source mismatch')
     core = general.get('git-hash')
+    if core == WMF9_SITEINFO_CORE and (
+            general.get('generator') != 'MediaWiki 1.48.0-wmf.9'
+            or set(result) != set(query(profile)['siprop'].split('|'))
+            or general.get('server') != '//' + urllib.parse.urlsplit(evidence.wiktionary_api(wiki)).netloc
+            or type(general.get('rtl')) is not bool or general.get('case') not in ('case-sensitive', 'first-letter')
+            or not isinstance(raw_sha, str) or not re.fullmatch('[0-9a-f]{64}', raw_sha)
+            or not isinstance(date, str) or not re.fullmatch('[0-9]{8}', date)):
+        raise ValueError('Unreviewed WMF9 site-info observation')
     if core == TT_STATISTICS_CORE and wiki == 'ttwiktionary' and (
             language != 'tt' or profile != PROFILE or (date, raw_sha) != TT_STATISTICS
             or set(result) != {'general', 'statistics'} or general.get('server') != '//tt.wiktionary.org'):
@@ -446,6 +458,7 @@ def file_defaults_observation(core, wiki, profile=FIGURE_PROFILE):
 
 def reviewed_source(core, profile, wiki):
     return (core in CORE_PROFILES or core == WMF6_SITEINFO_CORE
+            or (core == WMF9_SITEINFO_CORE and profile in (PROFILE, FIGURE_PROFILE))
             or (core == GD_CHR_STATISTICS_CORE and profile == PROFILE
                 and isinstance(wiki, str) and wiki in GD_CHR_SITE_STATISTICS)
             or (core == FJ_FIGURE_CORE and wiki == 'fjwiktionary' and profile == PROFILE)
@@ -459,6 +472,8 @@ def reviewed_source(core, profile, wiki):
 
 
 def scribunto_reference(core):
+    if core == WMF9_SITEINFO_CORE:
+        return WMF9_SITEINFO_SCRIBUNTO
     if core in (GV_STATISTICS_CORE, GV_WMF7_FIGURE_CORE):
         return GV_STATISTICS_SCRIBUNTO
     if core == GV_FIGURE_CORE:
@@ -796,7 +811,7 @@ def validate_snapshot(path, wiki=None, date=None, *, file_defaults=False):
     defaults_only = (file_defaults_observation(manifest['core'], manifest['wiki'], manifest['profile']) is not None
                      or (manifest['core'] == SEPTEMBER_EN_CORE and manifest['profile'] == FIGURE_PROFILE))
     if (file_defaults and manifest['profile'] == PROFILE
-            and (manifest['core'] in (GD_CHR_STATISTICS_CORE, DV_STATISTICS_CORE, GV_STATISTICS_CORE)
+            and (manifest['core'] in (GD_CHR_STATISTICS_CORE, DV_STATISTICS_CORE, GV_STATISTICS_CORE, WMF9_SITEINFO_CORE)
                  or (manifest['core'] == TT_STATISTICS_CORE and manifest['wiki'] == 'ttwiktionary'))):
         raise ValueError('Site statistics do not contain file defaults')
     if file_defaults and manifest['core'] == FJ_FIGURE_CORE and manifest['profile'] != FIGURE_PROFILE:

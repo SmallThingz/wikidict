@@ -81,6 +81,66 @@ class SiteInfoCaptureTests(unittest.TestCase):
             'git-hash': s.WMF6_SITEINFO_CORE, 'thumblimits': {'0': 180, '1': 250, '2': 400}})
         self.data['query']['defaultoptions'] = {'thumbsize': 1}
 
+    def wmf9_data(self, wiki, language, figure):
+        data = copy.deepcopy(self.data)
+        general = data['query']['general']
+        general.update({'git-hash': '1926376d4a1eb25801d603d6df59268826efd4bb',
+                        'generator': 'MediaWiki 1.48.0-wmf.9', 'rtl': False, 'case': 'case-sensitive',
+                        'wikiid': wiki, 'lang': language,
+                        'server': '//' + urlsplit(s.evidence.wiktionary_api(wiki)).netloc})
+        if not figure:
+            del data['query']['defaultoptions']
+        return data
+
+    def test_wmf9_source_verifies_distinct_editions_and_profile_evidence(self):
+        self.wmf6_sources()
+        for wiki, language in [('piwiktionary', 'pi'), ('roa_rupwiktionary', 'rup')]:
+            for figure in (False, True):
+                with self.subTest(wiki=wiki, figure=figure):
+                    args = self.args(wiki + str(figure))
+                    args.wiki = wiki
+                    args.figure_defaults = figure
+                    args.namespace_registry = self.root / (wiki + '.tsv')
+                    args.namespace_registry.write_text(
+                        f'# wikidict-namespace-registry-v1\n# wiki\t{wiki}\n# dump-date\t20261001\n'
+                        f'# content-language\t{language}\n')
+                    data = self.wmf9_data(wiki, language, figure)
+                    raw = s.evidence.encoded(data)
+                    result = s.capture(args, transport=lambda *_: (200, {}, raw))
+                    self.assertEqual(result['core'], s.WMF9_SITEINFO_CORE)
+                    self.assertEqual(result['scribunto'], 'cd605dc74041faedf9658e913a0b9c1d4e0ae39f')
+                    snapshot = args.output / s.SNAPSHOT
+                    self.assertEqual(result, s.validate_snapshot(snapshot, wiki, args.date, file_defaults=figure))
+                    self.assertEqual(json.loads(snapshot.read_bytes())['raw_response_sha256'], s.evidence.digest(raw))
+                    if not figure:
+                        with self.assertRaisesRegex(ValueError, 'do not contain file defaults'):
+                            s.validate_snapshot(snapshot, file_defaults=True)
+                    wrong = dict(result, scribunto=s.WMF6_SITEINFO_SCRIBUNTO)
+                    (args.output / s.MANIFEST).write_bytes(s.evidence.encoded(wrong))
+                    self.rebind(args.output)
+                    with self.assertRaisesRegex(ValueError, 'Unreviewed site-info'):
+                        s.verify(args.output)
+
+    def test_wmf9_refuses_crossed_observations_and_incomplete_responses(self):
+        self.wmf6_sources()
+        for field, value in [('generator', 'MediaWiki 1.48.0-wmf.8'), ('server', '//en.wiktionary.org'),
+                             ('git-hash', 'f' * 40), ('wikiid', 'enwiktionary'), ('lang', 'en'),
+                             ('rtl', 0), ('case', 'unsupported')]:
+            with self.subTest(field=field):
+                data = self.wmf9_data('piwiktionary', 'pi', False)
+                data['query']['general'][field] = value
+                with self.assertRaises(ValueError):
+                    s.response(data, 'piwiktionary', 'pi', date='20261001', raw_sha='a' * 64)
+        for figure in (False, True):
+            data = self.wmf9_data('piwiktionary', 'pi', figure)
+            with self.assertRaises(ValueError):
+                s.response(data, 'piwiktionary', 'pi', s.PROFILE if figure else s.FIGURE_PROFILE,
+                           date='20261001', raw_sha='a' * 64)
+            del data['query']['statistics']['users']
+            with self.assertRaisesRegex(ValueError, 'complete site statistics'):
+                s.response(data, 'piwiktionary', 'pi', s.FIGURE_PROFILE if figure else s.PROFILE,
+                           date='20261001', raw_sha='a' * 64)
+
     def test_wmf6_current_bundle_records_actual_core_scribunto_and_defaults(self):
         self.wmf6_sources()
         for figure in (False, True):
