@@ -8,7 +8,8 @@ fn safeId(id:[]const u8) bool {
     for(id)|c| if(!std.ascii.isAlphanumeric(c) and c!='_' and c!='-' and c!='.' and c!=':')return false;
     return true;
 }
-pub fn candidate(source:[]const u8, offset:usize) !?Candidate {
+const Registry = @import("namespace_registry").Registry;
+pub fn candidate(source:[]const u8, offset:usize, catalog: ?*const Registry) !?Candidate {
     if(offset>=source.len)return error.InvalidHeadingProjection;
     const line_end=std.mem.indexOfScalarPos(u8,source,offset,'\n') orelse source.len;
     const line=source[offset..line_end];
@@ -44,7 +45,23 @@ pub fn candidate(source:[]const u8, offset:usize) !?Candidate {
     if(pair.inner_end==tag.end)return error.UncompiledPresentation;
     // The page parser has already recognized this heading. Only invisible
     // controls may follow the closing run. A visible TOC is not a control here.
-    const trailing = std.mem.trim(u8, line[pair.end..], " \t\r");
+    // Unescaped, unsorted category membership is invisible. Bind the
+    // entire suffix to the owner's provenance and projection checks.
+    var owner_end = pair.end;
+    var trailing = std.mem.trimStart(u8, line[owner_end..], " \t\r");
+    while (std.mem.startsWith(u8, trailing, "[[")) {
+        const ns = catalog orelse return error.UncompiledPresentation;
+        const link = syntax.balanced(trailing, 0) orelse return error.UncompiledPresentation;
+        const target = std.mem.trim(u8, trailing[2..link.inner_end], " \t");
+        if (target.len == 0 or target[0] == ':' or
+            std.mem.indexOfAny(u8, target, "[]{}<>&#|\r\n") != null) return error.UncompiledPresentation;
+        const resolved = ns.ofTitle(target);
+        if (resolved.id != 14 or std.mem.trim(u8, resolved.text, " \t").len == 0)
+            return error.UncompiledPresentation;
+        owner_end = line.len - trailing.len + link.end;
+        trailing = std.mem.trimStart(u8, trailing[link.end..], " \t");
+    }
+    trailing = std.mem.trimEnd(u8, trailing, " \t\r");
     var close: usize = 0;
     while (close < trailing.len and trailing[close] == '=') close += 1;
     const suffix = trailing[0..close];
@@ -68,14 +85,14 @@ pub fn candidate(source:[]const u8, offset:usize) !?Candidate {
             std.mem.trim(u8,child.attrs," \t\r").len!=0 or child.self_closing)return error.UncompiledPresentation;
         cursor=child.end;
     }
-    return .{.id=id,.opening=offset,.end=offset+pair.end};
+    return .{.id=id,.opening=offset,.end=offset+owner_end};
 }
 /// items come from the normal complete-page heading parser. Resolve exact
 /// author IDs once before projected records; duplicate spellings are not renamed.
-pub fn assign(a:A,source:Text,items:anytype) !void {
+pub fn assign(a:A,source:Text,items:anytype, catalog: ?*const Registry) !void {
     const selected=try a.alloc(?Candidate,items.len);defer a.free(selected);
     var count:usize=0;
-    for(items,selected)|item,*slot|{slot.*=try candidate(source.bytes,item.source_offset);if(slot.*!=null)count+=1;}
+    for(items,selected)|item,*slot|{slot.*=try candidate(source.bytes,item.source_offset,catalog);if(slot.*!=null)count+=1;}
     if(count==0)return;
     if(source.unknown or source.lost_missing_range)return error.UncompiledPresentation;
     // Complete known coordinates may belong to unrelated body text. The exact
@@ -94,6 +111,27 @@ pub fn assign(a:A,source:Text,items:anytype) !void {
         if(tag.attr("id")!=null){
             var owned=false;
             for(selected)|value|if(value)|v|{if(v.opening==pos)owned=true;};
+            // An explicit HTML heading already occupies its own anchor.
+            // Match the physical colon-heading body selected by headingColonListBody
+            // and the actual emitted ID. Other ID owners remain unproved.
+            const prefix = "__NOEDITSECTION__\n:";
+            const id = tag.attr("id").?;
+            if (!owned and tag.is("h4") and !tag.closing and !tag.self_closing and
+                safeId(id) and tag.attrs.len == id.len + 6 and
+                std.mem.startsWith(u8, tag.attrs, " id=\"") and tag.attrs[tag.attrs.len - 1] == '"' and
+                std.mem.startsWith(u8, source.bytes[tag.end..], prefix))
+            {
+                const body = tag.end + prefix.len;
+                for (items) |item| {
+                    if (item.source_offset == body and std.mem.eql(u8, item.anchor, id)) {
+                        const owner = try @import("missing_dependency").slice(a, source, pos, body);
+                        if (owner.unknown or owner.lost_missing_range or owner.ranges.len != 0)
+                            return error.UncompiledPresentation;
+                        owned = true;
+                        break;
+                    }
+                }
+            }
             if(!owned)return error.UncompiledPresentation;
         }
     }
