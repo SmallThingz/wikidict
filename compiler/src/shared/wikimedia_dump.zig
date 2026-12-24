@@ -514,6 +514,34 @@ fn confirmedRevisionText(page: *const PageView, rev: []const u8, tag: []const u8
         .{ .ns = "0", .id = "4715", .revision = "25953", .reported = 23, .length = 24,
             .revision_hash = 0x2375ebf50eaefab0f627d6e28efb35fad95cd020,
             .text_hash = "a6d601c62b3c408014a56c3a9997f7141435f108012cdda016239c4512677d6f" },
+        // uk.wiktionary.org/w/api.php?action=query&prop=revisions&revids=532374
+        .{ .ns = "0", .id = "79179", .revision = "532374", .reported = 988, .length = 986,
+            .revision_hash = 0x0f553c712d044c88c3a8b6cf8716c25dedb8ede2,
+            .text_hash = "9438d6e12e41300893521cb6f0cf3ae02a3aaaa5a6490e2f889091d6601e281e" },
+        // et.wiktionary.org/w/api.php?action=query&prop=revisions&revids=58938
+        .{ .ns = "10", .id = "5294", .revision = "58938", .reported = 28, .length = 29,
+            .revision_hash = 0xc60adfe6bd8dd6c4bccccbcab639fbf184dbc792,
+            .text_hash = "eea5b597f13822938b6e793e0649497557ea557ae56339d7fb3ae59d32398268" },
+        // ar.wiktionary.org/w/api.php?action=query&prop=revisions&revids=362352
+        .{ .ns = "4", .id = "926", .revision = "362352", .reported = 232, .length = 233,
+            .revision_hash = 0xf7c199c8215b460725d2d6f6e1293a8eabb23439,
+            .text_hash = "275613757136f01ed273fabaf86642ed9f65a13b924304f8e57dfe36efd0fc40" },
+        // ar.wiktionary.org/w/api.php?action=query&prop=revisions&revids=362353
+        .{ .ns = "4", .id = "928", .revision = "362353", .reported = 232, .length = 233,
+            .revision_hash = 0xf7c199c8215b460725d2d6f6e1293a8eabb23439,
+            .text_hash = "275613757136f01ed273fabaf86642ed9f65a13b924304f8e57dfe36efd0fc40" },
+        // bg.wiktionary.org/w/api.php?action=query&prop=revisions&revids=32740
+        .{ .ns = "10", .id = "615", .revision = "32740", .reported = 7034, .length = 6937,
+            .revision_hash = 0x096621aa370d9c075326e2d5ffa1aea519a155e1,
+            .text_hash = "25554a126e805c9b6081216bebd7a102e69dc622e19853a4032461ff661b2a67" },
+        // ta.wiktionary.org/w/api.php?action=query&prop=revisions&revids=2920
+        .{ .ns = "10", .id = "588", .revision = "2920", .reported = 196153, .length = 192491,
+            .revision_hash = 0x6489cb312612654be102091ec9076a105755f103,
+            .text_hash = "45ae9a2355901e7900221fdfb981e0d517c1eec99a4b41afd76d750f2a683597" },
+        // ta.wiktionary.org/w/api.php?action=query&prop=revisions&revids=3101
+        .{ .ns = "10", .id = "769", .revision = "3101", .reported = 298142, .length = 298139,
+            .revision_hash = 0xcd14bb18b0e259c46c2d976bdb8134e843867f64,
+            .text_hash = "57681ab2c49a49c645c9a86d5193446454aed79dca681f7c7de3f4f7c03ddb95" },
     };
     for (receipts) |row| {
         if (size != row.reported or decoded != row.length or expected != row.revision_hash or
