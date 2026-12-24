@@ -1288,7 +1288,8 @@ def validate_missing_figure_style_token(block, *, caption_bare_br=False):
                     caption_brackets -= 1
                     caption_ambiguous = caption_ambiguous or caption_brackets < 0
             at += 1
-    if depth != 0 or last_pipe is None or not block[last_pipe + 1:-2].strip():
+    explicit_empty = caption_bare_br and block.count(b'|') == 2 and block.endswith(b'|thumb|]]')
+    if depth != 0 or last_pipe is None or (not explicit_empty and not block[last_pipe + 1:-2].strip()):
         raise ValueError('Missing Figure styles require a complete caption')
     if caption_bare_br and b'<br>' in block[:last_pipe + 1]:
         raise ValueError('Missing Figure BR cannot occur in target or options')

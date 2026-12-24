@@ -42,9 +42,20 @@ pub fn candidate(source:[]const u8, offset:usize) !?Candidate {
     if(ids!=1 or classes>1)return error.UncompiledPresentation;
     const pair=syntax.matchingTag(line,tag) orelse return error.UncompiledPresentation;
     if(pair.inner_end==tag.end)return error.UncompiledPresentation;
-    const suffix=std.mem.trim(u8,line[pair.end..]," \t\r");
+    // The page parser has already recognized this heading. Only invisible
+    // controls may follow the closing run. A visible TOC is not a control here.
+    const trailing = std.mem.trim(u8, line[pair.end..], " \t\r");
+    var close: usize = 0;
+    while (close < trailing.len and trailing[close] == '=') close += 1;
+    const suffix = trailing[0..close];
+    var rest = std.mem.trimStart(u8, trailing[suffix.len..], " \t");
+    while (rest.len != 0) {
+        const end = syntax.behaviorSwitchEnd(rest, 0) orelse return error.UncompiledPresentation;
+        if (!std.ascii.eqlIgnoreCase(rest[0..end], "__NOTOC__") and
+            !std.ascii.eqlIgnoreCase(rest[0..end], "__NOEDITSECTION__")) return error.UncompiledPresentation;
+        rest = std.mem.trimStart(u8, rest[end..], " \t");
+    }
     if(suffix.len==0 or suffix.len>6)return error.UncompiledPresentation;
-    for(suffix)|c|if(c!='=')return error.UncompiledPresentation;
     const begin=std.mem.lastIndexOfScalar(u8,source[0..offset],'\n');
     const prefix=std.mem.trim(u8,source[(if(begin)|p|p+1 else 0)..offset]," \t");
     if(!std.mem.eql(u8,prefix,suffix))return error.UncompiledPresentation;

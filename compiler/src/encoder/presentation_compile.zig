@@ -779,7 +779,19 @@ fn generatedLabelSlice(original: Span, text: []const u8) Error!Span {
 
 // Build-only immutable authority. Loading validates IO/source identities; a
 // lookup retains no request bytes and has only allocation failure to propagate.
+// A plain alt option can supply the visible broken-file label while the
+// anchor keeps its own title. The native observation also checks both aliases.
+pub fn emptyMissingThumbnailAlt(options: []const u8) ?[]const u8 {
+    const prefix = "thumb|alt=";
+    if (!std.mem.startsWith(u8, options, prefix)) return null;
+    const value = options[prefix.len..];
+    if (value.len == 0 or std.mem.trim(u8, value, " ").len != value.len or std.mem.indexOfAny(u8, value, "|[]{}<>&'") != null) return null;
+    for (value) |byte| if (byte < 0x20 or byte == 0x7f) return null;
+    return value;
+}
+
 pub const MissingFigureObservation = struct {
+    anchor_title: ?[]const u8 = null,
     label: []const u8,
     href: []const u8,
     data_width: u32,
@@ -7127,6 +7139,31 @@ fn topEdgeWithCircle(owner: Span, group: presentation_types.InlineBoxGroup(Span)
     return true;
 }
 
+// The box renderer requires a single layout direction. An unpadded
+// background covering exactly one ordinary bold word can instead be
+// painted directly on that run, preserving native paragraph bidi ordering.
+fn staticRtlPaintRun(owner: Span, body: []const u8) ?Span {
+    const box = owner.inline_box_group orelse return null;
+    if (!staticInlineFrame(owner, box.*) or owner.background == null or box.spans.len != 1 or
+        owner.tooltip != null or owner.explanation.len != 0 or !staticInlineOrdinarySpan(owner) or
+        !std.mem.startsWith(u8, body, "<b>") or !std.mem.endsWith(u8, body, "</b>") or body.len <= 7) return null;
+    inline for (.{ "top", "right", "bottom", "left" }) |edge| if (@field(box.padding, edge).value != 0) return null;
+    var leaf = box.spans[0];
+    if (!plainStaticBoxText(leaf) or leaf.inline_box_group != null or leaf.provenance != .parsed or
+        !leaf.flags.bold or leaf.generated_diagnostic or leaf.generated_link != null or leaf.external_literal_parameter != null or
+        !presentation_types.validRubyChild(leaf) or !std.mem.eql(u8, body[3 .. body.len - 4], leaf.text) or
+        !Renderer.sameFigurePreparationValue(leaf.foreground, owner.foreground)) return null;
+    var basis = owner;
+    basis.flags.bold = true;
+    leaf.background = owner.background;
+    if (!inlineBoxWireMetricEqual(basis, leaf)) return null;
+    var scan: StaticInlineTextScan = .{ .allow_rtl_siblings = true };
+    scan.text(leaf.text) catch return null;
+    var it = (std.unicode.Utf8View.init(leaf.text) catch return null).iterator();
+    while (it.nextCodepoint()) |cp| if (@import("unicode_bidi.zig").strongDirection(cp) != .rtl) return null;
+    return leaf;
+}
+
 fn staticDottedTextLabel(owner: Span, box: presentation_types.InlineBoxGroup(Span)) bool {
     if (owner.kind != .text or owner.target.len != 0 or box.radius != null or box.overlays.len != 0 or
         box.spans.len != 1 or box.spans[0].kind != .text or box.spans[0].target.len != 0 or
@@ -7568,7 +7605,9 @@ pub const Renderer = struct {
         if (proof.styles != self.context.table_styles or selected.scope.page_styles != proof.styles or
             proof.root != selected.scope.page_style_root or proof.source.ptr != selected.selected.ptr or
             proof.source.len != selected.selected.len or proof.operations.len == 0 or proof.operations.len > 64 or
-            !wikiClassContains(selected.selected, token) or options.len == 0 or syntax.delimiter(options, "|", 0) != null) return false;
+            !wikiClassContains(selected.selected, token) or options.len == 0 or
+            (syntax.delimiter(options, "|", 0) != null and !std.mem.eql(u8, options, "thumb|") and
+            emptyMissingThumbnailAlt(options) == null)) return false;
         const start = @intFromPtr(token.ptr) - @intFromPtr(selected.selected.ptr);
         var found: usize = 0;
         for (proof.operations) |operation| {
@@ -7699,7 +7738,7 @@ pub const Renderer = struct {
         const caption_style = observedFigureTextStyle(frame.caption_font, frame.caption_foreground) orelse return self.figureUnavailableAt("observed_missing.caption_font", tracked.bytes, 0, 0);
         var label_style = observedFigureTextStyle(geometry.label.font, geometry.label.foreground) orelse return self.figureUnavailableAt("observed_missing.label_font", tracked.bytes, 0, 0);
         label_style.kind = .external_link; label_style.target = missing.href;
-        label_style.tooltip = missing.label; label_style.tooltip_set = true;
+        label_style.tooltip = missing.anchor_title orelse missing.label; label_style.tooltip_set = true;
         const wrapper = computed.layout.wrapper;
         const margins = wrapper.margin_values orelse return self.figureUnavailableAt("observed_missing.wrapper", tracked.bytes, 0, 0);
         const zero: presentation_types.StyleLength = .{ .unit = .px, .value = 0 };
@@ -9436,8 +9475,10 @@ pub const Renderer = struct {
                 _ = (query.figureBlockSourceOptions(node.text, file) catch return null) orelse return null;
             } else if (format != .thumbnail or !self.observedEmptyMissingCaption(selected, original_token, node.text)) return null;
             const mapped = emptyCaptionMappedWithToken(token, caption, original_token) orelse return null;
-            if (mapped.ptr != node.text.ptr) return null;
-            return .{ .source = selected.selected, .token = original_token, .caption = node.text[0..0],
+            const expected = if (layout_kind != .block_media and std.mem.eql(u8, node.text, "thumb|"))
+                node.text[node.text.len..] else node.text[0..0];
+            if (mapped.ptr != expected.ptr) return null;
+            return .{ .source = selected.selected, .token = original_token, .caption = expected,
                 .file = file, .format = format, .options = node.text, .layout_kind = layout_kind };
         }
         if (layout_kind == .block_media) return null;
@@ -14900,6 +14941,18 @@ pub const Renderer = struct {
         }
         trace_stage = "first_validation";
         if (emitted.inline_box_group != interval or !staticInlineFrame(emitted, interval.*)) return error.UncompiledPresentation;
+        if (self.textPaintProfile() == null and !tracked.unknown and !source.unknown and
+            !source.lost_missing_range and source.ranges.len == 0 and source.generated_source == null and
+            htmlNestedAttributes(tag.attrs, &.{ "style", "class" }))
+        {
+            if (staticRtlPaintRun(emitted, body)) |run| {
+                self.spans.items[before] = run;
+                self.a.destroy(interval);
+                self.a.free(children);
+                trace_stage = "accepted";
+                return true;
+            }
+        }
         var text_scan: StaticInlineTextScan = .{};
         var remaining = presentation_types.max_presentation_items;
         trace_stage = "text_scan";
@@ -19339,7 +19392,9 @@ pub const Renderer = struct {
                     !std.mem.eql(u8, &source_context.namespace_sha256, &namespaces.source_sha256) or
                     chosen != .thumbnail or (horizontal != null and !std.mem.eql(u8, horizontal.?, "img_right") and !observed_center and !observed_left) or image.height_px != null or
                     ((observed_center or observed_left or (observed_right and missing.link_paint == null)) and image.width_px == null and !observed_style) or
-                    alt != null or image.border or image.svg_language != null or upright_present or width_option_count > 1 or
+                    (alt != null and !(observed_style and observed_default and caption.len == 0 and missing.anchor_title != null and
+                    std.mem.eql(u8, alt.?, missing.label) and std.mem.eql(u8, emptyMissingThumbnailAlt(raw) orelse "", missing.label))) or
+                    image.border or image.svg_language != null or upright_present or width_option_count > 1 or
                     missing.data_width == 0 or missing.data_width > 16_777_216 or
                     missing.data_width != missing_width or
                     missing.label.len == 0 or !safeUrl(missing.href) or unresolvedExternalActionTarget(missing.href)) return self.figureUnavailable();
@@ -55984,6 +56039,33 @@ test "dotted inline label retains upright owner italic child help cursor and nei
     defer profile.deinit();
     var positioned: Renderer = .{ .a = a, .context = .{ .table_styles = &profile, .text_paint_styles = &profile } };
     try std.testing.expectError(error.UncompiledPresentation, positioned.renderBody(annotation));
+}
+
+test "static background on one Arabic bold word preserves text paint and native bidi through codec" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var renderer: Renderer = .{ .a = a, .context = .{}, .content_root = .parser_output };
+    const opening = "<span class='example-select' style='background-color:#EDF0FF'>";
+    const blocks = try renderer.renderBody("Гарәп имләсе: " ++ opening ++ "<b>حال</b></span>");
+    var found = false;
+    for (blocks[0].spans) |span| if (std.mem.eql(u8, span.text, "حال")) {
+        try std.testing.expect(span.flags.bold and span.inline_box_group == null);
+        try std.testing.expect(std.ascii.eqlIgnoreCase(span.background.?, "#edf0ff"));
+        try std.testing.expectEqualStrings("example-select", span.classes);
+        found = true;
+    };
+    try std.testing.expect(found);
+    const stored = try FormattingScopeTest.encode(a, &renderer, blocks);
+    const codec = @import("blob_encoder").presentation_codec;
+    const bytes = try codec.encodeAlloc(a, stored);
+    const decoded = try codec.decodeAlloc(a, bytes, "formatting scope", .language, .{ .heading = "English", .code = "en" });
+    try std.testing.expectEqualDeep(stored, decoded);
+    for ([_][]const u8{ opening ++ "<b>حالx</b></span>", opening ++ "<b>حال</b> text</span>",
+        "<span style='background-color:#EDF0FF;padding-left:2px'><b>حال</b></span>" }) |bad| {
+        var other: Renderer = .{ .a = a, .context = .{}, .content_root = .parser_output };
+        try std.testing.expectError(error.UncompiledPresentation, other.renderBody(bad));
+    }
 }
 
 test "native inline box refuses invented empty child ownership and unsupported native contents" {

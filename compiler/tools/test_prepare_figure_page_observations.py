@@ -25,6 +25,17 @@ def mutate(raw, change):
 
 
 class SourceLinkBoundaryTest(unittest.TestCase):
+    def test_v11_explicit_empty_thumbnail_caption(self):
+        validate = observed.validate_missing_figure_style_token
+        token = b'[[File:Example.jpg|thumb|]]'
+        validate(token, caption_bare_br=True)
+        with self.assertRaises(ValueError):
+            validate(token)
+        for options in (b'thumb||', b'thumb|right|', b'thumb| ', b'right|'):
+            with self.assertRaises(ValueError):
+                validate(b'[[File:Example.jpg|' + options + b']]', caption_bare_br=True)
+
+
     def test_telaio_nested_caption_keeps_outer_suffix_and_byte_offsets(self):
         # Exact retained token; the historical first-]] lookup stopped at189.
         token = (b'[[File:TRANSPORT SENEGAL USINE SENBUS 17.jpg|thumb|upright|'

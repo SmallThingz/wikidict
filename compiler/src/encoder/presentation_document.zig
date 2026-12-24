@@ -17662,6 +17662,19 @@ test "dated Zhuang inner author destination preserves generated heading and firs
         try std.testing.expectEqual(@as(usize,if(i==0)1 else 0),found);
     }
 }
+test "heading content destination keeps authored id before invisible switches" {
+    const owner = "=<div id='toc' class='toccolours'>[[Wiktionary:Alemán|Alemán]] <small>Deutsch</small></div>";
+    const good = owner ++ "=__NOTOC__ __NOEDITSECTION__\n";
+    const found = (try @import("heading_content_destinations.zig").candidate(good, 1)) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("toc", found.id);
+    try std.testing.expectEqual(owner.len, found.end);
+    for ([_][]const u8{ "==__NOTOC__", "=__TOC__", "=__UNKNOWN__", "=__NOTOC__ visible", "=__NOTOC__=", "__NOTOC__" }) |tail| {
+        const bad = try std.mem.concat(std.testing.allocator, u8, &.{owner, tail});
+        defer std.testing.allocator.free(bad);
+        try std.testing.expectError(error.UncompiledPresentation, @import("heading_content_destinations.zig").candidate(bad, 1));
+    }
+}
+
 test "heading content destination refuses unproved owner collision taint and projection changes" {
     var arena=std.heap.ArenaAllocator.init(std.testing.allocator);defer arena.deinit();const a=arena.allocator();
     const good="=<div id='toc' class='toccolours'><big>[[French]]</big></div>=\n# value";

@@ -1543,9 +1543,12 @@ fn figureStyleFlowSourceProofsWithNative(a: A, ns: *const namespaces.Registry, s
         if (options_start < range.start or options_start + node.text.len > range.end or std.mem.indexOfAny(u8, node.text, if (ready_caption or v11_missing_caption) "{}\r\n" else "{}<>\r\n") != null) return invalid;
         var caption_at: usize = 0;
         while (syntax.delimiter(node.text, "|", caption_at)) |separator| caption_at = separator + 1;
-        const empty_caption = v11_missing_caption and caption_at == 0;
+        const alt_label = if (v11_missing_caption) compiler.emptyMissingThumbnailAlt(node.text) else null;
+        if (alt_label != null) caption_at = 0;
+        const explicit_empty = v11_missing_caption and equal(node.text, "thumb|");
+        const empty_caption = v11_missing_caption and (caption_at == 0 or explicit_empty);
         const option_end = if (empty_caption) node.text.len else caption_at;
-        if ((!empty_caption and caption_at == 0) or std.mem.trim(u8, node.text[caption_at..], " \t\r\n").len == 0 or
+        if ((!empty_caption and caption_at == 0) or (!explicit_empty and std.mem.trim(u8, node.text[caption_at..], " \t\r\n").len == 0) or
             std.mem.indexOf(u8, node.text[0..option_end], "[[") != null or
             (v11_missing_caption and std.mem.indexOfAny(u8, node.text[0..option_end], "<>") != null)) return invalid;
         if (ready_caption) {
@@ -1558,7 +1561,7 @@ fn figureStyleFlowSourceProofsWithNative(a: A, ns: *const namespaces.Registry, s
         const observed_file = if (ready_native) |native| try readyFigureCanonicalFile(a, ns, native.files, canonical) else null;
         for (proofs[0..index]) |old| if (equal(old.observed_canonical_file orelse old.canonical_file, observed_file orelse canonical)) return invalid;
         proof.* = .{ .range = range, .canonical_file = canonical, .observed_canonical_file = observed_file, .options_start = options_start,
-            .options_end = options_start + node.text.len, .caption_start = options_start + caption_at, .empty_caption = empty_caption, .v11_missing_left = v11_missing_caption };
+            .options_end = options_start + node.text.len, .caption_start = options_start + caption_at, .empty_caption = empty_caption, .alt_label = alt_label, .v11_missing_left = v11_missing_caption };
     }
     if (ready_caption and !mixed_caption and ready_native == null) return invalid;
     var complete_missing_figures = !ready_caption;
@@ -1751,7 +1754,8 @@ fn figureStyleMissingCandidatesIn(a: A, ns: *const namespaces.Registry, html: []
             frame.first_child != anchor_index or frame.tag.end != anchor.start or anchor.tag.end != media.start) return invalid;
         const missing = if (current_literal or normal_missing)
             try observedParsoidMissingContent(a, ns, proof.canonical_file, html, media.start, media.tag, media.attributes, anchor.tag, anchor.attributes, frame.attributes, proof.v11_missing_left, normal_missing)
-        else try observedMissingContentIn(a, html, media.start, media.tag, media.attributes, anchor.tag, anchor.attributes, frame.attributes, proof.v11_missing_left);
+        else try observedMissingContentChecked(a, html, media.start, media.tag, media.attributes, anchor.tag, anchor.attributes,
+            frame.attributes, proof.v11_missing_left, false, false, proof.alt_label);
         if (missing.left) {
             // This exact observed opening is local occurrence custody only.
             // The compiler still requires its complete observed style operation.
@@ -2386,6 +2390,7 @@ pub const SelectedPage = struct {
         const observed = if (occurrence.missing_content) |*value| value else return null;
         const anchor_inventory = if (occurrence.anchor) |*value| value else return null;
         return .{ .label = observed.label, .href = observed.href, .data_width = observed.data_width,
+            .anchor_title = if (occurrence.missing_empty_caption) anchor_inventory.get("title") else null,
             .yi_missing_style = occurrence.yi_missing_style,
             .link_paint = if (observed.paint_root_proven) self.missing_link_paint else null,
             .anchor_attributes = .{ .ctx = anchor_inventory, .get = Inventory.presence },
@@ -2484,6 +2489,7 @@ const FigureStyleProof = struct {
     block_preferred_width: ?u32 = null,
     v11_trailing_clear: bool = false,
     v11_missing_left: bool = false,
+    alt_label: ?[]const u8 = null,
     normal_missing_font_size: ?[]const u8 = null,
     observed_missing_left_opening: ?[]const u8 = null,
     v11_newline_links: []const V11SourceNewlineLink = &.{},
@@ -9121,7 +9127,7 @@ fn observedMissingContent(a: A, html: []const u8, tag_at: usize, tag: syntax.Tag
 }
 
 fn observedMissingContentIn(a: A, html: []const u8, tag_at: usize, tag: syntax.Tag, element: Inventory, anchor_tag: syntax.Tag, anchor: Inventory, figure: Inventory, allow_left: bool) !ObservedMissing {
-    return observedMissingContentChecked(a, html, tag_at, tag, element, anchor_tag, anchor, figure, allow_left, false, false);
+    return observedMissingContentChecked(a, html, tag_at, tag, element, anchor_tag, anchor, figure, allow_left, false, false, null);
 }
 
 fn currentLiteralMissingId(attributes: Inventory) ![]const u8 {
@@ -9172,11 +9178,11 @@ fn observedParsoidMissingContent(a: A, ns: *const namespaces.Registry, file: []c
     const href = try std.mem.concat(a, u8, &.{ "/wiki/", resource[2..] });
     if (!equal((try fileHref(a, ns, href)) orelse return invalid, file) or
         !equal((try missingAnchorFile(a, ns, anchor)) orelse return invalid, file)) return invalid;
-    return observedMissingContentChecked(a, html, tag_at, tag, element, anchor_tag, anchor, figure, allow_left, true, normal_missing);
+    return observedMissingContentChecked(a, html, tag_at, tag, element, anchor_tag, anchor, figure, allow_left, true, normal_missing, null);
 }
 
 fn observedMissingContentChecked(a: A, html: []const u8, tag_at: usize, tag: syntax.Tag, element: Inventory,
-    anchor_tag: syntax.Tag, anchor: Inventory, figure: Inventory, allow_left: bool, current_literal: bool, normal_missing: bool) !ObservedMissing
+    anchor_tag: syntax.Tag, anchor: Inventory, figure: Inventory, allow_left: bool, current_literal: bool, normal_missing: bool, alt_label: ?[]const u8) !ObservedMissing
 {
     const figure_class = figure.get("class") orelse "";
     const default_left = normal_missing and allow_left and equal(figure_class, "mw-default-size mw-halign-left");
@@ -9198,7 +9204,8 @@ fn observedMissingContentChecked(a: A, html: []const u8, tag_at: usize, tag: syn
     const anchor_close = syntax.tagAt(html, after) orelse return invalid;
     if (!anchor_close.closing or !anchor_close.is("a") or std.mem.trim(u8, anchor_close.attrs, " \t\r\n").len != 0) return invalid;
     const label = try decodedAttribute(a, html[tag.end..text_end]);
-    if (label.len == 0 or !equal(label, anchor.get("title") orelse return invalid)) return invalid;
+    const title = anchor.get("title") orelse return invalid;
+    if (label.len == 0 or !equal(label, alt_label orelse title)) return invalid;
     for (label) |byte| if (byte < 0x20 or byte == 0x7f) return invalid;
     const href = anchor.get("href") orelse return invalid;
     const host_at: usize = if (std.mem.startsWith(u8, href, "https://")) 8 else if (std.mem.startsWith(u8, href, "//")) 2 else return invalid;
@@ -9262,8 +9269,16 @@ fn missingThumbnailOptionsForOccurrence(registry: *const namespaces.image_option
     const observed = occurrence.missing_content orelse return false;
     if (!occurrence.missing_empty_caption) return missingThumbnailOptionsForObservation(registry, options, observed);
     if (!observed.default_size or observed.right or observed.centered or observed.left) return false;
-    // A single registered thumbnail option has no caption, dimensions or extra
-    // action. The operation proof above independently checked the empty FIGCAPTION.
+    // The operation proof independently checked the empty FIGCAPTION.
+    if (equal(options, "thumb|") or compiler.emptyMissingThumbnailAlt(options) != null) {
+        if (!equal(options, occurrence.original_options)) return false;
+        const thumb = registry.match("thumb", .image) orelse return false;
+        if (!equal(thumb.id, "img_thumbnail") or thumb.value != null) return false;
+        if (equal(options, "thumb|")) return true;
+        const alt = registry.match(options["thumb|".len..], .image) orelse return false;
+        return equal(alt.id, "img_alt") and equal(alt.value orelse return false, observed.label);
+    }
+    if (compiler.emptyMissingThumbnailAlt(occurrence.original_options) != null or equal(occurrence.original_options, "thumb|")) return false;
     const option = registry.match(std.mem.trim(u8, options, " \t\r\n"), .image) orelse return false;
     return equal(option.id, "img_thumbnail") and option.value == null;
 }
@@ -9542,14 +9557,16 @@ fn observedImagesWithServedPaintFailureMode(a: A, ns: *const namespaces.Registry
                     if (!occurrence.missing_content or !equal(file, occurrence.canonical_file)) continue;
                     const opening = html[stack[depth - 2].start..stack[depth - 2].tag.end];
                     var left_proofs: usize = 0;
+                    var alt_label: ?[]const u8 = null;
                     for (missing_operations) |proof| if (proof.v11_missing_left and proof.range.media_kind == .missing and
                         proof.range.start == occurrence.start and proof.range.end == occurrence.end and equal(proof.canonical_file, file)) {
+                        if (proof.empty_caption and proof.candidates.len != 0) alt_label = proof.alt_label;
                         if (proof.observed_missing_left_opening) |known| if (known.ptr == opening.ptr and known.len == opening.len) { left_proofs += 1; };
                     };
                     var observed = if (current_literal)
                         try observedCurrentLiteralMissingContent(a, ns, occurrence.canonical_file, html, at, tag, inv, stack[depth - 1].tag, anchor, stack[depth - 2].attributes, left_proofs == 1)
-                    else try observedMissingContentIn(a, html, at, tag, inv, stack[depth - 1].tag, anchor, stack[depth - 2].attributes,
-                            left_proofs == 1 or captured_yi_missing);
+                    else try observedMissingContentChecked(a, html, at, tag, inv, stack[depth - 1].tag, anchor, stack[depth - 2].attributes,
+                            left_proofs == 1 or captured_yi_missing, false, false, alt_label);
                     // Only the complete observed ParserOutput root directly
                     // owns this Figure. A wrapper can reset inherited theme
                     // variables (.notheme/.skin-invert), so it cannot borrow
@@ -22350,6 +22367,16 @@ test "v11 ordinary Missing selection binds the actual empty caption before rende
     try std.testing.expectEqualStrings("Αρχείο:Προφοραα", missing.label);
     try std.testing.expectEqual(@as(u32, 180), missing.data_width);
     try std.testing.expect(std.mem.indexOf(u8, missing.href, "Special:UploadWizard") != null);
+    var explicit = occurrence.*;
+    explicit.original_options = "thumb|";
+    try std.testing.expect(missingThumbnailOptionsForOccurrence(&images, "thumb|", explicit));
+    try std.testing.expect(!missingThumbnailOptionsForOccurrence(&images, "thumb", explicit));
+    explicit.original_options = "thumb|alt=Gwanda mai zaƙi";
+    try std.testing.expect(!missingThumbnailOptionsForOccurrence(&images, explicit.original_options, explicit));
+    explicit.missing_content.?.label = "Gwanda mai zaƙi";
+    try std.testing.expect(missingThumbnailOptionsForOccurrence(&images, explicit.original_options, explicit));
+    for ([_][]const u8{ "thumb|alt=", "thumb|alt=Gwanda|", "thumb|alt=[[Gwanda]]", "thumb|alt= Gwanda" }) |bad|
+        try std.testing.expect(compiler.emptyMissingThumbnailAlt(bad) == null);
     var denied = occurrence.*; denied.missing_empty_caption = false;
     try std.testing.expect(!missingThumbnailOptionsForOccurrence(&images, occurrence.original_options, denied));
     denied = occurrence.*; denied.missing_content.?.default_size = false;
