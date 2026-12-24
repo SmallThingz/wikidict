@@ -974,6 +974,20 @@ pub fn figureObservationBlockOptionsAlloc(a: A, raw: []const u8, file: []const u
 pub const FigureCaptionSourceKind = enum { italic, bold, span, line_break, link, font };
 pub const PlainFontCaption = struct { opening: []const u8, size: []const u8, text: []const u8 };
 
+// The native File parser still has to select this same caption, and the
+// observed operation compares the complete original options byte for byte.
+pub fn leadingThumbnailCaption(options: []const u8) ?[]const u8 {
+    const separator = "|thumb|";
+    const at = std.mem.indexOf(u8, options, separator) orelse return null;
+    const text = options[0..at];
+    if (text.len == 0 or text.len > 4096 or std.mem.trim(u8, text, " ").len != text.len) return null;
+    for (text) |byte| if (!std.ascii.isAlphabetic(byte) and byte != ' ') return null;
+    const width = options[at + separator.len ..];
+    if (width.len < 3 or width.len > 6 or width[0] == '0' or !std.mem.endsWith(u8, width, "px")) return null;
+    for (width[0 .. width.len - 2]) |byte| if (!std.ascii.isDigit(byte)) return null;
+    return text;
+}
+
 pub fn figureObservationPlainFontCaption(caption: []const u8) ?PlainFontCaption {
     const tag = syntax.tagAt(caption, 0) orelse return null;
     if (!tag.is("font") or tag.closing or tag.self_closing or tag.html_pre or tag.end >= caption.len) return null;
@@ -9586,7 +9600,11 @@ pub const Renderer = struct {
         if (!wikiClassContains(original_token, original_caption)) return null;
         var last: usize = 0;
         while (syntax.delimiter(node.text, "|", last)) |separator| last = separator + 1;
-        if (last == 0 or original_caption.ptr != node.text[last..].ptr or original_caption.len != node.text.len - last) return null;
+        if (last == 0 or original_caption.ptr != node.text[last..].ptr or original_caption.len != node.text.len - last) {
+            if (format != .thumbnail or original_token.ptr != selected.selected.ptr) return null;
+            const leading = leadingThumbnailCaption(node.text) orelse return null;
+            if (original_caption.ptr != leading.ptr or original_caption.len != leading.len) return null;
+        }
         return .{ .source = selected.selected, .token = original_token, .caption = original_caption,
             .file = file, .format = format, .options = node.text };
     }

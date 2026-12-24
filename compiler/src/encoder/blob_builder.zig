@@ -6525,6 +6525,21 @@ fn selectedEmptyMissingFigure(sizing: presentation_document.FigureSizingSource,
     return token.start < token.end and projection.preparedRange(token.start, token.end - token.start) != null;
 }
 
+fn selectedPairedLeadingThumbnail(sizing: presentation_document.FigureSizingSource,
+    projection: *const presentation_document.SourceElementProjection) bool
+{
+    if (sizing.figure_style_ctx == null or sizing.resolve_figure_style_fn == null or
+        sizing.resolve_missing_content_fn == null) return false;
+    const observed = projection.observed_source orelse return false;
+    const selected = sizing.text_class_scope orelse return false;
+    const token = selected.scope.paired_leading_thumbnail orelse return false;
+    if (selected.scope != observed.scope or selected.scope.page_styles == null or selected.scope.page_style_root == null or
+        selected.source.ptr != observed.source.ptr or selected.source.len != observed.source.len or
+        projection.original.bytes.ptr != selected.source.ptr or projection.original.bytes.len != selected.source.len or
+        token.ptr != selected.source.ptr or token.len == 0 or token.len > selected.source.len) return false;
+    return projection.preparedRange(0, token.len) == 0;
+}
+
 fn observeSourceElements(sizing: ?presentation_document.FigureSizingSource, source: []const u8) bool {
     const selected = sizing orelse return false;
     if (selected.selected_default_thumbnails) |thumbnails|
@@ -8833,7 +8848,8 @@ fn processMain(
                     (table.root_language_only and table.source_root_language != null)) and
                     table.source.ptr == source_raw.ptr and table.source.len == source_raw.len else false;
             const selected_figure = if (numbered.source_element_projection) |*issued|
-                issued.whole_figure_before_language_tail or selectedEmptyMissingFigure(sizing, issued) else false;
+                issued.whole_figure_before_language_tail or selectedEmptyMissingFigure(sizing, issued) or
+                    selectedPairedLeadingThumbnail(sizing, issued) else false;
             if (!selected_table and !selected_figure) break :root &.{};
             const projection = if (numbered.source_element_projection) |*issued| issued else
                 if (root_table_projection) |*issued| issued else break :root &.{};
@@ -24501,7 +24517,26 @@ test "whole page missing figure requires the selected complete thumbnail range t
     scope.empty_missing_figure_captions.?.operations = &.{ op, op };
     try std.testing.expect(!selectedEmptyMissingFigure(figure, &projection));
     scope.empty_missing_figure_captions.?.operations = &.{op};
+    const first = "[[File:Photo.jpg|Local caption|thumb|230px]]";
+    const pair = first ++ "\n" ++ raw;
+    scope.empty_missing_figure_captions = null;
+    scope.paired_leading_thumbnail = pair[0..first.len];
+    figure.text_class_scope.?.source = pair;
+    const current = try presentation_document.preparePageExternalLinksWithMissingAlloc(a, MissingText.untracked(pair),
+        .{ .title = "paired leading figure", .observe_source_elements = true, .figure_sizing = figure });
+    const held = current.source_element_projection orelse return error.TestUnexpectedResult;
+    try std.testing.expect(selectedPairedLeadingThumbnail(figure, &held));
+    try std.testing.expect(!selectedPairedLeadingThumbnail(figure, &projection));
+    scope.paired_leading_thumbnail = try a.dupe(u8, first);
+    try std.testing.expect(!selectedPairedLeadingThumbnail(figure, &held));
+    scope.paired_leading_thumbnail = pair[0..first.len];
+    var incomplete = held;
+    incomplete.copies = &.{.{ .original_start = 0, .prepared_start = 0, .len = first.len - 1 }};
+    try std.testing.expect(!selectedPairedLeadingThumbnail(figure, &incomplete));
     figure.resolve_missing_content_fn = null;
+    try std.testing.expect(!selectedPairedLeadingThumbnail(figure, &held));
+    figure.text_class_scope.?.source = raw;
+    scope.empty_missing_figure_captions = .{ .source = raw, .root = &root, .styles = &profile, .operations = &.{op} };
     try std.testing.expect(!selectedEmptyMissingFigure(figure, &projection));
 }
 

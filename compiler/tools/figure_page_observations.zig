@@ -1595,6 +1595,15 @@ fn missingCategorySwitches(a: A, source: []const u8, after: usize, behavior: ?*c
     return count != 0;
 }
 
+fn v11BareReference(source: []const u8, tag: syntax.Tag) !struct { inner_end: usize, end: usize } {
+    const whole = syntax.matchingTag(source, tag) orelse return invalid;
+    const body = source[tag.end..whole.inner_end];
+    if (!equal(source[whole.inner_end..whole.end], "</ref>") or
+        std.mem.indexOfAny(u8, body, " \t\r\n<>[]{}|\\\x00") != null or
+        std.mem.indexOf(u8, body, "__") != null or std.mem.count(u8, source, body) != 1) return invalid;
+    return .{ .inner_end = whole.inner_end, .end = whole.end };
+}
+
 const missing_switch_line = "__NOEDITSECTION__ __NOTOC__\n";
 
 fn figureStyleFlowSourceProofsWithNative(a: A, ns: *const namespaces.Registry, source: []const u8,
@@ -1718,11 +1727,8 @@ fn figureStyleFlowSourceProofsWithNative(a: A, ns: *const namespaces.Registry, s
             if (v11_missing_caption and proofs.len == 1 and proofs[0].v11_reference_url == null and
                 equal(source[at..tag.end], "<ref>") and std.mem.startsWith(u8, source[tag.end..], "https://"))
             {
-                const whole = syntax.matchingTag(source, tag) orelse return invalid;
+                const whole = try v11BareReference(source, tag);
                 const body = source[tag.end..whole.inner_end];
-                if (!equal(source[whole.inner_end..whole.end], "</ref>") or
-                    std.mem.indexOfAny(u8, body, " \t\r\n<>[]{}|\\\x00") != null or
-                    std.mem.indexOf(u8, body, "__") != null or std.mem.count(u8, source, body) != 1) return invalid;
                 // A single free-link token and exactly one returned anchor
                 // must agree before any style operation can be selected.
                 proofs[0].v11_reference_url = body;
@@ -2657,6 +2663,7 @@ const FigureStyleProof = struct {
     options_start: usize,
     options_end: usize,
     caption_start: usize,
+    leading_caption_end: ?usize = null,
     candidates: []const FigureStyleCandidate = &.{},
     // Every other File operation is bare and cannot choose a Figure format.
     complete_missing_figure_source: bool = false,
@@ -2782,8 +2789,11 @@ fn figureStyleSourceProofsRootIn(a: A, ns: *const namespaces.Registry, source: [
         for (proofs[0..proof_index]) |old| {
             if (equal(old.canonical_file, canonical)) return invalid;
         }
+        const leading = if (paired and range.start == 0 and range.media_kind == .image)
+            compiler.leadingThumbnailCaption(node.text) else null;
         proof.* = .{ .range = range, .canonical_file = canonical, .options_start = options_start,
-            .options_end = options_start + node.text.len, .caption_start = options_start + caption_at };
+            .options_end = options_start + node.text.len, .caption_start = if (leading != null) options_start else options_start + caption_at,
+            .leading_caption_end = if (leading) |label| options_start + label.len else null };
     }
     const seen = try a.alloc(usize, ranges.len); @memset(seen, 0);
     var html_stack: [128]syntax.Tag = undefined; var depth: usize = 0;
@@ -2807,6 +2817,23 @@ fn figureStyleSourceProofsRootIn(a: A, ns: *const namespaces.Registry, source: [
                 // rendered candidate. Literal ordinary text remains opaque.
                 if (std.mem.indexOfAny(u8, source[tag.end..close_at], "[]{}<>") != null) return invalid;
                 at = close_at + "</nowiki>".len; continue;
+            }
+            // The paired Missing scan checks this same single bare URL
+            // against the observed external anchor in figureStyleCandidatesIn.
+            if (proofs[0].leading_caption_end != null and equal(source[at..tag.end], "<ref>") and
+                std.mem.startsWith(u8, source[tag.end..], "https://"))
+            {
+                if (proofs[0].v11_reference_url != null) return invalid;
+                const whole = try v11BareReference(source, tag);
+                const body = source[tag.end..whole.inner_end];
+                proofs[0].v11_reference_url = body;
+                at = whole.end; continue;
+            }
+            if (proofs[0].leading_caption_end != null and tag.is("references") and !tag.closing and !tag.self_closing and
+                std.mem.startsWith(u8, source[tag.end..], "</references>"))
+            {
+                at = tag.end + "</references>".len;
+                continue;
             }
             if (tag.is("templatestyles") or tag.is("references")) {
                 if (tag.closing or !tag.self_closing) return invalid;
@@ -2877,7 +2904,10 @@ fn figureStyleSourceProofsRootIn(a: A, ns: *const namespaces.Registry, source: [
                         }
                     }
                     for (html_stack[0..depth]) |ancestor| if (!ancestor.is("div")) return invalid;
-                    try figureStyleLineBody(a, source, proof.range, tables != 0);
+                    // A File at byte zero, followed by a space then bold text,
+                    // is already a complete root token. Scan all later markup.
+                    if (proof.leading_caption_end == null or !std.mem.startsWith(u8, source[end..], " '''"))
+                        try figureStyleLineBody(a, source, proof.range, tables != 0);
                 };
             }
             // Validate HTML in ordinary link labels too; do not skip an unknown
@@ -4229,6 +4259,31 @@ test "paired Ready source isolates one superseded caption with a plain local lin
         try std.testing.expectError(invalid, figureStyleSourceProofsRootIn(a, &ns, other,
             &.{.{ .start = 0, .end = other.len }}, false, null, false, true));
     }
+}
+
+test "paired leading thumbnail caption keeps the complete width operation" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, @embedFile(PageStylesV7Testing.prefix ++ "namespace-registry.tsv"));
+    defer ns.deinit();
+    const token = "[[Datei:Example.png|A caption|thumb|230px]]";
+    const source = token ++ " '''Word''' text\n<references responsive=\"1\"></references>";
+    const range: FigureStyleRange = .{ .start = 0, .end = token.len };
+    const proof = (try figureStyleSourceProofsRootIn(a, &ns, source, &.{range}, false, null, false, true))[0];
+    try std.testing.expectEqualStrings("A caption", source[proof.caption_start..proof.leading_caption_end.?]);
+    try std.testing.expectEqualStrings("A caption|thumb|230px", source[proof.options_start..proof.options_end]);
+    const with_reference = token ++ "\n<ref>https://example.org/a</ref>";
+    const cited = (try figureStyleSourceProofsRootIn(a, &ns, with_reference, &.{range}, false, null, false, true))[0];
+    try std.testing.expectEqualStrings("https://example.org/a", cited.v11_reference_url.?);
+    try std.testing.expectError(invalid, figureStyleSourceProofsRootIn(a, &ns, token ++ "\n<ref>https://x/[[File:A]]</ref>", &.{range}, false, null, false, true));
+    try std.testing.expectError(invalid, figureStyleSourceProofsRootIn(a, &ns, token ++ "\nhttps://example.org/a", &.{range}, false, null, false, true));
+    try std.testing.expectError(invalid, figureStyleSourceProofs(a, &ns, source, &.{range}));
+    try std.testing.expectError(invalid, figureStyleSourceProofsRootIn(a, &ns, token ++ " suffix", &.{range}, false, null, false, true));
+    try std.testing.expectError(invalid, figureStyleSourceProofsRootIn(a, &ns, token ++ "\n<references>text</references>", &.{range}, false, null, false, true));
+    for ([_][]const u8{ "|thumb|230px", "Caption|thumb|023px", "title|thumb|xxpx", "link=other|thumb|230px",
+        "caption|thumb|230px|link=", "[[word]]|thumb|230px", "thumb|230px" }) |options|
+        try std.testing.expect(compiler.leadingThumbnailCaption(options) == null);
 }
 
 test "retained Ready mixed caption uses complete ordinary source and preserves collision refusals" {
@@ -6210,7 +6265,7 @@ pub const SelectedPageStyles = struct {
             if (operation.layout_kind != proof.layout_kind) continue;
             const token = self.source[proof.range.start..proof.range.end];
             const options = self.source[proof.options_start..proof.options_end];
-            const caption = self.source[proof.caption_start..(if (proof.empty_caption) proof.caption_start else proof.options_end)];
+            const caption = self.source[proof.caption_start..(if (proof.empty_caption) proof.caption_start else proof.leading_caption_end orelse proof.options_end)];
             if (operation.token.ptr != token.ptr or operation.token.len != token.len or
                 operation.options.ptr != options.ptr or operation.options.len != options.len or
                 operation.caption.ptr != caption.ptr or operation.caption.len != caption.len or
@@ -7201,6 +7256,9 @@ pub const Book = struct {
             const selected_figures = try selectFigureStylesIn(a, parent, figure_operations, .{ .source = expanded, .root = root });
             scope.unobserved_counter_resets = try observedUnobservedPageCounters(a, ns, parent, stored, styles, root, expanded,
                 scope.page_source_image, selected_figures, context);
+            if (selected_figures.len >= 2 and selected_figures[0].proof.leading_caption_end != null and
+                selected_figures[0].proof.range.start == 0 and selected_figures[0].proof.range.media_kind == .image)
+                scope.paired_leading_thumbnail = expanded[0..selected_figures[0].proof.range.end];
             var empty_captions: std.ArrayList(profile.EmptyMissingCaptionOperation) = .empty;
             for (selected_figures) |figure| if (figure.proof.empty_caption and figure.proof.range.media_kind == .missing)
                 try empty_captions.append(a, .{ .start = figure.proof.range.start, .end = figure.proof.range.end });
