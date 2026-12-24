@@ -13440,6 +13440,20 @@ const Builder = struct {
         var uncertain_list = false;
         while (try parts.nextAlloc(self.a)) |part| {
             var selector_value = try self.textSelector(part, conditional);
+            if (destination == &self.text_rules and !conditional and selector_value.uncertain and std.mem.indexOfScalar(u8, part, ':') != null) {
+                // A positive class remains necessary even when the language
+                // test precedes it. Never upgrade the uncertain paint rank.
+                const raw = trim(part);
+                if (stableNegatedLanguageDescendant(raw)) {
+                    selector_value.chain = try self.negatedLanguageAncestorChain(raw);
+                } else if (std.ascii.startsWithIgnoreCase(raw, ":lang(")) {
+                    if (try self.languageClassCompound(raw)) |subject| {
+                        const closing = std.mem.indexOfScalar(u8, raw, ')').?;
+                        if (simpleLanguage(raw[6..closing]))
+                            selector_value.chain = try self.a.dupe(TextCompound, &.{.{ .classes = subject.classes, .ids = subject.ids }});
+                    }
+                }
+            }
             if (destination == &self.text_rules and selector_value.uncertain and std.mem.indexOfScalar(u8, part, '[') != null) {
                 if (try self.observedCompoundPrefix(trim(part))) |compound| {
                     if (compound.attributes.len == 1 and std.ascii.eqlIgnoreCase(compound.attributes[0].name, "lang"))
@@ -14127,6 +14141,31 @@ const Builder = struct {
         return seen;
     }
 
+    // A class followed by a universal descendant and a negated bare
+    // language test cannot distinguish the two content-root class choices.
+    // Nothing here resolves the actual language match or declaration.
+    fn stableNegatedLanguageDescendant(raw: []const u8) bool {
+        var parts = std.mem.tokenizeAny(u8, raw, " \t\r\n\x0c");
+        const first = parts.next() orelse return false;
+        if (first.len < 2 or first[0] != '.' or !std.ascii.isAlphabetic(first[1])) return false;
+        const name = first[1..];
+        for (name) |c| if (!std.ascii.isAlphanumeric(c) and c != '-' and c != '_') return false;
+        if (std.mem.eql(u8, name, "mw-content-ltr") or std.mem.eql(u8, name, "mw-content-rtl")) return false;
+        if (!std.mem.eql(u8, parts.next() orelse return false, "*")) return false;
+        const last = parts.next() orelse return false;
+        const start = ":not(:lang(";
+        return parts.next() == null and last.len > start.len + 2 and
+            std.ascii.startsWithIgnoreCase(last, start) and std.mem.endsWith(u8, last, "))") and
+            simpleLanguage(last[start.len .. last.len - 2]);
+    }
+
+    fn negatedLanguageAncestorChain(self: *Builder, raw: []const u8) ![]const TextCompound {
+        const end = std.mem.indexOfAny(u8, raw, " \r\n\t\x0c").?;
+        const classes = try self.a.alloc([]const u8, 1);
+        classes[0] = try self.a.dupe(u8, raw[1..end]);
+        return self.a.dupe(TextCompound, &.{ .{ .classes = classes }, .{}, .{} });
+    }
+
     fn appendFigureRules(self: *Builder, prelude: []const u8, css: []const u8, conditional: bool, order: u32) !void {
         // Custom definitions contribute through var() consumers, not as direct
         // Figure declarations. Preserve those consumers and their uncertainty.
@@ -14179,6 +14218,14 @@ const Builder = struct {
                 }
                 selector_value.figure_direction_class_language_invariant = stable;
             };
+            if (!conditional and stableNegatedLanguageDescendant(raw)) {
+                // Keep the mandatory two descendant steps and positive class.
+                // The subject is only a wildcard for negative matching. Even
+                // if both steps are present, :not(:lang(...)) stays unknown.
+                selector_value.chain = try self.negatedLanguageAncestorChain(raw);
+                selector_value.uncertain = true;
+                selector_value.figure_direction_class_language_invariant = true;
+            }
             if (inherited_family_only and language_compound != null) {
                 // Only language is invariant under the two alternative root
                 // classes. A positive dependency on either changing class must
@@ -43772,6 +43819,35 @@ test "clipped intrinsic width retains the complete selected border-box width cas
     for ([_][]const u8{ "width:max-content", "width:max-content;max-width:100%;overflow:hidden", "width:fit-content;max-width:100%;overflow:hidden;box-sizing:border-box",
         "width:max-content;max-width:100%;overflow:hidden;box-sizing:border-box;position:relative", "width:max-content;max-width:100%;overflow:hidden;box-sizing:border-box;overflow-y:auto" }) |invalid|
         try std.testing.expect((try resolveInlineContainerAlloc(a, invalid)).unresolved);
+}
+
+test "Figure root class alternatives preserve negated descendant language selector uncertainty" {
+    const a = std.testing.allocator;
+    var actual = try parseForTargetAlloc(a, ".Hani, .Hani * :not(:lang(vi)), .Hans, .Hans *, .Hant, .Hant * {\n\tfont-style: normal;\n}", .screen);
+    defer actual.deinit();
+    try std.testing.expectEqual(@as(usize, 6), actual.figure_rules.len);
+    const subject = actual.figure_rules[1].selector;
+    try std.testing.expect(subject.uncertain and subject.figure_direction_class_language_invariant and subject.language_range == null);
+    const root: TextElement = .{ .tag = "div", .classes = "mw-content-ltr mw-parser-output", .ancestry_complete = true };
+    try std.testing.expect(actual.contentParentEffectsUnchanged(null, &root));
+    const ancestor: TextElement = .{ .tag = "div", .classes = "Hani", .parent = &root };
+    const middle: TextElement = .{ .tag = "span", .parent = &ancestor };
+    const leaf: TextElement = .{ .tag = "b", .parent = &middle };
+    try std.testing.expect(!subject.matches(&middle) and subject.matches(&leaf));
+    var paint_profile = try parseForTargetAlloc(a, ".Hani * :not(:lang(vi)){font-style:normal}:lang(vi).Hani{font-weight:800}", .screen);
+    defer paint_profile.deinit();
+    const plain = try paint_profile.resolveTextPaint(a, &root, "");
+    try std.testing.expect(plain.weight == null and plain.font_style == null);
+    const own = try paint_profile.resolveTextPaint(a, &ancestor, "");
+    try std.testing.expect(own.weight.? == .unknown and own.font_style == null);
+    const nested = try paint_profile.resolveTextPaint(a, &leaf, "");
+    try std.testing.expect(nested.weight == null and nested.font_style.? == .unknown);
+    try std.testing.expectEqual(Profile.FigureRootDirectionUse.independent, actual.figureRootDirectionUse(null));
+    for ([_][]const u8{
+        ".mw-content-rtl * :not(:lang(vi))", ".mw-content-ltr * :not(:lang(vi))",
+        ".Hani * :not(:lang(vi),.mw-content-rtl)", ".Hani * :not(:lang(vi)) span",
+        ".Hani * :not(:lang(vi--vn))", ".Hani * :not(:dir(rtl))", ".Hani * :not(:lang(vi)):hover",
+    }) |invalid| try std.testing.expect(!Builder.stableNegatedLanguageDescendant(invalid));
 }
 
 test "retained English Figure script language font selectors distinguish root direction from actual font matching" {
