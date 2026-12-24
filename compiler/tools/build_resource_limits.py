@@ -89,6 +89,10 @@ def _limits(parent, affinity_cpus, root=None, current=None):
     # Use those limits as additional admission caps rather than escaping them.
     ancestor = current
     while True:
+        # The actual cgroup v2 hierarchy root has no controller limit files.
+        # A namespace can instead expose a limited subtree as its mount root.
+        if ancestor == root and root.stat().st_ino == 1 and not (root / 'cgroup.type').exists():
+            break
         memory_parent = _number(ancestor / 'memory.max')
         if memory_parent is not None:
             memory_limit = min(memory_limit, memory_parent)

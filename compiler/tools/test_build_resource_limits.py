@@ -150,6 +150,25 @@ class ResourceLimitsTest(unittest.TestCase):
             self.assertEqual(result['pids.max'], '84')
             self.assertEqual(result['memory.oom.group'], '1')
 
+    def test_unlimited_hierarchy_root_preserves_delegated_limits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parent = root / 'delegated'
+            parent.mkdir()
+            self.parent(parent, memory_max=str(5 * 1024**3), cpu_max='200000 100000')
+            stat = Path.stat
+            def root_inode(path, **kwargs):
+                if path == root:
+                    return os.stat_result((0, 1) + (0,) * 8)
+                return stat(path, **kwargs)
+            with patch.object(Path, 'stat', root_inode):
+                result = limits._limits(parent, 4, root)
+                self.assertEqual(result['memory.max'], str(5 * 1024**3))
+                self.assertEqual(result['cpu.max'], '150000 100000')
+                (root / 'cgroup.type').write_text('domain')
+                with self.assertRaises(FileNotFoundError):
+                    limits._limits(parent, 4, root)
+
     def test_missing_delegation_fails_before_child_launch(self):
         with tempfile.TemporaryDirectory() as tmp:
             parent = Path(tmp)
