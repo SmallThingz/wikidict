@@ -294,6 +294,12 @@ fn sizeSchemaAfter(initial: SizeExportSchema, prefix: []const u8) SizeExportSche
 // unescape. Literal runs (including CR and LF) are retained by the Writer.
 // No second copy of the page is needed, even for long numeric references.
 pub fn xmlTextByteCount(stored: []const u8) !usize {
+    return scanXmlText(stored, null);
+}
+
+// Specialize the normal count-only path so that hashing is only performed
+// on the rare inconsistent-length path, without allocating a decoded copy.
+fn scanXmlText(stored: []const u8, hash: anytype) !usize {
     var length = stored.len;
     var rest = stored;
     while (std.mem.indexOfAny(u8, rest, "&<")) |i| {
@@ -301,7 +307,8 @@ pub fn xmlTextByteCount(stored: []const u8) !usize {
         const tail = rest[i + 1 ..];
         const semi = std.mem.indexOfScalar(u8, tail, ';') orelse return error.InvalidPageSizeMetadata;
         const ref = tail[0..semi];
-        const width: usize = if (std.mem.startsWith(u8, ref, "#")) numeric: {
+        if (@TypeOf(hash) != @TypeOf(null)) hash.update(rest[0..i]);
+        const cp: u21 = if (std.mem.startsWith(u8, ref, "#")) numeric: {
             const hex = std.mem.startsWith(u8, ref, "#x");
             const start: usize = if (hex) 2 else 1;
             const digits = ref[start..];
@@ -309,17 +316,62 @@ pub fn xmlTextByteCount(stored: []const u8) !usize {
             for (digits) |c| {
                 if (!(if (hex) std.ascii.isHex(c) else std.ascii.isDigit(c))) return error.InvalidPageSizeMetadata;
             }
-            const cp = std.fmt.parseInt(u21, digits, if (hex) 16 else 10) catch return error.InvalidPageSizeMetadata;
-            if (cp < 0x20 and cp != 9 and cp != 10 and cp != 13) return error.InvalidPageSizeMetadata;
-            if ((cp >= 0xd800 and cp <= 0xdfff) or cp == 0xfffe or cp == 0xffff or cp > 0x10ffff)
+            const value = std.fmt.parseInt(u21, digits, if (hex) 16 else 10) catch return error.InvalidPageSizeMetadata;
+            if (value < 0x20 and value != 9 and value != 10 and value != 13) return error.InvalidPageSizeMetadata;
+            if ((value >= 0xd800 and value <= 0xdfff) or value == 0xfffe or value == 0xffff or value > 0x10ffff)
                 return error.InvalidPageSizeMetadata;
-            break :numeric if (cp < 0x80) 1 else if (cp < 0x800) 2 else if (cp < 0x10000) 3 else 4;
-        } else if (std.mem.eql(u8, ref, "amp") or std.mem.eql(u8, ref, "lt") or std.mem.eql(u8, ref, "gt") or
-            std.mem.eql(u8, ref, "quot") or std.mem.eql(u8, ref, "apos")) 1 else return error.InvalidPageSizeMetadata;
+            break :numeric value;
+        } else if (std.mem.eql(u8, ref, "amp"))
+            '&'
+        else if (std.mem.eql(u8, ref, "lt"))
+            '<'
+        else if (std.mem.eql(u8, ref, "gt"))
+            '>'
+        else if (std.mem.eql(u8, ref, "quot"))
+            '"'
+        else if (std.mem.eql(u8, ref, "apos"))
+            '\''
+        else
+            return error.InvalidPageSizeMetadata;
+        const width: usize = if (@TypeOf(hash) == @TypeOf(null))
+            std.unicode.utf8CodepointSequenceLength(cp) catch return error.InvalidPageSizeMetadata
+        else hashed: {
+            var bytes: [4]u8 = undefined;
+            const n = std.unicode.utf8Encode(cp, &bytes) catch return error.InvalidPageSizeMetadata;
+            hash.update(bytes[0..n]);
+            break :hashed n;
+        };
         length -= (semi + 2) - width;
         rest = tail[semi + 1 ..];
     }
+    if (@TypeOf(hash) != @TypeOf(null)) hash.update(rest);
     return length;
+}
+
+fn confirmedRevisionText(page: *const PageView, rev: []const u8, tag: []const u8, text_end: usize, stored: []const u8, size: u64) !bool {
+    const encoded = (try uniqueAttributeRaw(tag, "sha1")) orelse return false;
+    if (encoded.len != 31 or !std.unicode.utf8ValidateSlice(stored)) return false;
+    for (encoded) |c| if (!std.ascii.isDigit(c) and (c < 'a' or c > 'z')) return false;
+    const revision_hash = element(rev, "sha1", 0) orelse return false;
+    if (revision_hash.open_start < text_end or !std.mem.eql(u8, revision_hash.content, encoded) or
+        findOpen(rev, "sha1", revision_hash.close_start + "</sha1>".len) != null) return false;
+    const expected = std.fmt.parseInt(u160, encoded, 36) catch return false;
+    var hash = std.crypto.hash.Sha1.init(.{});
+    _ = try scanXmlText(stored, &hash);
+    const actual = hash.finalResult();
+    if (std.mem.readInt(u160, &actual, .big) == expected) return true;
+
+    // Some namespace-initialization redirects (e.g. as revision 3034)
+    // bind both hashes and the nominal length to the line before its LF.
+    // Require exactly that export shape. Never strip the LF from the page.
+    if (page.redirect_raw == null or !std.mem.eql(u8, page.ns_raw orelse return false, "8") or
+        stored.len - 1 != size or !std.mem.startsWith(u8, stored, "#REDIRECT [[Template:") or
+        !std.mem.endsWith(u8, stored, "]]\n")) return false;
+    const line = stored[0 .. stored.len - 1];
+    if (std.mem.indexOfAny(u8, line, "&\r\n") != null) return false;
+    var digest: [20]u8 = undefined;
+    std.crypto.hash.Sha1.hash(line, &digest, .{});
+    return std.mem.readInt(u160, &digest, .big) == expected;
 }
 
 fn bindRevisionSize(page: *PageView, schema: SizeExportSchema) !void {
@@ -350,7 +402,15 @@ fn bindRevisionSize(page: *PageView, schema: SizeExportSchema) !void {
         page.text_raw = null;
         return;
     }
-    if ((try xmlTextByteCount(stored)) != size) return error.InvalidPageSizeMetadata;
+    const decoded = try xmlTextByteCount(stored);
+    if (decoded != size) {
+        // Some original aa and bo revisions differ by one byte in either
+        // direction. Keep only the independently corroborated source. Neither
+        // the nominal nor decoded length proves MediaWiki PAGESIZE here.
+        if (size != 0 and @max(decoded, size) - @min(decoded, size) == 1 and
+            try confirmedRevisionText(page, rev, tag, text_end, stored, size)) return;
+        return error.InvalidPageSizeMetadata;
+    }
     page.revision_size = size;
 }
 
@@ -1933,14 +1993,71 @@ test "export size counts exactly one XML escape layer and retains Writer line en
 }
 
 test "proved positive size requires a nonempty raw or compressed source extent" {
-    const info = "\tword\t\t7\t70\tT\tU\twikitext\t0\t1\t1";
-    const proof = info ++ "\t" ++ revision_size_proof ++ "\t";
+    const info = "\tword\t\t7\t70\tT\tU\twikitext\t0\t1\t";
+    const proof = "\t" ++ revision_size_proof ++ "\t";
     inline for (.{ PageIndexKind.raw_xml, PageIndexKind.multistream_bz2, PageIndexKind.multistream_zstd }) |kind| {
         const start = if (kind == .raw_xml) "19\t" else "4\t19\t";
-        try std.testing.expectError(error.InvalidPageIndex, parsePageIndexLine(kind, start ++ "0" ++ proof ++ "3"));
-        try std.testing.expectEqual(@as(?u64, 0), (try parsePageIndexLine(kind, start ++ "0" ++ proof ++ "0")).revision_size);
-        try std.testing.expectEqual(@as(?u64, 3), (try parsePageIndexLine(kind, start ++ "7" ++ proof ++ "3")).revision_size);
-        try std.testing.expect((try parsePageIndexLine(kind, start ++ "0" ++ info)).revision_size == null);
+        const empty = start ++ "0" ++ info;
+        try std.testing.expectError(error.InvalidPageIndex, parsePageIndexLine(kind, empty ++ "0" ++ proof ++ "3"));
+        try std.testing.expectError(error.InvalidPageIndex, parsePageIndexLine(kind, empty ++ "1" ++ proof ++ "0"));
+        try std.testing.expectEqual(@as(?u64, 0), (try parsePageIndexLine(kind, empty ++ "0" ++ proof ++ "0")).revision_size);
+        try std.testing.expectEqual(@as(?u64, 3), (try parsePageIndexLine(kind, start ++ "7" ++ info ++ "1" ++ proof ++ "3")).revision_size);
+        try std.testing.expect((try parsePageIndexLine(kind, empty ++ "0")).revision_size == null);
+    }
+}
+
+test "one-byte export discrepancy retains only doubly checked text without size proof" {
+    const T = SizeExportTest;
+    const a = std.testing.allocator;
+    const sha = "rh00g4byy6yikdelpzi42qj6hbjyige";
+    const body = "é&amp;&#x1F642;";
+    const proof = "<sha1>" ++ sha ++ "</sha1>";
+    const tag = "<text bytes='6' xml:space='preserve' sha1='" ++ sha ++ "'>";
+    for ([_][]const u8{ "6", "8" }) |size| {
+        const text = try std.mem.concat(a, u8, &.{ "<text bytes='", size, "' xml:space='preserve' sha1='" ++ sha ++ "'>" ++ body ++ "</text>" });
+        defer a.free(text);
+        const xml = try T.document(a, T.root, T.content, text, proof);
+        defer a.free(xml);
+        var input: PageIterator = .{ .bytes = xml };
+        const page = (try input.next()).?;
+        try std.testing.expectEqualStrings(body, page.text_raw.?);
+        try std.testing.expect(page.revision_size == null);
+    }
+    for ([_][]const u8{
+        tag ++ body ++ "</text>",
+        tag ++ body ++ "</text>" ++ proof ++ proof,
+        tag ++ "é&amp;&#x1F643;</text>" ++ proof,
+        tag ++ body ++ "</text><sha1>0000000000000000000000000000000</sha1>",
+        "<text bytes='5' xml:space='preserve' sha1='" ++ sha ++ "'>" ++ body ++ "</text>" ++ proof,
+    }) |text| {
+        const xml = try T.document(a, T.root, T.content, text, "");
+        defer a.free(xml);
+        var input: PageIterator = .{ .bytes = xml };
+        try std.testing.expectError(error.InvalidPageSizeMetadata, input.next());
+    }
+}
+
+test "legacy template redirect must match both hashes before its single trailing LF" {
+    const T = SizeExportTest;
+    const sha = "ponrucqp38qioiyjbtcdbftsidekdrc";
+    const head = T.root ++ "<page><title>MediaWiki:Tooltip-watchlist</title><ns>8</ns><id>845</id>";
+    const redirect = "<redirect title='Template:Tooltip-watchlist' />";
+    const rev = "<revision><id>3034</id><timestamp>2004-06-14T05:15:36Z</timestamp>" ++ T.content ++
+        "<text bytes='40' sha1='" ++ sha ++ "' xml:space='preserve'>";
+    const line = "#REDIRECT [[Template:Tooltip-watchlist]]";
+    const end = "</text><sha1>" ++ sha ++ "</sha1>" ++ T.end;
+    var input: PageIterator = .{ .bytes = head ++ redirect ++ rev ++ line ++ "\n" ++ end };
+    const page = (try input.next()).?;
+    try std.testing.expectEqualStrings(line ++ "\n", page.text_raw.?);
+    try std.testing.expect(page.revision_size == null);
+    for ([_][]const u8{
+        head ++ rev ++ line ++ "\n" ++ end,
+        head ++ redirect ++ rev ++ line ++ " " ++ end,
+        head ++ redirect ++ rev ++ line ++ "\n\n" ++ end,
+        head ++ redirect ++ rev ++ "#REDIRECT [[Template:Tooltip-watchlIst]]\n" ++ end,
+    }) |xml| {
+        var bad: PageIterator = .{ .bytes = xml };
+        try std.testing.expectError(error.InvalidPageSizeMetadata, bad.next());
     }
 }
 
