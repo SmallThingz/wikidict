@@ -1884,6 +1884,14 @@ pub const Expander = struct {
             const raw_name = std.mem.trim(u8, head[0..colon.index], " \t\r\n");
             if (try self.resolveParserFunction(try self.parserFunctionLookupName(raw_name))) |name| {
                 const first = head[colon.index + colon.len ..];
+                if (std.ascii.eqlIgnoreCase(name, "ns")) {
+                    // Only the lookup key is expanded. Registry names carry
+                    // no source ranges of their own, even on a byte match.
+                    const key = try self.expandWikitextTracked(first, params, host_title, depth + 1);
+                    var decision: NativeDecisionProvenance = .{};
+                    decision.include(key);
+                    return decision.finish(dependency.Text.untracked(try self.namespaceParserName(key.bytes)));
+                }
                 if (std.ascii.eqlIgnoreCase(name, "#invoke"))
                     return try self.expandInvokeTracked(first, raw_args, params, host_title, depth + 1);
                 if (std.ascii.eqlIgnoreCase(name, "#switch"))
@@ -3903,6 +3911,15 @@ pub const Expander = struct {
         return null;
     }
 
+    fn namespaceParserName(self: *Expander, expanded: []const u8) ![]const u8 {
+        const raw_ns = std.mem.trim(u8, expanded, " \t\r\n");
+        const spec = if (std.fmt.parseInt(i32, raw_ns, 10)) |id|
+            namespace_lib.byId(self.runtime, id)
+        else |_|
+            namespace_lib.byName(self.runtime, raw_ns);
+        return (spec orelse return error.InvalidNamespace).name;
+    }
+
     fn expandFunctionHead(
         self: *Expander,
         head: []const u8,
@@ -3953,14 +3970,8 @@ pub const Expander = struct {
                 return self.isbnStrip(argument);
             }
             if (std.ascii.eqlIgnoreCase(name, "int")) return try self.expandIntParser(head, first, raw_args, params, host_title, depth + 1);
-            if (std.ascii.eqlIgnoreCase(name, "ns")) {
-                const raw_ns = std.mem.trim(u8, try self.expandWikitext(first, params, host_title, depth + 1), " \t\r\n");
-                const spec = if (std.fmt.parseInt(i32, raw_ns, 10)) |id|
-                    namespace_lib.byId(self.runtime, id)
-                else |_|
-                    namespace_lib.byName(self.runtime, raw_ns);
-                return (spec orelse return error.InvalidNamespace).name;
-            }
+            if (std.ascii.eqlIgnoreCase(name, "ns"))
+                return try self.namespaceParserName(try self.expandWikitext(first, params, host_title, depth + 1));
             if (std.ascii.eqlIgnoreCase(name, "uc")) return try self.expandCaseParser(first, params, host_title, depth + 1, true, false);
             if (std.ascii.eqlIgnoreCase(name, "lc")) return try self.expandCaseParser(first, params, host_title, depth + 1, false, false);
             if (std.ascii.eqlIgnoreCase(name, "ucfirst")) return try self.expandCaseParser(first, params, host_title, depth + 1, true, true);
@@ -12414,6 +12425,16 @@ test "native ifexist preserves only the selected branch and propagates uncertain
     try check("{{#ifexist:Absent|{{UnchosenYes}}}}", "", false, 1, 1, "");
     try check("{{#ifexist:{{#if:{{MissingDecision}}|Exists|Absent}}|chosen|other}}", "chosen", true, 2, 1, "");
     try check("{{#ifexist:Exists|{{PAGENAME:Page}}|{{UnchosenElse}}}}", "Page", true, 1, 1, "");
+}
+
+test "native namespace parser preserves known registry lookup and tainted decisions" {
+    const check = SwitchDependencyFixture.check;
+    try check("{{ns:0}}", "", false, 1, 1, "");
+    try check("{{ns: 10 |{{UnchosenArgument}}}}", "Template", false, 1, 1, "");
+    try check("{{ns:Template}}", "Template", false, 1, 1, "");
+    try check("{{#ifeq:{{ns:0}}||chosen|{{UnchosenElse}}}}", "chosen", false, 1, 1, "");
+    try check("{{ns:{{#if:{{MissingDecision}}|10|0}}}}", "Template", true, 2, 1, "");
+    try check("{{ns:{{#if:{{MissingDecision}}|0|10}}}}", "", true, 2, 1, "");
 }
 
 test "native switch retains chosen branch ranges and literal translation header provenance" {
