@@ -274,6 +274,34 @@ class Wmf9FigureTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 figure.require_wmf9_plan(plan, dict(inventory, schema=figure.SELECTED_PAGE_INVENTORY_SCHEMA), 'a' * 64)
 
+    def test_complete_sql_parent_with_one_literal_imageinfo_request(self):
+        inventory = dict(schema=figure.INVENTORY_SCHEMA, date='20261001', titles=['File:A.png', 'File:B.png'])
+        parent = dict(kind='complete-stream', path='parent/figure-inputs.manifest.json', sha256='b' * 64)
+        inputs = [dict(kind='titles', path='figure-file-query-0000.titles')]
+        name = 'ᱨᱮᱫ:মুড়ি.jpg'
+        plan = dict(replay_contract=figure.REPLAY_CONTRACT, figure_profile=figure.FIGURE_PROFILE_V4,
+                    defaults={site.SNAPSHOT: 'a' * 64}, records_count=3, base_batches=3, observed_batches=0,
+                    query_inputs=inputs, complete_captures=[parent], observed=[],
+                    retained=[dict(parent, batch=i) for i in range(2)],
+                    planned_requests_sha256=figure.digest(figure.encoded([[name]])))
+
+        def check(candidate, titles=(name,), query=inputs):
+            figure.require_wmf9_plan(candidate, inventory, 'a' * 64, query_titles=titles, query_inputs=query)
+
+        check(plan)
+        for change in (dict(base_batches=4), dict(records_count=2), dict(observed_batches=1),
+                       dict(retained=plan['retained'][::-1]), dict(retained=[plan['retained'][0]] * 2),
+                       dict(complete_captures=[]), dict(complete_captures=[dict(parent, sha256='f' * 64)]),
+                       dict(query_inputs=[]), dict(planned_requests_sha256='0' * 64), dict(metadata_mode='lean-tiff-v1')):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check(plan | change)
+        for titles in ((), (name, 'File:Other.png'), ('File:A.png',), ('File:Other.png',)):
+            with self.subTest(titles=titles), self.assertRaises(ValueError):
+                check(plan, titles)
+        logs = [dict(inputs[0], kind='log')]
+        with self.assertRaises(ValueError):
+            check(plan | dict(query_inputs=logs), query=logs)
+
     def test_same_deployment_ordinary_imageinfo_and_empty_inventory(self):
         general = {'wikiid': 'arwiktionary', 'lang': 'ar', 'server': '//ar.wiktionary.org',
                    'git-hash': site.WMF9_SITEINFO_CORE, 'generator': 'MediaWiki 1.48.0-wmf.9',

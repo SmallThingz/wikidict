@@ -516,17 +516,35 @@ def current_sql_file_scope(wiki, date, profile_kind):
     return wiki in CURRENT_SQL_FILE_BINDINGS and date == '20261001' and profile_kind == FIGURE_PROFILE_V4
 
 
-def require_wmf9_plan(plan, inventory, defaults_sha):
+def require_wmf9_plan(plan, inventory, defaults_sha, *, query_titles=(), query_inputs=()):
     # The SQL parser authenticates every compressed input against dumpstatus.
     # Bind that complete title set and the separately verified defaults to this run.
     count = len(inventory['titles'])
+    # A literal File outside imagelinks can add one ordinary ImageInfo batch.
+    # Preserve the entire original SQL stream, in order. Replay separately
+    # checks the parent manifest, every response and the exact union of names.
+    if query_titles:
+        parents = plan.get('complete_captures')
+        retained = plan.get('retained')
+        if (count == 0 or len(query_titles) != 1 or not set(query_titles).isdisjoint(inventory['titles']) or
+                len(query_inputs) != 1 or not isinstance(query_inputs[0], dict) or query_inputs[0].get('kind') != 'titles' or
+                plan.get('query_inputs') != query_inputs or not isinstance(parents, list) or len(parents) != 1 or
+                not isinstance(parents[0], dict) or set(parents[0]) != {'kind', 'path', 'sha256'} or
+                parents[0]['kind'] != 'complete-stream' or not isinstance(retained, list) or not retained or
+                plan.get('base_batches') != len(retained) + 1 or
+                any(item != dict(parents[0], batch=i) for i, item in enumerate(retained)) or
+                plan.get('planned_requests_sha256') != digest(encoded([list(query_titles)]))):
+            raise ValueError('WMF9 literal File requires one complete ordered SQL parent and one fresh request')
+        count += 1
+    elif query_inputs or plan.get('query_inputs') != [] or plan.get('retained') != [] or plan.get('complete_captures'):
+        raise ValueError('WMF9 Figure requires complete dated SQL and original HTTP evidence')
     if (inventory.get('schema') != INVENTORY_SCHEMA or inventory.get('date') != '20261001' or
             plan.get('replay_contract') != REPLAY_CONTRACT or plan.get('metadata_mode', 'full') != 'full' or
             plan.get('defaults', {}).get(site_info.SNAPSHOT) != defaults_sha or
             plan.get('figure_profile', FIGURE_PROFILE_V3) != (FIGURE_PROFILE_V4 if count else FIGURE_PROFILE_V3) or
             plan.get('records_count') != count or plan.get('observed_batches') != 0 or
             plan.get('observed_defaults_response_sha256') is not None or
-            any(plan.get(key) != [] for key in ('retained', 'query_inputs', 'observed'))):
+            plan.get('observed') != []):
         raise ValueError('WMF9 Figure requires complete dated SQL and original HTTP evidence')
 
 
@@ -4192,7 +4210,7 @@ def replay_stream_capture(root, wiki, date, defaults, namespace, general, *, ret
         raise ValueError('Selected JPEG replay requires one retained ordinary batch')
     if projection['core_revision'] == site_info.WMF9_SITEINFO_CORE:
         defaults_raw = small(root / site_info.SNAPSHOT, MAX_RESPONSE)
-        require_wmf9_plan(plan, inventory, digest(defaults_raw))
+        require_wmf9_plan(plan, inventory, digest(defaults_raw), query_titles=query_titles, query_inputs=query_inputs)
         registration = decode(site_raw)['query']['general']
         if (not inventory['titles'] and site_raw != defaults_raw) or any(
                 registration.get(key) != general.get(key)
@@ -5972,7 +5990,8 @@ def _capture_files(args, transport=None, sleep=time.sleep, *, target_contract=RE
     if profile_kind != FIGURE_PROFILE_V3:
         plan['figure_profile'] = profile_kind
     if defaults['core'] == site_info.WMF9_SITEINFO_CORE:
-        require_wmf9_plan(plan, inventory, digest(saved[site_info.SNAPSHOT]))
+        require_wmf9_plan(dict(plan, complete_captures=complete_captures), inventory, digest(saved[site_info.SNAPSHOT]),
+                          query_titles=query_titles, query_inputs=query_inputs)
     if current_sql and not current_sql_file_plan(plan, core=defaults['core']):
         raise ValueError('Current full-inventory ImageInfo cannot add external query or supplemental observations')
     if max_inflight == 2:
