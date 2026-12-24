@@ -7252,12 +7252,22 @@ fn staticRtlPaintRun(owner: Span, body: []const u8) ?Span {
     return leaf;
 }
 
+// The child shapes its own SMALL text. The border stays on the
+// unscaled help owner, with its own current color and font metrics.
+fn smallDottedHelpChild(owner: Span, child: Span) bool {
+    if (owner.inline_style == null or owner.inline_style.?.cursor != .help or owner.tooltip == null or
+        child.tooltip == null or !std.mem.eql(u8, owner.tooltip.?, child.tooltip.?) or
+        owner.font_scale_basis == .css_px or child.font_scale_basis != .normal_body or
+        !std.meta.eql(owner.flags, child.flags)) return false;
+    const expected = relative_font.resolve(owner.font_scale, 1.0 / 1.2) catch return false;
+    return Renderer.sameFigurePreparationValue(child.font_scale, expected);
+}
 fn staticDottedTextLabel(owner: Span, box: presentation_types.InlineBoxGroup(Span)) bool {
     if (owner.kind != .text or owner.target.len != 0 or box.radius != null or box.overlays.len != 0 or
         box.spans.len != 1 or box.spans[0].kind != .text or box.spans[0].target.len != 0 or
         box.border.top != .none or box.border.right != .none or box.border.left != .none or box.border.bottom != .dotted) return false;
     const line = box.border.bottom.dotted;
-    if (line.color != .rgb or line.width.unit != .px or line.width.value <= 0) return false;
+    if ((line.color != .rgb and !(line.color == .current_color and smallDottedHelpChild(owner, box.spans[0]))) or line.width.unit != .px or line.width.value <= 0) return false;
     inline for (.{ "top", "right", "bottom", "left" }) |side| if (@field(box.padding, side).value != 0) return false;
     return true;
 }
@@ -7326,11 +7336,14 @@ fn inlineBoxWireMetricEqual(owner: Span, child: Span) bool {
         // band and the native child's actual font for shaping and line metrics.
         if (staticDottedTextLabel(owner, box.*) or staticDashedLinkLabel(owner, box.*)) child_flags.italic = owner.flags.italic;
     }
+    const same_font = Renderer.sameFigurePreparationValue(child.font_scale, owner.font_scale) and child.font_scale_basis == owner.font_scale_basis;
+    const small_label = if (owner.inline_box_group) |box| staticDottedTextLabel(owner, box.*) and
+        smallDottedHelpChild(owner, child) else false;
     const help_style: ?presentation_types.InlineTextStyle = .{ .cursor = .help };
     return (owner.inline_style == null or Renderer.sameFigurePreparationValue(owner.inline_style, help_style)) and
         Renderer.sameFigurePreparationValue(owner.inline_style, child.inline_style) and
         owner.link_paint == null and child.link_paint == null and std.meta.eql(child_flags, owner.flags) and
-        Renderer.sameFigurePreparationValue(child.font_scale, owner.font_scale) and child.font_scale_basis == owner.font_scale_basis and
+        (same_font or small_label) and
         !child.font_size_unknown and !owner.font_size_unknown and
         Renderer.sameFigurePreparationValue(child.font_features, owner.font_features) and
         Renderer.sameFigurePreparationValue(child.font_family, owner.font_family) and std.mem.eql(u8, child.language, owner.language) and
@@ -14011,6 +14024,34 @@ pub const Renderer = struct {
                 if (live_owner != null) &tags else null);
             if (declarations) |complete| {
                 defer self.a.free(complete);
+                // A direct dotted help label in a classless WikiTable
+                // cell. Replay the four current openers, retaining all
+                // generated and alternative ancestor classes for this query.
+                if (static_decoration and !rounded_decoration and !phonos and !solid_padded and complete.len == 4 and
+                    style.kind == .text and !style.superscript and self.content_root == .parser_output and
+                    tag.is("span") and tag.attr("title") != null and std.ascii.findIgnoreCase(css, "dotted") != null and
+                    self.typed_table_depth == 1 and profile.?.page_style_parent == null and !profile.?.globally_unresolved)
+                {
+                    var entry = style.native_inline_motion.proved.last;
+                    const known = for ([_]NativeInlineMotionOrigin{ .html, .wiki_td, .wiki_row, .wiki_table }) |origin| {
+                        const current = entry orelse break false;
+                        if (current.origin != origin) break false;
+                        const opening_tag = if (origin == .html) syntax.tagAt(current.opening, 0) orelse break false else
+                            (try self.nativeInlineMotionWikiTag(origin, current.opening)) orelse break false;
+                        if (origin == .html) {
+                            if (!opening_tag.is("span") or !try self.normalizedMotionTitle(opening_tag, tag)) break false;
+                        } else if (!htmlNestedAttributes(opening_tag.attrs, &.{ "border", "width", "bgcolor", "valign" })) break false;
+                        entry = current.previous;
+                    } else entry == null;
+                    if (known) {
+                        const classes = try self.negativePaintQueryTokens(native_source_root_class_tokens ++ " scribunto-error error", element, false);
+                        defer if (classes) |values| self.a.free(values);
+                        var scoped = query_element.*;
+                        scoped.complete_ancestor_classes = classes;
+                        break :selected profile.?.resolveStaticInlineDecorationWithDirectionDiagnosticIn(self.a,
+                            &scoped, css, self.customParent(style), rtl, complete, profile_diagnostic, &self.inline_box_direction_detail);
+                    }
+                }
                 if (static_decoration and !rounded_decoration) if (live_owner) |owner| {
                     if (try self.currentHelpCirclePaint(tag, style, owner)) |paint| {
                         if (complete.len > tags.len) break :selected table_style_profile.InlineBoxResolution{ .unresolved = true };
@@ -14018,7 +14059,7 @@ pub const Renderer = struct {
                             tags[0..complete.len], paint, profile_diagnostic, &self.inline_box_direction_detail);
                     }
                 };
-                // The ordinary SUP link carries one classless DIV/SUP/SPAN
+                // The ordinary SUP link carries one closed DIV/SUP/SPAN
                 // declaration chain. The generated anchor may be missing or
                 // redirected. Its native classes and all actual text nodes
                 // contribute to this negative selector inventory.
@@ -14035,16 +14076,19 @@ pub const Renderer = struct {
                         const current = entry orelse break false;
                         if (current.origin != .html) break false;
                         const opening_tag = syntax.tagAt(current.opening, 0) orelse break false;
-                        if (!opening_tag.is(name) or !htmlNestedAttributes(opening_tag.attrs, &.{ "style", "title" })) break false;
+                        if (!opening_tag.is(name) or !helpDecorationOpening(opening_tag)) break false;
                         entry = current.previous;
                     } else entry == null;
                     if (known) {
                         const classes = try self.negativePaintQueryTokens(native_source_root_class_tokens ++
-                            " new mw-redirect mw-selflink selflink extiw", element, false);
+                            " new mw-redirect mw-selflink selflink extiw section-header", element, false);
                         defer if (classes) |values| self.a.free(values);
                         const ids = try self.negativePaintQueryTokens("", element, true);
                         defer if (ids) |values| self.a.free(values);
                         var scoped = query_element.*;
+                        // Only this complete, physical SPAN can refute a
+                        // required own attribute such as Cite's rel.
+                        scoped.attribute_presence = .{ .ctx = &tag, .get = htmlOwnAttributePresence };
                         scoped.complete_ancestor_classes = classes;
                         scoped.complete_ancestor_ids = ids;
                         break :selected profile.?.resolveStaticInlineDecorationWithDirectionDiagnosticIn(self.a,
@@ -14148,6 +14192,12 @@ pub const Renderer = struct {
         epoch: u64,
         digest: [32]u8,
     };
+
+    fn helpDecorationOpening(tag: syntax.Tag) bool {
+        if (htmlNestedAttributes(tag.attrs, &.{ "style", "title" })) return true;
+        // The section wrapper adds exactly this class to the inventory.
+        return tag.is("div") and std.mem.eql(u8, tag.attrs, " class=\"section-header \"");
+    }
 
     // The ordinary case requires an intact whole page. A source-identical
     // language partition can also prove a local Sundanese help
@@ -15278,7 +15328,7 @@ pub const Renderer = struct {
             if (self.staticListOriginal(tracked, tracked.bytes[offset..pair.end], true) == null) return false;
         }
         const child = syntax.tagAt(body, 0) orelse return false;
-        if (!child.is(if (bold_link) "b" else "i") or child.closing or child.self_closing or trim(child.attrs).len != 0) return false;
+        if ((!child.is(if (bold_link) "b" else "i") and (bold_link or !child.is("small"))) or child.closing or child.self_closing or trim(child.attrs).len != 0) return false;
         const ends = syntax.matchingTag(body, child) orelse return false;
         if (ends.end != body.len) return false;
         const content = body[child.end..ends.inner_end];
@@ -37449,6 +37499,18 @@ pub const Renderer = struct {
         return scope;
     }
 
+    // A nowiki region in a trailing title is unstripped before style
+    // evaluation. Verify the complete normalization against the same opener.
+    // Custody, declaration snapshots and the CSS replay use the raw bytes.
+    fn normalizedMotionTitle(self: *Renderer, raw: syntax.Tag, tag: syntax.Tag) Error!bool {
+        const prefix = " style=\"cursor:help;border-bottom: 1px dotted currentcolor\" title=\"<nowiki><strong class=\"error\"><span class=\"scribunto-error\">Script error";
+        const suffix = "</span></strong></nowiki>\"";
+        if (!raw.is("span") or raw.attrs.len < prefix.len + suffix.len or
+            !std.mem.startsWith(u8, raw.attrs, prefix) or !std.mem.endsWith(u8, raw.attrs, suffix) or
+            std.mem.indexOfAny(u8, raw.attrs[prefix.len .. raw.attrs.len - suffix.len], "<>=&\r\n") != null) return false;
+        return std.mem.eql(u8, (try self.normalizedTag(raw)).attrs, tag.attrs);
+    }
+
     fn nativeInlineMotionEntry(self: *Renderer, tag: syntax.Tag, parent: NativeInlineMotionState) Error!NativeInlineMotionState {
         const state = switch (parent) { .proved => |value| value, else => return .unknown };
         if (self.native_inline_motion_root != state.root or self.native_inline_motion_epoch != state.epoch) return .unknown;
@@ -37463,7 +37525,8 @@ pub const Renderer = struct {
             // opener without transplanting that relative end coordinate.
             if (raw.name.ptr != tag.name.ptr or raw.name.len != tag.name.len or raw.closing or
                 raw.self_closing or raw.html_pre or raw.end > tracked.bytes.len or
-                !std.mem.eql(u8, raw.attrs, tag.attrs)) continue;
+                (!std.mem.eql(u8, raw.attrs, tag.attrs) and
+                    !try self.normalizedMotionTitle(raw, tag))) continue;
             const opening = tracked.bytes[name_at - 1..raw.end];
             if (!noLiParentSourceRange(tracked, opening)) continue;
             const actual = (try self.semanticAttribute(raw, "style")) orelse "";
@@ -56936,6 +56999,30 @@ test "dotted help action keeps single superscript label and tooltip through code
         try std.testing.expect(!staticDottedHelpLink(changed, box.*));
     };
     try std.testing.expectEqual(@as(usize, 1), count);
+    const stored = try FormattingScopeTest.encode(a, &renderer, blocks);
+    const codec = @import("blob_encoder").presentation_codec;
+    const bytes = try codec.encodeAlloc(a, stored);
+    const decoded = try codec.decodeAlloc(a, bytes, "formatting scope", .language, .{ .heading = "English", .code = "en" });
+    try std.testing.expectEqualDeep(stored, decoded);
+    try std.testing.expectEqualSlices(u8, bytes, try codec.encodeAlloc(a, decoded));
+}
+
+test "dotted inline label preserves small text and declaring tooltip through codec" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var renderer: Renderer = .{ .a = a, .context = .{} };
+    const blocks = try renderer.renderBody("<span style='cursor:help;border-bottom: 1px dotted currentcolor' title='Masculine'><small>m.</small></span>");
+    const owner = blocks[0].spans[0];
+    const box = owner.inline_box_group orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(usize, 1), box.spans.len);
+    const child = box.spans[0];
+    try std.testing.expectEqualStrings("m.", child.text);
+    try std.testing.expectEqualStrings("Masculine", child.tooltip.?);
+    try std.testing.expect(smallDottedHelpChild(owner, child));
+    var other = child;
+    other.font_scale = 0.7;
+    try std.testing.expect(!inlineBoxWireMetricEqual(owner, other));
     const stored = try FormattingScopeTest.encode(a, &renderer, blocks);
     const codec = @import("blob_encoder").presentation_codec;
     const bytes = try codec.encodeAlloc(a, stored);
@@ -135907,6 +135994,20 @@ test "inline padding motion custody revalidates ancestor declarations and expire
     }
 }
 
+test "dotted inline label binds the complete normalized title without changing style custody" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var renderer: Renderer = .{ .a = arena.allocator(), .context = .{} };
+    const source = "<span style=\"cursor:help;border-bottom: 1px dotted currentcolor\" title=\"<nowiki><strong class=\"error\"><span class=\"scribunto-error\">Script error</span></strong></nowiki>\">";
+    const raw = syntax.tagAt(source, 0).?;
+    const tag = try renderer.normalizedTag(raw);
+    try std.testing.expect(try renderer.normalizedMotionTitle(raw, tag));
+    try std.testing.expectEqualStrings("<strong class=", (try renderer.semanticAttribute(tag, "title")).?);
+    var changed = tag;
+    changed.attrs = tag.attrs[0 .. tag.attrs.len - 1];
+    try std.testing.expect(!try renderer.normalizedMotionTitle(raw, changed));
+}
+
 test "inline padding native motion chain retains empty ancestors and refuses inherited fragment custody" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
     const a = arena.allocator();
@@ -139319,6 +139420,13 @@ const LiteralCellLink72Test = struct {
     }
 };
 
+
+test "dotted inline label includes the translation section wrapper class only on a div" {
+    const good = syntax.tagAt("<div class=\"section-header \">", 0).?;
+    try std.testing.expect(Renderer.helpDecorationOpening(good));
+    for ([_][]const u8{ "<span class=\"section-header \">", "<div class=\"section-header other\">", "<div class=\"section-header \" id='x'>" }) |source|
+        try std.testing.expect(!Renderer.helpDecorationOpening(syntax.tagAt(source, 0).?));
+}
 
 test "literal header icon requires complete source and disjoint missing ranges" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
