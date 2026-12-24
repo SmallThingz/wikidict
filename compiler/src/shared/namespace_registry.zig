@@ -481,6 +481,56 @@ pub const Registry = struct {
         return .{ .rtl = rtl.bool, .default_thumbnail_width = figureThumbnailWidth(query) orelse return null };
     }
 
+    pub const wmf9_siteinfo_core = "1926376d4a1eb25801d603d6df59268826efd4bb";
+    pub const wmf9_generator = "MediaWiki 1.48.0-wmf.9";
+
+    /// Called after the envelope and namespace digest have been authenticated.
+    /// Return static strings only. The caller releases the JSON after attachment.
+    pub fn figureDefaultsRevision(self: *const Registry, value: std.json.Value, query: std.json.Value, general: std.json.Value) ?[]const u8 {
+        const revision = general.object.get("git-hash") orelse return null;
+        if (revision != .string) return null;
+        for ([_][]const u8{
+            "79b81ba96674efc8a803fc956bc501d347d440d2",
+            "0470f6c99a6456a366635bf25a517a1f951de6f5",
+            "ead780177c5a02aa63ac6fd3a50977df9719fe63",
+            "f45897451256aa3799aecc5d7ee320ade22beaec",
+            "992ad5e3679f848254828e823860ba8b3ad3b39b",
+            "bfe24921d500b20f2938fb8fe2a09cf5cac80161",
+            "6c5fe215cf45da0b1448e7ece41bde087e7ef4e2",
+            "f03f1fdaa2d112807b6ce63170eb50e86de615bd",
+            "d1919ec5e4ebd7b0dea1ff6ea1cb4347a9349ca2",
+            "6e76237de1cf29c08427d191f110a2c38c2b4cf9",
+        }) |known| if (std.mem.eql(u8, revision.string, known)) return known;
+
+        // WMF9 statistics and Figure defaults share a core, but only the
+        // latter carries the authenticated thumbnail selection.
+        if (!std.mem.eql(u8, revision.string, wmf9_siteinfo_core) or
+            !std.mem.eql(u8, self.dump_date, "20261001") or query.object.count() != 3 or
+            (query.object.get("statistics") orelse return null) != .object or
+            (general.object.get("rtl") orelse return null) != .bool or figureThumbnailWidth(query) == null) return null;
+        const F = struct {
+            fn text(object: std.json.Value, key: []const u8) ?[]const u8 {
+                const field = object.object.get(key) orelse return null;
+                return if (field == .string) field.string else null;
+            }
+        };
+        const case = F.text(general, "case") orelse return null;
+        const raw_hash = F.text(value, "raw_response_sha256") orelse return null;
+        if (!std.mem.eql(u8, F.text(value, "profile") orelse return null, "general-statistics-and-figure-default-options") or
+            !std.mem.eql(u8, F.text(general, "generator") orelse return null, wmf9_generator) or
+            !std.mem.eql(u8, F.text(general, "lang") orelse return null, self.content_language) or
+            (!std.mem.eql(u8, case, "case-sensitive") and !std.mem.eql(u8, case, "first-letter")) or
+            raw_hash.len != 64) return null;
+        for (raw_hash) |byte| if (!std.ascii.isDigit(byte) and (byte < 'a' or byte > 'f')) return null;
+        const server = F.text(general, "server") orelse return null;
+        if (!std.mem.endsWith(u8, self.wiki, "wiktionary") or self.wiki.len <= "wiktionary".len) return null;
+        const prefix = self.wiki[0 .. self.wiki.len - "wiktionary".len];
+        if (server.len != prefix.len + "//.wiktionary.org".len or !std.mem.startsWith(u8, server, "//") or
+            !std.mem.endsWith(u8, server, ".wiktionary.org")) return null;
+        for (prefix, 0..) |byte, index| if (server[index + 2] != (if (byte == '_') @as(u8, '-') else byte)) return null;
+        return wmf9_siteinfo_core;
+    }
+
     /// The selected installed site-info capture supplies conversion authority.
     /// Missing/legacy snapshots never infer it from an edition or language name.
     pub fn attachLanguageConversion(self: *Registry, raw: []const u8) !void {
@@ -512,20 +562,7 @@ pub const Registry = struct {
         const general = query.object.get("general") orelse return error.InvalidLanguageConversionProfile;
         if (!std.mem.eql(u8, try F.string(general, "wikiid"), self.wiki) or
             !std.mem.eql(u8, try F.string(general, "lang"), self.content_language)) return error.InvalidLanguageConversionProfile;
-        // These immutable cores share the reviewed site-info/default contract.
-        // Optional absent facts cannot retain an earlier figure admission.
-        if (general.object.get("git-hash")) |revision| if (revision == .string and
-            (std.mem.eql(u8, revision.string, "79b81ba96674efc8a803fc956bc501d347d440d2") or
-             std.mem.eql(u8, revision.string, "0470f6c99a6456a366635bf25a517a1f951de6f5") or
-             std.mem.eql(u8, revision.string, "ead780177c5a02aa63ac6fd3a50977df9719fe63") or
-              std.mem.eql(u8, revision.string, "f45897451256aa3799aecc5d7ee320ade22beaec") or
-              std.mem.eql(u8, revision.string, "992ad5e3679f848254828e823860ba8b3ad3b39b") or
-              std.mem.eql(u8, revision.string, "bfe24921d500b20f2938fb8fe2a09cf5cac80161") or
-              std.mem.eql(u8, revision.string, "6c5fe215cf45da0b1448e7ece41bde087e7ef4e2") or
-              std.mem.eql(u8, revision.string, "f03f1fdaa2d112807b6ce63170eb50e86de615bd") or
-              std.mem.eql(u8, revision.string, "d1919ec5e4ebd7b0dea1ff6ea1cb4347a9349ca2") or
-              std.mem.eql(u8, revision.string, "6e76237de1cf29c08427d191f110a2c38c2b4cf9")))
-        {
+        if (self.figureDefaultsRevision(value, query, general) != null) {
             if (general.object.get("rtl")) |rtl| if (rtl == .bool) {
                 const default_width = if (value.object.get("profile")) |profile|
                     if (profile == .string and std.mem.eql(u8, profile.string, "general-statistics-and-figure-default-options"))
@@ -533,7 +570,7 @@ pub const Registry = struct {
                 else null;
                 self.figure_source_defaults = .{ .rtl = rtl.bool, .default_thumbnail_width = default_width };
             };
-        };
+        }
         const enabled = general.object.get("langconversion") orelse {
             self.language_conversion = null;
             return;
@@ -1404,4 +1441,38 @@ test "Manx current Figure defaults bind exact role and refuse cross-source input
     registry.dump_date = "20261001";
     registry.source_sha256[0] ^= 1;
     try std.testing.expect(try registry.loadCurrentFigureDefaults(raw, true) == null);
+}
+
+test "WMF9 admits only Figure defaults from the matching site and profile" {
+    const a = std.testing.allocator;
+    var ns = try Registry.init(a, english_test_fixture);
+    defer ns.deinit();
+    const digest = std.fmt.bytesToHex(ns.source_sha256, .lower);
+    const raw = try std.json.Stringify.valueAlloc(a, .{
+        .schema = "wikidict.site-info.v2", .wiki = ns.wiki, .date = ns.dump_date,
+        .content_language = ns.content_language, .namespace_registry_sha256 = digest[0..],
+        .raw_response_sha256 = "d48b3f583a1962a2dbf4537db29ec4f4659ffc43d3ca61ae204d83934432a26b",
+        .profile = "general-statistics-and-figure-default-options",
+        .query = .{
+            .general = .{ .wikiid = ns.wiki, .lang = ns.content_language, .@"git-hash" = Registry.wmf9_siteinfo_core,
+                .generator = Registry.wmf9_generator, .server = "//en.wiktionary.org", .case = "case-sensitive",
+                .rtl = false, .thumblimits = .{ 180, 250, 400 } },
+            .statistics = .{ .pages = 1 }, .defaultoptions = .{ .thumbsize = 1 },
+        },
+    }, .{});
+    defer a.free(raw);
+    try ns.attachLanguageConversion(raw);
+    try std.testing.expectEqual(@as(?u32, 250), ns.figure_source_defaults.?.default_thumbnail_width);
+    for ([_][2][]const u8{
+        .{ "general-statistics-and-figure-default-options", "general-and-seven-scribunto-statistics" },
+        .{ "en.wiktionary.org", "pi.wiktionary.org" },
+        .{ "wmf.9", "wmf.8" },
+        .{ "defaultoptions", "other" },
+        .{ "statistics\"", "extra\"" },
+    }) |change| {
+        const changed = try std.mem.replaceOwned(u8, a, raw, change[0], change[1]);
+        defer a.free(changed);
+        try ns.attachLanguageConversion(changed);
+        try std.testing.expect(ns.figure_source_defaults == null);
+    }
 }
