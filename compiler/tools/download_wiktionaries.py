@@ -910,7 +910,7 @@ def validate_item(item):
     if not re.fullmatch(r"[a-f0-9]{40}", item["sha1"]) or type(item["size"]) is not int or item["size"] <= 0:
         raise ValueError("Invalid checksum or size")
 
-def aria2_queue(files, root):
+def aria2_queue(files, root, *, mirror=False):
     lines = []
     for item in files:
         validate_item(item)
@@ -918,7 +918,10 @@ def aria2_queue(files, root):
         for field in (str(directory), item["name"], item["url"]):
             if any(c in field for c in "\r\n\t"):
                 raise ValueError("Unsafe download queue field")
-        lines.extend([item["url"], f"  dir={directory}", f"  out={item['name']}.part",
+        url = item["url"]
+        if mirror:
+            url = "https://dumps.wikimedia.your.org" + url[len(BASE):]
+        lines.extend([url, f"  dir={directory}", f"  out={item['name']}.part",
                       f"  checksum=sha-1={item['sha1']}"])
     return "\n".join(lines) + "\n"
 
@@ -993,7 +996,7 @@ def run_aria2(command, files, root):
     if printed and sys.stdout.isatty(): print(flush=True)
     return process.wait()
 
-def download_all(files, root, connections):
+def download_all(files, root, connections, *, mirror_fallback=False):
     for item in files:
         validate_item(item)
     executable = shutil.which("aria2c")
@@ -1009,7 +1012,6 @@ def download_all(files, root, connections):
     if not pending:
         return
     queue = root / "downloads.aria2.txt"
-    queue.write_text(aria2_queue(pending, root))
     command = [executable, "--no-conf", "--continue=true", "--check-integrity=true",
                "--auto-file-renaming=false", "--allow-overwrite=true", "--file-allocation=none",
                "--split=1", "--max-connection-per-server=1", f"--max-concurrent-downloads={connections}",
@@ -1019,6 +1021,25 @@ def download_all(files, root, connections):
                f"--save-session={root / 'downloads.session'}", "--save-session-interval=5",
                f"--input-file={queue}"]
     print("Downloading with aria2. Ctrl-C stops safely; rerun with --resume to continue.", flush=True)
+    result, failures = _transfer_batch(command, pending, root, queue)
+    if mirror_fallback and failures:
+        retry = []
+        other = []
+        for item in failures:
+            prefix = f"{item['wiki']}-{item['date']}-"
+            if item["name"].startswith(prefix) and dump_member_job(item["name"][len(prefix):]) == "metacurrentdump":
+                retry.append(item)
+            else:
+                other.append(item)
+        if retry:
+            print(f"Retrying {len(retry)} XML downloads via dumps.wikimedia.your.org", flush=True)
+            result, failed_xml = _transfer_batch(command, retry, root, queue, mirror=True)
+            failures = other + failed_xml
+    if result or failures:
+        raise SystemExit(f"{len(failures)} downloads incomplete. Resume with the same --output and --resume.")
+
+def _transfer_batch(command, pending, root, queue, *, mirror=False):
+    queue.write_text(aria2_queue(pending, root, mirror=mirror))
     try:
         result = run_aria2(command, pending, root)
     except KeyboardInterrupt:
@@ -1031,9 +1052,8 @@ def download_all(files, root, connections):
         if partial.exists() and not control.exists() and partial.stat().st_size == item["size"] and digest(partial) == item["sha1"]:
             os.replace(partial, target)
         else:
-            failures.append(item["name"])
-    if result or failures:
-        raise SystemExit(f"{len(failures)} downloads incomplete. Resume with the same --output and --resume.")
+            failures.append(item)
+    return result, failures
 
 def source_inventory_sha256(files):
     # The URL is uniquely determined by wiki, date and name in validate_item.
@@ -1189,6 +1209,8 @@ def main():
                         help="Require this exact XML/SQL dump date during discovery. Registry data is current.")
     parser.add_argument("--connections", type=int, choices=range(1, 4), default=2)
     parser.add_argument("--xml-only", action="store_true", help="Omit companion SQL snapshots")
+    parser.add_argument("--mirror-fallback", action="store_true",
+                        help="Retry incomplete dated XML files on dumps.wikimedia.your.org using the original size and SHA-1")
     parser.add_argument("--plan", action="store_true", help="Resolve and save manifest without downloading dump files")
     parser.add_argument("--resume", action="store_true", help="Use the saved manifest, preserving snapshot dates across restarts")
     parser.add_argument('--check-dumpstatus', action='append', nargs=2, metavar=('FILE','SHA256'),
@@ -1289,7 +1311,7 @@ def main():
                 for wiki, pin in pins.items():
                     print(f"{wiki} source_inventory_sha256={pin}")
         else:
-            download_all(selected_files, args.output, args.connections)
+            download_all(selected_files, args.output, args.connections, mirror_fallback=args.mirror_fallback)
         return
 
     requested = list(dict.fromkeys(args.wikis)) if args.wikis else editions()
@@ -1339,7 +1361,7 @@ def main():
     print(f"{len(files)} files, {sum(x['size'] for x in files):,} bytes; manifest: {manifest}", flush=True)
 
     if not args.plan:
-        download_all(files, args.output, args.connections)
+        download_all(files, args.output, args.connections, mirror_fallback=args.mirror_fallback)
     for error in failures:
         print("FAILED:", error)
     if failures:

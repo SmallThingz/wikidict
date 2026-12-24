@@ -294,6 +294,61 @@ class DownloaderTest(unittest.TestCase):
                 return 0
             with patch.object(d.shutil,'which',return_value='/usr/bin/aria2c'),patch.object(d,'run_aria2',side_effect=run):d.download_all([item],root,2)
             self.assertEqual((folder/'test.bz2').read_bytes(),b'data')
+    def dated_item(self, member):
+        item = self.item()
+        name = f"{item['wiki']}-{item['date']}-{member}"
+        return dict(item, name=name, url=f"{d.BASE}/{item['wiki']}/{item['date']}/{name}")
+
+    def test_mirror_retries_only_incomplete_xml(self):
+        first = self.dated_item('pages-meta-current1.xml-p1p2.bz2')
+        second = self.dated_item('pages-meta-current2.xml-p3p4.bz2')
+        sql = self.dated_item('page.sql.gz')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / first['wiki'] / first['date']
+            folder.mkdir(parents=True)
+            batches = []
+            def run(command, files, root):
+                batches.append(files)
+                queue = (root / 'downloads.aria2.txt').read_text()
+                if len(batches) == 1:
+                    self.assertIn(first['url'], queue)
+                    (folder / (first['name'] + '.part')).write_bytes(b'data')
+                    return 3
+                self.assertEqual(files, [second])
+                self.assertIn(second['url'].replace(d.BASE, 'https://dumps.wikimedia.your.org'), queue)
+                self.assertIn('checksum=sha-1=' + second['sha1'], queue)
+                (folder / (second['name'] + '.part')).write_bytes(b'data')
+                return 0
+            with patch.object(d.shutil, 'which', return_value='aria2c'), patch.object(d, 'run_aria2', side_effect=run):
+                with self.assertRaisesRegex(SystemExit, '1 downloads incomplete'):
+                    d.download_all([first, second, sql], root, 1, mirror_fallback=True)
+                d.download_all([first, second], root, 1, mirror_fallback=True)
+            self.assertEqual(batches, [[first, second, sql], [second]])
+            self.assertEqual((folder / second['name']).read_bytes(), b'data')
+
+    def test_mirror_requires_opt_in_and_original_identity(self):
+        for enabled, payload, size in [(False, b'data', 4), (True, b'fake', 4), (True, b'data', 5), (True, b'data', 4)]:
+            with self.subTest(enabled=enabled, payload=payload, size=size), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                item = dict(self.dated_item('pages-meta-current.xml.bz2'), size=size)
+                folder = root / item['wiki'] / item['date']
+                folder.mkdir(parents=True)
+                def run(command, files, root):
+                    if (root / 'downloads.aria2.txt').read_text().startswith(d.BASE + '/'):
+                        return 3
+                    (folder / (item['name'] + '.part')).write_bytes(payload)
+                    return 0
+                with patch.object(d.shutil, 'which', return_value='aria2c'), patch.object(d, 'run_aria2', side_effect=run) as transfer:
+                    if enabled and payload == b'data' and size == 4:
+                        d.download_all([item], root, 1, mirror_fallback=True)
+                        self.assertEqual((folder / item['name']).read_bytes(), payload)
+                    else:
+                        with self.assertRaises(SystemExit):
+                            d.download_all([item], root, 1, mirror_fallback=enabled)
+                        self.assertFalse((folder / item['name']).exists())
+                    self.assertEqual(transfer.call_count, 2 if enabled else 1)
+
     def test_incomplete_retains_resume_state(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);item=self.item();folder=root/item['wiki']/item['date'];folder.mkdir(parents=True)
