@@ -13928,8 +13928,11 @@ const Builder = struct {
         const name = text[opening + 1 .. name_end];
         const argument = text[name_end + 1 .. text.len - 1];
         if (std.ascii.eqlIgnoreCase(name, "lang")) {
-            if (argument.len == 0 or !std.ascii.isAlphabetic(argument[0]) or !std.ascii.isAlphabetic(argument[argument.len - 1])) return null;
-            for (argument) |byte| if (!std.ascii.isAlphabetic(byte) and byte != '-') return null;
+            // CSS permits whitespace around the single language token.
+            // This certifies only the subject tag, never a language match.
+            const language = trim(argument);
+            if (language.len == 0 or !std.ascii.isAlphabetic(language[0]) or !std.ascii.isAlphabetic(language[language.len - 1])) return null;
+            for (language) |byte| if (!std.ascii.isAlphabetic(byte) and byte != '-') return null;
         } else if (std.ascii.eqlIgnoreCase(name, "not")) {
             if (try self.paintCompound(argument, true) == null) return null;
         } else return null;
@@ -18733,6 +18736,7 @@ test "Figure finite caption nodes refute absent subjects without language or roo
     const tags: []const []const u8 = &.{ "b", "i", "span", "a", "strong", "em" };
     const Use = Profile.FigureRootDirectionUse;
     const cases = .{
+        .{ "ol:lang( mni ){list-style-type:meetei}", Use.unresolved },
         .{ "ol ol:lang(vi){list-style-type:lower-vietnamese}", Use.unresolved },
         // Tag-constrained negations cannot select the inserted DIV. The bare
         // attribute presence has equal truth for both direction alternatives;
@@ -18765,6 +18769,7 @@ test "Figure finite caption nodes refute absent subjects without language or roo
         "span:lang(vi){font-size:110%}", "a:lang(vi){font-size:110%}",
         "html:lang(vi){font-size:110%}", "body:lang(vi){font-size:110%}",
         ":is(ol,span):lang(vi){font-size:110%}", "div:has(ol):lang(vi){font-size:110%}",
+        "ol:lang( m ni ){margin:1px}", "ol:lang(  ){margin:1px}", "ol:lang( mni, en ){margin:1px}",
         ".x > > ol:lang(vi){margin:1px}", "ol:lang('vi'){margin:1px}",
         "ol\\suffix:lang(vi){margin:1px}",
     }) |css| {

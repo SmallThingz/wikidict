@@ -100006,7 +100006,8 @@ test "finite Figure caption subjects preserve complete body actions style and co
     const a = arena.allocator();
     var ns = try FigureProducerTest.namespaces(a, false); defer ns.deinit();
     var plain = try table_style_profile.parseAlloc(a, ""); defer plain.deinit();
-    const css = "ol ol:lang(vi){list-style-type:lower-vietnamese}.infobox th:not(.noplainlist)>ul,.infobox td:not(.noplainlist)>ul,.infobox [data-wikidata-property-id]>ul{list-style-type:none;list-style-image:none;margin:0}.mw-parser-output a[href$='.pdf'].external{background:url(icon.png);padding-right:18px}";
+    const css = "ol:lang( mni ){list-style-type:meetei}" ++
+        "ol ol:lang(vi){list-style-type:lower-vietnamese}.infobox th:not(.noplainlist)>ul,.infobox td:not(.noplainlist)>ul,.infobox [data-wikidata-property-id]>ul{list-style-type:none;list-style-image:none;margin:0}.mw-parser-output a[href$='.pdf'].external{background:url(icon.png);padding-right:18px}";
     var profile = try table_style_profile.parseAlloc(a, css); defer profile.deinit();
     for ([_][]const u8{ "[1] Paris\n", "Part <b>head</b> [[Target]]" }) |caption| {
         const source = try std.fmt.allocPrint(a, "[[File:Map.svg|thumb|400px|{s}]]", .{caption});
