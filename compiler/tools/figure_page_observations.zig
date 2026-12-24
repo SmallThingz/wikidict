@@ -7610,7 +7610,7 @@ fn bareUprightThumbnailOptions(registry: *const namespaces.image_options.Registr
 // actual captured option registry proves both original and prepared source;
 // no CSS factor, default width calculation or right-class authority is used.
 fn rightUprightDefaultOptions(registry: *const namespaces.image_options.Registry, options: []const u8) bool {
-    var parts: [4][]const u8 = undefined;
+    var parts: [5][]const u8 = undefined;
     var count: usize = 0;
     var at: usize = 0;
     while (at <= options.len) {
@@ -7620,7 +7620,13 @@ fn rightUprightDefaultOptions(registry: *const namespaces.image_options.Registry
         if (end == options.len) break;
         at = end + 1;
     }
-    if (count != 4 or parts[3].len == 0 or registry.match(parts[3], .image) != null) return false;
+    // A later caption supersedes earlier prose. Neither field may
+    // introduce an image option in the source or staged registry pass.
+    if (count < 4) return false;
+    for (parts[3..count]) |caption| {
+        if (caption.len == 0 or registry.match(caption, .image) != null) return false;
+    }
+    if (count == 5 and std.mem.indexOfAny(u8, parts[3], "={}<>\r\n") != null) return false;
     var thumbnail = false; var right = false; var upright = false;
     for (parts[0..3]) |part| {
         const option = registry.match(part, .image) orelse return false;
@@ -16570,6 +16576,10 @@ test "captured cediglia right default upright stages exact raster and requires o
             try SelectedPage.svgUprightFit(selected, a, occurrence.canonical_file, .thumbnail, source_options, 190, null));
         try std.testing.expect((try SelectedPage.svgUprightFit(selected, a, occurrence.canonical_file, .thumbnail, source_options, 191, null)) == null);
     }
+    try std.testing.expect(rightUprightDefaultOptions(&options, "right|upright|thumb|An [[article|illustration]] with prose| Caption"));
+    for ([_][]const u8{ "right|upright|thumb|left|Caption", "right|upright|thumb|190px|Caption",
+        "right|upright|thumb||Caption", "right|upright|thumb|alt=hidden|Caption", "right|upright|thumb|A|B|C" }) |invalid_source|
+        try std.testing.expect(!rightUprightDefaultOptions(&options, invalid_source));
     for ([_][]const u8{ "upright|left|thumb|Caption", "upright|thumb|Caption", "upright=1|right|thumb|Caption",
         "190px|right|thumb|Caption", "upright|right|right|Caption", "upright|right|thumb|left",
         "upright|right|thumb|Caption|left", "upright|right|unknown|Caption" }) |false_source|
