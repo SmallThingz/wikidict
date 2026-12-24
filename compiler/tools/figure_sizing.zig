@@ -3277,7 +3277,9 @@ pub const Registry = struct {
                 ((equal(doc.core_revision, current_core) and equal(ns.wiki, "viwiktionary") and
                 digestMatches(site, "57cd978150654f7298d9343d8cf6c69d3c1f03b160cbb042589774b17c02b83c")) or
                 (equal(doc.core_revision, wmf9_core) and equal(ns.wiki, "ckbwiktionary") and
-                digestMatches(site, "8873ba247fcc951ab30227c35190226e3ed9a057f57d2c5b9a10ea4fa852f62b"))),
+                digestMatches(site, "8873ba247fcc951ab30227c35190226e3ed9a057f57d2c5b9a10ea4fa852f62b")) or
+                (equal(doc.core_revision, wmf9_core) and equal(ns.wiki, "hsbwiktionary") and
+                digestMatches(site, "985ea9335c0ee8a9264ec3db783dbf46e3e8e6e21a22e369e7bd82ab38ed86d8"))),
             .image_map_no_link_policy = image_map_no_link_policy };
     }
     // This does not authorize an upload destination, placeholder dimensions,
@@ -3331,6 +3333,11 @@ pub const Registry = struct {
     pub fn defaultThumbnailPageIndex(self: *const Registry, page_index: []const u8, defaults_sha256: ?[32]u8) bool {
         if (!self.reviewed_thumbnail_site or !self.file_authority) return false;
         const defaults = defaults_sha256 orelse return false;
+        // HSB has the same Cite selector. The pinned maćeršćina r18318
+        // thumbnail links to Dataja:Ana_Dili.JPG without a rel attribute.
+        if (equal(self.namespace_catalog.wiki, "hsbwiktionary"))
+            return equal(&std.fmt.bytesToHex(defaults, .lower), "0386c91998e8eb9fb45e39ac3ae2f3e65ecae66a27bb292a3affb07320b45b21") and
+                digestMatches(page_index, "043b8e8eda895156e8ee28689948751f73dfc9d947f6f43a199e2b6ccb3eacd7");
         // CKB Common.css tests a[rel="mw:referencedBy"]::before. At core
         // 1926376d, ThumbnailImage::toHtml and getDescLinkAttribs omit rel
         // on ordinary description links. Confirmed on Anemone r39105,

@@ -2267,6 +2267,7 @@ pub const SourceLiteralDivProof = struct {
 // Common tag only: no captured ordinal, parent identity or positive edge.
 pub const SourceDivParentTagProof = struct { range: SourceRootChildProof, candidate_count: u16, parent_tag: []const u8 };
 pub const TextElement = struct {
+    generated_caption_link_no_role: bool = false,
     disclosure_local_proof: ?*const DisclosureLocalProof = null,
     container_root_per_owner: ?f32 = null,
     // A current source query owns the subject type. The optional preceding type
@@ -2484,6 +2485,9 @@ const TextSelector = struct {
                 .unknown => return .unknown,
                 .present => return if (self.uncertain) .unknown else .known,
             }
+        }
+        if (element.generated_caption_link_no_role and std.ascii.eqlIgnoreCase(element.tag, "a")) {
+            if (self.required_own_attribute) |name| if (std.ascii.eqlIgnoreCase(name, "role")) return .no;
         }
         if (!page_scoped) return if (self.matches(element)) .known else .no;
         if (self.language_range) |range| if (languageRefutes(range, element, null)) return .no;
@@ -19147,6 +19151,23 @@ test "functional-only negation proof retains directional inherited dynamic and c
         .dark = false, .ancestors = &.{ .{ .tag = "html", .root = true }, .{ .tag = "body" } },
     });
     try std.testing.expectEqual(Profile.FigureRootDirectionUse.unresolved, custom.figureRootDirectionUse(null));
+}
+
+test "caption links refute only positive own role on the current anchor" {
+    const a = std.testing.allocator;
+    for ([_][]const u8{ "a[role=button]", "a[title]", "span[role=button] a", "a:not([role])" }, 0..) |selector, index| {
+        const css = try std.fmt.allocPrint(a, "{s}{{font-weight:normal}}", .{selector});
+        defer a.free(css);
+        var profile = try parseAlloc(a, css);
+        defer profile.deinit();
+        const anchor: TextElement = .{ .tag = "a", .generated_caption_link_no_role = true };
+        const unmatched: TextElement = .{ .tag = "a" };
+        const before = try profile.resolveTextPaint(a, &unmatched, "");
+        const after = try profile.resolveTextPaint(a, &anchor, "");
+        if (index == 0) {
+            try std.testing.expect(before.weight != null and after.weight == null);
+        } else try std.testing.expectEqualDeep(before, after);
+    }
 }
 
 test "Figure before pseudo content requires observed own attribute absence" {

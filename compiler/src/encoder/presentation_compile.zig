@@ -12904,6 +12904,22 @@ pub const Renderer = struct {
             var complete = self.ordinaryLinkAncestorClasses(original, source) orelse anchor.complete_ancestor_classes;
             if (complete == null) complete = try self.normalTextLinkAncestorClasses(original, destination, source, anchor);
             query.complete_ancestor_classes = try self.negativePaintQueryClasses(complete, anchor);
+            // Ordinary internal caption links use the wiki-link constructor.
+            // The reviewed HSB output omits an explicit role on these links,
+            // independently of the outer description anchor.
+            if (self.figure_caption_depth == 1 and !destination.external and !destination.interwiki and
+                destination.target.len != 0 and style.self_link_target == null and
+                self.context.figure_sizing != null and self.context.figure_sizing.?.default_thumbnail_page != null and
+                self.context.figure_sizing.?.default_thumbnail_file_fn != null and self.context.namespace_catalog != null and
+                std.mem.eql(u8, self.context.namespace_catalog.?.wiki, "hsbwiktionary"))
+            {
+                if (source) |token| {
+                    var iterator: ir.InlineIterator = .{ .input = token, .renderer_boundaries = true, .link_trail = self.context.link_trail };
+                    if (iterator.next()) |caption_node| if (caption_node.kind == .link and !caption_node.link_label_restored_close and iterator.cursor == token.len) {
+                        query.generated_caption_link_no_role = true;
+                    };
+                }
+            }
             const paint = try profile.resolveTextPaint(self.a, &query, "");
             self.textPaintForeground(paint, original, &style);
             if (paint.font_style) |font_style| switch (font_style) {
@@ -19639,6 +19655,13 @@ pub const Renderer = struct {
         const authored = if (self.selected_thumbnail_quote_source) |quotes|
             quotes.coveredOriginal(token, quotes.original) orelse token else token;
         if (!uniqueStandaloneThumbnail(page, authored) or !try file(provider.ctx, self.a, choice.file)) return null;
+        // The reviewed HSB description link has no explicit ARIA role
+        // (maćeršćina r18318, Dataja:Ana_Dili.JPG). Restrict that extra
+        // absence to the default constructor with a single final caption.
+        if (self.context.namespace_catalog) |ns| {
+            if (std.mem.eql(u8, ns.wiki, "hsbwiktionary") and defaultThumbnailLanguageCaption(authored))
+                return .{ .ctx = null, .get = languageCaptionThumbnailAttribute };
+        }
         return .{ .ctx = null, .get = defaultThumbnailAttribute };
     }
     // In a single final caption, the equals signs in one language-tagged
@@ -19677,6 +19700,9 @@ pub const Renderer = struct {
         const end = start + token.len;
         return (start == 0 or page[start - 1] == '\n') and (end == page.len or page[end] == '\n') and
             std.mem.indexOfPos(u8, page, start + 1, token) == null;
+    }
+    fn languageCaptionThumbnailAttribute(ctx: ?*const anyopaque, name: []const u8) table_style_profile.AttributePresence {
+        return if (std.ascii.eqlIgnoreCase(name, "role")) .absent else defaultThumbnailAttribute(ctx, name);
     }
     fn defaultThumbnailAttribute(_: ?*const anyopaque, name: []const u8) table_style_profile.AttributePresence {
         // Both dated image constructors lack rel on their default description
@@ -42967,6 +42993,22 @@ pub const Renderer = struct {
             inlineOverlaySameSourceSlice(held.map.output, source.bytes) and QuoteSourceMap.cleanLocal(source) else false;
         const copy_sink: ?*QuoteSourceMap = if (observed_input or self.nativeHtmlCopyInputCurrent(source, quotes, input_domain)) &copies else null;
         const normalized = try normalizeMisnestedHtmlWithBodyLinksAndCopies(self.a, source, depth, recognize_external_links, &links, null, copy_sink);
+        // HTML normalization can allocate even when no repair took place.
+        // Rebind the live quote coordinates only to this complete unchanged
+        // output, never to a searched substring or a reopened link.
+        const thumbnail_input = self.selected_thumbnail_quote_source;
+        var thumbnail_copy: QuoteSourceMap = undefined;
+        if (thumbnail_input) |held| {
+            if (normalized.bytes.ptr != source.bytes.ptr and links.items.len == 0 and
+                inlineOverlaySameSourceSlice(held.output, source.bytes) and
+                QuoteSourceMap.cleanLocal(normalized) and std.mem.eql(u8, source.bytes, normalized.bytes))
+            {
+                thumbnail_copy = held.*;
+                thumbnail_copy.output = normalized.bytes;
+                self.selected_thumbnail_quote_source = &thumbnail_copy;
+            }
+        }
+        defer self.selected_thumbnail_quote_source = thumbnail_input;
         // The prepared crossing domain already contains its physical repair.
         // A second unrelated HTML rewrite needs its own source-copy receipt.
         if (self.context.body_link_continuations != null and normalized.bytes.ptr != source.bytes.ptr)
@@ -99687,6 +99729,10 @@ test "dated default thumbnail refutes only its own rel on an unambiguous standal
         const unsafe = "[[File:Image.jpg|thumb|" ++ other ++ "<i class=\"Latn\" lang=\"az\">word</i>]]";
         try std.testing.expect(!Renderer.uniqueStandaloneThumbnail(unsafe, unsafe));
     }
+    try std.testing.expectEqual(table_style_profile.AttributePresence.absent, Renderer.languageCaptionThumbnailAttribute(null, "ROLE"));
+    try std.testing.expectEqual(table_style_profile.AttributePresence.absent, Renderer.languageCaptionThumbnailAttribute(null, "rel"));
+    try std.testing.expectEqual(table_style_profile.AttributePresence.unknown, Renderer.languageCaptionThumbnailAttribute(null, "href"));
+    try std.testing.expectEqual(table_style_profile.AttributePresence.unknown, Renderer.defaultThumbnailAttribute(null, "role"));
     try std.testing.expectEqual(table_style_profile.AttributePresence.absent, Renderer.defaultThumbnailAttribute(null, "rel"));
     inline for (.{ "href", "title", "class", "style", "data-mw" }) |attribute|
         try std.testing.expectEqual(table_style_profile.AttributePresence.unknown, Renderer.defaultThumbnailAttribute(null, attribute));
