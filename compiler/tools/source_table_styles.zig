@@ -380,6 +380,33 @@ pub fn observeWithImportsForTarget(
     return observeWithImportsForTargetWithIdRootFont(a, namespaces, source, page_index, title_index, snapshot, target, null);
 }
 
+// Only a leading, same-edition Common.css/fonts.css raw import can
+// be closed from this dump. Unknown imports retain the normal refusal.
+fn indexedFontSources(a: std.mem.Allocator, wiki: []const u8, css: []const u8, source: *dump_source.SourceReader,
+    page_index: []const u8, title_index: dump_source.PageTitleIndex) !?[]const encoder.table_style_profile.Source
+{
+    const suffix = "wiktionary";
+    if (!std.mem.endsWith(u8, wiki, suffix) or wiki.len <= suffix.len) return null;
+    var rest = std.mem.trimStart(u8, css, " \t\r\n\x0c");
+    while (std.mem.startsWith(u8, rest, "/*")) {
+        const end = std.mem.indexOfPos(u8, rest, 2, "*/") orelse return null;
+        rest = std.mem.trimStart(u8, rest[end + 2..], " \t\r\n\x0c");
+    }
+    if (!std.mem.startsWith(u8, rest, "@import ")) return null;
+    const lang = wiki[0 .. wiki.len - suffix.len];
+    for (lang) |byte| if (!std.ascii.isAlphabetic(byte) and byte != '-') return null;
+    const title = "MediaWiki:Common.css/fonts.css";
+    const url = try std.fmt.allocPrint(a, "https://{s}.wiktionary.org/w/index.php?title=" ++ title ++ "&action=raw&ctype=text/css", .{lang});
+    const rule = try std.fmt.allocPrint(a, "@import url(\"{s}\");", .{url["https:".len..]});
+    if (!std.mem.startsWith(u8, rest, rule)) return null;
+    const leaf = (try readIndexedStyleSource(a, source, page_index, title_index, title, "css", 8)) orelse return null;
+    if (!std.mem.eql(u8, leaf.proof.content_model, "css") or !encoder.table_style_profile.embeddedFontDefinitions(leaf.css)) return null;
+    const sources = try a.alloc(encoder.table_style_profile.Source, 2);
+    sources[0] = .{ .css = leaf.css, .base_url = url, .indexed_font_definitions = true };
+    sources[1] = .{ .css = rest[rule.len..], .base_url = "", .byte_start = css.len - rest.len + rule.len };
+    return sources;
+}
+
 pub fn observeWithImportsForTargetWithIdRootFont(
     a: std.mem.Allocator,
     namespaces: *const namespace_registry.Registry,
@@ -452,6 +479,10 @@ pub fn observeWithImportsForTargetWithIdRootFont(
     // Move the fresh Joined profile into the sole Authority owner below. Proof
     // slices borrow its arena; do not separately deinit the copied Joined.
     var profile = if (joined) |value| value.profile else profile: {
+        if (snapshot == null and gadget_inputs == null and target == .screen) {
+            if (try indexedFontSources(sa, namespaces.wiki, css, source, page_index, title_index)) |sources|
+                break :profile try encoder.table_style_profile.parseSourcesForTargetAlloc(a, sources, target);
+        }
         if (gadget_inputs) |inputs| {
             const sources = try sa.alloc(encoder.table_style_profile.Source, inputs.sources.len + 1);
             @memcpy(sources[0..inputs.sources.len], inputs.sources);
@@ -624,6 +655,33 @@ const DefaultGadgetTesting = struct {
         return observeWithImportsForTarget(a, &namespaces, &reader, index.items, title_index, null, .screen);
     }
 };
+
+test "same edition embedded font import preserves selectors and refuses unproved leaves" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = "/* retained */\n@import url(\"//en.wiktionary.org/w/index.php?title=MediaWiki:Common.css/fonts.css&action=raw&ctype=text/css\");";
+    const rules = "html,body{font-family:Example,sans-serif}.test{color:red}";
+    const face = "@font-face {\n    font-family: 'Example';\n    src: url(data:application/x-font-woff;charset=utf-8;base64,d09GRg==) format('woff');\n    font-weight: normal;\n    font-style: normal;\n}";
+    for ([_][]const u8{ face ++ "\n" ++ face, face ++ "figure{display:none}", face ++ "@import 'foreign.css';", "/* empty */" }, 0..) |leaf, index| {
+        const result = try DefaultGadgetTesting.observe(a, &.{
+            .{ .title = "MediaWiki:Common.css", .model = "css", .body = root ++ rules, .id = 11, .revision = 12 },
+            .{ .title = "MediaWiki:Common.css/fonts.css", .model = "css", .body = leaf, .id = 13, .revision = 14 },
+        });
+        var authority = result.authority orelse return error.TestUnexpectedResult;
+        defer authority.deinit();
+        const profile = &authority.profile;
+        try std.testing.expect(profile.has_unsupported_rules);
+        try std.testing.expectEqual(index != 0, profile.globally_unresolved);
+        if (index == 0) {
+            try std.testing.expectEqualStrings(leaf, profile.retained_sources[0].css);
+            try std.testing.expectEqualStrings(rules, profile.retained_sources[1].css);
+            try std.testing.expectEqual(root.len, profile.sources[1].byte_start);
+            const wrapper: encoder.table_style_profile.TextElement = .{ .tag = "div", .classes = "mw-content-rtl mw-parser-output", .ancestry_complete = true };
+            try std.testing.expect(profile.contentParentEffectsUnchanged(null, &wrapper));
+        }
+    }
+}
 
 test "ordinary indexed default gadget loader retains complete selected KU CSS in server module order" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();

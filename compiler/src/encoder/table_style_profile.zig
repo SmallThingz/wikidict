@@ -14772,7 +14772,13 @@ const SelectorList = struct {
     }
 };
 
-pub const Source = struct { css: []const u8, base_url: []const u8, byte_start: usize = 0, unknown_applicability: bool = false };
+pub const Source = struct {
+    css: []const u8,
+    base_url: []const u8,
+    byte_start: usize = 0,
+    unknown_applicability: bool = false,
+    indexed_font_definitions: bool = false,
+};
 pub const SourceRange = struct {
     base_url: []const u8, byte_start: usize, bytes: usize, css_sha256: [64]u8,
     rule_begin: usize, rule_end: usize,
@@ -14809,6 +14815,31 @@ pub fn parseSourcesForTargetAlloc(a: std.mem.Allocator, sources: []const Source,
 
 const PageSourceBoundaries = struct { parent: usize, authored: usize };
 
+// A finite, selector-free stylesheet of embedded WOFF definitions.
+// Preserve the source and unsupported-font status. Never fetch a URL or
+// treat the faces as measured metrics for a reader.
+pub fn embeddedFontDefinitions(css: []const u8) bool {
+    const space = " \t\r\n\x0c";
+    var tail = std.mem.trim(u8, css, space);
+    if (tail.len == 0) return false;
+    while (tail.len != 0) {
+        const start = "@font-face {\n    font-family: '";
+        const source = "';\n    src: url(data:application/x-font-woff;charset=utf-8;base64,";
+        const end = ") format('woff');\n    font-weight: normal;\n    font-style: normal;\n}";
+        if (!std.mem.startsWith(u8, tail, start)) return false;
+        tail = tail[start.len..];
+        const name_end = std.mem.indexOfScalar(u8, tail, '\'') orelse return false;
+        if (name_end == 0 or !std.mem.startsWith(u8, tail[name_end..], source)) return false;
+        for (tail[0..name_end]) |byte| if (!std.ascii.isAlphanumeric(byte)) return false;
+        tail = tail[name_end + source.len..];
+        const data_end = std.mem.indexOfScalar(u8, tail, ')') orelse return false;
+        if (data_end == 0 or !std.mem.startsWith(u8, tail[data_end..], end)) return false;
+        for (tail[0..data_end]) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '+' and byte != '/' and byte != '=') return false;
+        tail = std.mem.trimStart(u8, tail[data_end + end.len..], space);
+    }
+    return true;
+}
+
 fn parseSourceGroups(a: std.mem.Allocator, sources: []const Source, target: ReadingTarget, page: ?PageSourceBoundaries) !Profile {
     var total: usize = 0;
     for (sources) |source| {
@@ -14821,10 +14852,17 @@ fn parseSourceGroups(a: std.mem.Allocator, sources: []const Source, target: Read
     const retained_sources = try pa.alloc(Source, sources.len);
     for (sources, retained_sources) |source, *retained| retained.* = .{
         .css = try pa.dupe(u8, source.css), .base_url = try pa.dupe(u8, source.base_url), .byte_start = source.byte_start,
-        .unknown_applicability = source.unknown_applicability,
+        .unknown_applicability = source.unknown_applicability, .indexed_font_definitions = source.indexed_font_definitions,
     };
     var builder: Builder = .{ .a = pa, .reading_target = target };
-    for (sources) |source| try builder.parse(source.css, source.unknown_applicability, 0, true);
+    for (sources) |source| {
+        if (source.indexed_font_definitions) {
+            if (!embeddedFontDefinitions(source.css)) return error.InvalidStyleProfile;
+            builder.unsupported = true;
+            continue;
+        }
+        try builder.parse(source.css, source.unknown_applicability, 0, true);
+    }
     var ranges: std.ArrayList(SourceRange) = .empty;
     for (sources, 0..) |source, source_index| {
         // block_rules records every selector; the other inventories project
@@ -14838,7 +14876,7 @@ fn parseSourceGroups(a: std.mem.Allocator, sources: []const Source, target: Read
         builder.container_source_optional = source.unknown_applicability;
         builder.container_source_byte_start = source.byte_start;
         const first = builder.number + 1;
-        try builder.parse(source.css, source.unknown_applicability, 0, false);
+        if (!source.indexed_font_definitions) try builder.parse(source.css, source.unknown_applicability, 0, false);
         var digest: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(source.css, &digest, .{});
         try ranges.append(builder.a, .{ .base_url = try builder.a.dupe(u8, source.base_url),
