@@ -471,6 +471,20 @@
           "bytes": 1051427
         }
       ]
+    },
+    {
+      "file": "0017-absolute-image.patch",
+      "sha256": "f0d84bc40c36c08a2f75d205cc8569ff134859fc6a00e5624906c8cc6c5584ba",
+      "bytes": 8768,
+      "files": [
+        {
+          "path": "src/gui/text/qtextdocumentlayout.cpp",
+          "new_file": false,
+          "upstream_sha256": "dc38ed864ecfdf189275bdfbe934e93255a60359cea882a6c0a2eb9f60d1565c",
+          "qualified_sha256": "2ff21de3447e1b4e1f2bfe9b550b1b8780a112645eee5734fcc79e06dab57e59",
+          "bytes": 1057486
+        }
+      ]
     }
   ],
   "qualification": {

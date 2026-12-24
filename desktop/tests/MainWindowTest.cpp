@@ -11440,6 +11440,118 @@ private slots:
             }
         }
     }
+    void absoluteImagesKeepIndependentBoundsAndLabelHits() {
+        QSettings().setValue("media/allowImages", false);
+        MainWindow window{fixture_};
+        window.resize(960, 720);
+        window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(!window.loading_ && window.api_, 30000);
+        const auto px = [](qreal n) { return QJsonObject{{"unit", "px"}, {"value", n}}; };
+        const auto box = [&](int w, int h, const QJsonArray &children, int x = -1, int y = -1) {
+            QJsonObject style{{"width", QJsonObject{{"length", px(w)}}}, {"height", px(h)}};
+            if (x < 0) style.insert("positioning", "relative_auto");
+            else style.insert("absolute_position", QJsonObject{{"left", px(x)}, {"top", px(y)}});
+            return QJsonObject{{"kind", "container"}, {"spans", QJsonArray{}},
+                {"container", QJsonObject{{"style", style}, {"blocks", children}}}};
+        };
+        const auto paragraph = [](QJsonArray spans) { return QJsonObject{{"kind", "paragraph"}, {"spans", spans}}; };
+        const auto image = [](const QString &file, int w, int h) {
+            return QJsonObject{{"kind", "text"}, {"text", ""}, {"trail", ""}, {"target", ""},
+                {"image", QJsonObject{{"file", file}, {"width_px", w}, {"height_px", h}}}};
+        };
+        const auto pin = image("Marker.png", 9, 9);
+        const auto marker = paragraph({pin});
+        const auto label = paragraph({QJsonObject{{"kind", "external_link"}, {"text", "Bakı"}, {"target", "https://example.test/map"}}});
+        const auto base = box(320, 180, {paragraph({image("Base.png", 320, 180)})}, 0, 0);
+        const auto source = box(320, 180, {base, box(9, 9, {marker}, 40, 20), box(9, 9, {marker}, 150, 80),
+            box(100, 30, {label}, 56, 20)});
+        auto linked = pin;
+        linked.insert("target", "File:Marker.png");
+        for (const auto &bad : {box(8, 9, {marker}, 0, 0), box(9, 9, {paragraph({linked})}, 0, 0),
+                box(9, 9, {paragraph({pin, pin})}, 0, 0), box(9, 9, {marker, label}, 0, 0)})
+            QVERIFY_EXCEPTION_THROWN(FlowConstruction::plainContainerFormat(bad, 16, false), std::runtime_error);
+        QVERIFY(composeReadingBlocks(window, {source}));
+        window.readingPaneAction_->trigger();
+        QTRY_VERIFY(window.reading_->isVisible());
+        auto *doc = window.reading_->document();
+        auto *layout = doc->documentLayout();
+        QCOMPARE(layout->property("_wikidictAbsoluteImageCapability").toString(), QStringLiteral("wikidict.absolute-image/1"));
+        for (int width : {960, 640, 960}) {
+            window.resize(width, 720);
+            QCoreApplication::processEvents();
+            QCOMPARE(window.reading_->document(), doc);
+            layout->documentSize();
+            QCOMPARE(layout->property("_wikidictParagraphBoxLayoutError").toInt(), 0);
+            const auto link = doc->find("Bakı");
+            QVERIFY(!link.isNull());
+            auto *owner = link.currentFrame()->parentFrame();
+            QVERIFY(owner);
+            const auto origin = layout->frameBoundingRect(owner).topLeft();
+            const qreal scale = layout->paintDevice() ? layout->paintDevice()->logicalDpiY() / QFontMetricsF(QFont()).fontDpi() : 1;
+            const QList<QRectF> expected{{0, 0, 320, 180}, {40, 20, 9, 9}, {150, 80, 9, 9}};
+            // Controlled local bitmap resources exercise actual paint order.
+            // Both marker occurrences intentionally share their resource URL.
+            const QColor pinColor(209, 34, 75), mapColor(72, 132, 181);
+            QList<QTextCursor> objects;
+            for (auto b = doc->begin(); b.isValid(); b = b.next()) for (auto it = b.begin(); !it.atEnd(); ++it) {
+                const auto f = it.fragment();
+                if (!f.charFormat().isImageFormat() || QUrl(f.charFormat().toImageFormat().name()).scheme() != SemanticHtml::inlineImageScheme) continue;
+                QTextCursor cursor(doc);
+                cursor.setPosition(f.position());
+                cursor.setPosition(f.position() + f.length(), QTextCursor::KeepAnchor);
+                objects.append(cursor);
+            }
+            QCOMPARE(objects.size(), 3);
+            QVERIFY(window.editDocumentFormats(window.reading_, [&] {
+                for (auto cursor : objects) {
+                    auto fmt = cursor.charFormat().toImageFormat();
+                    QImage pixels(qRound(fmt.width()), qRound(fmt.height()), QImage::Format_ARGB32_Premultiplied);
+                    pixels.fill(fmt.width() == 9 ? pinColor : mapColor);
+                    doc->addResource(QTextDocument::ImageResource, QUrl(fmt.name()), pixels);
+                    fmt.setProperty(SemanticHtml::inlineImageStateProperty, int(MediaPanel::InlineImageState::Ready));
+                    cursor.setCharFormat(fmt);
+                }
+            }));
+            layout->documentSize();
+            QCOMPARE(layout->property("_wikidictParagraphBoxLayoutError").toInt(), 0);
+            QImage paint(qCeil(320 * scale), qCeil(180 * scale), QImage::Format_ARGB32_Premultiplied);
+            paint.fill(Qt::transparent);
+            {
+                QPainter painter(&paint);
+                painter.translate(-origin);
+                doc->drawContents(&painter);
+            }
+            for (const auto &bounds : expected) {
+                const auto color = bounds.width() == 9 ? pinColor : mapColor;
+                QCOMPARE(paint.pixelColor((bounds.center() * scale).toPoint()), color);
+                QCOMPARE(paint.pixelColor(((bounds.topLeft() + QPointF(2, 2)) * scale).toPoint()), color);
+            }
+            int count = 0;
+            for (auto b = doc->begin(); b.isValid(); b = b.next()) for (auto it = b.begin(); !it.atEnd(); ++it) {
+                const auto f = it.fragment();
+                if (!f.charFormat().isImageFormat()) continue;
+                const auto img = f.charFormat().toImageFormat();
+                if (QUrl(img.name()).scheme() != SemanticHtml::inlineImageScheme) continue;
+                auto *frame = doc->frameAt(f.position());
+                QVERIFY(frame && frame->parentFrame() == owner && count < expected.size());
+                const auto rect = layout->frameBoundingRect(frame);
+                const auto target = expected.at(count++);
+                QCOMPARE(img.width(), target.width());
+                QCOMPARE(img.height(), target.height());
+                QVERIFY(QLineF(rect.topLeft() - origin, target.topLeft() * scale).length() < .1);
+                QVERIFY(qAbs(rect.width() - target.width() * scale) < .1);
+                QVERIFY(qAbs(rect.height() - target.height() * scale) < .1);
+                QVERIFY(layout->anchorAt(rect.center()).isEmpty());
+            }
+            QCOMPARE(count, 3);
+            const auto hit = LogicalFlow::position(doc, link.selectionStart());
+            QCOMPARE(hit.status, LogicalFlow::Status::Handled);
+            const auto rect = hit.values.value("characterRect").toRectF();
+            QVERIFY(!rect.isEmpty());
+            QCOMPARE(layout->anchorAt(rect.center()), QStringLiteral("https://example.test/map"));
+        }
+    }
+
     void relativeFloatImageKeepsAutoGeometryAndAbsoluteLabelActions() {
         const auto checkpoint = [](const char *stage) { qInfo().noquote() << "VI_RELATIVE_BOUNDARY" << stage; };
         checkpoint("settings-disable-before");

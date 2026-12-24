@@ -546,6 +546,45 @@ inline bool hasRelativeFloatImageDescendant(const QJsonObject &owned) {
     return false;
 }
 
+// A single, unlinked replacement in a definite pixel box. Its bounds
+// belong to this occurrence, even when several markers share one URL.
+inline bool absoluteImageContent(const QJsonObject &owned) {
+    const auto style = owned.value(QStringLiteral("style")).toObject();
+    if (!style.value(QStringLiteral("absolute_position")).isObject()) return false;
+    const auto blocks = owned.value(QStringLiteral("blocks")).toArray();
+    if (blocks.size() != 1) return false;
+    const auto block = blocks.first().toObject();
+    const auto spans = block.value(QStringLiteral("spans")).toArray();
+    if (spans.size() != 1) return false;
+    const auto span = spans.first().toObject();
+    if (!CompiledContent::present(span.value(QStringLiteral("image")))) return false;
+    CompiledContent::require(block.value(QStringLiteral("kind")) == QStringLiteral("paragraph")
+        && block.value(QStringLiteral("depth")).toInt() == 0
+        && span.value(QStringLiteral("kind")) == QStringLiteral("text"));
+    for (const auto key : {"style", "flow", "figure", "table", "container", "feature", "text_align"})
+        CompiledContent::require(!CompiledContent::present(block.value(QLatin1String(key))));
+    for (const auto key : {"list_path", "number", "anchor", "anchor_fallback"})
+        CompiledContent::require(block.value(QLatin1String(key)).toString().isEmpty());
+    for (const auto key : {"text", "target", "trail"})
+        CompiledContent::require(span.value(QLatin1String(key)) == QStringLiteral(""));
+    for (const auto key : {"action", "ruby", "inline_box_group", "inline_action_group", "inline_padding_group", "children", "target_fragment"}) {
+        const auto field = span.value(QLatin1String(key));
+        CompiledContent::require(!CompiledContent::present(field) || (field.isArray() && field.toArray().isEmpty()));
+    }
+    const auto image = SemanticHtml::checkedImage(span.value(QStringLiteral("image")));
+    const auto matches = [](const QJsonObject &axis, const QJsonValue &pixels) {
+        return axis.value(QStringLiteral("unit")) == QStringLiteral("px") && pixels.isDouble()
+            && pixels.toDouble() <= 10000 && axis.value(QStringLiteral("value")) == pixels;
+    };
+    CompiledContent::require(matches(style.value(QStringLiteral("width")).toObject().value(QStringLiteral("length")).toObject(), image.value(QStringLiteral("width_px")))
+        && matches(style.value(QStringLiteral("height")).toObject(), image.value(QStringLiteral("height_px")))
+        && !image.value(QStringLiteral("border")).toBool()
+        && !CompiledContent::present(image.value(QStringLiteral("vertical_align")))
+        && !CompiledContent::present(image.value(QStringLiteral("map")))
+        && !CompiledContent::present(image.value(QStringLiteral("static_poster"))));
+    return true;
+}
+
 inline void relativeAbsoluteContent(const QJsonObject &owned) {
     for (const auto &value : owned.value(QStringLiteral("blocks")).toArray()) {
         const auto child = CompiledContent::object(value);
@@ -558,7 +597,7 @@ inline void relativeAbsoluteContent(const QJsonObject &owned) {
             CompiledContent::require(style.value(QStringLiteral("layout")) != QStringLiteral("flex_row")
                 && style.value(QStringLiteral("overflow")) != QStringLiteral("auto"));
             if (CompiledContent::present(style.value(QStringLiteral("absolute_position")))) {
-                columnsContent(nested);
+                if (!absoluteImageContent(nested)) columnsContent(nested);
                 for (const auto &block : nested.value(QStringLiteral("blocks")).toArray())
                     CompiledContent::require(block.toObject().value(QStringLiteral("kind")) == QStringLiteral("paragraph"));
             } else relativeAbsoluteContent(nested);
@@ -737,7 +776,7 @@ inline QTextFrameFormat plainContainerFormat(const QJsonObject &block, qreal nor
         format.setProperty(containerPositioningProperty, QStringLiteral("wikidict.relative-auto/1"));
     }
     if (input.absolutePosition) {
-        columnsContent(owned);
+        if (!absoluteImageContent(owned)) columnsContent(owned);
         for (const auto &child : owned.value(QStringLiteral("blocks")).toArray())
             CompiledContent::require(child.toObject().value(QStringLiteral("kind")) == QStringLiteral("paragraph"));
         // Object identities are attached only after insertion into the actual document.
@@ -1542,6 +1581,9 @@ inline QVector<Owner> expand(QTextDocument *document, QVector<QPointer<QTextFram
             const bool columns = format.hasProperty(containerColumnsProperty);
             const bool positioned = format.hasProperty(containerPositioningProperty);
             const bool absolute = format.hasProperty(containerAbsoluteProperty);
+            if (absolute && absoluteImageContent(owned))
+                CompiledContent::require(layout->property("_wikidictAbsoluteImageCapability").toString()
+                    == QStringLiteral("wikidict.absolute-image/1"));
             const bool intrinsicImage = !intrinsicFloatImageSource(owned).isEmpty();
             const bool relativeImage = !relativeFloatImageSource(owned).isEmpty();
             QPointer<QTextFrame> relativeOwner;

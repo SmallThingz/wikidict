@@ -1,0 +1,124 @@
+--- a/src/gui/text/qtextdocumentlayout.cpp
++++ b/src/gui/text/qtextdocumentlayout.cpp
+@@ -14960,6 +14960,81 @@
+     return true;
+ }
+ 
++// Only the exact inline image represented by this absolute box may own
++// the importer's in-flow frame. Keep all ordinary text-only boxes unchanged.
++static bool wikidictAbsoluteImage(QTextFrame *frame, const QJsonObject &paragraph)
++{
++    const auto spans = paragraph.value(QStringLiteral("spans")).toArray();
++    if (paragraph.value(QStringLiteral("kind")) != QStringLiteral("paragraph") || spans.size() != 1
++        || paragraph.value(QStringLiteral("depth")).toInt() != 0) return false;
++    const auto span = spans.first().toObject();
++    const auto image = span.value(QStringLiteral("image")).toObject();
++    const auto format = frame->frameFormat();
++    const auto children = frame->childFrames();
++    if (children.size() > 1 || span.value(QStringLiteral("kind")) != QStringLiteral("text")
++        || image.value(QStringLiteral("file")).toString().isEmpty() || image.value(QStringLiteral("border")).toBool()
++        || !image.value(QStringLiteral("width_px")).isDouble() || !image.value(QStringLiteral("height_px")).isDouble()
++        || image.value(QStringLiteral("width_px")).toDouble() != format.width().rawValue()
++        || image.value(QStringLiteral("height_px")).toDouble() != format.height().rawValue()) return false;
++    for (const auto key : {"text", "target", "trail"})
++        if (span.value(QLatin1StringView(key)) != QStringLiteral("")) return false;
++    for (const auto key : {"action", "ruby", "inline_box_group", "inline_action_group", "inline_padding_group", "children", "target_fragment"}) {
++        const auto field = span.value(QLatin1StringView(key));
++        if (!field.isUndefined() && !field.isNull() && !(field.isArray() && field.toArray().isEmpty())) return false;
++    }
++    for (const auto key : {"vertical_align", "static_poster", "map"}) {
++        const auto field = image.value(QLatin1StringView(key));
++        if (!field.isNull() && !field.isUndefined()) return false;
++    }
++    const QString name = QStringLiteral("wikidict-inline-image:") + QString::fromLatin1(
++        QJsonDocument(image).toJson(QJsonDocument::Compact).toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
++    int count = 0;
++    for (auto it = frame->begin(); !it.atEnd(); ++it) {
++        const auto block = it.currentBlock();
++        if (!block.isValid()) return false;
++        if (!block.isVisible() && block.length() == 1) continue;
++        if (!block.isVisible() || block.textList() || block.text() != QString(QChar::ObjectReplacementCharacter)) return false;
++        const auto run = block.begin().fragment();
++        const auto character = run.charFormat();
++        const auto object = character.toImageFormat();
++        if (++count != 1 || !run.isValid() || run.length() != 1 || !character.isImageFormat()
++            || character.isAnchor() || !character.anchorHref().isEmpty() || object.name() != name
++            || character.hasProperty(QTextFormat::UserProperty + 0x57b0)
++            || character.hasProperty(QTextFormat::UserProperty + 0x57b3)
++            || character.hasProperty(QTextFormat::UserProperty + 0x5811)) return false;
++        // Preserve the offline alternative without stretching its text to
++        // the frame. Geometry and pixels must belong to this occurrence.
++        const auto altSize = object.property(QTextFormat::UserProperty + 0x5910);
++        if (altSize.isValid()) {
++            const auto size = altSize.toSize();
++            const auto state = object.property(QTextFormat::UserProperty + 0x5744);
++            const auto alt = image.value(QStringLiteral("alt")).toString();
++            if (altSize.metaType().id() != QMetaType::QSize || size.isEmpty() || alt.isEmpty()
++                || object.stringProperty(QTextFormat::ImageAltText) != alt
++                || object.width() != size.width() || object.height() != size.height()
++                || state.metaType().id() != QMetaType::Int
++                || (state.toInt() != 0 && state.toInt() != 1 && state.toInt() != 3)) return false;
++            const auto pixels = frame->document()->resource(QTextDocument::ImageResource, QUrl(name));
++            if (pixels.metaType().id() != QMetaType::QImage || pixels.value<QImage>().size() != size) return false;
++        } else if (!(object.width() > 0 && object.width() <= format.width().rawValue()
++                && object.height() > 0 && object.height() <= format.height().rawValue()
++                && (object.width() == format.width().rawValue() || object.height() == format.height().rawValue()))) return false;
++        if (children.isEmpty()) {
++            if (object.objectIndex() != -1) return false;
++        } else {
++            auto *child = children.first();
++            QTextFrameFormat inlineFrame;
++            inlineFrame.setPosition(QTextFrameFormat::InFlow);
++            if (object.objectIndex() < 0 || frame->document()->object(object.objectIndex()) != child
++                || child->document() != frame->document() || child->parentFrame() != frame
++                || qobject_cast<QTextTable *>(child) || !child->childFrames().isEmpty()
++                || child->frameFormat() != inlineFrame || child->firstPosition() != run.position() + 1
++                || child->lastPosition() != run.position()) return false;
++        }
++    }
++    return count == 1;
++}
++
+ bool QTextDocumentLayoutPrivate::validateAbsoluteContainer(QTextFrame *frame)
+ {
+     if (wikidictTranslatedContainer(frame)) return validateTranslatedContainer(frame);
+@@ -14971,6 +15046,9 @@
+     const auto json = QJsonDocument::fromJson(source.toByteArray(), &error);
+     const auto style = json.object().value(QStringLiteral("container")).toObject().value(QStringLiteral("style")).toObject();
+     const auto authored = style.value(QStringLiteral("absolute_position")).toObject();
++    const auto blocks = json.object().value(QStringLiteral("container")).toObject().value(QStringLiteral("blocks")).toArray();
++    const auto spans = blocks.size() == 1 ? blocks.first().toObject().value(QStringLiteral("spans")).toArray() : QJsonArray{};
++    const bool image = spans.size() == 1 && spans.first().toObject().value(QStringLiteral("image")).isObject();
+     const auto owner = spec.value(QStringLiteral("owner")), containing = spec.value(QStringLiteral("containing"));
+     const auto em = spec.value(QStringLiteral("em"));
+     bool valid = raw.metaType().id() == QMetaType::QVariantMap && spec.size() == 6
+@@ -14984,7 +15062,7 @@
+         && json.object().value(QStringLiteral("kind")) == QStringLiteral("container") && authored.size() == 2
+         && (style.value(QStringLiteral("positioning")).isNull() || style.value(QStringLiteral("positioning")).isUndefined())
+         && wikidictPlainContainer(frame) && format.position() == QTextFrameFormat::InFlow
+-        && !qobject_cast<QTextTable *>(frame) && frame->childFrames().isEmpty()
++        && !qobject_cast<QTextTable *>(frame) && (image || frame->childFrames().isEmpty())
+         && format.width().type() == QTextLength::FixedLength && format.width().rawValue() > 0
+         && format.height().type() == QTextLength::FixedLength && format.height().rawValue() >= 0
+         && format.intProperty(WikidictPlainContainerClear) == 0
+@@ -15067,7 +15145,11 @@
+     }
+     valid = valid && relative && relative->objectIndex() == containing.toInt()
+         && document->object(containing.toInt()) == relative;
+-    for (auto it = frame->begin(); !it.atEnd(); ++it) {
++    if (image) {
++        valid = valid && width.value(QStringLiteral("length")).toObject().value(QStringLiteral("unit")) == QStringLiteral("px")
++            && style.value(QStringLiteral("height")).toObject().value(QStringLiteral("unit")) == QStringLiteral("px")
++            && wikidictAbsoluteImage(frame, blocks.first().toObject());
++    } else for (auto it = frame->begin(); !it.atEnd(); ++it) {
+         const auto block = it.currentBlock();
+         if (!block.isValid() || !block.isVisible()) continue;
+         valid = valid && !block.textList();
+@@ -16375,6 +16457,7 @@
+     setProperty("_wikidictContainerColumnsCapability", QStringLiteral("wikidict.container-columns/1"));
+     setProperty("_wikidictContainerPositioningCapability", QStringLiteral("wikidict.relative-auto/1"));
+     setProperty("_wikidictContainerAbsoluteCapability", QStringLiteral("wikidict.container-absolute/1"));
++    setProperty("_wikidictAbsoluteImageCapability", QStringLiteral("wikidict.absolute-image/1"));
+ #if !defined(QT_NO_RAWFONT) && !defined(QT_NO_CSSPARSER)
+     setProperty("_wikidictContainerTranslatedAbsoluteCapability", QStringLiteral("wikidict.container-translated-absolute/1"));
+ #endif

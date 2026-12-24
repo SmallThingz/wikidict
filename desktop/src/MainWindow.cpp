@@ -7313,6 +7313,10 @@ QString MainWindow::blockHtml(const QJsonObject &block, const QString &cellBackg
                 throw DictApiError("compiled translated Container has no represented containing block");
         }
         const bool absoluteExtension = FlowConstruction::absoluteContainerExtension(owned);
+        if (absolute && FlowConstruction::absoluteImageContent(owned)
+            && reading_->document()->documentLayout()->property("_wikidictAbsoluteImageCapability").toString()
+                != QStringLiteral("wikidict.absolute-image/1"))
+            throw DictApiError("compiled absolute image layout is not available");
         const bool relativeImage = !FlowConstruction::relativeFloatImageSource(owned).isEmpty();
         if ((relativeImage || FlowConstruction::hasRelativeFloatImageDescendant(owned))
             && reading_->document()->documentLayout()->property("_wikidictRelativeFloatImageCapability").toString()
