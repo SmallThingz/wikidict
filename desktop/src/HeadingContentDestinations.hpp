@@ -100,7 +100,16 @@ inline QMap<int, QString> validate(const QJsonObject &entry, QSet<QString> reser
         QString text;
         for (qsizetype n = 0; n < spans.size(); ++n) {
             require(spans[n].isObject()); const auto span = spans[n].toObject();
-            for (const auto key : {"image", "ruby", "inline_padding_group", "inline_action_group",
+            if (present(span.value("image"))) {
+                const auto image = span.value("image").toObject();
+                const auto file = image.value("file").toString();
+                require(span.value("kind") == QStringLiteral("link") && !file.isEmpty()
+                    && span.value("target").toString() == QStringLiteral("File:") + file
+                    && span.value("text").toString().isEmpty() && span.value("trail").toString().isEmpty()
+                    && !present(image.value("map")) && !present(image.value("static_poster"))
+                    && !present(image.value("occurrence_layout")));
+            }
+            for (const auto key : {"ruby", "inline_padding_group", "inline_action_group",
                                   "inline_box_group", "audio_control", "clipped_absolute", "inline_style"})
                 require(!present(span.value(key)));
             if (n + 1 == spans.size()) {

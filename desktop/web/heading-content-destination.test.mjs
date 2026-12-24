@@ -46,6 +46,17 @@ test('heading content destination requires visible title content before the clos
  entry.sections[0].blocks[0].spans[1].trail='x';
  assert.throws(()=>validateHeadingContentDestinations(entry),/Invalid heading content destination/);
 });
+test('linked flag retains its heading destination without adding title text',()=>{
+ const entry=decode(wire('toc','Aragonés'),metadata);
+ const flag={kind:'link',text:'',target:'File:Flag of Aragon.svg',image:{file:'Flag of Aragon.svg',width_px:40}};
+ const spans=entry.sections[0].blocks[0].spans;
+ spans.unshift(flag);
+ assert.deepEqual([...validateHeadingContentDestinations(entry)],['toc']);
+ for(const change of [{target:'File:Other.svg'},{kind:'text'},{text:'x'},{trail:'x'},{image:{...flag.image,map:{}}}]){
+  spans[0]={...flag,...change};
+  assert.throws(()=>validateHeadingContentDestinations(entry));
+ }
+});
 test('heading content destination rejects a repeated section object',()=>{
  const entry=decode(wire(),metadata);
  entry.sections.push(entry.sections[0]);

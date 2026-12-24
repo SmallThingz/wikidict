@@ -1202,7 +1202,12 @@ export function validateHeadingContentDestinations(entry,legacyDestinationIds=nu
     }
    }
    if(!['text','link','external_link'].includes(span.kind)||
-      ['image','ruby','inline_padding_group','inline_action_group','inline_box_group','audio_control','clipped_absolute','inline_style'].some(key=>span[key]!=null))fail();
+      ['ruby','inline_padding_group','inline_action_group','inline_box_group','audio_control','clipped_absolute','inline_style'].some(key=>span[key]!=null))fail();
+   if(span.image!=null){
+    const image=span.image;
+    if(span.kind!=='link'||text||trail||typeof image.file!=='string'||!image.file||
+       span.target!=='File:'+image.file||image.map!=null||image.static_poster!=null||image.occurrence_layout!=null)fail();
+   }
   }
   const end=b.spans.at(-1);
   if(end.kind!=='line_break'||end.text!=='\n'||(end.target??'')!==''||(end.trail??'')!==''||

@@ -4429,9 +4429,17 @@ pub fn validHeadingContentDestination(section: anytype) bool {
         if(comptime @hasField(@TypeOf(block),name)){if(@field(block,name)!=null)return false;};
     for(block.spans,0..)|span,i|{
         const kind=@tagName(span.kind);
-        inline for (.{"image","ruby","inline_padding_group","inline_action_group","inline_box_group","audio_control","clipped_absolute","inline_style"}) |name|
-            if (comptime @hasField(@TypeOf(span),name)) { if (@field(span,name)!=null) return false; };
         const trail:[]const u8=if(comptime @hasField(@TypeOf(span),"trail"))span.trail else "";
+        // A linked flag contributes an image and action, but no title bytes.
+        // The ordinary media walk still validates its catalog binding.
+        if (comptime @hasField(@TypeOf(span), "image")) if (span.image) |image| {
+            if (!std.mem.eql(u8, kind, "link") or span.text.len != 0 or trail.len != 0 or
+                !std.mem.startsWith(u8, span.target, "File:") or !std.mem.eql(u8, span.target[5..], image.file) or
+                !validInlineImage(image) or image.map != null or image.static_poster != null or
+                image.occurrence_layout != null) return false;
+        };
+        inline for (.{"ruby","inline_padding_group","inline_action_group","inline_box_group","audio_control","clipped_absolute","inline_style"}) |name|
+            if (comptime @hasField(@TypeOf(span),name)) { if (@field(span,name)!=null) return false; };
         if(i+1==block.spans.len){
             // The ordinary inline DIV parser emitted this closing block boundary.
             // A reader renders one real DIV instead of an extra trailing BR.
