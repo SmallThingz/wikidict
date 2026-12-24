@@ -118,7 +118,12 @@ def prepare(args):
     scratch.mkdir(exist_ok=True)
     os.environ['TMPDIR'] = str(scratch)
     tempfile.tempdir = str(scratch)
-    downloads, primary = local(args.downloads), local(args.primary_sources)
+    downloads = local(args.downloads)
+    # The complete API and Scribunto sources are identical in these reviewed
+    # deployments. Every response still selects its own revision and hashes.
+    primary = local(args.primary_sources or 'compiler/tools/testdata/ab-site-statistics/normal-site-info')
+    prefix = '' if args.primary_sources else 'site-info.source-'
+
     wiki = args.wiki
     manifest_path = local(downloads / 'manifest.json')
     manifest = dumps.load_input_manifest(manifest_path, args.sha256, downloads)
@@ -134,7 +139,7 @@ def prepare(args):
     if len(registries) != 1:
         raise ValueError('Expected a pinned language registry')
     dumps.validate_registry_file(downloads, registries[0], manifest)
-    info.primary_sources(primary)
+    info.primary_sources(primary, prefix)
     _, issues = dumps.check_local_inputs(source, files)
     if issues:
         raise ValueError('Unverified inputs: ' + '; '.join(issues))
@@ -149,14 +154,15 @@ def prepare(args):
         defaults = root / 'figure-defaults'
         if not defaults.exists():
             info.capture(argparse.Namespace(wiki=wiki, date=date, namespace_registry=namespace,
-                                            primary_sources=primary, output=defaults, delay=1,
+                                            primary_sources=primary, primary_sources_prefix=prefix,
+                                            output=defaults, delay=1,
                                             wall_seconds=180, figure_defaults=True))
         snapshot = defaults / info.SNAPSHOT
         observed = info.validate_snapshot(snapshot, wiki, date, file_defaults=True)
         if (observed['profile'] != info.FIGURE_PROFILE
                 or observed['namespace_registry_sha256'] != auxiliary.sha(namespace)):
             raise ValueError('Figure defaults do not match selected namespace')
-        info.primary_sources(primary, core=observed['core'])
+        info.primary_sources(primary, prefix, core=observed['core'])
         snapshots = {'namespace-registry': namespace, 'site-info': snapshot,
                      'category-stats': root / 'category-stats.tsv', 'category-tree': root / 'category-tree.tsv'}
         complete = root / 'figure-inputs' / figures.COMPLETE
@@ -180,7 +186,7 @@ def main(argv=None):
     parser.add_argument('wiki')
     parser.add_argument('sha256', help='Pinned SHA-256 of downloads/manifest.json')
     parser.add_argument('--output', type=Path, default=Path('data/metadata'))
-    parser.add_argument('--primary-sources', type=Path, required=True, help='Directory of reviewed site-info sources')
+    parser.add_argument('--primary-sources', type=Path, help='Override the checked-in reviewed site-info sources')
     args = parser.parse_args(argv)
     print(json.dumps(prepare(args)), flush=True)
 

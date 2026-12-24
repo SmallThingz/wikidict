@@ -79,6 +79,35 @@ manifest_sha256=$(sha256sum "$manifest" | cut -d ' ' -f 1)
 python3.14 -B compiler/tools/download_wiktionaries.py --out "$downloads" --wikis "$edition" --resume
 ```
 
+For the original 198-edition run, select the edition and size from
+`compiler/docs/wiktionary-builds.tsv`. Add `--date 20261001` to discovery.
+Add `--mirror-fallback` to the resume command to retry missing XML at the
+Your.org mirror. The original manifest, expected size and SHA-1 still apply.
+
+After download, run metadata preparation under an admitted resource envelope.
+It reads a bounded XML header, checks the dated namespace inventory against
+the current API, and prepares category, interwiki and image records. API
+observations are current at retrieval. The default source bundle covers the
+reviewed MediaWiki wmf.9 deployment. An unknown deployment, changed registry
+or incompatible handler must be reviewed before retrying.
+
+```sh
+python3.14 -B compiler/tools/prepare_edition_inputs.py \
+  "$downloads" "$edition" "$manifest_sha256" > "$TMPDIR/$edition.metadata.log"
+```
+
+The final line is a JSON array of arguments for the offline builder. Use it in
+place of the two manifest options in the following command. In Bash, preserve
+paths as separate arguments with
+`mapfile -t inputs < <(tail -1 "$TMPDIR/$edition.metadata.log" | jq -r '.[]')`
+and pass `"${inputs[@]}"`. Keep the metadata log only after successful preparation.
+The verified capture is reusable under `data/metadata/<edition>/<date>`.
+
+A private delegated cgroup can also use `--cpu-admission affinity` with a fixed
+set of one to four allowed CPUs and one edition job. The worker count remains
+bounded by the cgroup quota and memory limit. This option leaves swap disabled
+in the build cgroup. Default CPU admission still checks system load.
+
 For historical work, use the saved downloads root and the recorded manifest
 digest. Supply that edition's pinned metadata options if required. Set `zig`
 to the selected Zig 0.17.0 executable. With normal cgroup delegation, run the
