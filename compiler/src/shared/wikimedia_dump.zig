@@ -348,7 +348,23 @@ fn scanXmlText(stored: []const u8, hash: anytype) !usize {
     return length;
 }
 
-fn confirmedRevisionText(page: *const PageView, rev: []const u8, tag: []const u8, text_end: usize, stored: []const u8, size: u64) !bool {
+// Some exports (gn revision 2792) preserve the CRLF revision's size and
+// hashes but deliver literal LF. Reconstruct only for the hash comparison.
+// Character references are XML data, not literal line boundaries.
+fn matchesCrlfRevision(stored: []const u8, extra: u64, expected: u160) !bool {
+    if (std.mem.indexOfScalar(u8, stored, '\r') != null or std.mem.countScalar(u8, stored, '\n') != extra) return false;
+    var hash = std.crypto.hash.Sha1.init(.{});
+    var lines = std.mem.splitScalar(u8, stored, '\n');
+    _ = try scanXmlText(lines.first(), &hash);
+    while (lines.next()) |line| {
+        hash.update("\r\n");
+        _ = try scanXmlText(line, &hash);
+    }
+    const actual = hash.finalResult();
+    return std.mem.readInt(u160, &actual, .big) == expected;
+}
+
+fn confirmedRevisionText(page: *const PageView, rev: []const u8, tag: []const u8, text_end: usize, stored: []const u8, size: u64, decoded: usize) !bool {
     const encoded = (try uniqueAttributeRaw(tag, "sha1")) orelse return false;
     if (encoded.len != 31 or !std.unicode.utf8ValidateSlice(stored)) return false;
     for (encoded) |c| if (!std.ascii.isDigit(c) and (c < 'a' or c > 'z')) return false;
@@ -356,6 +372,8 @@ fn confirmedRevisionText(page: *const PageView, rev: []const u8, tag: []const u8
     if (revision_hash.open_start < text_end or !std.mem.eql(u8, revision_hash.content, encoded) or
         findOpen(rev, "sha1", revision_hash.close_start + "</sha1>".len) != null) return false;
     const expected = std.fmt.parseInt(u160, encoded, 36) catch return false;
+    if (size > decoded and try matchesCrlfRevision(stored, size - decoded, expected)) return true;
+    if (@max(decoded, size) - @min(decoded, size) != 1) return false;
     var hash = std.crypto.hash.Sha1.init(.{});
     _ = try scanXmlText(stored, &hash);
     const actual = hash.finalResult();
@@ -407,8 +425,7 @@ fn bindRevisionSize(page: *PageView, schema: SizeExportSchema) !void {
         // Some original aa and bo revisions differ by one byte in either
         // direction. Keep only the independently corroborated source. Neither
         // the nominal nor decoded length proves MediaWiki PAGESIZE here.
-        if (size != 0 and @max(decoded, size) - @min(decoded, size) == 1 and
-            try confirmedRevisionText(page, rev, tag, text_end, stored, size)) return;
+        if (size != 0 and try confirmedRevisionText(page, rev, tag, text_end, stored, size, decoded)) return;
         return error.InvalidPageSizeMetadata;
     }
     page.revision_size = size;
@@ -2034,6 +2051,33 @@ test "one-byte export discrepancy retains only doubly checked text without size 
         defer a.free(xml);
         var input: PageIterator = .{ .bytes = xml };
         try std.testing.expectError(error.InvalidPageSizeMetadata, input.next());
+    }
+}
+
+test "CRLF export discrepancy requires both revision hashes and the exact literal LF count" {
+    const T = SizeExportTest;
+    // UTF-8 bytes of "é&\r\n\r\nX".
+    const sha = "7yddw8osvpepc0193oc3zmrxizz2x1b";
+    const body = "é&amp;\n\nX";
+    const proof = "<sha1>" ++ sha ++ "</sha1>";
+    const open = "<text bytes='8' xml:space='preserve' sha1='" ++ sha ++ "'>";
+    const end = "</text>" ++ proof;
+    const head = T.root ++ T.begin ++ T.content;
+    var input: PageIterator = .{ .bytes = head ++ open ++ body ++ end ++ T.end };
+    const page = (try input.next()).?;
+    try std.testing.expectEqualStrings(body, page.text_raw.?);
+    try std.testing.expect(page.revision_size == null);
+    for ([_][]const u8{
+        open ++ body ++ "</text>",
+        open ++ body ++ "</text><sha1>0000000000000000000000000000000</sha1>",
+        open ++ "é&amp;\n\nY" ++ end,
+        open ++ "é&amp;&#10;\nX" ++ end,
+        "<text bytes='9' xml:space='preserve' sha1='" ++ sha ++ "'>" ++ body ++ end,
+    }) |text| {
+        const xml = try T.document(std.testing.allocator, T.root, T.content, text, "");
+        defer std.testing.allocator.free(xml);
+        var bad: PageIterator = .{ .bytes = xml };
+        try std.testing.expectError(error.InvalidPageSizeMetadata, bad.next());
     }
 }
 
