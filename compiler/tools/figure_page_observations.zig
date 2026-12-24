@@ -2545,6 +2545,7 @@ pub const SelectedPage = struct {
         const observed = if (occurrence.missing_content) |*value| value else return null;
         const anchor_inventory = if (occurrence.anchor) |*value| value else return null;
         return .{ .label = observed.label, .href = observed.href, .data_width = observed.data_width,
+            .observed_default_size = observed.default_size,
             .anchor_title = if (observed.alt_proven) anchor_inventory.get("title") else null,
             .yi_missing_style = occurrence.yi_missing_style,
             .link_paint = if (observed.paint_root_proven) self.missing_link_paint else null,

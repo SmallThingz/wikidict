@@ -5357,7 +5357,8 @@ fn loadBewCaptionDisclosureSources(
 fn loadLocalizedDisclosureLabels(io: std.Io, a: std.mem.Allocator, root: []const u8, ns: *namespace_registry.Registry) !void {
     const ks = std.mem.eql(u8, ns.wiki, "kswiktionary") and std.mem.eql(u8, ns.content_language, "ks");
     const zgh = std.mem.eql(u8, ns.wiki, "zghwiktionary") and std.mem.eql(u8, ns.content_language, "zgh");
-    if ((!ks and !zgh) or !std.mem.eql(u8, ns.dump_date, "20261001")) return;
+    const kk = std.mem.eql(u8, ns.wiki, "kkwiktionary") and std.mem.eql(u8, ns.content_language, "kk");
+    if ((!ks and !zgh and !kk) or !std.mem.eql(u8, ns.dump_date, "20261001")) return;
     const path = try std.fs.path.join(a, &.{ root, "interface-messages.tsv" });
     defer a.free(path);
     const held = if (captured_writer_inputs) |inputs| try inputs.hold(path, "normal-disclosure-message") else null;
@@ -5371,8 +5372,8 @@ fn loadLocalizedDisclosureLabels(io: std.Io, a: std.mem.Allocator, root: []const
     const rows = namespace_registry.interface_messages;
     var messages = try rows.parseAlloc(a, bytes, .{ .wiki = ns.wiki, .dump_date = ns.dump_date, .content_language = ns.content_language }, true);
     defer rows.deinit(a, &messages);
-    const expand = (messages.get(if (ks) "ks\tcollapsible-expand" else "zgh\tcollapsible-expand") orelse return).source_raw orelse return;
-    const collapse = (messages.get(if (ks) "ks\tcollapsible-collapse" else "zgh\tcollapsible-collapse") orelse return).source_raw orelse return;
+    const expand = (messages.get(if (ks) "ks\tcollapsible-expand" else if (kk) "kk\tcollapsible-expand" else "zgh\tcollapsible-expand") orelse return).source_raw orelse return;
+    const collapse = (messages.get(if (ks) "ks\tcollapsible-collapse" else if (kk) "kk\tcollapsible-collapse" else "zgh\tcollapsible-collapse") orelse return).source_raw orelse return;
     const owned = ns.arena.allocator();
     ns.table_caption_disclosure_labels = .{
         .expand_label = try owned.dupe(u8, expand),

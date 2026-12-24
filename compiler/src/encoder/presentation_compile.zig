@@ -804,6 +804,7 @@ fn plainMissingThumbnailAlt(value: []const u8) ?[]const u8 {
 }
 
 pub const MissingFigureObservation = struct {
+    observed_default_size: bool = false,
     anchor_title: ?[]const u8 = null,
     label: []const u8,
     href: []const u8,
@@ -19470,14 +19471,19 @@ pub const Renderer = struct {
                 const observed_center = if (horizontal) |value| std.mem.eql(u8, value, "img_center") else false;
                 const observed_left = if (horizontal) |value| std.mem.eql(u8, value, "img_left") else false;
                 const observed_right = if (horizontal) |value| std.mem.eql(u8, value, "img_right") else false;
-                // A default-size observed Missing choice binds its width to the
-                // authenticated site defaults. Palette-null choices still require
-                // the complete source-bound observed operation before emission.
+                // Palette-null choices require the complete source-bound
+                // observed operation before emission.
                 const observed_style = authenticated_missing and missing.link_paint == null and
                     provider.figure_style_ctx != null and provider.resolve_figure_style_fn != null;
                 const observed_default = missing.link_paint == null and (horizontal == null or observed_style) and image.width_px == null;
                 const missing_width = image.width_px orelse if (observed_default)
                     (source_context.defaults.default_thumbnail_width orelse return self.figureUnavailable()) else 180;
+                // The default broken-media label can retain the 180px text
+                // width even when successful thumbnails use a larger default.
+                // Require both the parsed mw-default-size class and a source
+                // without an explicit width. The style join below remains owed.
+                const observed_label_width = observed_style and observed_default and
+                    missing.observed_default_size and missing.data_width == 180;
                 const yi_current_left = missing.yi_missing_style and observed_left and missing.link_paint == null and
                     std.mem.eql(u8, namespaces.wiki, "yiwiktionary") and source_context.defaults.rtl;
                 // Other deployments may use the independent complete observed
@@ -19496,7 +19502,7 @@ pub const Renderer = struct {
                     std.mem.eql(u8, rightMissingThumbnailAlt(raw) orelse "", missing.label))))) or
                     image.border or image.svg_language != null or upright_present or width_option_count > 1 or
                     missing.data_width == 0 or missing.data_width > 16_777_216 or
-                    missing.data_width != missing_width or
+                    (missing.data_width != missing_width and !observed_label_width) or
                     missing.label.len == 0 or !safeUrl(missing.href) or unresolvedExternalActionTarget(missing.href)) return self.figureUnavailable();
                 return .{ .file = file, .content = .{ .missing = missing }, .format = chosen,
                     .horizontal = horizontal, .caption = caption, .default_size = image.width_px == null, .stage_options = raw };
@@ -31755,12 +31761,21 @@ pub const Renderer = struct {
         const related_body = "<div class=\"mw-collapsible-content\" style=\"background-color: #f7f8ff; text-align: left; border-top: 1px solid #aaa;\">";
     };
 
+    // The dated Kazakh inflection owner inherits the article language.
+    // Its authored "lrt" is not an HTML direction keyword.
+    const KkInflection = struct {
+        const owner = "<div class=\"mw-collapsible mw-collapsed\" style=\"width:auto; overflow:hidden; background-color:#ecfcf4; border:1px solid #a2a9b1; text-align:left;\" lang=\"kk\" dir=\"lrt\">";
+        const title = "<div style=\"line-height:1.6\">";
+        const body = "<div class=\"mw-collapsible-content\" style=\"width:100%; overflow:auto\">";
+    };
+
     fn localizedDivDisclosure(self: *Renderer, source: []const u8, tag: syntax.Tag, pair: syntax.Pair) Error!?Container {
         if (!tag.is("div") or source.len > 65536 or !std.mem.startsWith(u8, source, "<div class=\"mw-collapsible ")) return null;
         const ns = self.context.namespace_catalog orelse return null;
         const ks = std.mem.eql(u8, ns.wiki, "kswiktionary") and std.mem.eql(u8, ns.content_language, "ks");
         const zgh = std.mem.eql(u8, ns.wiki, "zghwiktionary") and std.mem.eql(u8, ns.content_language, "zgh");
-        if ((!ks and !zgh) or
+        const kk = std.mem.eql(u8, ns.wiki, "kkwiktionary") and std.mem.eql(u8, ns.content_language, "kk");
+        if ((!ks and !zgh and !kk) or
             !std.mem.eql(u8, ns.dump_date, "20261001") or self.context.container_disclosures != null or
             self.in_reference or self.pre_block or self.parsed_pre or self.poem_depth != 0 or self.in_template_literal_scope or
             self.body_link_target.len != 0 or self.explicit_wiki_label != null or self.navigation_target_probe != null) return null;
@@ -31775,28 +31790,40 @@ pub const Renderer = struct {
         const is_translation = std.mem.eql(u8, style, Z.translations ++ "\">");
         if (ks) {
             if (!std.mem.eql(u8, opening, KsInflection.owner)) return null;
+        } else if (kk) {
+            if (!std.mem.eql(u8, opening, KkInflection.owner)) return null;
         } else if (!is_translation and !std.mem.eql(u8, style, Z.related ++ "\">")) return null;
         const inner = trim(source[tag.end..pair.inner_end]);
-        if (!std.mem.startsWith(u8, inner, if (ks) KsInflection.title else if (is_translation) Z.title else Z.related_title)) return null;
+        if (!std.mem.startsWith(u8, inner, if (kk) KkInflection.title else if (ks) KsInflection.title else if (is_translation) Z.title else Z.related_title)) return null;
         const heading = syntax.tagAt(inner, 0) orelse return null;
         const heading_pair = syntax.matchingTag(inner, heading) orelse return null;
         const content = trim(inner[heading_pair.end..]);
-        if (!std.mem.startsWith(u8, content, if (ks) KsInflection.body else if (is_translation) Z.body else Z.related_body)) return null;
+        if (!std.mem.startsWith(u8, content, if (kk) KkInflection.body else if (ks) KsInflection.body else if (is_translation) Z.body else Z.related_body)) return null;
         const child = syntax.tagAt(content, 0) orelse return null;
         const child_pair = syntax.matchingTag(content, child) orelse return null;
         if (child_pair.end != content.len or !noLiParentSourceRange(self.body_missing orelse return null, opening)) return null;
         // Render the two original ranges separately. A rich heading can emit
         // several blocks, so only the following content owns the toggle.
         const caption = try self.renderBodySlice(inner[0..heading_pair.end], false, false, null, null);
-        const children = try self.renderBodySlice(content, false, false, null, null);
+        // The exact KK child fills the owner. With no margins, padding
+        // or borders its 100% width equals the native auto-width scrollport.
+        if (kk and !noLiParentSourceRange(self.body_missing.?, content[0..child.end])) return null;
+        const children = try self.renderBodySlice(if (kk) content[child.end..child_pair.inner_end] else content, false, false, null, null);
         const blocks = try self.a.alloc(Block, caption.len + 1);
         @memcpy(blocks[0..caption.len], caption);
-        blocks[caption.len] = if (children.len == 1 and children[0].container != null) children[0] else
+        blocks[caption.len] = if (kk) .{ .kind = .container, .container = .{
+            .style = .{ .width = .auto, .overflow = .auto },
+            .blocks = children,
+        } } else if (children.len == 1 and children[0].container != null) children[0] else
             .{ .kind = .container, .container = .{ .blocks = children } };
         var margins = presentation_types.StyleEdges.all(.{ .unit = .px, .value = 0 });
         if (is_translation) margins.top.value = 5 else margins.bottom.value = 5;
         const result: Container = .{
-            .style = if (ks) .{
+            .style = if (kk) .{
+                .width = .auto, .overflow = .hidden, .background = .{ .rgb = "#ecfcf4" },
+                .border = .{ .solid = .{ .width = .{ .unit = .px, .value = 1 }, .color = .{ .rgb = "#a2a9b1" } } },
+                .text_align = .left,
+            } else if (ks) .{
                 .padding = presentation_types.StyleEdges.all(.{ .unit = .px, .value = 4 }),
                 .width = .{ .length = .{ .unit = .percent, .value = 30 } },
                 .border = .{ .solid = .{ .width = .{ .unit = .px, .value = 1 }, .color = .{ .rgb = "#a2a9b1" } } },
@@ -38683,6 +38710,27 @@ pub const Renderer = struct {
     // including its brackets and pipe. This is visible source data, not a
     // template-completeness or navigation certificate. Rich/opaque contents
     // retain their existing independent parsing paths.
+    // Legacy rendering of yi revisions 15801, 17121 and 15735 leaves
+    // these failed titles as inert text, including their punctuation.
+    // No label or destination is extracted from an unresolved parameter.
+    fn preserveYiUnboundLink(self: *Renderer, tracked: MissingText, raw: []const u8, style: Style) Error!bool {
+        const ns = self.context.namespace_catalog orelse return false;
+        if (!std.mem.eql(u8, ns.wiki, "yiwiktionary") or tracked.unknown or !noLiParentSourceRange(tracked, raw) or
+            style.provenance != .parsed or style.kind != .text or style.target.len != 0 or style.self_link_target != null or
+            style.missing_nonaction or style.code or style.preserve_whitespace or self.body_link_target.len != 0 or
+            self.navigation_target_probe != null or self.inline_image_attribute) return false;
+        const has_parameter_label = std.mem.eql(u8, raw, "[[:{{{CODE}}}:|{{{LANGUAGE}}}]]");
+        if (!has_parameter_label and !std.mem.eql(u8, raw, "[[category:{{{VERSION}}}]]") and
+            !std.mem.eql(u8, raw, "[[google:{{{GOOGLE}}}|*]]") and
+            !std.mem.eql(u8, raw, "[[google:{{{GOOGLE_YIVO}}}|*]]")) return false;
+        // The caller counted the rejected target. Keep the independent label
+        // counter that normal label expansion would have produced.
+        if (has_parameter_label) self.unresolved_templates += 1;
+        try self.protectedLiteral(raw, style);
+        self.protected_bare_parameter_events += if (has_parameter_label) @as(usize, 2) else 1;
+        return true;
+    }
+
     fn preservePlainInvalidBraceLink(self: *Renderer, tracked: MissingText, raw: []const u8, trail: []const u8, inherited: Style) Error!bool {
         if (trail.len != 0 or tracked.lost_missing_range or tracked.generated_source != null or
             !self.interruptedBodyTargetDomain() or self.navigation_target_probe != null or self.inline_image_attribute or
@@ -43308,6 +43356,10 @@ pub const Renderer = struct {
                         if (unbound_target == .missing) {
                             self.unresolved_templates += 1;
                             self.fallbacks.missing_template = true;
+                        }
+                        if (unbound_target == .missing and trail.len == 0 and !token.link_label_restored_close) {
+                            const raw_start = token_start + std.mem.indexOf(u8, input[token_start..it.cursor], "[[").?;
+                            if (try self.preserveYiUnboundLink(prepared_missing, input[raw_start..it.cursor], s)) continue;
                         }
                         const diagnostic = if (unbound_target == .render_limit) "[render nesting limit]" else "[missing parameter]";
                         var diagnostic_style = s;
@@ -106429,6 +106481,7 @@ test "cell HTML list block routing preserves flat and protected inline domains" 
 
 
 const MissingFigureProducerTest = struct {
+    observed_default_size: bool = false,
     sizing_calls: usize = 0,
     observed_width: u32 = 180,
     observed_options: []const u8 = "thumb|<i>Caption</i>",
@@ -106450,6 +106503,7 @@ const MissingFigureProducerTest = struct {
         if (!std.mem.eql(u8, file, "Missing.png") or format_value != .thumbnail or
             !std.mem.eql(u8, options, self.observed_options)) return null;
         return .{ .label = "File:Missing.png", .href = href, .data_width = self.observed_width, .link_paint = self.link_paint,
+            .observed_default_size = self.observed_default_size,
             .anchor_attributes = .{ .ctx = null, .get = anchor }, .element_attributes = .{ .ctx = null, .get = element } };
     }
     fn context(self: *@This(), a: A) !Context {
@@ -106520,6 +106574,23 @@ test "ordinary missing Figure requires a negative file and the exact observed st
     try std.testing.expect(choice.content == .missing);
     try std.testing.expectEqual(@as(u32, 250), choice.content.missing.data_width);
     try std.testing.expectEqualStrings(MissingFigureProducerTest.href, choice.content.missing.href);
+    {
+        const saved = proof;
+        defer proof = saved;
+        proof.observed_width = 180;
+        try std.testing.expectError(error.UncompiledPresentation, choice_renderer.figureChoice(options, "Missing.png", .{}));
+        proof.observed_default_size = true;
+        const observed = (try choice_renderer.figureChoice(options, "Missing.png", .{})) orelse return error.TestUnexpectedResult;
+        try std.testing.expectEqual(@as(u32, 180), observed.content.missing.data_width);
+        var unbound: Renderer = .{ .a = a, .context = context };
+        try std.testing.expectError(error.UncompiledPresentation, unbound.renderBody(source_bytes));
+        try std.testing.expectEqual(@as(usize, 0), unbound.media.items.len);
+        proof.observed_width = 181;
+        try std.testing.expectError(error.UncompiledPresentation, choice_renderer.figureChoice(options, "Missing.png", .{}));
+        proof.observed_width = 180;
+        proof.observed_options = "thumb|200px|Caption";
+        try std.testing.expectError(error.UncompiledPresentation, choice_renderer.figureChoice(proof.observed_options, "Missing.png", .{}));
+    }
     // A callback that cannot join real source/style authority still cannot
     // emit the Figure or fall back to a successful image.
     var unbound_style: Renderer = .{ .a = a, .context = context };
@@ -143401,6 +143472,33 @@ test "KS inflection custom caption uses the localized default labels" {
     try std.testing.expect(policy.initially_collapsed and policy.content_index > 0);
     try std.testing.expectEqualStrings("پھۄہلاوُن", policy.expand_label);
     try std.testing.expectEqualStrings("بَنٛد کٔرِو", policy.collapse_label);
+    try FigureProducerTest.roundtrip(a, &renderer, blocks);
+}
+
+test "KK inflection disclosure binds localized controls and scrollable table" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try FigureProducerTest.namespaces(a, false);
+    ns.wiki = "kkwiktionary";
+    ns.content_language = "kk";
+    ns.dump_date = "20261001";
+    const K = Renderer.KkInflection;
+    const source = K.owner ++ "\n" ++ K.title ++ "бару сөзінің түрленуі</div>\n" ++
+        K.body ++ "\n{|\n|-\n! Түбір\n| Бардым\n|}</div></div>";
+    var absent: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+    try std.testing.expectError(error.UncompiledPresentation, absent.renderBody(source));
+    ns.table_caption_disclosure_labels = .{ .expand_label = "Жаю", .collapse_label = "Жиыру" };
+    var renderer: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+    const blocks = try renderer.renderBody(source);
+    const box = blocks[0].container orelse return error.TestUnexpectedResult;
+    const policy = box.disclosure orelse return error.TestUnexpectedResult;
+    try std.testing.expect(box.style.overflow == .hidden and policy.initially_collapsed);
+    try std.testing.expectEqualStrings("Жаю", policy.expand_label);
+    try std.testing.expectEqualStrings("Жиыру", policy.collapse_label);
+    const child = box.blocks[policy.content_index].container orelse return error.TestUnexpectedResult;
+    try std.testing.expect(presentation_types.containerAutoScrollportStyleSupported(child.style));
+    try std.testing.expect(child.blocks[0].kind == .table);
     try FigureProducerTest.roundtrip(a, &renderer, blocks);
 }
 

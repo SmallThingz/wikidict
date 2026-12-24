@@ -112,16 +112,17 @@ pub fn assign(a:A,source:Text,items:anytype, catalog: ?*const Registry) !void {
             var owned=false;
             for(selected)|value|if(value)|v|{if(v.opening==pos)owned=true;};
             // An explicit HTML heading already occupies its own anchor.
-            // Match the physical colon-heading body selected by headingColonListBody
-            // and the actual emitted ID. Other ID owners remain unproved.
-            const prefix = "__NOEDITSECTION__\n:";
+            // Match the emitted ID and the actual body selected by
+            // headingColonListBody or the ordinary HTML heading parser.
+            const colon_prefix = "__NOEDITSECTION__\n:";
+            const colon = tag.is("h4") and std.mem.startsWith(u8, source.bytes[tag.end..], colon_prefix);
+            const ordinary = tag.is("h2") and std.mem.startsWith(u8, source.bytes[tag.end..], "__NOEDITSECTION__");
             const id = tag.attr("id").?;
-            if (!owned and tag.is("h4") and !tag.closing and !tag.self_closing and
+            if (!owned and (colon or ordinary) and !tag.closing and !tag.self_closing and
                 safeId(id) and tag.attrs.len == id.len + 6 and
-                std.mem.startsWith(u8, tag.attrs, " id=\"") and tag.attrs[tag.attrs.len - 1] == '"' and
-                std.mem.startsWith(u8, source.bytes[tag.end..], prefix))
+                std.mem.startsWith(u8, tag.attrs, " id=\"") and tag.attrs[tag.attrs.len - 1] == '"')
             {
-                const body = tag.end + prefix.len;
+                const body = if (colon) tag.end + colon_prefix.len else tag.end;
                 for (items) |item| {
                     if (item.source_offset == body and std.mem.eql(u8, item.anchor, id)) {
                         const owner = try @import("missing_dependency").slice(a, source, pos, body);

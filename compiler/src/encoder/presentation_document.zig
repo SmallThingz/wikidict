@@ -9023,6 +9023,27 @@ test "complete retained YI world computed names preserve tables actions styles a
     try std.testing.expectEqual(@as(usize, 6765), source.len);
     var namespaces = try NamespaceRegistry.init(a, namespace_source);
     defer namespaces.deinit();
+    for ([_][]const u8{
+        "[[category:{{{VERSION}}}]]", "[[google:{{{GOOGLE}}}|*]]",
+        "[[google:{{{GOOGLE_YIVO}}}|*]]", "[[:{{{CODE}}}:|{{{LANGUAGE}}}]]",
+    }) |raw_link| {
+        var renderer: compiler.Renderer = .{ .a = a, .context = .{ .namespace_catalog = &namespaces } };
+        const spans = try renderer.parseSpans(raw_link, .{ .bold = true });
+        try std.testing.expect(renderer.fallbacks.literal_markup and renderer.fallbacks.missing_template);
+        try std.testing.expectEqual(std.mem.count(u8, raw_link, "{{{"), renderer.unresolved_templates);
+        try std.testing.expectEqual(@as(usize, 1), spans.len);
+        try std.testing.expectEqualStrings(raw_link, spans[0].text);
+        try std.testing.expect(spans[0].kind == .text and spans[0].target.len == 0 and !spans[0].self_link and
+            spans[0].provenance == .protected_literal and spans[0].flags.bold and !spans[0].generated_diagnostic);
+        try std.testing.expectError(error.UncompiledPresentation, requireCompiledText(raw_link));
+    }
+    for ([_][]const u8{ "[[google:{{{GOOGLE}}}|other]]", "[[{{{7}}}]]", "[[File:{{{VERSION}}}]]" }) |bad| {
+        var renderer: compiler.Renderer = .{ .a = a, .context = .{ .namespace_catalog = &namespaces } };
+        const spans = try renderer.parseSpans(bad, .{});
+        var diagnosed = false;
+        for (spans) |span| if (std.mem.indexOf(u8, span.text, "[missing parameter]") != null) { diagnosed = true; };
+        try std.testing.expect(diagnosed);
+    }
     var reference_source: []const u8 = source;
     for ([_][]const u8{ "{{about_templates_{{{TEMPLATES}}}}}", "{{about_templates_{{{TEMPLATES_YIVO}}}}}" }) |token| {
         try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, source, token));
@@ -9038,6 +9059,15 @@ test "complete retained YI world computed names preserve tables actions styles a
     const stored = try codec.decodeAlloc(a, actual, "וועלט", .language, .{ .code = "", .heading = "Unclassified" });
     try std.testing.expectEqualSlices(u8, actual, try codec.encodeAlloc(a, stored));
     try std.testing.expectEqual(@as(usize, 0), stored.entry.organization.lexemes.len);
+    var visible_category = false;
+    for (stored.entry.sections) |section| for (section.blocks) |block| for (block.spans) |span| {
+        try std.testing.expect(std.mem.indexOf(u8, span.text, "[missing parameter]") == null);
+        if (std.mem.eql(u8, span.text, "[[category:{{{VERSION}}}]]")) {
+            try std.testing.expect(span.kind == .text and span.target.len == 0);
+            visible_category = true;
+        }
+    };
+    try std.testing.expect(visible_category);
     var tables: usize = 0;
     for (stored.entry.sections) |section| for (section.blocks) |block| {
         if (block.table != null) tables += 1;
@@ -17663,6 +17693,20 @@ test "dated Zhuang inner author destination preserves generated heading and firs
         try std.testing.expectEqual(@as(usize,if(i==0)1 else 0),found);
     }
 }
+test "heading content destination accepts separate authored language variant heading" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "=<div id='toc'>Language</div>=\n";
+    const source = head ++ "<h2 id=\"BEN\">__NOEDITSECTION__''[[Wiktionary:Benasqués|Benasqués]]'' </h2>";
+    const observed = try observeHeadingAnchorsAlloc(a, "entry", MissingText.untracked(source), .{}, null, null, null, .{}, null);
+    try std.testing.expectEqual(@as(usize, 2), observed.items.len);
+    try std.testing.expectEqualStrings("toc", observed.items[0].heading_content_destination);
+    try std.testing.expectEqualStrings("BEN", observed.items[1].anchor);
+    const collision = head ++ "<h2 id=\"toc\">__NOEDITSECTION__Other</h2>";
+    try std.testing.expectError(error.UncompiledPresentation, observeHeadingAnchorsAlloc(a, "entry", MissingText.untracked(collision), .{}, null, null, null, .{}, null));
+}
+
 test "heading content destination coexists with an independently anchored colon heading" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
