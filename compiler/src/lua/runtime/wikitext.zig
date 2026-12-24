@@ -1904,6 +1904,13 @@ pub const Expander = struct {
                         (if (raw_args.len > 1) raw_args[1] else "");
                     return decision.finish(try self.trimSelectedBranch(try self.expandWikitextTracked(chosen, params, host_title, depth + 2)));
                 }
+                if (std.ascii.eqlIgnoreCase(name, "#ifexist")) {
+                    const title = try self.expandWikitextTracked(first, params, host_title, depth + 2);
+                    var decision: NativeDecisionProvenance = .{};
+                    decision.include(title);
+                    const chosen = try self.selectIfExist(title.bytes, raw_args);
+                    return decision.finish(try self.trimSelectedBranch(try self.expandWikitextTracked(chosen, params, host_title, depth + 3)));
+                }
                 if (std.ascii.eqlIgnoreCase(name, "#ifeq")) {
                     var decision: NativeDecisionProvenance = .{};
                     const left = try self.expandWikitextTracked(first, params, host_title, depth + 2);
@@ -2809,6 +2816,11 @@ pub const Expander = struct {
 
     fn expandIfExist(self: *Expander, raw_title: []const u8, args: []const []const u8, params: *rt.Table, host_title: []const u8, depth: usize) anyerror![]const u8 {
         const expanded = try self.expandWikitext(raw_title, params, host_title, depth + 1);
+        const chosen = try self.selectIfExist(expanded, args);
+        return self.expandTrimmedParserArgument(chosen, params, host_title, depth + 1);
+    }
+
+    fn selectIfExist(self: *Expander, expanded: []const u8, args: []const []const u8) ![]const u8 {
         const decoded = if (std.mem.indexOfScalar(u8, expanded, '&') != null)
             try shared_xml_decode.decodeSinglePassAlloc(self.runtime.allocator, expanded)
         else
@@ -2817,8 +2829,7 @@ pub const Expander = struct {
         if (title.len != 0 and title[0] == ':') title = std.mem.trim(u8, title[1..], " \t\r\n");
         if (std.mem.indexOfScalar(u8, title, '#')) |hash| title = title[0..hash];
         const exists = title.len != 0 and try hostPageExists(self, title);
-        const chosen = if (exists) (if (args.len > 0) args[0] else "") else (if (args.len > 1) args[1] else "");
-        return self.expandTrimmedParserArgument(chosen, params, host_title, depth + 1);
+        return if (exists) (if (args.len > 0) args[0] else "") else (if (args.len > 1) args[1] else "");
     }
 
     fn parserError(self: *Expander, label: []const u8, err: anyerror) ![]const u8 {
@@ -12395,6 +12406,15 @@ const SwitchDependencyFixture = struct {
         }
     }
 };
+
+test "native ifexist preserves only the selected branch and propagates uncertain decisions" {
+    const check = SwitchDependencyFixture.check;
+    try check("{{#ifexist:Template:accent:UK|{{UnchosenAccent}}| UK }}", "UK", false, 1, 1, "");
+    try check("{{#ifexist: :Exists#fragment| {{MissingChoice}} |{{UnchosenElse}}}}", "[[:Template:MissingChoice]]", false, 2, 2, "");
+    try check("{{#ifexist:Absent|{{UnchosenYes}}}}", "", false, 1, 1, "");
+    try check("{{#ifexist:{{#if:{{MissingDecision}}|Exists|Absent}}|chosen|other}}", "chosen", true, 2, 1, "");
+    try check("{{#ifexist:Exists|{{PAGENAME:Page}}|{{UnchosenElse}}}}", "Page", true, 1, 1, "");
+}
 
 test "native switch retains chosen branch ranges and literal translation header provenance" {
     const cases = [_]struct { source: []const u8, expected: []const u8, count: usize = 1, display: []const u8 = "" }{
