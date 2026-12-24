@@ -40439,11 +40439,14 @@ fn inlineBoxDeclarationsPhonosModeIn(a: std.mem.Allocator, declarations: []const
         result.radius = (try roundedInlineBoxRadius(a, declarations, environment, true)) orelse return .{ .unresolved = true };
         const background = try observedFigureColor(a, declarations, "background-color", environment, null, null);
         if (background.unresolved or background.value == null or background.value.?.kind != .transparent) return .{ .unresolved = true };
-    } else if (static_decoration and !rtl and result.cursor == null and dottedHelpBorderColor(result.border) != null and
+    } else if (static_decoration and !rtl and (result.cursor == null or result.cursor == .help) and
+        dottedHelpBorderColor(result.border) != null and
         (try roundedInlineBoxRadius(a, declarations, environment, true)) != null)
     {
         const background = try observedFigureColor(a, declarations, "background-color", environment, null, null);
         if (background.unresolved or background.value == null or background.value.?.kind != .transparent) return .{ .unresolved = true };
+        // The caller binds a help cursor to the declaring span's exact title.
+        // Theme-dependent border colors still need observed page evidence.
         for (declarations) |declaration| {
             if ((std.ascii.eqlIgnoreCase(declaration.name, "border") or std.ascii.startsWithIgnoreCase(declaration.name, "border-")) and
                 observedTableDescendantVariableFunction(declaration.raw)) return .{ .unresolved = true };

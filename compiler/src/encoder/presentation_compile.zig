@@ -2663,13 +2663,13 @@ fn separateGeneratedDiagnosticBoundariesAt(a: A, spans: []Span, ruby_depth: usiz
             span.inline_action_group = group;
         };
         for (spans) |*span| if (span.inline_box_group) |original| {
-            // A single source-bound entity contains no diagnostic boundary to
-            // separate. Sharing it preserves its original group and leaf identity.
-            if (span.static_frame_entity) |held| if (original.spans.len == 1) {
-                const leaf = &original.spans[0];
+            // A verified literal run has no diagnostic boundary to split.
+            // Preserve its group and leaf identity through this pass.
+            if (span.static_frame_entity) |held| {
+                const leaf = held.child;
                 if (staticInlineFrame(span.*, original.*) and staticInlineOrdinarySpan(leaf.*) and
                     !leaf.generated_diagnostic and held.matches(original, leaf)) continue;
-            };
+            }
             const group = try a.create(presentation_types.InlineBoxGroup(Span));
             group.* = original.*;
             group.spans = try rubyDiagnosticChildren(a, original.spans, ruby_depth + 1);
@@ -7115,17 +7115,39 @@ fn staticEmptyFrameCanOmit(owner: Span, group: *const presentation_types.InlineB
 // Keep the paragraph's direction scan continuous across declaring boundaries.
 // Only neutral-border frames recurse. Bordered children retain the established
 // metric/slice proof and detached overlay content cannot enter this subtree.
-// Build-only source binding for a horizontal frame whose entire child is one
-// original character reference. Recheck the parser node and its exact group
+// Build-only source binding for a frame containing one nonbreaking
+// character reference. Recheck the parser node and its exact group
 // when a containing frame or the containing paragraph visits this leaf again.
 const StaticFrameNonbreakingEntity = struct {
     original: []const u8,
     group: *const presentation_types.InlineBoxGroup(Span),
     child: *const Span,
 
+    // Replay a painted run with one italic phrase and one internal NBSP
+    // against the quote-normalized source. No nested payloads or inferred
+    // whitespace may stand in for the bytes on either side of the entity.
+    fn mixed(self: @This(), body: []const u8) bool {
+        const spans = self.group.spans;
+        if (spans.len != 5 or self.child != &spans[2]) return false;
+        var rest = body;
+        for (spans, 0..) |span, i| {
+            if (!staticInlineOrdinarySpan(span) or span.kind != .text or span.target.len != 0 or
+                span.inline_box_group != null or span.generated_diagnostic or span.generated_link != null or
+                span.external_literal_parameter != null or presentation_types.spanHasClippedAbsolute(span) or
+                inlineBoxHasAudioControl(span) or span.flags.italic != (i >= 1 and i <= 3) or
+                span.text.len == 0 or (i != 2 and (span.provenance != .parsed or std.mem.indexOfAny(u8, span.text, "<>&") != null))) return false;
+            const delimiter: []const u8 = switch (i) { 1 => "<i>", 4 => "</i>", else => "" };
+            if (!std.mem.startsWith(u8, rest, delimiter)) return false;
+            rest = rest[delimiter.len..];
+            const bytes = if (i == 2) "&nbsp;" else span.text;
+            if (!std.mem.startsWith(u8, rest, bytes)) return false;
+            rest = rest[bytes.len..];
+        }
+        return rest.len == 0;
+    }
+
     fn matches(self: @This(), frame: *const presentation_types.InlineBoxGroup(Span), leaf: *const Span) bool {
-        if (self.group != frame or frame.spans.len != 1 or self.child != leaf or leaf != &frame.spans[0] or
-            (frame.padding.left.value == 0 and frame.padding.right.value == 0) or
+        if (self.group != frame or self.child != leaf or
             leaf.provenance != .entity_literal or leaf.kind != .text or leaf.target.len != 0 or leaf.inline_box_group != null or
             !std.mem.eql(u8, leaf.text, "\u{a0}")) return false;
         const tag = syntax.tagAt(self.original, 0) orelse return false;
@@ -7133,6 +7155,8 @@ const StaticFrameNonbreakingEntity = struct {
         const pair = syntax.matchingTag(self.original, tag) orelse return false;
         if (pair.end != self.original.len or !Renderer.tableNestedSourceClose(self.original, tag.name, pair, false)) return false;
         const token = self.original[tag.end..pair.inner_end];
+        if (frame.spans.len != 1) return self.mixed(token);
+        if (leaf != &frame.spans[0] or (frame.padding.left.value == 0 and frame.padding.right.value == 0)) return false;
         if (token.len < 3 or token[0] != '&') return false;
         var buf: [4]u8 = undefined;
         const decoded = Renderer.decodeEntity(token, &buf, true) orelse return false;
@@ -14074,7 +14098,10 @@ pub const Renderer = struct {
         if (local_classes) |classes| {
             if (bullet_classes != null)
                 authored_query.source_bullet_li_ancestor_classes = classes
-            else if ((prior_span_classes != null or authored_query.complete_ancestor_classes == null) and
+            // A list item can have proved local ancestry even when an unrelated
+            // earlier item contributes classes to the whole-page inventory.
+            // Keep both proofs for the same declaring SPAN, as for static frames.
+            else if ((static_list or prior_span_classes != null or authored_query.complete_ancestor_classes == null) and
                 authored_query.source_inline_box_ancestor_classes == null)
                 authored_query.source_inline_box_ancestor_classes = classes;
             if (self.inline_box_root_list != null and authored_query.source_direct_parent_classes == null)
@@ -15353,12 +15380,15 @@ pub const Renderer = struct {
         // Restore this independently scoped paint even for a same-color child.
         self.spans.items[before].background = ownership.background;
         trace_stage = "entity_proof";
-        if (children.len == 1 and children[0].provenance == .entity_literal) {
+        const mixed_entity = children.len == 5 and children[2].provenance == .entity_literal and
+            ownership.background != null and !tracked.unknown and !source.unknown and noLiParentSourceRange(tracked, token);
+        if (mixed_entity or (children.len == 1 and children[0].provenance == .entity_literal)) {
+            const leaf = &children[if (mixed_entity) @as(usize, 2) else 0];
             const original = if (tracked.unknown or source.unknown)
                 self.staticListOriginal(tracked, token, true) orelse return error.UncompiledPresentation
             else token;
-            const evidence: StaticFrameNonbreakingEntity = .{ .original = original, .group = interval, .child = &children[0] };
-            if (!evidence.matches(interval, &children[0])) return error.UncompiledPresentation;
+            const evidence: StaticFrameNonbreakingEntity = .{ .original = original, .group = interval, .child = leaf };
+            if (!evidence.matches(interval, leaf)) return error.UncompiledPresentation;
             const held = try self.a.create(StaticFrameNonbreakingEntity);
             held.* = evidence;
             self.spans.items[before].static_frame_entity = held;
@@ -20042,7 +20072,14 @@ pub const Renderer = struct {
         }
         const start = std.mem.indexOf(u8, page, token) orelse return false;
         const end = start + token.len;
-        const separator: []const u8 = if (centered and start != 0 and page[start - 1] == '\n') "\n" else "\n ";
+        // A captionless thumbnail can also occupy the entire value on
+        // the colspan opener's own line. Verify the same cell syntax below.
+        const separator: []const u8 = if (centered and start != 0 and page[start - 1] == '\n')
+            "\n"
+        else if (width_end == rest.len and std.mem.endsWith(u8, page[0..start], "\" | "))
+            " "
+        else
+            "\n ";
         if (!std.mem.endsWith(u8, page[0..start], separator) or
             (end != page.len and page[end] != '\n') or std.mem.indexOfPos(u8, page, start + 1, token) != null) return false;
         const line = page[0 .. start - separator.len];
@@ -57410,6 +57447,26 @@ test "dotted help action keeps single superscript label and tooltip through code
     const decoded = try codec.decodeAlloc(a, bytes, "formatting scope", .language, .{ .heading = "English", .code = "en" });
     try std.testing.expectEqualDeep(stored, decoded);
     try std.testing.expectEqualSlices(u8, bytes, try codec.encodeAlloc(a, decoded));
+}
+
+test "dotted list label ignores Hebrew direction only outside its own class ancestry" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var profile = try table_style_profile.parseForTargetAlloc(a, ".Hebr{direction:rtl;unicode-bidi:embed}", .screen);
+    defer profile.deinit();
+    const css = "border-bottom:1px dotted #000;cursor:help";
+    var span: table_style_profile.TextElement = .{ .tag = "span", .observed_inline_style = css,
+        .complete_ancestor_classes = "mw-parser-output Hebr", .source_inline_box_ancestor_classes = "mw-parser-output" };
+    var diagnostic: table_style_profile.InlineBoxSourceDiagnostic = .none;
+    const resolved = try profile.resolveStaticInlineDecorationWithDirectionDiagnosticIn(a, &span, css, .{}, false, &.{css}, &diagnostic, null);
+    try std.testing.expect(!resolved.unresolved);
+    span.source_inline_box_ancestor_classes = null;
+    const unknown = try profile.resolveStaticInlineDecorationWithDirectionDiagnosticIn(a, &span, css, .{}, false, &.{css}, &diagnostic, null);
+    try std.testing.expect(unknown.unresolved and diagnostic == .static_direction_defaults_rejected);
+    span.source_inline_box_ancestor_classes = "mw-parser-output Hebr";
+    const present = try profile.resolveStaticInlineDecorationWithDirectionDiagnosticIn(a, &span, css, .{}, false, &.{css}, &diagnostic, null);
+    try std.testing.expect(present.unresolved and diagnostic == .static_direction_defaults_rejected);
 }
 
 test "dotted inline label preserves small text and declaring tooltip through codec" {
@@ -100535,6 +100592,21 @@ test "dated default thumbnail uses only the live quoted File when a language cap
     try std.testing.expect(try renderer.observedFigureAnchorAttributes(choice) == null);
 }
 
+test "HSB centered cell binds only a complete same-line captionless thumbnail" {
+    const token = "[[Image:EU_location_GER.png|thumb|center|200px]]";
+    const cell = "| colspan=\"6\" | ";
+    const page = "{|\n|-\n" ++ cell ++ token ++ "\n\n|-";
+    try std.testing.expect(Renderer.centeredCellThumbnail(page, token));
+    for ([_][]const u8{ page ++ "\n" ++ token, cell ++ token ++ " extra", cell ++ "text " ++ token,
+        "| colspan=\"0\" | " ++ token, "| colspan=\"6\" |  " ++ token }) |bad|
+        try std.testing.expect(!Renderer.centeredCellThumbnail(bad, token));
+    for ([_][]const u8{ "[[Image:F.png|thumb|center|200px|link=Example]]",
+        "[[Image:F.png|thumb|center|200px|label]]", "[[Image:F.png|thumb|center|200px|]]" }) |bad| {
+        var buf: [256]u8 = undefined;
+        try std.testing.expect(!Renderer.centeredCellThumbnail(try std.fmt.bufPrint(&buf, "{s}{s}", .{ cell, bad }), bad));
+    }
+}
+
 test "HSB centered cell accepts a single bare center caption with an unchanged description link" {
     const prefix = "{|\n| colspan=\"4\" |\n";
     const head = "[[Image:FEMA - 9218 - Photograph by Andrea Booher taken on 06-09-1999 in South Dakota.jpg|thumb|center|150px| ";
@@ -142782,6 +142854,26 @@ test "Tagalog padded color example retains its nonbreaking frame across an uncer
     }
 }
 
+test "painted frame binds a nonbreaking entity inside an italic phrase to all surrounding text" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const source = "<span style='background-color:#EDF0FF'>Example <i>(I.&nbsp;Yusupov)</i>.</span>";
+    var r: Renderer = .{ .a = a, .content_root = .parser_output, .context = .{} };
+    const blocks = try r.renderBody(source);
+    const owner = blocks[0].spans[0];
+    const frame = owner.inline_box_group.?;
+    const held = owner.static_frame_entity.?;
+    try std.testing.expect(held.matches(frame, &frame.spans[2]));
+    try std.testing.expectEqualStrings("\u{a0}", frame.spans[2].text);
+    try std.testing.expect(frame.spans[2].flags.italic);
+    var changed = held.*;
+    changed.original = "<span style='background-color:#EDF0FF'>Example <i>(I.&nbsp;Other)</i>.</span>";
+    try std.testing.expect(!changed.matches(frame, &frame.spans[2]));
+    try std.testing.expect(!held.matches(frame, &frame.spans[1]));
+    try FigureProducerTest.roundtrip(a, &r, blocks);
+}
+
 test "ordinary inline frame owns classifier paint, separate padding, nested labels and four destination ranges" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -144482,6 +144574,24 @@ test "pinned class pipe predecessor keeps complete tracked sibling scope and ref
         var refused: Renderer = .{ .a = a, .context = context, .inline_missing = tracked };
         try std.testing.expect((try refused.sourceRecursiveRuleFreeLinkLabels(candidate, prefix.len + " next ".len, .{})) == null);
     }
+}
+
+test "fixed dotted help circle retains the title and text without a variable color" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const style = " style='border:1px dotted gray;border-radius:50%;cursor:help'";
+    const label = "<span title='Vowel sign'" ++ style ++ ">ai</span>";
+    var r: Renderer = .{ .a = a, .content_root = .parser_output, .context = .{} };
+    const spans = try r.parseSpans(label, .{});
+    try std.testing.expectEqual(@as(usize, 1), spans.len);
+    try std.testing.expectEqualStrings("Vowel sign", spans[0].tooltip.?);
+    try std.testing.expect(spans[0].inline_style.?.cursor == .help);
+    const group = spans[0].inline_box_group.?;
+    try std.testing.expect(group.radius.?.unit == .percent and group.radius.?.value == 50);
+    try std.testing.expectEqualStrings("ai", group.spans[0].text);
+    var missing: Renderer = .{ .a = a, .content_root = .parser_output, .context = .{} };
+    try std.testing.expectError(error.UncompiledPresentation, missing.parseSpans("<span" ++ style ++ ">ai</span>", .{}));
 }
 
 test "nested top stroke preserves its interior fixed dotted circle and plain neighbors" {
