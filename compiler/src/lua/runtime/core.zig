@@ -4661,6 +4661,20 @@ pub const Context = struct {
         return value;
     }
 
+    // Scribunto's mw.loadData executes require(module) in a private context.
+    // Its early cache lookup must retain the same missing name as Lua require.
+    // Host lookups and the outer #invoke have separate failure semantics.
+    pub fn resolveLuaDependency(self: *Context, raw_name: []const u8) !u32 {
+        return self.resolveModule(raw_name) catch |err| {
+            if (err == error.ModuleNotFound) {
+                const requested = try self.stringAllocator().dupe(u8, raw_name);
+                self.setAotErrorName(@errorName(err));
+                self.aot_error_name.missing_require = requested;
+            }
+            return err;
+        };
+    }
+
     pub fn requireByName(self: *Context, raw_name: []const u8) anyerror!Value {
         return self.requireFrom(raw_name, .host);
     }
@@ -4688,14 +4702,7 @@ pub const Context = struct {
                 };
             } else if (rawGetRuntimeBookkeeping(loaded, .{ .string = raw_name })) |value| if (value.truthy()) return self.cachedRequiredValue(raw_name, value);
         }
-        const module_id = self.resolveModule(raw_name) catch |err| {
-            if (origin == .lua and err == error.ModuleNotFound) {
-                const requested = try self.stringAllocator().dupe(u8, raw_name);
-                self.setAotErrorName(@errorName(err));
-                self.aot_error_name.missing_require = requested;
-            }
-            return err;
-        };
+        const module_id = if (origin == .lua) try self.resolveLuaDependency(raw_name) else try self.resolveModule(raw_name);
         return self.requireModuleId(module_id, raw_name);
     }
 

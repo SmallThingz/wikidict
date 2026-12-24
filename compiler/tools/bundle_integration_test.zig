@@ -446,6 +446,10 @@ const module_source = loop_capture_module_source ++ "\n" ++ invocation_shared_ro
     \\    assert(mw.ustring.upper('straße ﬃ') == 'STRASSE FFI')
     \\    assert(mw.ustring.lower('İ') == 'i̇')
     \\    assert(mw.text.truncate('wako', -2, '') == 'ko')
+    \\    local zwsp = mw.ustring.char(0x200B)
+    \\    local trimmed, count = mw.text.trim(zwsp .. ' “અંતરિયાળ” ' .. zwsp, '%s' .. zwsp)
+    \\    assert(trimmed == '“અંતરિયાળ”' and count == nil and mw.ustring.isutf8(trimmed))
+    \\    assert(mw.text.trim('નથી', '%s' .. zwsp) == 'નથી')
     \\    assert(mw.text.decode('can&#39;t &amp; stay') == [[can't & stay]])
     \\    local official_uri = mw.uri.new('https://main.knesset.gov.il/apps/smartprotocol/session/123/456?itemid=7')
     \\    assert(mw.uri.validate(official_uri))
@@ -1239,6 +1243,20 @@ fn expansionFallbackProbe(h: *Harness, blob_builder: []const u8, verifier: []con
     try h.require(!exists(h.io, try std.fs.path.join(h.a, &.{ timed_shards, "00000000" })), "timed-out continuous shard cannot publish");
 }
 
+fn writeProbeManifest(h: *Harness, root: []const u8, manifest: []const u8) !void {
+    var rows: std.ArrayList(u8) = .empty;
+    defer rows.deinit(h.a);
+    for ([_][]const u8{ "Root", "Dependency", "Unused" }, [_][]const u8{ "root.lua", "dependency.lua", "unused.lua" }, 1..) |name, path, id| {
+        const file = try std.fs.path.join(h.a, &.{ root, path });
+        const stat = try std.Io.Dir.cwd().statFile(h.io, file, .{});
+        const title = try std.fmt.allocPrint(h.a, "Module:{s}", .{name});
+        const row = try std.json.Stringify.valueAlloc(h.a, .{ .page_id = id, .title = title, .path = path, .bytes = stat.size }, .{});
+        try rows.appendSlice(h.a, row);
+        try rows.append(h.a, '\n');
+    }
+    try std.Io.Dir.cwd().writeFile(h.io, .{ .sub_path = manifest, .data = rows.items });
+}
+
 fn compilerPipelineProbe(h: *Harness, compiler: []const u8, leaf_bc: []const u8, dir: []const u8) !void {
     const root = try std.fs.path.join(h.a, &.{ dir, "compiler-probe" });
     try std.Io.Dir.cwd().createDirPath(h.io, root);
@@ -1247,17 +1265,12 @@ fn compilerPipelineProbe(h: *Harness, compiler: []const u8, leaf_bc: []const u8,
     const usage_path = try std.fs.path.join(h.a, &.{ root, "lua-usage.tsv" });
     const unused = try std.fs.path.join(h.a, &.{ root, "unused.lua" });
     const root_source = try std.fs.path.join(h.a, &.{ root, "root.lua" });
-    try std.Io.Dir.cwd().writeFile(h.io, .{
-        .sub_path = manifest,
-        .data = "{\"page_id\":1,\"title\":\"Module:Root\",\"path\":\"root.lua\",\"bytes\":100}\n" ++
-            "{\"page_id\":2,\"title\":\"Module:Dependency\",\"path\":\"dependency.lua\",\"bytes\":100}\n" ++
-            "{\"page_id\":3,\"title\":\"Module:Unused\",\"path\":\"unused.lua\",\"bytes\":100}\n",
-    });
     try std.Io.Dir.cwd().writeFile(h.io, .{ .sub_path = root_source, .data = "local d = require('Module:Alias'); return {run=function() return d end}" });
     try std.Io.Dir.cwd().writeFile(h.io, .{ .sub_path = try std.fs.path.join(h.a, &.{ root, "dependency.lua" }), .data = "return {run=function() return require('Module:Root') end}" });
     try std.Io.Dir.cwd().writeFile(h.io, .{ .sub_path = try std.fs.path.join(h.a, &.{ root, "module-redirects.tsv" }), .data = "M\tModule:Alias\tModule:Dependency\n" });
     try std.Io.Dir.cwd().writeFile(h.io, .{ .sub_path = usage_path, .data = "P\tModule:Root\t1\n" });
     try std.Io.Dir.cwd().writeFile(h.io, .{ .sub_path = unused, .data = "this is deliberately invalid Lua !!!" });
+    try writeProbeManifest(h, root, manifest);
     const serial = try std.fs.path.join(h.a, &.{ root, "serial" });
     const parallel = try std.fs.path.join(h.a, &.{ root, "parallel" });
     _ = try h.run(&.{ compiler, manifest, root, serial, "--parse-workers", "1", "--value-leaf-bc", leaf_bc }, 0);
@@ -1275,6 +1288,7 @@ fn compilerPipelineProbe(h: *Harness, compiler: []const u8, leaf_bc: []const u8,
     for (0..2) |mode| {
         try std.Io.Dir.cwd().writeFile(h.io, .{ .sub_path = usage_path, .data = if (mode == 0) "D\tmodule\n" else "P\tModule:Root\t1\n" });
         if (mode == 1) try std.Io.Dir.cwd().writeFile(h.io, .{ .sub_path = root_source, .data = "return {run=function(name) return require(name) end}" });
+        if (mode == 1) try writeProbeManifest(h, root, manifest);
         const analyzed = try std.process.run(h.a, h.io, .{
             .argv = &.{ compiler, manifest, root, parallel, "--analysis-only", "--parse-workers", "4" },
             .stdout_limit = .limited(16 * 1024 * 1024),
@@ -1291,6 +1305,7 @@ fn compilerPipelineProbe(h: *Harness, compiler: []const u8, leaf_bc: []const u8,
         h.checks += 1;
     }
     try std.Io.Dir.cwd().writeFile(h.io, .{ .sub_path = unused, .data = "return {ok=true}" });
+    try writeProbeManifest(h, root, manifest);
     _ = try h.run(&.{ compiler, manifest, root, parallel, "--analysis-only", "--parse-workers", "4" }, 0);
 }
 
@@ -1678,7 +1693,6 @@ fn structuredWikibaseProbe(h: *Harness, pipeline: []const u8, verifier: []const 
         \\  assert(mw.message.new('fixture-escaped'):plain() == 'first\nsecond\tpart\\end')
         \\  local missing_message = mw.message.new('fixture-missing')
         \\  assert(not missing_message:exists() and missing_message:plain() == '⧼fixture-missing⧽')
-        \\  fails(function() mw.message.new('fixture-uncaptured'):plain() end)
         \\  local edit = mw.message.new('Wikibase-client-data-bridge-bailout-suggestion-go-to-repo-button'):plain()
         \\  assert(edit == 'عرض {{WBREPONAME}}')
         \\  edit = string.gsub(edit, '{{WBREPONAME}}', 'ويكي بيانات')
@@ -1743,6 +1757,25 @@ fn structuredWikibaseProbe(h: *Harness, pipeline: []const u8, verifier: []const 
         fallback_count += 1;
     }
     try h.require(fallback_count == 1, "the visible Lua error is counted once in fallback accounting");
+
+    // Missing capture evidence is fatal to the bundle, even inside Lua pcall.
+    const absent_dump = try std.fs.path.join(h.a, &.{ dir, "uncaptured.xml" });
+    const absent_root = try std.fs.path.join(h.a, &.{ dir, "uncaptured" });
+    try writePages(h.io, h.a, absent_dump, &.{
+        .{ .title = "entity-first", .ns = 0, .id = 1, .body = "==العربية==\n{{#invoke:EntityProbe|run}}\n" },
+        .{ .title = "وحدة:EntityProbe", .ns = 828, .id = 4, .body = "return {run=function() pcall(function() mw.message.new('fixture-uncaptured'):plain() end) return 'ignored' end}" },
+    });
+    const absent = try std.process.run(h.a, h.io, .{
+        .argv = &.{ pipeline, absent_dump, absent_root, "--namespace-registry-snapshot", namespaces,
+            "--language-registry-snapshot", languages, "--interface-messages-snapshot", messages,
+            "--language-fallbacks-snapshot", fallbacks, "--llvm-workers", "1", "--page-workers", "1" },
+        .stdout_limit = .limited(16 * 1024 * 1024),
+        .stderr_limit = .limited(4 * 1024 * 1024),
+        .timeout = (std.Io.Timeout{ .duration = .{ .raw = .fromSeconds(180), .clock = .awake } }).toDeadline(h.io),
+    });
+    try h.require(absent.term == .exited and absent.term.exited != 0 and
+        std.mem.indexOf(u8, absent.stderr, "InterfaceMessageSnapshotMissing") != null and
+        std.mem.indexOf(u8, absent.stderr, "fixture-uncaptured") != null, "uncaptured messages abort bundling despite pcall");
 }
 
 fn hasSemanticLink(value: std.json.Value, target: []const u8, label: []const u8) bool {

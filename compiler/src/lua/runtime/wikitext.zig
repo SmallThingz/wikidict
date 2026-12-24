@@ -3178,12 +3178,13 @@ pub const Expander = struct {
 
     fn missingRequireMessage(self: *Expander, requested: []const u8) !?[]const u8 {
         const a = self.runtime.allocator;
-        // Manx revision 13441 and its deployed package.lua (679d08c2) both
-        // locate the exhausted loader search at line 80. A message capture
-        // from another edition alone cannot establish its loader location.
+        // Manx revision 13441 and Lao revision 459640 both report the
+        // loader failure at line 80 of package.lua (SHA-256 679d08c2).
+        // The Lao Unicode appendix reaches require through mw.loadData.
         const catalog = self.runtime.namespace_catalog orelse return null;
-        if (!std.mem.eql(u8, &std.fmt.bytesToHex(catalog.source_sha256, .lower),
-            "0108c61ae876d73ab9ae01a63e448f83441eb9ed595b536c038726dae00bd464")) return null;
+        const registry = std.fmt.bytesToHex(catalog.source_sha256, .lower);
+        if (!std.mem.eql(u8, &registry, "0108c61ae876d73ab9ae01a63e448f83441eb9ed595b536c038726dae00bd464") and
+            !std.mem.eql(u8, &registry, "7f45d62b3573d173982f230204391369397a2665b797a11597dc803b3aa9b87f")) return null;
         const location = (try message_lib.interfaceMessagePlainIfPresent(self.runtime, "scribunto-module-line", &.{
             .{ .string = "package.lua" }, .{ .string = "80" },
         })) orelse return null;

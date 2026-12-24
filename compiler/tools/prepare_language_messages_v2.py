@@ -935,8 +935,8 @@ def planned_capture_messages(messages, *, wiki=None):
     missing_module = 'scribunto-common-nosuchmodule'
     if missing_module not in normalized and len(selected | REQUIRED_MESSAGE_KEYS) < MAX_MESSAGE_KEYS:
         selected.add(missing_module)
-    # Manx loader recovery uses both messages to format the package location.
-    if wiki == 'gvwiktionary':
+    # Manx and Lao loader recovery use both messages to format the package location.
+    if wiki in ('gvwiktionary', 'lowiktionary'):
         location_keys = {'scribunto-module-line', 'scribunto-lua-error-location'} - normalized
         if len(selected | REQUIRED_MESSAGE_KEYS | location_keys) <= MAX_MESSAGE_KEYS:
             selected.update(location_keys)

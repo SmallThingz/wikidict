@@ -421,10 +421,11 @@ class MessageV2Test(unittest.TestCase):
         self.assertEqual([k for k in capture.planned_capture_messages(['Scribunto-common-nosuchmodule'])
                           if capture.normalize_key(k) == key], ['Scribunto-common-nosuchmodule'])
 
-    def test_cli_limits_implicit_loader_location_to_manx(self):
+    def test_cli_limits_implicit_loader_location_to_manx_and_lao(self):
         pair = {'scribunto-module-line', 'scribunto-lua-error-location'}
         for wiki, language, extra, expected in (
             ('gvwiktionary', 'gv', [], pair),
+            ('lowiktionary', 'lo', [], pair),
             (WIKI, 'bn', ['Scribunto-module-line'], {'Scribunto-module-line'}),
         ):
             with self.subTest(wiki=wiki):

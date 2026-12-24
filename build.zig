@@ -104,6 +104,16 @@ pub fn build(b: *std.Build) void {
     blob_xz_mod.addImport("lzma", lzma.createModule());
     const storage_test = b.createModule(.{ .root_source_file = b.path("renderer/src/native/storage.zig"), .target = target, .optimize = test_optimize, .imports = &.{.{ .name = "blob_encoder", .module = blob_encoder_mod_test }} });
     storage_test.addImport("lzma", lzma.createModule());
+
+    // Native Linux debug info references the translated liblzma declarations
+    // even though the reader resolves the entry points with DynLib.
+    if (target.query.isNative() and target.result.os.tag == .linux) {
+        if (optimize == .debug) {
+            blob_xz_mod.linkSystemLibrary("lzma", .{});
+            storage_mod.linkSystemLibrary("lzma", .{});
+        }
+        if (test_optimize == .debug) storage_test.linkSystemLibrary("lzma", .{});
+    }
     const encoder_mod = b.addModule("encoder", .{
         .root_source_file = b.path("compiler/src/encoder/root.zig"),
         .target = target,

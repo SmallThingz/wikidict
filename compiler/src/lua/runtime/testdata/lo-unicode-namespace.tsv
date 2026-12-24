@@ -1,0 +1,28 @@
+# wikidict-namespace-registry-v1
+# wiki	lowiktionary
+# dump-date	20261001
+# content-language	lo
+-2	ສື່	Media	case-sensitive	0	0	0		compile_only	virtual_namespace	ສື່ອ
+-1	ພິເສດ	Special	first-letter	0	0	0		compile_only	virtual_namespace
+0			case-sensitive	0	1	0		main	dictionary_entries
+1	ສົນທະນາ	Talk	case-sensitive	1	0	0		compile_only	discussion_namespace
+2	ຜູ້ໃຊ້	User	first-letter	1	0	0		compile_only	standard_build_input
+3	ສົນທະນາຂອງຜູ້ໃຊ້	User talk	first-letter	1	0	0		compile_only	discussion_namespace
+4	Wiktionary	Project	case-sensitive	1	0	0		compile_only	standard_build_input	WT
+5	ສົນທະນາກ່ຽວກັບWiktionary	Project talk	case-sensitive	1	0	0		compile_only	discussion_namespace	Wiktionary talk
+6	ຮູບ	File	case-sensitive	0	0	0		compile_only	standard_build_input	Image
+7	ສົນທະນາກ່ຽວກັບຮູບ	File talk	case-sensitive	1	0	0		compile_only	discussion_namespace	Image talk
+8	ມີເດຍວິກິ	MediaWiki	first-letter	1	0	0		compile_only	standard_build_input
+9	ສົນທະນາກ່ຽວກັບມີເດຍວິກິ	MediaWiki talk	first-letter	1	0	0		compile_only	discussion_namespace
+10	ແມ່ແບບ	Template	case-sensitive	1	0	0		compile_only	standard_build_input
+11	ສົນທະນາກ່ຽວກັບແມ່ແບບ	Template talk	case-sensitive	1	0	0		compile_only	discussion_namespace
+12	ຊ່ວຍເຫຼືອ	Help	case-sensitive	1	0	0		compile_only	standard_build_input
+13	ສົນທະນາກ່ຽວກັບຊ່ວຍເຫຼືອ	Help talk	case-sensitive	1	0	0		compile_only	discussion_namespace
+14	ໝວດ	Category	case-sensitive	0	0	0		compile_only	standard_build_input
+15	ສົນທະນາກ່ຽວກັບໝວດ	Category talk	case-sensitive	1	0	0		compile_only	discussion_namespace
+710	TimedText	TimedText	case-sensitive	0	0	0		compile_only	ancillary_site_input
+711	TimedText talk	TimedText talk	case-sensitive	0	0	0		compile_only	discussion_namespace
+828	Module	Module	case-sensitive	1	0	0		compile_only	standard_build_input
+829	Module talk	Module talk	case-sensitive	1	0	0		compile_only	discussion_namespace
+1728	Event	Event	case-sensitive	1	0	0		compile_only	ancillary_site_input
+1729	Event talk	Event talk	case-sensitive	1	0	0		compile_only	discussion_namespace

@@ -411,7 +411,7 @@ fn loadDataCall(raw: ?*anyopaque, runtime: *rt.Context, args: []const Value) ![]
     errdefer rt.markLoadDataEffect();
     if (args.len == 0 or args[0] != .string) return error.ModuleNameExpected;
     const state: *State = @ptrCast(@alignCast(raw orelse return error.MissingScribuntoState));
-    const module_id = try runtime.resolveModule(args[0].string);
+    const module_id = try runtime.resolveLuaDependency(args[0].string);
     // A verified worker-owned read-only graph is an invariant dependency.
     if (state.shared_load_data) |shared| if (shared.get(module_id)) |value| return one(value);
     // A page-local dependency can become shareable only after its own proof.
@@ -658,6 +658,59 @@ const DataProbe = struct {
         return one(.{ .table = table });
     }
 };
+
+test "Lao Unicode appendix locates an absent mw.loadData dependency at the package loader" {
+    const P = struct {
+        const outer = "Module:character list";
+        const dependency = "Module:Unicode data/data";
+        fn lookup(_: ?*const anyopaque, key: []const u8) ?u32 {
+            return if (std.mem.eql(u8, key, outer)) 0 else null;
+        }
+        fn moduleName(_: ?*const anyopaque, id: u32) ?[]const u8 {
+            return if (id == 0) outer else null;
+        }
+        fn root(ctx: *rt.Context, _: rt.Captures, _: []const Value) ![]const Value {
+            return callField(ctx, ctx.getGlobal(23), "loadData", &.{.{ .string = dependency }});
+        }
+        fn get(_: ?*anyopaque, _: std.mem.Allocator, _: []const u8) !?[]const u8 {
+            return null;
+        }
+        fn exists(_: ?*anyopaque, _: []const u8) !bool {
+            return false;
+        }
+        fn messages(_: ?*anyopaque, _: std.mem.Allocator, lang: []const u8, key: []const u8) !?WikitextProvider.InterfaceMessage {
+            try std.testing.expectEqualStrings("lo", lang);
+            if (std.mem.eql(u8, key, "scribunto-module-line")) return .{ .source = "in $1 at line $2" };
+            if (std.mem.eql(u8, key, "scribunto-lua-error-location")) return .{ .source = "Lua error $1: $2." };
+            return error.InterfaceMessageSnapshotMissing;
+        }
+    };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var catalog = try rt.namespace_registry.Registry.init(a, @embedFile("testdata/lo-unicode-namespace.tsv"));
+    defer catalog.deinit();
+    var runtime = try rt.Context.initProgram(a, 24, 1);
+    defer runtime.deinit();
+    runtime.namespace_catalog = &catalog;
+    runtime.module_root_entries = &.{rt.stabilize(P.root)};
+    runtime.configureModules(null, P.lookup, P.moduleName);
+    try rt.bindGlobalTable(&runtime, null, 0);
+    try stdlib.install(&runtime);
+    var expander = makeWikitextExpander(&runtime, 0, 18, 23, .{
+        .get = P.get, .exists = P.exists, .interface_message = P.messages,
+    });
+    const call = "{{#invoke:character list|show_blocks|0x0|0xffff}}";
+    const open = "<strong class=\"error\"><span class=\"scribunto-error\">";
+    const close = "</span></strong>";
+    const message = open ++ "Lua error in package.lua at line 80: module 'Module:Unicode data/data' not found." ++ close;
+    try std.testing.expectEqualStrings(message, try expander.expandFragment("Appendix:ຢູນິໂຄດ", call, 1_791_158_400));
+    try std.testing.expect(runtime.aot_error_name.missing_require == null);
+    // The same language and message strings cannot authorize a different edition snapshot.
+    catalog.source_sha256[0] ^= 1;
+    try std.testing.expectEqualStrings(open ++ "Lua error in Module:character list: ModuleNotFound" ++ close,
+        try expander.expandFragment("Appendix:ຢູນິໂຄດ", call, 1_791_158_400));
+}
 
 test "AOT loadData runs in an isolated context and promotes a cached read-only graph" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1456,6 +1509,26 @@ test "AOT mw.text split and gsplit preserve Unicode and empty fields" {
     const done = try runtime.callValue(iterator, &.{});
     defer rt.freeResults(done);
     try std.testing.expectEqual(@as(usize, 0), done.len);
+}
+
+test "AOT mw.text trim uses Unicode charset patterns and preserves Gujarati quotation edges" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var runtime = try makeMovedHostContext(arena.allocator());
+    defer runtime.deinit();
+    const text = try runtime.getIndex(runtime.getGlobal(23), .{ .string = "text" });
+    for ([_]struct { source: []const u8, charset: []const u8, expected: []const u8 }{
+        .{ .source = " \u{200b}“અંતરિયાળ”\u{200b}\t", .charset = "%s\u{200b}", .expected = "“અંતરિયાળ”" },
+        .{ .source = "નથી", .charset = "%s\u{200b}", .expected = "નથી" },
+        .{ .source = " s% ", .charset = "%s\u{200b}", .expected = "s%" },
+        .{ .source = "aઅb", .charset = "a-z", .expected = "અ" },
+        .{ .source = "\u{200b}  \u{200b}", .charset = "%s\u{200b}", .expected = "" },
+    }) |case| {
+        const result = try callField(&runtime, text, "trim", &.{ .{ .string = case.source }, .{ .string = case.charset } });
+        defer rt.freeResults(result);
+        try std.testing.expectEqual(@as(usize, 1), result.len);
+        try std.testing.expectEqualStrings(case.expected, result[0].string);
+    }
 }
 
 test "AOT mw.text trim listToText truncate encode tag killMarkers and nowiki match Scribunto behavior" {

@@ -1034,11 +1034,24 @@ fn textDecodeCall(_: ?*anyopaque, runtime: *rt.Context, args: []const Value) ![]
     return one(a, .{ .string = try out.toOwnedSlice(a) });
 }
 
-fn textTrimCall(_: ?*anyopaque, runtime: *rt.Context, args: []const Value) ![]const Value {
+fn textTrimCall(host_raw: ?*anyopaque, runtime: *rt.Context, args: []const Value) ![]const Value {
     const a = runtime.allocator;
     if (args.len == 0 or args[0] != .string) return error.StringExpected;
-    const chars = if (args.len > 1 and args[1] == .string) args[1].string else " \t\r\n\x0b\x0c";
-    return one(a, .{ .string = std.mem.trim(u8, args[0].string, chars) });
+    if (args.len < 2 or !args[1].truthy())
+        return one(a, .{ .string = std.mem.trim(u8, args[0].string, " \t\r\n\x0b\x0c") });
+
+    // Scribunto interprets the custom charset inside a Unicode pattern.
+    // In particular, %s followed by U+200B must not strip individual UTF-8
+    // bytes from quotation marks or letters at either edge of the text.
+    const charset = try rt.toConcatString(a, args[1]);
+    const pattern = try std.mem.concat(a, u8, &.{ "^[", charset, "]*(.-)[", charset, "]*$" });
+    defer a.free(pattern);
+    const host: *Host = @ptrCast(@alignCast(host_raw orelse return error.MissingTextHost));
+    const gsub = host.ustring.rawGet(.{ .string = "gsub" }) orelse return error.NotImplemented;
+    const result = try runtime.callValue(gsub, &.{ args[0], .{ .string = pattern }, .{ .string = "%1" } });
+    defer rt.freeResults(result);
+    if (result.len == 0 or result[0] != .string) return error.StringExpected;
+    return one(a, result[0]);
 }
 
 fn ustringLength(host: *const Host, runtime: *rt.Context, text: []const u8) !f64 {
@@ -1129,7 +1142,7 @@ pub fn install(runtime: *rt.Context, mw: *rt.Table) !void {
     const text = try runtime.newNativeNamespace(.text);
     try setNative(runtime, text, "split", host, textSplitCall);
     try setNative(runtime, text, "gsplit", host, textGsplitCall);
-    try setNative(runtime, text, "trim", null, textTrimCall);
+    try setNative(runtime, text, "trim", host, textTrimCall);
     try setNative(runtime, text, "unstrip", null, textUnstripCall);
     try setNative(runtime, text, "unstripNoWiki", null, textUnstripNoWikiCall);
     try setNative(runtime, text, "killMarkers", null, textKillMarkersCall);
