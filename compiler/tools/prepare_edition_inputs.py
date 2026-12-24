@@ -151,18 +151,20 @@ def prepare(args):
         record = namespace_capture(root, source, files)
         categories(root, manifest, downloads, wiki)
         namespace = root / 'namespace-registry.tsv'
-        defaults = root / 'figure-defaults'
-        if not defaults.exists():
-            info.capture(argparse.Namespace(wiki=wiki, date=date, namespace_registry=namespace,
-                                            primary_sources=primary, primary_sources_prefix=prefix,
-                                            output=defaults, delay=1,
-                                            wall_seconds=180, figure_defaults=True))
-        snapshot = defaults / info.SNAPSHOT
-        observed = info.validate_snapshot(snapshot, wiki, date, file_defaults=True)
-        if (observed['profile'] != info.FIGURE_PROFILE
-                or observed['namespace_registry_sha256'] != auxiliary.sha(namespace)):
-            raise ValueError('Figure defaults do not match selected namespace')
-        info.primary_sources(primary, prefix, core=observed['core'])
+        # Lua consumes the statistics profile. Image sizing has a separate
+        # response with defaultoptions and its own receipt.
+        for folder, profile in (('figure-defaults', info.FIGURE_PROFILE), ('site-info', info.PROFILE)):
+            output = root / folder
+            is_figure = profile == info.FIGURE_PROFILE
+            if not output.exists():
+                info.capture(argparse.Namespace(wiki=wiki, date=date, namespace_registry=namespace,
+                                                primary_sources=primary, primary_sources_prefix=prefix,
+                                                output=output, delay=1, wall_seconds=180, figure_defaults=is_figure))
+            observed = info.validate_snapshot(output / info.SNAPSHOT, wiki, date, file_defaults=is_figure)
+            if observed['profile'] != profile or observed['namespace_registry_sha256'] != auxiliary.sha(namespace):
+                raise ValueError(f'{folder} profile or namespace mismatch')
+            info.primary_sources(primary, prefix, core=observed['core'])
+        snapshot = root / 'site-info' / info.SNAPSHOT
         snapshots = {'namespace-registry': namespace, 'site-info': snapshot,
                      'category-stats': root / 'category-stats.tsv', 'category-tree': root / 'category-tree.tsv'}
         complete = root / 'figure-inputs' / figures.COMPLETE

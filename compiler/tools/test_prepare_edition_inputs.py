@@ -105,7 +105,11 @@ class EditionInputsTests(unittest.TestCase):
         self.assertEqual(self.run_cli(), flags)
         self.assertFalse(self.figure.call_args.kwargs['network'])
         self.fetch.assert_called_once()
-        self.http.assert_called_once()
+        self.assertEqual(self.http.call_count, 2)
+        site = prep.PROJECT / options['--site-info-snapshot']
+        self.assertEqual(json.loads(site.read_bytes())['profile'], prep.info.PROFILE)
+        defaults = self.root / 'figure-defaults' / prep.info.SNAPSHOT
+        self.assertEqual(json.loads(defaults.read_bytes())['profile'], prep.info.FIGURE_PROFILE)
         self.assertEqual(self.figure.call_args.args[3], self.downloads)
         (self.root / prep.HEADER).write_bytes(b'changed')
         with self.assertRaisesRegex(ValueError, 'capture artifact'):
