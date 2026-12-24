@@ -7871,6 +7871,7 @@ const TextRule = struct {
     // Only finite direct text-align values; no custom/malformed/mixed effect.
     figure_root_alignment_only: bool = false,
     figure_language_baseline_only: bool = false,
+    figure_language_family_reset: bool = false,
 };
 // A figure's recorded ancestry contains authored elements, not an invented
 // skin/content/list wrapper. A selector still satisfiable in those outer
@@ -10876,6 +10877,11 @@ pub const Profile = struct {
     pub fn contentParentEffectsUnchanged(self: *const Profile, original: ?*const TextElement, projected: *const TextElement) bool {
         if (self.globally_unresolved) return false;
         for (self.figure_rules) |rule| {
+            // This generated wrapper has no inline family. Competing rules
+            // still pass through the ordinary refusal below.
+            if (rule.figure_language_family_reset and original == null and projected.ancestry_complete and
+                projected.source_key == 0 and projected.parent == null and std.ascii.eqlIgnoreCase(projected.tag, "div") and
+                Profile.hasClass(projected.classes, "mw-parser-output")) continue;
             if (rule.figure_root_alignment_only and !rule.selector.uncertain and rule.selector.chain.len == 1 and
                 projected.ancestry_complete and projected.source_key == 0 and projected.parent == null and
                 std.ascii.eqlIgnoreCase(projected.tag, "div") and Profile.hasClass(projected.classes, "mw-parser-output")) continue;
@@ -14052,6 +14058,23 @@ const Builder = struct {
         return seen;
     }
 
+    // Legacy browser styles put a family list before a modern inherit reset.
+    // Same rule, same property and ordinary priority guarantee the last wins.
+    // Keep the original cascade for authored nodes and observed styles.
+    fn figureLanguageFamilyReset(self: *Builder, css: []const u8) !bool {
+        var pos: usize = 0;
+        var reset = false;
+        while (try nextDeclarationAlloc(self.a, css, &pos)) |raw| {
+            if (trim(raw).len == 0) continue;
+            const colon = std.mem.indexOfScalar(u8, raw, ':') orelse return false;
+            if (!std.ascii.eqlIgnoreCase(trim(raw[0..colon]), "font-family")) return false;
+            const parsed = customPriority(raw[colon + 1 ..]);
+            if (parsed.unknown or parsed.important) return false;
+            reset = std.ascii.eqlIgnoreCase(trim(parsed.value), "inherit");
+        }
+        return reset;
+    }
+
     // The complete content root supplies the normal-body font basis. The
     // matched primary Figure/figcaption rules reset inherited line-height.
     // Other outer effects (notably color and font-family) remain uncomputed.
@@ -14158,7 +14181,9 @@ const Builder = struct {
         for (selectors.items) |selector_value| {
             var selected = selector_value;
             if (uncertain_list) { selected.uncertain = true; selected.specificity = std.math.maxInt(u64); }
-            const rule: TextRule = .{ .selector = selected, .css = css, .order = order, .figure_root_alignment_only = root_alignment_only, .figure_language_baseline_only = language_baseline_only };
+            const rule: TextRule = .{ .selector = selected, .css = css, .order = order,
+                .figure_root_alignment_only = root_alignment_only, .figure_language_baseline_only = language_baseline_only,
+                .figure_language_family_reset = !conditional and bareLanguageRange(trim(prelude)) != null and try self.figureLanguageFamilyReset(css) };
             if (relevant) {
                 if (self.figure_rules.items.len >= self.selector_limit) return error.StyleProfileLimit;
                 try self.figure_rules.append(self.a, rule);
@@ -18100,6 +18125,9 @@ fn resolveFigureStyle(profile: *const Profile, a: std.mem.Allocator, element: *c
     if (profile.page_style_parent != null and element.page_style_root == null) return .{ .unresolved = true };
     var winners: FigureWinners = .{};
     for (profile.figure_rules) |rule| {
+        // Generated media boxes inherit their family by default. A competing
+        // family, font shorthand or all reset remains unsupported below.
+        if (rule.figure_language_family_reset and element.source_key == 0) continue;
         if (rule.selector.required_own_attribute) |name| if (element.attribute_presence) |attributes| {
             if (attributes.get(attributes.ctx, name) == .absent) continue;
         };
@@ -18759,6 +18787,29 @@ test "Figure finite caption nodes refute absent subjects without language or roo
     try std.testing.expect(try builder.figureSubjectTag("[data-x=\"unterminated] ol:lang(vi)") == null);
 }
 
+
+test "bare language family reset preserves generated figure inheritance only" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root: TextElement = .{ .tag = "div", .classes = "mw-content-ltr mw-parser-output", .ancestry_complete = true };
+    const frame: TextElement = .{ .tag = "figure", .parent = &root };
+    const css = ":lang(he){font-family:'Example',serif;font-family /**/:inherit}";
+    var profile = try parseForTargetAlloc(a, css, .screen);
+    defer profile.deinit();
+    try std.testing.expect(profile.contentParentEffectsUnchanged(null, &root));
+    try std.testing.expect(!(try profile.resolveFigure(a, &frame, 1, false)).unresolved);
+    for ([_][]const u8{
+        ":lang(he){font-family:serif!important;font-family:inherit}",
+        ":lang(he){font-family:inherit;font-family:serif}",
+        ":lang(he){font-size:125%;font-family:inherit}",
+        css ++ "figure{font-family:monospace}",
+    }) |source| {
+        var other = try parseForTargetAlloc(a, source, .screen);
+        defer other.deinit();
+        try std.testing.expect((try other.resolveFigure(a, &frame, 1, false)).unresolved);
+    }
+}
 
 test "page language refutation preserves nearest overrides unknown barriers and actual font effects" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();

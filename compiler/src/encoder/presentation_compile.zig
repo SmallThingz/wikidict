@@ -19251,7 +19251,9 @@ pub const Renderer = struct {
         return callback(source.ctx, self.a, ns.wiki, self.context.title, file, format_value, options, height);
     }
     fn figureChoice(self: *Renderer, raw: []const u8, file: []const u8, style: Style) Error!?FigureChoice {
-        if (self.context.observe_structure_only) return null;
+        // A blank File title cannot own a figure, even with thumb/frame
+        // options. Keep its authored label on the existing caption path.
+        if (self.context.observe_structure_only or file.len == 0) return null;
         const mode = mediaOptionMode(file, false);
         if (mode != .image and mode != .svg) return null;
         var format: ?presentation_types.FigureFormat = null;
@@ -43182,7 +43184,8 @@ pub const Renderer = struct {
                         }
                         var media_style = s;
                         media_style.classes = try self.mediaCaptionClasses("", s.classes);
-                        media_style = try self.mediaActionStyle(media_style, file_name, link_target);
+                        // No description-page action exists for an empty title.
+                        if (file_name.len != 0) media_style = try self.mediaActionStyle(media_style, file_name, link_target);
                         if (selected_figure == null and token.link_has_pipe and
                             try self.emitSelectedTimedAudio(prepared_missing, token_start, it.cursor - trail.len, file_name,
                                 token.text, trail.len != 0, s, media_style)) continue;
@@ -102233,6 +102236,32 @@ test "specified unknown alignment retains complete cell scope without losing tra
     try std.testing.expectEqual(@as(?presentation_types.CellTextAlign, .right), renderer.body_formatting_attributes.text_align);
 }
 
+
+test "blank File titles preserve authored captions without figures or file actions" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const context = try FigureProducerTest.context(a);
+    const caption = "Bokangami ya kalabone";
+    for ([_][]const u8{
+        // lnwiktionary page 4031 revision 11330.
+        "[[Image:|thumb|Bokangami ya kalabone]]",
+        "[[File:  |frame|Bokangami ya kalabone]]",
+        "[[File:|Bokangami ya kalabone]]",
+    }) |source| {
+        var renderer: Renderer = .{ .a = a, .context = context };
+        const blocks = try renderer.renderBody(source);
+        try std.testing.expectEqual(@as(usize, 1), blocks.len);
+        try std.testing.expect(blocks[0].figure == null);
+        try std.testing.expectEqual(@as(usize, 1), blocks[0].spans.len);
+        const span = blocks[0].spans[0];
+        try std.testing.expectEqualStrings(caption, span.text);
+        try std.testing.expect(span.kind == .text and span.target.len == 0 and span.image == null);
+        try std.testing.expectEqual(@as(usize, 0), renderer.media.items.len);
+        try std.testing.expect(!renderer.fallbacks.any());
+        try FigureProducerTest.roundtrip(a, &renderer, blocks);
+    }
+}
 
 test "missing Figure policy retains exact rejection evidence and unchanged refusal state" {
     const F = struct {
