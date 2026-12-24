@@ -542,6 +542,18 @@ fn confirmedRevisionText(page: *const PageView, rev: []const u8, tag: []const u8
         .{ .ns = "10", .id = "769", .revision = "3101", .reported = 298142, .length = 298139,
             .revision_hash = 0xcd14bb18b0e259c46c2d976bdb8134e843867f64,
             .text_hash = "57681ab2c49a49c645c9a86d5193446454aed79dca681f7c7de3f4f7c03ddb95" },
+        // hi.wiktionary.org/w/api.php?action=query&prop=revisions&revids=62562
+        .{ .ns = "0", .id = "959", .revision = "62562", .reported = 42, .length = 45,
+            .revision_hash = 0x12c3b8a1b0ee88a7c6f61c6331c7f189946fcf8f,
+            .text_hash = "aabe3bef59fb358320c1977154cea94a51c670e20680be8076f30ec1fc258e71" },
+        // hi.wiktionary.org/w/api.php?action=query&prop=revisions&revids=5335
+        .{ .ns = "10", .id = "1225", .revision = "5335", .reported = 83, .length = 89,
+            .revision_hash = 0xe905216a27922bfbc2da8a4d1403f80658bc94cf,
+            .text_hash = "dbbb8b4173872dffa1e78b05ab0eddbba6cf297580e0ad067c5dbb2418b86598" },
+        // hi.wiktionary.org/w/api.php?action=query&prop=revisions&revids=8294
+        .{ .ns = "10", .id = "4201", .revision = "8294", .reported = 89, .length = 95,
+            .revision_hash = 0xfd80f77aceeebcf77d27b0a016aeef606a36a981,
+            .text_hash = "108e356b53788b287d05774eda5c6cd85c31344dbb29096e79fad9042e66f225" },
     };
     for (receipts) |row| {
         if (size != row.reported or decoded != row.length or expected != row.revision_hash or
@@ -2293,6 +2305,22 @@ test "Malayalam chillu export keeps exact XML and withholds size even for mixed 
         var bad: PageIterator = .{ .bytes = xml };
         try std.testing.expectError(error.InvalidPageSizeMetadata, bad.next());
     }
+}
+
+test "Hindi redirect preserves decomposed text without granting a size shortcut" {
+    const T = SizeExportTest;
+    const sha = "26wpm9ugmpiry7bw61nm8pg5ouot573";
+    const head = T.root ++ "<page><title>फ़्रेन्च</title><ns>0</ns><id>959</id><revision><id>62562</id>" ++
+        "<timestamp>2011-07-28T12:10:32Z</timestamp>" ++ T.content ++
+        "<text bytes='42' sha1='" ++ sha ++ "' xml:space='preserve'>";
+    const body = "#REDIRECT\u{a0}[[फ़्राँसीसी]]";
+    const end = "</text><sha1>" ++ sha ++ "</sha1>" ++ T.end;
+    var input: PageIterator = .{ .bytes = head ++ body ++ end };
+    const page = (try input.next()).?;
+    try std.testing.expectEqualStrings(body, page.text_raw.?);
+    try std.testing.expect(page.revision_size == null);
+    var altered: PageIterator = .{ .bytes = head ++ "#REDIRECT [[फ़्राँसीसी]]" ++ end };
+    try std.testing.expectError(error.InvalidPageSizeMetadata, altered.next());
 }
 
 test "Latin oxia receipt preserves exact source without establishing a page size" {
