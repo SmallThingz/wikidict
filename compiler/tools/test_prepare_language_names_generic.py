@@ -994,6 +994,47 @@ class SupportedLanguageSourceTests(unittest.TestCase):
                     names.supported_language_profile(root, dict(profile, siteinfo_sha256=names.evidence.digest(raw)), 'nlwiktionary', '20261001', 'nl')
 
 
+class FijianCurrentNamesTest(unittest.TestCase):
+    def test_deployment_and_namespace_cannot_cross_profiles(self):
+        identity = dict(wiki='fjwiktionary', date='20261001', content_language='fj',
+                        namespace_registry_sha256='754e3527169b7eeb2cbb7a55df940938da00130ab8a8dc9c0584e009e03104a5',
+                        core='1926376d4a1eb25801d603d6df59268826efd4bb', languages=['fj'])
+        profile = names.FJ_1926_SOURCE_PROFILE
+        config = names.select_name_source(identity, profile)
+        self.assertEqual(names.name_source_config(config), profile)
+        self.assertEqual(names.explicit_source_profile(profile)[3], ('en',))
+        for field, wrong in [('wiki', 'vecwiktionary'), ('date', '20260901'), ('content_language', 'en'),
+                             ('languages', ['en', 'fj']), ('core', names.FJ_CORE),
+                             ('namespace_registry_sha256', names.VEC_NAMESPACE_SHA256),
+                             ('name_source_profile', names.VEC_SOURCE_PROFILE)]:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                names.name_source_config({**config, field: wrong})
+        self.assertIn('extensions', names.request_query('fj', True, {}, profile)['siprop'].split('|'))
+        extensions = [{'name': 'Scribunto', 'vcs-system': 'git', 'vcs-version': names.VEC_SCRIBUNTO_COMMIT},
+                      {'name': 'cldr', 'vcs-system': 'git', 'vcs-version': names.VEC_CLDR_COMMIT}]
+        def parse(selected, rows):
+            query = {'general': {'wikiid': 'fjwiktionary', 'lang': 'fj', 'git-hash': identity['core']},
+                     'languageinfo': {'az': {'code': 'az', 'name': 'observed'}},
+                     'languages': [{'code': 'az', 'name': 'observed'}], 'extensions': rows}
+            return names.parse_response({'query': query}, 'fjwiktionary', 'fj', False, identity['core'], selected)
+        self.assertEqual(parse(profile, extensions)[0], {'az': 'observed'})
+        for other in (names.FJ_SOURCE_PROFILE, names.VEC_SOURCE_PROFILE, None):
+            with self.assertRaises(ValueError):
+                parse(other, extensions)
+        with self.assertRaises(ValueError):
+            parse(profile, extensions[:1])
+
+    def test_fijian_absence_requires_complete_deployed_tree(self):
+        commit = {'sha': names.VEC_CLDR_COMMIT, 'tree': {'sha': names.VEC_CLDR_TREE}}
+        tree = {'sha': names.VEC_CLDR_TREE, 'truncated': False,
+                'tree': [{'type': 'blob', 'path': 'i18n/LanguageNames/fj.json'}]}
+        for changed, reason in ((tree, 'locale absence'), ({**tree, 'truncated': True}, 'Incomplete reviewed')):
+            sources = {'cldr-tree.json': json.dumps(changed).encode(),
+                       'cldr-commit.json': json.dumps(commit).encode()}
+            with self.assertRaisesRegex(ValueError, reason):
+                names.explicit_source_tables(Path('.'), '', sources, names.FJ_1926_SOURCE_PROFILE)
+
+
 class VenetianNamesTest(unittest.TestCase):
     def test_explicit_italian_and_venetian_require_current_source_observations(self):
         identity = dict(wiki='vecwiktionary', date='20261001', content_language='vec',

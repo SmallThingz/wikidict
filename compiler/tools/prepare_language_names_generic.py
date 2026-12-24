@@ -232,12 +232,19 @@ VEC_SOURCE_PINS = {
     'cldr-it.json': '4cb2be6686c956a30bae9c33cc3d82cc9daa3e8c6677450651ca210dbe8ad579',
     'cldr-vec.json': 'ca0f3481604be12690ef46d6c76fe98c1d5df67dd63dc076db4213458e91a4f8',
 }
-DEPLOYED_EXTENSION_PROFILES = (*GD_CHR_PROFILES, GV_SOURCE_PROFILE, VEC_SOURCE_PROFILE)
+FJ_1926_SOURCE_PROFILE = 'cldr-71d6-fj-en-core1926-v1'
+FJ_1926_NAMESPACE_SHA256 = '754e3527169b7eeb2cbb7a55df940938da00130ab8a8dc9c0584e009e03104a5'
+CORE_1926_EDITIONS = {VEC_SOURCE_PROFILE: ('vecwiktionary', 'vec', VEC_NAMESPACE_SHA256),
+                      FJ_1926_SOURCE_PROFILE: ('fjwiktionary', 'fj', FJ_1926_NAMESPACE_SHA256)}
+DEPLOYED_EXTENSION_PROFILES = (*GD_CHR_PROFILES, GV_SOURCE_PROFILE, *CORE_1926_EDITIONS)
 
 
 def explicit_source_profile(profile):
-    if profile == VEC_SOURCE_PROFILE:
-        return (VEC_CORE, ['it', 'vec'], VEC_CLDR_COMMIT, ('en', 'it', 'vec'), VEC_SOURCE_PINS,
+    if profile in CORE_1926_EDITIONS:
+        # The same complete CLDR receipt inventory is verified for both editions.
+        # Only the selected locale tables participate in fallback derivation.
+        displays, locales = (['fj'], ('en',)) if profile == FJ_1926_SOURCE_PROFILE else (['it', 'vec'], ('en', 'it', 'vec'))
+        return (VEC_CORE, displays, VEC_CLDR_COMMIT, locales, VEC_SOURCE_PINS,
                 {**ENGLISH_SOURCE_PATHS, 'cldr-commit.json': None,
                  'cldr-it.json': 'i18n/LanguageNames/it.json', 'cldr-vec.json': 'i18n/LanguageNames/vec.json'})
     if profile == GV_SOURCE_PROFILE:
@@ -271,10 +278,11 @@ def name_source_config(config):
             raise ValueError('Reviewed current core requires its explicit language-name source profile')
         return None
     core, languages, *_ = explicit_source_profile(config.get('name_source_profile'))
-    if config.get('name_source_profile') == VEC_SOURCE_PROFILE and (
-            config.get('wiki'), config.get('date'), config.get('content_language'),
-            config.get('namespace_registry_sha256')) != ('vecwiktionary', '20261001', 'vec', VEC_NAMESPACE_SHA256):
-        raise ValueError('Venetian language-name source profile requires its edition, date and namespace')
+    if config.get('name_source_profile') in CORE_1926_EDITIONS:
+        wiki, language, namespace = CORE_1926_EDITIONS[config['name_source_profile']]
+        if (config.get('wiki'), config.get('date'), config.get('content_language'),
+                config.get('namespace_registry_sha256')) != (wiki, '20261001', language, namespace):
+            raise ValueError('Language-name source profile requires its edition, date and namespace')
     if config.get('name_source_profile') == GV_SOURCE_PROFILE and (
             config.get('wiki'), config.get('date'), config.get('content_language'),
             config.get('namespace_registry_sha256')) != ('gvwiktionary', '20261001', 'gv', GV_NAMESPACE_SHA256):
@@ -307,7 +315,7 @@ def explicit_source_tables(root, prefix, sources, profile):
     fj_or_tt = profile == FJ_SOURCE_PROFILE or profile in TT_PROFILES
     expected_tree = FJ_CLDR_TREE if fj_or_tt else commit
     if profile in DEPLOYED_EXTENSION_PROFILES:
-        expected_tree = VEC_CLDR_TREE if profile == VEC_SOURCE_PROFILE else GD_CHR_CLDR_TREE
+        expected_tree = VEC_CLDR_TREE if profile in CORE_1926_EDITIONS else GD_CHR_CLDR_TREE
         commit_record = evidence.decode(sources['cldr-commit.json'])
         if (commit_record.get('sha') != commit
                 or commit_record.get('tree', {}).get('sha') != expected_tree):
@@ -322,6 +330,8 @@ def explicit_source_tables(root, prefix, sources, profile):
         raise ValueError('Incomplete reviewed CLDR source tree')
     absent_locale = 'tt-cyrl' if profile in TT_PROFILES else 'fj'
     absent_locales = GV_ABSENT_LOCALES if profile == GV_SOURCE_PROFILE else ((absent_locale,) if fj_or_tt else ())
+    if profile == FJ_1926_SOURCE_PROFILE:
+        absent_locales = ('fj',)
     for locale in absent_locales:
         if any(row.get('path') == f'i18n/LanguageNames/{locale}.json' for row in tree['tree']):
             raise ValueError(f'{locale.upper()} CLDR locale absence not established')
@@ -413,8 +423,8 @@ def primary_contract(root, prefix='', core=CORE, name_source_profile=None):
     core = core_revision(core)
     pins = SOURCE_PINS if core not in (CURRENT_CORE, ENGLISH_CORE, FJ_CORE, *TT_CORES) else {**SOURCE_PINS, **CURRENT_CORE_OVERRIDES}
     if core == VEC_CORE:
-        if name_source_profile != VEC_SOURCE_PROFILE:
-            raise ValueError('Reviewed Venetian core requires its explicit language-name source profile')
+        if name_source_profile not in CORE_1926_EDITIONS:
+            raise ValueError('Reviewed core 1926 requires its explicit language-name source profile')
         pins = {**SOURCE_PINS, **GD_CHR_CORE_PINS}
     if core == GV_CORE:
         if name_source_profile != GV_SOURCE_PROFILE:
@@ -482,7 +492,7 @@ def primary_contract(root, prefix='', core=CORE, name_source_profile=None):
             found.add(name)
         sources[CORE_RECEIPTS] = raw
     if name_source_profile in DEPLOYED_EXTENSION_PROFILES:
-        scribunto = VEC_SCRIBUNTO_COMMIT if name_source_profile == VEC_SOURCE_PROFILE else GD_CHR_SCRIBUNTO_COMMIT
+        scribunto = VEC_SCRIBUNTO_COMMIT if name_source_profile in CORE_1926_EDITIONS else GD_CHR_SCRIBUNTO_COMMIT
         raw = evidence.small(root / (prefix + SCRIBUNTO_RECEIPTS), MAX_MANIFEST)
         record = evidence.decode(raw)
         rows = record.get('sources') if isinstance(record, dict) else None
@@ -688,8 +698,9 @@ def parse_response(data, wiki, content_language, include_dir, core=CORE, source_
                             'name_source_profile_scope': NAME_SOURCE_SCOPE})
     if core == GV_CORE and (source_profile, wiki, content_language) != (GV_SOURCE_PROFILE, 'gvwiktionary', 'gv'):
         raise ValueError('API Manx language-name source contract mismatch')
-    if core == VEC_CORE and (source_profile, wiki, content_language) != (VEC_SOURCE_PROFILE, 'vecwiktionary', 'vec'):
-        raise ValueError('API Venetian language-name source contract mismatch')
+    if core == VEC_CORE and (source_profile not in CORE_1926_EDITIONS or
+                             CORE_1926_EDITIONS[source_profile][:2] != (wiki, content_language)):
+        raise ValueError('API language-name source contract mismatch')
     if core in (GV_CORE, GD_CHR_CORE, VEC_CORE):
         extensions = query.get('extensions')
         expected = {'Scribunto': GD_CHR_SCRIBUNTO_COMMIT, 'cldr': GD_CHR_CLDR_COMMIT}
