@@ -5999,6 +5999,21 @@ fn capturedYiMissing(page: RawPage, occurrence: RawOccurrence) bool {
 
 const yi_missing_schema = "wikidict.figure-page-observations.yi-missing-v1";
 
+// A supplied v11 Missing operation carries two independent documents.
+// Accept RTL only when the parser root, supplied head, oldid HTML and
+// oldid parser root agree. This does not grant legacy palette authority.
+fn pairedMissingOperation(page: RawPage) bool {
+    const outer = page.outer_context orelse return false;
+    if (!equal(outer.profile, "mediawiki-vector-2022-1.48.0-wmf.9") or outer.selected_body != null or
+        outer.current_identity != null or page.source_element_relations != true or page.page_styles == null or
+        page.missing_head_context != null or page.authored_head_context != null or page.request.len == 0 or
+        !page.text_class_scope or page.namespace_id != 0 or page.occurrences.len != 1) return false;
+    const occurrence = page.occurrences[0];
+    const operations = page.figure_style_operations orelse return false;
+    return occurrence.missing_content and operations.len == 1 and operations[0].media_kind == .missing and
+        operations[0].start == occurrence.start and operations[0].end == occurrence.end;
+}
+
 fn yiMissingStyledPage(page: RawPage) bool {
     if (page.occurrences.len != 1 or !page.occurrences[0].missing_content or
         !capturedYiMissing(page, page.occurrences[0])) return false;
@@ -6345,6 +6360,14 @@ pub const Book = struct {
                 const bounded = try observedTextClassScopeToEndWithRootOptions(a, ns, source_and_html.html,
                     if (yi_style_page) &observed_nodes else null, null, false, root, false, false);
                 break :scope if (yi_style_page) bounded else null;
+            } else if (relation_style_contract and pairedMissingOperation(page)) scope: {
+                const root = checkedMissingRoot(a, ns, source_and_html.html, .ltr) catch |err| switch (err) {
+                    error.InvalidFigurePageObservations => try checkedMissingRoot(a, ns, source_and_html.html, .rtl),
+                    else => return err,
+                };
+                if (root.attributes.len != 3) return invalid;
+                break :scope try observedTextClassScopeToEndWithRootOptions(a, ns, source_and_html.html,
+                    &observed_nodes, null, false, root, false, false);
             } else if (page.text_class_scope or relations)
                 try missingAwareRootScope(a, ns, source_and_html.html,
                     if (relations or page.outer_context != null or has_page_styles) &observed_nodes else null,
@@ -6376,7 +6399,7 @@ pub const Book = struct {
                     paint_outer = context;
                 } else return invalid;
             }
-            const yi_nav_frames = if (yi_style_page and paint_outer != null)
+            const yi_nav_frames = if ((yi_style_page or (pairedMissingOperation(page) and equal(ns.wiki, "yiwiktionary"))) and paint_outer != null)
                 try selectedYiNavFrames(a, ns, page, paint_outer.?, observed_nodes.items) else false;
             const source_div_parent_tags = if (has_page_styles)
                 try observedRepeatedDivParentTags(a, ns, source_and_html.source, source_and_html.html,
@@ -7632,7 +7655,9 @@ fn observedPageStyleProfileForMissing(a: A, ns: *const namespaces.Registry, sche
     const served = yi_styles orelse if (currentGetLiteral(page)) try currentLiteralStyleSet(a, page, ns.wiki) else
         try validateObservedStyleSet(a, page.page_styles orelse return invalid, ns.wiki);
     if (suppliedScreen(page) and !equal(schema, "wikidict.figure-page-observations.v8")) return invalid;
-    const selected = try missingHeadSourcesForMissing(a, ns, page, served, missing_direction);
+    const head_direction: ?MissingRootDirection = if (missing_direction == null and pairedMissingOperation(page) and
+        equal((text_scope orelse return invalid).root_classes, "mw-content-rtl mw-parser-output")) .rtl else missing_direction;
+    const selected = try missingHeadSourcesForMissing(a, ns, page, served, head_direction);
     var context_sources: std.ArrayList(profile.Source) = .empty;
     for (selected) |index| try context_sources.append(a, .{ .css = served.responses[index], .base_url = served.urls[index] });
     var authored_sources: std.ArrayList(profile.Source) = .empty;
@@ -11368,8 +11393,11 @@ fn observedOuterContextForMissing(a: A, ns: *const namespaces.Registry, page: Ra
         if (!equal(node.tag, tag) or !profile.Profile.hasClass(node.attributes.get("class") orelse "", class) or !equal(node.attributes.get("id") orelse "", id)) return invalid;
     }
     const root = observed.root orelse return invalid;
-    const direction = if (missing_direction) |value| @tagName(value) else if (yiMissingStyledPage(page)) "rtl" else "ltr";
-    if (missing_direction != null and
+    const paired = pairedMissingOperation(page);
+    const direction = if (missing_direction) |value| @tagName(value) else if (yiMissingStyledPage(page) or
+        (paired and equal(scope.root_classes, "mw-content-rtl mw-parser-output"))) "rtl" else "ltr";
+    if (paired and !equal(supplied.ancestors[0].attributes.get("dir") orelse "", direction)) return invalid;
+    if ((missing_direction != null or paired) and
         (!equal(observed.ancestors[0].attributes.get("lang") orelse "", ns.content_language) or
             !equal(observed.ancestors[0].attributes.get("dir") orelse "", direction))) return invalid;
     if (!equal(root.get("class") orelse "", scope.root_classes) or !equal(root.get("lang") orelse "", ns.content_language) or
@@ -36534,6 +36562,24 @@ test "WMF9 outer ancestry requires matching supplied head and oldid without body
     outer.selected_body = .full_get_root;
     page.outer_context = outer;
     try std.testing.expectError(invalid, observedOuterContext(a, &ns, page, outer, scope));
+}
+
+test "paired WMF9 Missing direction requires the same operation and unselected oldid" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var page = (try Wmf6OuterTesting.document(a)).pages[0];
+    page.outer_context.?.profile = "mediawiki-vector-2022-1.48.0-wmf.9";
+    page.occurrences = &.{.{ .start = 10, .end = 30, .canonical_file = "File:X.jpg", .missing_content = true }};
+    page.figure_style_operations = &.{.{ .start = 10, .end = 30, .media_kind = .missing }};
+    try std.testing.expect(!pairedMissingOperation(page));
+    page.source_element_relations = true;
+    try std.testing.expect(pairedMissingOperation(page));
+    page.outer_context.?.selected_body = .full_get_root;
+    try std.testing.expect(!pairedMissingOperation(page));
+    page.outer_context.?.selected_body = null;
+    page.figure_style_operations = &.{.{ .start = 10, .end = 31, .media_kind = .missing }};
+    try std.testing.expect(!pairedMissingOperation(page));
 }
 
 test "explicit WMF6 Book retains the complete unchanged authentic ZH snapshot" {
