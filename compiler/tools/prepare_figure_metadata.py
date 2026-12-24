@@ -520,13 +520,14 @@ def require_wmf9_plan(plan, inventory, defaults_sha, *, query_titles=(), query_i
     # The SQL parser authenticates every compressed input against dumpstatus.
     # Bind that complete title set and the separately verified defaults to this run.
     count = len(inventory['titles'])
-    # A literal File outside imagelinks can add one ordinary ImageInfo batch.
+    # Literal files outside imagelinks may share one ordered ImageInfo request.
     # Preserve the entire original SQL stream, in order. Replay separately
     # checks the parent manifest, every response and the exact union of names.
     if query_titles:
         parents = plan.get('complete_captures')
         retained = plan.get('retained')
-        if (count == 0 or len(query_titles) != 1 or not set(query_titles).isdisjoint(inventory['titles']) or
+        if (count == 0 or len(query_titles) > 50 or len(set(query_titles)) != len(query_titles) or
+                not set(query_titles).isdisjoint(inventory['titles']) or
                 len(query_inputs) != 1 or not isinstance(query_inputs[0], dict) or query_inputs[0].get('kind') != 'titles' or
                 plan.get('query_inputs') != query_inputs or not isinstance(parents, list) or len(parents) != 1 or
                 not isinstance(parents[0], dict) or set(parents[0]) != {'kind', 'path', 'sha256'} or
@@ -535,7 +536,7 @@ def require_wmf9_plan(plan, inventory, defaults_sha, *, query_titles=(), query_i
                 any(item != dict(parents[0], batch=i) for i, item in enumerate(retained)) or
                 plan.get('planned_requests_sha256') != digest(encoded([list(query_titles)]))):
             raise ValueError('WMF9 literal File requires one complete ordered SQL parent and one fresh request')
-        count += 1
+        count += len(query_titles)
     elif query_inputs or plan.get('query_inputs') != [] or plan.get('retained') != [] or plan.get('complete_captures'):
         raise ValueError('WMF9 Figure requires complete dated SQL and original HTTP evidence')
     if (inventory.get('schema') != INVENTORY_SCHEMA or inventory.get('date') != '20261001' or

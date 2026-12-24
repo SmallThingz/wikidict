@@ -289,6 +289,16 @@ class Wmf9FigureTests(unittest.TestCase):
             figure.require_wmf9_plan(candidate, inventory, 'a' * 64, query_titles=titles, query_inputs=query)
 
         check(plan)
+        extra = (name, 'File:Other.png')
+        def batch(names):
+            return plan | dict(records_count=len(inventory['titles']) + len(names),
+                               planned_requests_sha256=figure.digest(figure.encoded([list(names)])))
+        check(batch(extra), extra)
+        with self.assertRaises(ValueError):
+            check(batch(extra), extra[::-1])
+        for invalid in ((name, name), (name, inventory['titles'][0]), tuple(f'File:{i}.png' for i in range(51))):
+            with self.assertRaises(ValueError):
+                check(batch(invalid), invalid)
         for change in (dict(base_batches=4), dict(records_count=2), dict(observed_batches=1),
                        dict(retained=plan['retained'][::-1]), dict(retained=[plan['retained'][0]] * 2),
                        dict(complete_captures=[]), dict(complete_captures=[dict(parent, sha256='f' * 64)]),
