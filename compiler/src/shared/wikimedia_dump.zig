@@ -364,6 +364,45 @@ fn matchesCrlfRevision(stored: []const u8, extra: u64, expected: u160) !bool {
     return std.mem.readInt(u160, &actual, .big) == expected;
 }
 
+// The Malayalam export can contain atomic chillu letters (U+0D7A..0D7F)
+// where a revision used consonant + virama + ZWJ. Each adds six UTF-8
+// bytes to the historical spelling. Mixed revisions (e.g. 439596) retain
+// atomic letters on either side of one converted run. Hash only that
+// spelling for comparison, leaving all XML and exported text untouched.
+fn matchesChilluRevision(stored: []const u8, extra: u64, expected: u160) !bool {
+    if (extra == 0 or extra % 6 != 0 or extra / 6 > 128) return false;
+    const width: usize = @intCast(extra / 6);
+    const bases = [_][]const u8{ "ണ", "ന", "ര", "ല", "ള", "ക" };
+    var positions: [128]usize = undefined;
+    var count: usize = 0;
+    var pos: usize = 0;
+    while (std.mem.indexOfPos(u8, stored, pos, "\xe0\xb5")) |at| {
+        pos = at + 2;
+        if (pos == stored.len or stored[pos] < 0xba or stored[pos] > 0xbf) continue;
+        if (count == positions.len) return false;
+        positions[count] = at;
+        count += 1;
+    }
+    if (count < width) return false;
+    // Bound total XML rescanning even on hostile, inconsistent metadata.
+    const candidates = count - width + 1;
+    if (stored.len > (4 * 1024 * 1024) / candidates) return false;
+    for (0..candidates) |first| {
+        var hash = std.crypto.hash.Sha1.init(.{});
+        var start: usize = 0;
+        for (positions[first..][0..width]) |at| {
+            _ = try scanXmlText(stored[start..at], &hash);
+            hash.update(bases[stored[at + 2] - 0xba]);
+            hash.update("\u{0d4d}\u{200d}");
+            start = at + 3;
+        }
+        _ = try scanXmlText(stored[start..], &hash);
+        const actual = hash.finalResult();
+        if (std.mem.readInt(u160, &actual, .big) == expected) return true;
+    }
+    return false;
+}
+
 fn confirmedRevisionText(page: *const PageView, rev: []const u8, tag: []const u8, text_end: usize, stored: []const u8, size: u64, decoded: usize) !bool {
     const encoded = (try uniqueAttributeRaw(tag, "sha1")) orelse return false;
     if (encoded.len != 31 or !std.unicode.utf8ValidateSlice(stored)) return false;
@@ -373,6 +412,7 @@ fn confirmedRevisionText(page: *const PageView, rev: []const u8, tag: []const u8
         findOpen(rev, "sha1", revision_hash.close_start + "</sha1>".len) != null) return false;
     const expected = std.fmt.parseInt(u160, encoded, 36) catch return false;
     if (size > decoded and try matchesCrlfRevision(stored, size - decoded, expected)) return true;
+    if (size > decoded and try matchesChilluRevision(stored, size - decoded, expected)) return true;
     // Exact action=query revision receipts. CY and SQ exported mixed CRLF
     // as LF. IA 25375 serves two more bytes than its own size metadata.
     // Check both the revision identifier and decoded bytes, never infer PAGESIZE.
@@ -2185,6 +2225,40 @@ test "CRLF export discrepancy requires both revision hashes and the exact litera
         open ++ "é&amp;\n\nY" ++ end,
         open ++ "é&amp;&#10;\nX" ++ end,
         "<text bytes='9' xml:space='preserve' sha1='" ++ sha ++ "'>" ++ body ++ end,
+    }) |text| {
+        const xml = try T.document(std.testing.allocator, T.root, T.content, text, "");
+        defer std.testing.allocator.free(xml);
+        var bad: PageIterator = .{ .bytes = xml };
+        try std.testing.expectError(error.InvalidPageSizeMetadata, bad.next());
+    }
+}
+
+test "Malayalam chillu export keeps exact XML and withholds size even for mixed spelling" {
+    const T = SizeExportTest;
+    const head = T.root ++ T.begin ++ T.content;
+    const body = "125%&lt;noinclude&gt;[[വിഭാഗം:ഫോണ്ട് ഫലകങ്ങൾ|{{PAGENAME}}]]&lt;/noinclude&gt;";
+    // Original mlwiktionary revision 12546, 103 decoded bytes.
+    const sha = "1dddel7s85tuxpu89cxczzch7ab0arg";
+    const tag = "<text bytes='109' xml:space='preserve' sha1='" ++ sha ++ "'>";
+    const proof = "</text><sha1>" ++ sha ++ "</sha1>";
+    // Only the middle pair is in the historical spelling. The ampersand
+    // inside that interval must still be XML-decoded exactly once.
+    const mixed = "ൻൽ&amp;ൾർ";
+    const mixed_sha = "2j0b3jkhsf1yqe798ita1fbcz2f0otj";
+    const mixed_tag = "<text bytes='25' xml:space='preserve' sha1='" ++ mixed_sha ++ "'>";
+    const mixed_end = "</text><sha1>" ++ mixed_sha ++ "</sha1>";
+    inline for (.{ .{ tag, body, proof }, .{ mixed_tag, mixed, mixed_end } }) |case| {
+        var input: PageIterator = .{ .bytes = head ++ case[0] ++ case[1] ++ case[2] ++ T.end };
+        const page = (try input.next()).?;
+        try std.testing.expectEqualStrings(case[1], page.text_raw.?);
+        try std.testing.expect(page.revision_size == null);
+    }
+    for ([_][]const u8{
+        mixed_tag ++ "ൻൽ&amp;ൾൽ" ++ mixed_end,
+        mixed_tag ++ mixed ++ proof,
+        mixed_tag ++ mixed ++ "</text>",
+        "<text bytes='19' xml:space='preserve' sha1='" ++ mixed_sha ++ "'>" ++ mixed ++ mixed_end,
+        "<text bytes='24' xml:space='preserve' sha1='" ++ mixed_sha ++ "'>" ++ mixed ++ mixed_end,
     }) |text| {
         const xml = try T.document(std.testing.allocator, T.root, T.content, text, "");
         defer std.testing.allocator.free(xml);
