@@ -9572,7 +9572,41 @@ pub const Renderer = struct {
         return binding;
     }
 
+    const ReferenceFigureSource = struct {
+        domain: FigureClassSourceDomain,
+        token: []const u8,
+    };
+
+    // A single anonymous, unmodified note containing just one File line.
+    // The registered plan owns the exact active body. The supplied parser
+    // page must own the same sole REF and authenticate the Figure operation.
+    fn referenceFigureSource(self: *const Renderer, note: *const Reference, source: MissingText) ?ReferenceFigureSource {
+        if (!self.in_reference or self.refs.items.len != 1 or note != &self.refs.items[0] or note.kind != .note or
+            note.name.len != 0 or note.group.len != 0 or note.poem or note.citation_item != 0 or
+            !nativeSourceClassClean(source) or !inlineOverlaySameSourceSlice(note.body, source.bytes)) return null;
+        const plan = note.citation_plan orelse return null;
+        if (plan != self.context.citations or plan.items.items.len != 1 or plan.events.items.len != 1 or
+            plan.events.items[0].tag != .ref or plan.events.items[0].item != 0 or plan.events.items[0].authored_error or
+            plan.items.items[0].recovery != null or plan.items.items[0].parts.items.len != 0 or
+            !std.meta.eql(plan.items.items[0].body orelse return null, source)) return null;
+        const provider = self.context.figure_sizing orelse return null;
+        const selected = provider.text_class_scope orelse return null;
+        if (selected.scope.page_styles != self.context.table_styles or selected.scope.complete_ancestor_class_superset == null or
+            provider.figure_style_ctx == null or provider.resolve_figure_style_fn == null) return null;
+        const page = selected.source;
+        const open = std.mem.indexOf(u8, page, "<ref>\n") orelse return null;
+        if (std.mem.indexOf(u8, page, "<ref") != open or std.mem.indexOfPos(u8, page, open + 1, "<ref") != null) return null;
+        const at = open + "<ref>\n".len;
+        const end = std.mem.indexOfScalarPos(u8, page, at, '\n') orelse return null;
+        const token = page[at..end];
+        if (!starts(page[end..], "\n</ref>\n") or !starts(token, "[[") or !std.mem.endsWith(u8, token, "]]") or
+            !std.mem.eql(u8, page[at - 1 .. end + 1], source.bytes) or std.mem.indexOfAny(u8, token, "<>{}'&") != null or
+            std.mem.count(u8, page, token) != 1) return null;
+        return .{ .domain = .{ .scope = selected.scope, .selected = page }, .token = token };
+    }
+
     fn figureStyleSourceDomain(self: *const Renderer) ?FigureClassSourceDomain {
+        if (self.in_reference and !self.in_template_literal_scope) if (self.reference_figure_source) |issued| return issued.domain;
         if (self.content_root != .parser_output or self.in_reference or self.in_template_literal_scope) return null;
         if (self.context.figure_sizing) |sizing| if (sizing.text_class_scope) |observed| {
             if (observed.scope.complete_ancestor_class_superset == null) return null;
@@ -9695,6 +9729,14 @@ pub const Renderer = struct {
     }
 
     fn observedFigureSourceOperation(self: *const Renderer, tracked: MissingText, caption: []const u8, file: []const u8, format: presentation_types.FigureFormat) ?FigureStyleOperation {
+        if (self.in_reference) if (self.reference_figure_source) |issued| {
+            if (!nativeSourceClassClean(tracked) or self.in_template_literal_scope or self.figure_caption_depth != 0 or
+                self.pre_block or self.parsed_pre or self.poem_depth != 0 or self.explicit_wiki_label != null or
+                self.body_link_target.len != 0 or !std.mem.eql(u8, tracked.bytes, issued.token) or
+                !wikiClassContains(tracked.bytes, caption) or caption.len == 0) return null;
+            const offset = @intFromPtr(caption.ptr) - @intFromPtr(tracked.bytes.ptr);
+            return self.figureStyleOriginalPairForKind(issued.domain, issued.token, issued.token[offset..][0..caption.len], file, format, .table_caption);
+        };
         if (self.figureStyleOriginalOperation(tracked, caption, file, format)) |operation| return operation;
         _ = self.observedFigureSelectedSource() orelse return null;
         // An unknown page phase stays unknown. Only this exact selected-source
@@ -9988,7 +10030,7 @@ pub const Renderer = struct {
         // Match the existing htmlComputedFontSize ordinary-body origin. A
         // numeric context projection, copied class scope or captured DOM node
         // cannot establish this origin by itself.
-        const ordinary = self.body_depth != 0 and !self.in_reference and !self.pre_block and !self.parsed_pre and
+        const ordinary = self.body_depth != 0 and (!self.in_reference or self.reference_figure_source != null) and !self.pre_block and !self.parsed_pre and
             self.body_formatting_attributes.font_scale == null and !self.body_formatting_attributes.font_scale_set and
             self.body_formatting_attributes.font_scale_basis == .context and !self.body_formatting_attributes.font_size_unknown and
             parent.font_scale == null and !parent.font_scale_set and parent.font_scale_basis == .context;
@@ -10468,6 +10510,23 @@ pub const Renderer = struct {
         const line_offset = if (std.mem.lastIndexOfScalar(u8, operation.source[0..token_offset], '\n')) |at| at + 1 else 0;
         const prefix = operation.source[line_offset..token_offset];
         const observed_parent = context.nodes[context.frame].parent orelse return false;
+        if (self.in_reference) {
+            const issued = self.reference_figure_source orelse return false;
+            if (!inlineOverlaySameSourceSlice(issued.token, operation.token) or prefix.len != 0 or
+                context.media_kind != .missing or parent.text_element != null or context.generated_section_source != null) return false;
+            var ancestor = observed_parent;
+            // Verify the exact generated Cite path. The full observed cascade
+            // must independently agree with the native parent font.
+            for ([_][]const u8{ "span", "li", "ol", "div" }, [_][]const u8{ "reference-text", "cite_note-1", "references", "mw-references-wrap" }, 0..) |name, value, index| {
+                if (ancestor >= context.nodes.len) return false;
+                const current = context.nodes[ancestor];
+                if (!std.mem.eql(u8, current.tag, name) or current.attributes.len != 1 or
+                    !std.mem.eql(u8, current.attributes[0].name, if (index == 1) "id" else "class") or
+                    !std.mem.eql(u8, current.attributes[0].value, value)) return false;
+                ancestor = current.parent orelse return false;
+            }
+            return ancestor == context.root;
+        }
         if (parent.text_element) |native| if (!self.observedFigureNativeAncestorsCurrent(native)) return false;
         const generated = context.generated_section_source;
         if (observed_parent == context.root or generated != null) {
@@ -10801,6 +10860,7 @@ pub const Renderer = struct {
     inline_image_attribute: bool = false,
     spans: std.ArrayList(Span) = .empty,
     in_reference: bool = false,
+    reference_figure_source: ?ReferenceFigureSource = null,
     semantic_capture: ?*SemanticHints = null,
     // Confined build-only strip items survive quote/HTML normalization and
     // deferred reference bodies. Neither item tokens nor source bodies ship.
@@ -14875,6 +14935,56 @@ pub const Renderer = struct {
         return !tag.closing and !tag.self_closing and tag.is("span") and table_style_profile.staticInlineOwnerCandidate(body);
     }
 
+    // A generated italic pair is not an authored opening tag. Bind it to
+    // the current definition's quote map, then prove the two literal SPANs
+    // on either side without granting classes to unrelated siblings.
+    fn quotedDefinitionPaint(self: *Renderer, element: *const table_style_profile.TextElement,
+        source: MissingText, token: []const u8, state: NativeInlineMotionState) Error!?[]const u8
+    {
+        const quotes = self.static_list_quotes orelse return null;
+        const held = switch (state) { .proved => |v| v, else => return null };
+        if (held.root != self.native_inline_motion_root or held.epoch != self.native_inline_motion_epoch or
+            quotes.map.has_literal_quote_edits or quotes.map.generated.items.len != 2) return null;
+        const body = self.currentStaticListBody() orelse return null;
+        const original = self.staticListOriginal(source, token, true) orelse return null;
+        if (!std.mem.eql(u8, original, token) or !starts(token, "<span style=\"background-color:#EDF0FF\"><b>") or
+            !std.mem.endsWith(u8, token, "</b></span>")) return null;
+        const leaf = held.last orelse return null;
+        const italic = leaf.previous orelse return null;
+        const outer = italic.previous orelse return null;
+        const parent = element.parent orelse return null;
+        const wrapper = parent.parent orelse return null;
+        if (outer.previous != null or wrapper.parent != null or
+            !std.mem.eql(u8, outer.opening, "<span style=\"color:darkgreen\">") or
+            !std.mem.eql(u8, italic.opening, "<i>") or !starts(token, leaf.opening) or leaf.opening.ptr != token.ptr) return null;
+        for ([_]*const NativeInlineMotionDeclaration{leaf, italic, outer},
+            [_]*const table_style_profile.TextElement{element, parent, wrapper}) |entry, node| {
+            const tag = syntax.tagAt(entry.opening, 0) orelse return null;
+            if (entry.origin != .html or !tag.is(node.tag) or tag.end != entry.opening.len or node.alternative_ancestry != null or
+                node.classes.len != 0 or node.id.len != 0 or node.observed_custom_environment != null or
+                node.source_key != @intFromPtr(tag.name.ptr) or !std.mem.eql(u8, entry.opening, entry.opening_snapshot)) return null;
+        }
+        const opening = self.staticListOriginal(outer.source, outer.opening, true) orelse return null;
+        const at = @intFromPtr(opening.ptr) - @intFromPtr(body.ptr);
+        const tag = syntax.tagAt(body, at) orelse return null;
+        const pair = syntax.matchingTag(body, tag) orelse return null;
+        if (!staticNumberedClosedSiblings(body[0..at], false) or !tableNestedSourceClose(body, tag.name, pair, false)) return null;
+        const content = body[tag.end..pair.inner_end];
+        if (content.len < 4 or !starts(content, "''") or !std.mem.endsWith(u8, content, "''")) return null;
+        const interior = content[2 .. content.len - 2];
+        if (!wikiClassContains(interior, original) or !staticNumberedClosedSiblings(interior, false)) return null;
+        const left = quotes.map.generated.items[0];
+        const right = quotes.map.generated.items[1];
+        const output = quotes.output.bytes;
+        if (left.token != .i_open or right.token != .i_close or left.output_start > output.len or
+            right.output_start > output.len or right.output_start < left.output_start + 3 or
+            !inlineOverlaySameSourceSlice(output[left.output_start..][0..3], italic.opening) or
+            !starts(output[right.output_start..], "</i>")) return null;
+        const copied = self.staticListOriginal(quotes.output, output[left.output_start + 3 .. right.output_start], true) orelse return null;
+        if (!inlineOverlaySameSourceSlice(interior, copied)) return null;
+        return try self.a.dupe(u8, native_source_root_class_tokens);
+    }
+
     // Resolve a finite list of entity references against their original bytes.
     // Such a span has just one font and paint, and no independent geometry.
     fn nonbreakingPaintCount(body: []const u8) usize {
@@ -15123,7 +15233,8 @@ pub const Renderer = struct {
         const example = if (ownership.background != null and ownership.padding.left.value == 0 and ownership.padding.right.value == 0)
             try self.examplePaintClasses(&scoped_query, tag, token, tracked, effective.native_inline_motion) else null;
         trace_stage = "ancestor_classes";
-        const local_classes = example orelse try self.staticInlineAncestorClasses(element, effective.native_inline_motion, &scoped_query, null);
+        const local_classes = example orelse try self.staticInlineAncestorClasses(element, effective.native_inline_motion, &scoped_query, null) orelse
+            try self.quotedDefinitionPaint(element, tracked, token, effective.native_inline_motion);
         defer if (local_classes) |owned| self.a.free(owned);
         if (scoped_query.source_inline_box_ancestor_classes == null)
             scoped_query.source_inline_box_ancestor_classes = local_classes;
@@ -18133,6 +18244,9 @@ pub const Renderer = struct {
         return false;
     }
     fn hasFigureBody(self: *Renderer, source: []const u8) bool {
+        return self.scanFigureBody(source, false) catch unreachable;
+    }
+    fn scanFigureBody(self: *Renderer, source: []const u8, comptime reference_capture: bool) A.Error!bool {
         var at: usize = 0;
         var scan: syntax.OpaqueScan = .{};
         while (at < source.len) {
@@ -18151,7 +18265,17 @@ pub const Renderer = struct {
                 if (target.len == 0 or target[0] == ':' or self.namespaceOfTarget(target) != 6) continue;
                 const colon = std.mem.indexOfScalar(u8, target, ':') orelse continue;
                 const file = target[colon + 1 ..];
-                if (media_types.referencedKind(file) != .image) continue;
+                if (media_types.referencedKind(file) != .image) {
+                    // A missing File may not have a recognized extension.
+                    // Route only the isolated reference token to block capture.
+                    // Its ordinary Figure path still requires the observed
+                    // target, options, ancestor and action evidence.
+                    if (!reference_capture or media_types.referencedKind(file) != null or
+                        trim(source).len != body.len + 4) continue;
+                    const provider = self.context.figure_sizing orelse continue;
+                    const missing = provider.is_missing_file_fn orelse continue;
+                    if (!try missing(provider.ctx, self.a, file)) continue;
+                }
                 var seen_format = false;
                 var pos = pipe + 1;
                 while (pos <= body.len) {
@@ -18191,7 +18315,7 @@ pub const Renderer = struct {
                 self.poem_line_indent = previous_indent;
             }
             const source = if (ref.body.len != 0) ref.missing orelse MissingText.transformed(ref.body) else MissingText.untracked("Reference text unavailable");
-            if (referenceHasWikiTableBody(source.bytes) or self.hasFigureBody(source.bytes) or hasContainerBody(source.bytes, false) or try self.hasAlignedBlockScope(source.bytes)) {
+            if (referenceHasWikiTableBody(source.bytes) or try self.scanFigureBody(source.bytes, true) or hasContainerBody(source.bytes, false) or try self.hasAlignedBlockScope(source.bytes)) {
                 // Retain typed grids and proved paragraph alignment. A flat
                 // span projection cannot preserve either block representation.
                 // Reference bodies own a separate tracked source domain; their
@@ -18244,6 +18368,9 @@ pub const Renderer = struct {
                 self.table_css_ancestor_classes = "";
                 self.table_style_unresolved = false;
                 self.table_style_font_unresolved = false;
+                const prior_source = self.reference_figure_source;
+                self.reference_figure_source = self.referenceFigureSource(ref, source);
+                defer self.reference_figure_source = prior_source;
                 ref.blocks = try self.renderBodyWithMissing(source);
                 ref.spans = &.{};
             } else {
@@ -57342,6 +57469,33 @@ test "standalone example paint requires a complete authored paragraph" {
     try std.testing.expect(!renderer.standaloneExamplePaint(word));
 }
 
+test "quoted definition paint retains repeated bold examples inside generated italics" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const mark = "<span style=\"background-color:#EDF0FF\"><b>Кніга</b></span>";
+    const line = "# [[выданне]] &#9670;&nbsp;<span style=\"color:darkgreen\">''" ++ mark ++ " вершаў. " ++ mark ++ " апавяданняў.''</span>";
+    const source: MissingText = .{ .bytes = line, .unknown = true };
+    var profile = try table_style_profile.parseForTargetAlloc(a, ".Arab span{transform:translateX(2px)}", .screen);
+    defer profile.deinit();
+    var renderer: Renderer = .{ .a = a, .content_root = .parser_output, .native_body_language = "be",
+        .context = .{ .title = "кніга", .table_styles = &profile, .text_paint_styles = &profile } };
+    var host: NativeArticleHost = .{ .renderer = &renderer, .source = source, .title = "кніга", .language_code = "be",
+        .active_source = source, .active_snapshot = NativeArticleHost.snapshot(source), .active_whole_page = true,
+        .native_paragraph_css_subjects = true };
+    renderer.native_article_host = &host;
+    const blocks = try renderer.renderBodyWithHeadingOffsets(source);
+    var count: usize = 0;
+    for (blocks[0].spans) |span| if (span.inline_box_group) |group| {
+        try std.testing.expectEqualStrings("#edf0ff", span.background.?);
+        try std.testing.expect(group.spans[0].flags.bold and group.spans[0].flags.italic);
+        try std.testing.expectEqualStrings("Кніга", group.spans[0].text);
+        count += 1;
+    };
+    try std.testing.expectEqual(@as(usize, 2), count);
+    try FigureProducerTest.roundtrip(a, &renderer, blocks);
+}
+
 test "empty definition paint after unrelated missing dependencies preserves italic scope and rejects padding" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -95948,6 +96102,25 @@ test "J repeated figure captions register each anonymous reference once while pr
     const stored = try codec.decodeAlloc(a, bytes, "captions", .language, .{ .code = "en", .heading = "English" });
     try std.testing.expectEqual(@as(usize, 2), stored.entry.references.len);
     try std.testing.expectEqualSlices(u8, bytes, try codec.encodeAlloc(a, stored));
+}
+
+test "reference figure admits a missing standalone target with unknown extension into block capture" {
+    const F = struct {
+        fn missing(_: ?*const anyopaque, _: A, file: []const u8) A.Error!bool {
+            return std.mem.eql(u8, file, "Missing png.");
+        }
+    };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var r: Renderer = .{ .a = a, .context = try FigureProducerTest.context(a) };
+    const token = "[[File:Missing png.|thumb|right|alt=Title|Caption]]";
+    try std.testing.expect(!try r.scanFigureBody(token, true));
+    r.context.figure_sizing.?.is_missing_file_fn = F.missing;
+    try std.testing.expect(try r.scanFigureBody("\n" ++ token ++ "\n", true));
+    try std.testing.expect(!r.hasFigureBody(token));
+    for ([_][]const u8{ "prefix " ++ token, token ++ "tail", "[[:File:Missing png.|thumb]]", "[[File:Missing png.|Caption]]", "[[File:Another.|thumb]]" }) |bad|
+        try std.testing.expect(!try r.scanFigureBody(bad, true));
 }
 
 test "J reference figure uses ordered reference blocks and preserves independent body and caption actions" {

@@ -328,10 +328,15 @@ class DownloaderTest(unittest.TestCase):
             self.assertEqual((folder / second['name']).read_bytes(), b'data')
 
     def test_mirror_requires_opt_in_and_original_identity(self):
+        for member, option in [('pages-meta-current.xml.bz2', 'mirror_fallback'), ('page_props.sql.gz', 'sql_mirror_fallback')]:
+            with self.subTest(member=member):
+                self.check_original_identity(member, option)
+
+    def check_original_identity(self, member, option):
         for enabled, payload, size in [(False, b'data', 4), (True, b'fake', 4), (True, b'data', 5), (True, b'data', 4)]:
             with self.subTest(enabled=enabled, payload=payload, size=size), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                item = dict(self.dated_item('pages-meta-current.xml.bz2'), size=size)
+                item = dict(self.dated_item(member), size=size)
                 folder = root / item['wiki'] / item['date']
                 folder.mkdir(parents=True)
                 def run(command, files, root):
@@ -341,11 +346,11 @@ class DownloaderTest(unittest.TestCase):
                     return 0
                 with patch.object(d.shutil, 'which', return_value='aria2c'), patch.object(d, 'run_aria2', side_effect=run) as transfer:
                     if enabled and payload == b'data' and size == 4:
-                        d.download_all([item], root, 1, mirror_fallback=True)
+                        d.download_all([item], root, 1, **{option: True})
                         self.assertEqual((folder / item['name']).read_bytes(), payload)
                     else:
                         with self.assertRaises(SystemExit):
-                            d.download_all([item], root, 1, mirror_fallback=enabled)
+                            d.download_all([item], root, 1, **{option: enabled})
                         self.assertFalse((folder / item['name']).exists())
                     self.assertEqual(transfer.call_count, 2 if enabled else 1)
 
