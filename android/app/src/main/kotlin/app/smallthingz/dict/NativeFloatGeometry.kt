@@ -561,7 +561,12 @@ private class NativeStaticFloatGeometry private constructor(
         }
         if (authoredBaselines.any { it.start < end && it.end > start } ||
             alignedImages.any { it.start < end && it.end > start }) return authoredRangeRects(start, end)
-        return legacyRangeRects(start, end)
+        val rects = legacyRangeRects(start, end)
+        if (rects.isNotEmpty()) return rects
+        // PrecomputedText can collapse adjacent caret positions inside a run.
+        // Ask the painter for the real selection path on that line.
+        val line = layout.getLineForOffset(start)
+        return if (line == layout.getLineForOffset(end - 1)) nativeRubyLineRects(line, start, end) else rects
     }
 
     private fun legacyRangeRects(start: Int, end: Int, includeFloats: Boolean = true): List<RectF> {
