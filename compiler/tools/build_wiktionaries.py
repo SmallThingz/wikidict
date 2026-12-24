@@ -916,10 +916,24 @@ def affinity_worker_capacity(cpu_count, address_space_bytes):
 
 
 def affinity_worker_budget():
-    from build_resource_limits import (ContainmentUnavailable, inside_watchdog, MAX_BUILD_MEMORY,
+    from build_resource_limits import (ContainmentUnavailable, inside_watchdog, inside_envelope, MAX_BUILD_MEMORY,
                                        CHILD_CGROUP, child_memory_limit_bytes, watchdog_physical_memory_limit_bytes)
     if not inside_watchdog():
-        raise ContainmentUnavailable('Affinity admission requires a verified watchdog child')
+        if not inside_envelope():
+            raise ContainmentUnavailable('Affinity admission requires a verified watchdog child or private build cgroup')
+        cpus = len(os.sched_getaffinity(0))
+        if not 1 <= cpus <= MAX_PIPELINE_WORKERS:
+            raise ContainmentUnavailable('Affinity admission requires one through four allowed CPUs')
+        try:
+            quota, period = map(int, (Path(os.environ[CHILD_CGROUP]) / 'cpu.max').read_text().split())
+            if quota <= 0 or period <= 0 or 4 * quota > 3 * cpus * period:
+                raise ValueError('Invalid private cgroup CPU quota')
+            # A fractional CPU still needs a runnable worker. The kernel
+            # enforces the exact aggregate runtime within each period.
+            workers = (quota + period - 1) // period
+            return min(workers, affinity_worker_capacity(cpus, child_memory_limit_bytes()))
+        except (KeyError, OSError, ValueError) as error:
+            raise ContainmentUnavailable(f'Cannot verify affinity cgroup capacity: {error}') from error
     soft,hard=resource.getrlimit(resource.RLIMIT_AS)
     if soft == hard == resource.RLIM_INFINITY:
         physical_budget = watchdog_physical_memory_limit_bytes()
@@ -12107,7 +12121,7 @@ def main():
     p.add_argument('--build-timeout-seconds',type=int,help='Explicit watchdog build deadline, up to seven days; default two hours')
     p.add_argument('--artifact-root-spec', help='Explicit private artifact-root identity JSON for output and raw shards')
     p.add_argument('--cpu-admission',choices=('load','affinity'),default='load',
-                   help='CPU admission: load headroom (default), or fixed affinity sharing within a verified watchdog and one edition job')
+                   help='CPU admission: load headroom (default), or fixed affinity within a verified private cgroup or watchdog and one edition job')
     p.add_argument('--threads',type=int,help='Workers per edition (up to 4 within CPU load and fixed 8 GiB aggregate cap)')
     p.add_argument('--llvm-workers',type=int,help='Native LLVM batch workers, 1 through 4; default follows --threads; parse/page workers stay unchanged')
     p.add_argument('--jobs',type=int,help='Concurrent editions (up to two within CPU load and capped aggregate worker budget)')
@@ -12165,8 +12179,6 @@ def run_main(p, a, resources):
         from build_resource_limits import MAX_WATCHDOG_WALL_SECONDS
         if a.resource_mode!='watchdog' or not 0<a.build_timeout_seconds<=MAX_WATCHDOG_WALL_SECONDS:
             p.error('Explicit build deadline requires watchdog mode and must be 1 through '+str(MAX_WATCHDOG_WALL_SECONDS)+' seconds')
-    if a.cpu_admission=='affinity' and a.resource_mode!='watchdog':
-        p.error('Affinity admission requires explicit watchdog mode')
     adaptive_workers=a.cpu_admission=='load' and a.threads is None and a.expansion_workers is None and a.llvm_workers is None
     if a.threads is None and a.cpu_admission=='load':a.threads=default_build_threads()
     try:budget=safe_worker_budget() if a.cpu_admission=='load' else safe_worker_budget(cpu_admission='affinity')
@@ -12420,7 +12432,6 @@ def cli():
         if routing.watchdog_address_space!='default' and mode!='watchdog':
             raise ContainmentUnavailable('Unlimited address space requires explicit watchdog mode')
         if routing.cpu_admission=='affinity':
-            if mode!='watchdog':raise ContainmentUnavailable('Affinity admission requires explicit watchdog mode')
             if routing.jobs not in (None,1):raise ContainmentUnavailable('Affinity admission requires exactly one edition job')
             if any(n is not None and not 1 <= n <= MAX_PIPELINE_WORKERS for n in (routing.threads,routing.expansion_workers,routing.llvm_workers)):
                 raise ContainmentUnavailable('Affinity admission allows one through four compiler and expansion workers')

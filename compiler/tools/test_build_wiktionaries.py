@@ -1778,8 +1778,51 @@ class AffinityAdmissionTests(unittest.TestCase):
             with patch.object(limits,'child_memory_limit_bytes',side_effect=OSError('unreadable')):
                 self.assertEqual(0,b.safe_worker_budget(cpu_admission='affinity'))
 
-    def test_affinity_cli_rejects_wide_or_cgroup_requests_before_supervision(self):
-        variants=[[],['--resource-mode=watchdog','--jobs=2'],['--resource-mode=watchdog','--threads=5'],
+    def test_affinity_private_cgroup_checks_actual_quota_memory_and_membership(self):
+        with tempfile.TemporaryDirectory(prefix='wikidict-build-') as tmp, \
+             patch.dict(os.environ, {limits.CHILD_CGROUP: tmp}, clear=True), \
+             patch.object(limits, '_self_cgroup', return_value=Path(tmp)) as current, \
+             patch.object(limits, 'inside_watchdog', return_value=False), \
+             patch.object(b.os, 'sched_getaffinity', return_value={2, 3}) as affinity, \
+             patch.object(b, 'load_average', side_effect=AssertionError('unexpected load check')):
+            root = Path(tmp)
+            for name, value in [('memory.max', limits.MAX_BUILD_MEMORY), ('memory.swap.max', 0),
+                                ('pids.max', 128), ('cpu.max', '150000 100000')]:
+                (root / name).write_text(str(value))
+            self.assertEqual(b.validate_affinity_workers(2, 1), 2)
+            (root / 'cpu.max').write_text('75000 100000')
+            self.assertEqual(b.affinity_worker_budget(), 1)
+            with self.assertRaises(ValueError):
+                b.validate_affinity_workers(2, 1)
+            (root / 'memory.max').write_text(str(limits.SUPERVISOR_CHILD_RESERVE))
+            self.assertEqual(b.affinity_worker_budget(), 0)
+            affinity.return_value = set(range(5))
+            with self.assertRaisesRegex(limits.ContainmentUnavailable, 'one through four'):
+                b.affinity_worker_budget()
+            affinity.return_value = {2, 3}
+            (root / 'cpu.max').write_text('max 100000')
+            with self.assertRaisesRegex(limits.ContainmentUnavailable, 'CPU quota'):
+                b.affinity_worker_budget()
+            current.return_value = root.parent
+            with self.assertRaisesRegex(limits.ContainmentUnavailable, 'private cgroup'):
+                b.affinity_worker_budget()
+
+    def test_affinity_cli_uses_strict_supervision_by_default(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp), patch.object(b, 'PROJECT', Path(tmp)), \
+             patch.object(sys, 'argv', ['build_wiktionaries.py', '--cpu-admission=affinity']), \
+             patch.object(limits, 'inside_watchdog', return_value=False), \
+             patch.object(limits, 'inside_envelope', return_value=False), \
+             patch.object(limits, 'supervise', return_value=0) as strict, \
+             patch.object(limits, 'supervise_watchdog') as watchdog, patch.object(b, 'main') as main:
+            with self.assertRaises(SystemExit) as result:
+                b.cli()
+            self.assertEqual(result.exception.code, 0)
+            strict.assert_called_once_with()
+            watchdog.assert_not_called()
+            main.assert_not_called()
+
+    def test_affinity_cli_rejects_wide_requests_before_supervision(self):
+        variants=[['--jobs=2'],['--threads=5'],['--resource-mode=watchdog','--jobs=2'],['--resource-mode=watchdog','--threads=5'],
                   ['--resource-mode=watchdog','--expansion-workers=8']]
         for args in variants:
             with self.subTest(args=args),patch.object(sys,'argv',['build_wiktionaries.py','--cpu-admission=affinity',*args]), \
