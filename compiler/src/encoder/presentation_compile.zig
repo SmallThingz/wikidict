@@ -15490,7 +15490,9 @@ pub const Renderer = struct {
     const icon_prefix = "<span style=\"position:relative;top:-1px; padding-right: 0.4em;\">[[";
     const icon_suffix = "-ltr-progressive.svg|12px|link=]]</span>";
     const list_icon = icon_prefix ++ "Gepokan:OOjs UI icon listBullet" ++ icon_suffix;
-    const min_list_icon = "<span style=\"position:relative;top:-1px;padding-right: 0.4em;\">[[Berkas:OOjs UI icon listBullet" ++ icon_suffix;
+    const min_icon_prefix = "<span style=\"position:relative;top:-1px;padding-right: 0.4em;\">[[Berkas:OOjs UI icon ";
+    const min_list_icon = min_icon_prefix ++ "listBullet" ++ icon_suffix;
+    const min_book_icon = min_icon_prefix ++ "book" ++ icon_suffix;
     const book_icon = icon_prefix ++ "Berkas:OOjs UI icon book" ++ icon_suffix;
 
     // Unknown dependency locations elsewhere do not identify an image.
@@ -15503,7 +15505,7 @@ pub const Renderer = struct {
         const expected = if (std.mem.eql(u8, ns.wiki, "bewwiktionary") and std.mem.eql(u8, ns.content_language, "bew"))
             list_icon
         else if (std.mem.eql(u8, ns.wiki, "minwiktionary") and std.mem.eql(u8, ns.content_language, "min"))
-            min_list_icon
+            (if (std.mem.eql(u8, token, min_book_icon)) min_book_icon else min_list_icon)
         else if (std.mem.eql(u8, ns.wiki, "bjnwiktionary") and std.mem.eql(u8, ns.content_language, "bjn"))
             book_icon
         else return false;
@@ -19710,18 +19712,27 @@ pub const Renderer = struct {
         return .{ .ctx = null, .get = defaultThumbnailAttribute };
     }
     fn centeredCellThumbnail(page: []const u8, token: []const u8) bool {
-        if (std.mem.indexOfAny(u8, token, "=&<>{}\r\n") != null) return false;
+        if (std.mem.indexOfAny(u8, token, "=&{}\r\n") != null) return false;
         var iterator: ir.InlineIterator = .{ .input = token, .renderer_boundaries = true };
         const node = iterator.next() orelse return false;
         const prefix = "thumb|center|";
         if (node.kind != .link or !node.link_has_pipe or node.link_label_restored_close or node.trail.len != 0 or
-            iterator.cursor != token.len or !std.mem.startsWith(u8, node.text, prefix)) return false;
+            iterator.cursor != token.len or std.mem.indexOfAny(u8, node.target, "<>") != null or
+            !std.mem.startsWith(u8, node.text, prefix)) return false;
         const rest = node.text[prefix.len..];
         const width_end = syntax.delimiter(rest, "|", 0) orelse rest.len;
         const width = rest[0..width_end];
         if (width.len < 3 or width.len > 7 or width[0] == '0' or !std.mem.endsWith(u8, width, "px")) return false;
         for (width[0 .. width.len - 2]) |byte| if (!std.ascii.isDigit(byte)) return false;
         if (width_end != rest.len and syntax.delimiter(rest, "|", width_end + 1) != null) return false;
+        // Literal, attribute-free line breaks in the final caption cannot
+        // supply a File option. Reject every other tag and stray delimiter.
+        var cursor = width_end;
+        while (std.mem.indexOfAnyPos(u8, rest, cursor, "<>")) |at| {
+            const tag = syntax.tagAt(rest, at) orelse return false;
+            if (tag.closing or !tag.is("br") or std.mem.trim(u8, tag.attrs, " \t").len != 0) return false;
+            cursor = tag.end;
+        }
         const start = std.mem.indexOf(u8, page, token) orelse return false;
         const end = start + token.len;
         if (start < 2 or !std.mem.eql(u8, page[start - 2 .. start], "\n ") or
@@ -99966,7 +99977,9 @@ test "dated default thumbnail recognizes a unique centered WikiTable description
     for ([_][]const u8{ token, " " ++ token, prefix ++ token ++ " tail", prefix ++ token ++ "\n" ++ token,
         "| colspan=\"0\" |\n " ++ token, "| colspan=\"6\" |\n  " ++ token }) |page|
         try std.testing.expect(!Renderer.centeredCellThumbnail(page, token));
-    for ([_][]const u8{ "link=X", "link&#61;X", "alt=X", "tail|more", "x\nword" }) |value| {
+    const broken = "[[Image:Wisent.jpg|thumb|center|150px| [1] '''zubr'''[[dwudypk|:]]<br />[[zubrowy]] [[byk]]]]";
+    try std.testing.expect(Renderer.centeredCellThumbnail(prefix ++ broken ++ "\n|}", broken));
+    for ([_][]const u8{ "link=X", "link&#61;X", "alt=X", "tail|more", "x\nword", "<br hidden>", "</br>", "<br />|link", "<i>x</i>", "a>b" }) |value| {
         const bad = try std.mem.concat(std.testing.allocator, u8, &.{ "[[File:F.jpg|thumb|center|150px|", value, "]]" });
         defer std.testing.allocator.free(bad);
         const page = try std.mem.concat(std.testing.allocator, u8, &.{ prefix, bad });
@@ -139341,6 +139354,15 @@ test "literal header icon requires complete source and disjoint missing ranges" 
     try std.testing.expect(!renderer.literalHeaderIcon(try a.dupe(u8, min_token)));
     root.source.ranges = &.{.{ .start = min_token.len - 1, .end = min_input.len, .occurrence = 1 }};
     try std.testing.expect(!renderer.literalHeaderIcon(min_token));
+    const book_input = Renderer.min_book_icon ++ "<b><span class=\"trans-title\">jarami</span></b>";
+    const book_token = book_input[0..Renderer.min_book_icon.len];
+    root.source = .{ .bytes = book_input, .unknown = true };
+    try std.testing.expect(renderer.literalHeaderIcon(book_token));
+    try std.testing.expect(!renderer.literalHeaderIcon(try a.dupe(u8, book_token)));
+    root.source.ranges = &.{.{ .start = book_token.len - 1, .end = book_input.len, .occurrence = 1 }};
+    try std.testing.expect(!renderer.literalHeaderIcon(book_token));
+    root.source = .{ .bytes = Renderer.book_icon, .unknown = true };
+    try std.testing.expect(!renderer.literalHeaderIcon(root.source.bytes));
     root.source = .{ .bytes = Renderer.book_icon, .unknown = true };
     ns.wiki = "bjnwiktionary";
     ns.content_language = "bjn";
