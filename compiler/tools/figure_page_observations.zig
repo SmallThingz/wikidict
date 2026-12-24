@@ -1655,6 +1655,18 @@ const missing_category_switch = "__NOEDITSECTION__";
 // After the last Missing operation, a category line can carry the explicit
 // edit control. Native behavior matching remains required at page selection.
 fn missingCategorySwitches(a: A, source: []const u8, after: usize, behavior: ?*const namespaces.behavior_switches.Registry) !bool {
+    // A lone TOC switch in its own paragraph cannot change the earlier
+    // thumbnail's ownership. Recheck the dated behavior on page selection.
+    const toc = "__NOTOC__";
+    if (std.mem.indexOf(u8, source, "__")) |at| {
+        if (at >= 2 and at - 2 >= after and equal(source[at - 2 .. at], "\n\n") and
+            std.mem.startsWith(u8, source[at..], toc ++ "\n\n") and
+            std.mem.indexOf(u8, source[at + toc.len ..], "__") == null)
+        {
+            if (behavior) |registry| if (try registry.matchAt(a, source, at) != at + toc.len) return false;
+            return true;
+        }
+    }
     // A single leading category can also carry the switch at the end
     // of its line. No sort key, link syntax or subsequent control is hidden.
     const prefix = "[[Category:";
@@ -1989,6 +2001,10 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
                     at = pair.end; continue;
                 }
                 if (tag.closing or !tag.self_closing or (tag.is("references") and tag.attrs.len != 0)) return invalid;
+            } else if (ready_native == null and selected_get == null and tag.self_closing and
+                equal(source[at..tag.end], "<nowiki/>"))
+            {
+                // Empty separators have no body, attributes or child media.
             } else if (tag.is("br") or tag.is("hr")) {
                 // In ordinary prose, the renderer emits a line break for
                 // a bare </br>. It has no body and cannot own a File.
@@ -9905,7 +9921,7 @@ fn observedMissingContentChecked(a: A, html: []const u8, tag_at: usize, tag: syn
     anchor_tag: syntax.Tag, anchor: Inventory, figure: Inventory, allow_left: bool, current_literal: bool, normal_missing: bool, alt_label: ?[]const u8) !ObservedMissing
 {
     const figure_class = figure.get("class") orelse "";
-    const default_left = normal_missing and allow_left and equal(figure_class, "mw-default-size mw-halign-left");
+    const default_left = allow_left and equal(figure_class, "mw-default-size mw-halign-left");
     const default_size = equal(figure_class, "mw-default-size") or equal(figure_class, "mw-default-size mw-halign-right") or default_left;
     if ((!default_size and !equal(figure_class, "") and !equal(figure_class, "mw-halign-right") and !equal(figure_class, "mw-halign-center") and !(allow_left and equal(figure_class, "mw-halign-left"))) or
         !equal(figure.get("typeof") orelse return invalid, "mw:Error mw:File/Thumb") or
@@ -9940,7 +9956,7 @@ fn observedMissingContentChecked(a: A, html: []const u8, tag_at: usize, tag: syn
 // Explicit Missing width is a text content width installed by the selected
 // media script, not a natural image size. Bind its source options and classes.
 fn missingThumbnailOptionsForObservation(registry: *const namespaces.image_options.Registry, options: []const u8, observed: ObservedMissing) bool {
-    if (observed.default_size and !observed.normal_missing) return missingThumbnailOptions(registry, options);
+    if (observed.default_size and !observed.normal_missing and !observed.left) return missingThumbnailOptions(registry, options);
     if (observed.data_width == 0 or observed.data_width > 16_777_216) return false;
     var parts: [4][]const u8 = undefined;
     var count: usize = 0;
@@ -20174,6 +20190,14 @@ test "v11 Missing source permits empty reference lists and independently witness
     _ = try observedTextClassScopeWithElements(a, &ns, html, &nodes);
     try std.testing.expectEqual(url.len, try selectedGetBareLinkEnd(a, url, 0, .{ .html = html, .nodes = nodes.items }));
     try std.testing.expectError(invalid, selectedGetBareLinkEnd(a, url, 0, .{ .html = html, .nodes = &.{} }));
+}
+
+test "isolated TOC switch after a missing figure requires its own paragraph" {
+    const a = std.testing.allocator;
+    try std.testing.expect(try missingCategorySwitches(a, "item\n\n__NOTOC__\n\nnext", 4, null));
+    for ([_][]const u8{ "item\n__NOTOC__\n\nnext", "item\n\n__NOTOC__ text\n\nnext",
+        "item\n\n__NOTOC__\n\n__NOTOC__", "__NOTOC__\n\nitem" }) |bad|
+        try std.testing.expect(!try missingCategorySwitches(a, bad, 4, null));
 }
 
 test "v11 Missing options use only the witnessed note or literal interval" {
