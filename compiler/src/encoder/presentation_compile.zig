@@ -19662,15 +19662,39 @@ pub const Renderer = struct {
         // recover the complete authored File for the standalone check.
         const authored = if (self.selected_thumbnail_quote_source) |quotes|
             quotes.coveredOriginal(token, quotes.original) orelse token else token;
-        if (!uniqueStandaloneThumbnail(page, authored) or !try file(provider.ctx, self.a, choice.file)) return null;
-        // The reviewed HSB description link has no explicit ARIA role
-        // (maćeršćina r18318, Dataja:Ana_Dili.JPG). Restrict that extra
-        // absence to the default constructor with a single final caption.
-        if (self.context.namespace_catalog) |ns| {
-            if (std.mem.eql(u8, ns.wiki, "hsbwiktionary") and defaultThumbnailLanguageCaption(authored))
-                return .{ .ctx = null, .get = languageCaptionThumbnailAttribute };
-        }
+        // At 1926376d, ThumbnailImage::toHtml routes the default link to
+        // MediaTransformOutput::getDescLinkAttribs (href, class, optional
+        // title). Confirmed in HSB maćeršćina r18318 and the centered table
+        // thumbnail in rostlina r15452. Custom links never set this token.
+        const hsb = if (self.context.namespace_catalog) |ns| std.mem.eql(u8, ns.wiki, "hsbwiktionary") else false;
+        if (!uniqueStandaloneThumbnail(page, authored) and !(hsb and centeredCellThumbnail(page, authored))) return null;
+        if (!try file(provider.ctx, self.a, choice.file)) return null;
+        if (hsb) return .{ .ctx = null, .get = languageCaptionThumbnailAttribute };
         return .{ .ctx = null, .get = defaultThumbnailAttribute };
+    }
+    fn centeredCellThumbnail(page: []const u8, token: []const u8) bool {
+        if (std.mem.indexOfAny(u8, token, "=&<>{}\r\n") != null) return false;
+        var iterator: ir.InlineIterator = .{ .input = token, .renderer_boundaries = true };
+        const node = iterator.next() orelse return false;
+        const prefix = "thumb|center|";
+        if (node.kind != .link or !node.link_has_pipe or node.link_label_restored_close or node.trail.len != 0 or
+            iterator.cursor != token.len or !std.mem.startsWith(u8, node.text, prefix)) return false;
+        const rest = node.text[prefix.len..];
+        const width_end = syntax.delimiter(rest, "|", 0) orelse rest.len;
+        const width = rest[0..width_end];
+        if (width.len < 3 or width.len > 7 or width[0] == '0' or !std.mem.endsWith(u8, width, "px")) return false;
+        for (width[0 .. width.len - 2]) |byte| if (!std.ascii.isDigit(byte)) return false;
+        if (width_end != rest.len and syntax.delimiter(rest, "|", width_end + 1) != null) return false;
+        const start = std.mem.indexOf(u8, page, token) orelse return false;
+        const end = start + token.len;
+        if (start < 2 or !std.mem.eql(u8, page[start - 2 .. start], "\n ") or
+            (end != page.len and page[end] != '\n') or std.mem.indexOfPos(u8, page, start + 1, token) != null) return false;
+        const line = page[0 .. start - 2];
+        const offset = if (std.mem.lastIndexOfScalar(u8, line, '\n')) |at| at + 1 else 0;
+        const cell = std.mem.trimEnd(u8, line[offset..], " \t");
+        const colspan = "| colspan=\"";
+        return cell.len == colspan.len + 4 and std.mem.startsWith(u8, cell, colspan) and
+            cell[colspan.len] >= '1' and cell[colspan.len] <= '9' and std.mem.endsWith(u8, cell, "\" |");
     }
     // In a single final caption, the equals signs in one language-tagged
     // italic run belong to HTML attributes, never to a File option. Prove the
@@ -99863,6 +99887,23 @@ test "dated default thumbnail uses only the live quoted File when a language cap
     choice.default_anchor_token = quoted.bytes;
     renderer.selected_thumbnail_quote_source = null;
     try std.testing.expect(try renderer.observedFigureAnchorAttributes(choice) == null);
+}
+
+test "dated default thumbnail recognizes a unique centered WikiTable description link" {
+    const token = "[[Image:Flower.jpg|thumb|center|150px| [1] Flower]]";
+    const prefix = "{| class=\"inflection\"\n| colspan=\"6\" |\n ";
+    try std.testing.expect(Renderer.centeredCellThumbnail(prefix ++ token ++ "\n|}", token));
+    try std.testing.expect(!Renderer.uniqueStandaloneThumbnail(prefix ++ token ++ "\n|}", token));
+    for ([_][]const u8{ token, " " ++ token, prefix ++ token ++ " tail", prefix ++ token ++ "\n" ++ token,
+        "| colspan=\"0\" |\n " ++ token, "| colspan=\"6\" |\n  " ++ token }) |page|
+        try std.testing.expect(!Renderer.centeredCellThumbnail(page, token));
+    for ([_][]const u8{ "link=X", "link&#61;X", "alt=X", "tail|more", "x\nword" }) |value| {
+        const bad = try std.mem.concat(std.testing.allocator, u8, &.{ "[[File:F.jpg|thumb|center|150px|", value, "]]" });
+        defer std.testing.allocator.free(bad);
+        const page = try std.mem.concat(std.testing.allocator, u8, &.{ prefix, bad });
+        defer std.testing.allocator.free(page);
+        try std.testing.expect(!Renderer.centeredCellThumbnail(page, bad));
+    }
 }
 
 test "dated default thumbnail refutes only its own rel on an unambiguous standalone file" {
