@@ -7874,7 +7874,10 @@ pub const Renderer = struct {
         const caption_domain = self.observedFigureCanonicalOperation(operation) orelse return self.figureUnavailable();
         session.preflight = .{ .profile = observed.profile, .scope = caption_domain.scope,
             .root = caption_domain.scope.page_style_root orelse return self.figureUnavailable(), .style = caption_style,
-            .captured_input = if (missing.yi_missing_style) choice.caption else null };
+            // For individually bound anchors retain custody of the complete
+            // nested caption input. Each link still requires its original
+            // source interval and exact destination before taking paint.
+            .captured_input = if (missing.yi_missing_style or (session.nodes.len != 0 and session.links.len != 0)) choice.caption else null };
         return .{ .value = value, .caption_style = caption_style, .missing_style = label_style,
             .observed_plain_caption = if (source_shape) |shape| shape.has_text and shape.nodes.len == 0 else false,
             .normal_font_caption = if (font) |authored| .{ .value = authored.text, .style = session.nodes[0].style } else null,
@@ -8826,7 +8829,7 @@ pub const Renderer = struct {
                     href = destination.target;
                 } else {
                     // This additional Missing-caption arm is an ordinary local
-                    // title, not namespace/interwiki/fragment or redlink policy.
+                    // title without a namespace, interwiki or fragment.
                     // The exact captured href must independently agree below.
                     if (!allow_local_links or self.namespaceOfTarget(node.target) != null or
                         std.mem.indexOfAny(u8, node.target, ":#?%\\") != null or
@@ -8854,6 +8857,32 @@ pub const Renderer = struct {
         return true;
     }
 
+    // Red links retain their ordinary internal action. Only the captured
+    // Missing-caption paint uses the edit URL and its exact positive class.
+    fn observedMissingRedLink(expected: []const u8, attributes: []const table_style_profile.FigureObservedAttribute) bool {
+        const article = "/wiki/";
+        if (!std.mem.startsWith(u8, expected, article) or expected.len == article.len or attributes.len != 3) return false;
+        const encoded = expected[article.len..];
+        if (std.mem.indexOfAny(u8, encoded, "?&#:+\\") != null) return false;
+        var href = false;
+        var class = false;
+        var title = false;
+        for (attributes) |attribute| {
+            if (std.ascii.eqlIgnoreCase(attribute.name, "href")) {
+                const prefix = "/w/index.php?title=";
+                const suffix = "&action=edit&redlink=1";
+                if (!std.mem.startsWith(u8, attribute.value, prefix) or !std.mem.endsWith(u8, attribute.value, suffix) or
+                    attribute.value.len != prefix.len + encoded.len + suffix.len or
+                    !std.mem.eql(u8, attribute.value[prefix.len..][0..encoded.len], encoded)) return false;
+                href = true;
+            } else if (std.ascii.eqlIgnoreCase(attribute.name, "class")) {
+                if (!std.mem.eql(u8, attribute.value, "new")) return false;
+                class = true;
+            } else if (std.ascii.eqlIgnoreCase(attribute.name, "title") and attribute.value.len != 0) title = true
+            else return false;
+        }
+        return href and class and title;
+    }
     fn observedReadyCaptionSourceMatches(shape: FigureCaptionSourceShape,
         context: table_style_profile.FigureObservedContext) bool
     {
@@ -8897,6 +8926,14 @@ pub const Renderer = struct {
                 }
                 if (!matched_size) return false;
             } else if (source_node.kind == .link) {
+                if (context.media_kind == .missing and source_node.parent == null and
+                    std.mem.indexOfScalar(u8, source_node.opening, '|') == null and
+                    observedMissingRedLink(source_node.href, node.attributes))
+                {
+                    mapped[count] = @intCast(index);
+                    count += 1;
+                    continue;
+                }
                 var seen_href = false;
                 for (node.attributes) |attribute| {
                     if (std.ascii.eqlIgnoreCase(attribute.name, "href")) {
@@ -32193,6 +32230,12 @@ pub const Renderer = struct {
         const gd_owner = "<div class=\"mw-collapsible  mw-collapsed \" style=\"box-sizing:border-box;width:100%;font-size:95%;padding:4px;border:none;padding: 0px;\">";
         const gd_title = "<div style=\"font-size:100%;line-height:1.6;font-weight:bold;background:transparent;text-align:left;;padding: 0px;\">";
         const gd_body = "<div class=\"mw-collapsible-content\" style=\"background:transparent;text-align:left;;padding: 0px;\">";
+        const ky_owner = "<div class=\"mw-collapsible mw-collapsed\" style=\"width:65%; border:1px solid #aaaaaa; margin-top:10px; font-size:95%; font-family: sans-serif;\">";
+        const ky_title = "<div style=\"background:#eeeeee; padding:4px 10px; font-weight:bold; text-align:left; border-bottom:1px solid #aaaaaa;\">";
+        const ky_body = "<div class=\"mw-collapsible-content\" style=\"background:#F9F9F9;\">";
+        const ky_related_owner = "<div class=\"mw-collapsible mw-collapsed\" style=\"width: 100%; border: 1px solid #aaaaaa; background: #F9F9F9; font-size: 92%; font-family: sans-serif;\">";
+        const ky_related_title = "<div style=\"background: #DEDEDE; padding: 4px 10px; font-weight: bold; text-align: left; border-bottom: 1px solid #aaaaaa;\">";
+        const ky_related_body = "<div class=\"mw-collapsible-content\" style=\"padding: 10px; background: #F9F9F9;\">";
         const nah_owner = "<div class=\"toccolours mw-collapsible mw-collapsed\">";
         const nah_body = "<div class=\"mw-collapsible-content\">";
     };
@@ -32202,10 +32245,12 @@ pub const Renderer = struct {
         const F = LocalizedSummary;
         const opening = source[0..tag.end];
         const gd = std.mem.eql(u8, opening, F.gd_owner);
-        if (!gd and !std.mem.eql(u8, opening, F.nah_owner)) return null;
+        const related = std.mem.eql(u8, opening, F.ky_related_owner);
+        const ky = related or std.mem.eql(u8, opening, F.ky_owner);
+        if (!gd and !ky and !std.mem.eql(u8, opening, F.nah_owner)) return null;
         const ns = self.context.namespace_catalog orelse return null;
-        if (!std.mem.eql(u8, ns.wiki, if (gd) "gdwiktionary" else "nahwiktionary") or
-            !std.mem.eql(u8, ns.content_language, if (gd) "gd" else "nah") or !std.mem.eql(u8, ns.dump_date, "20261001") or
+        if (!std.mem.eql(u8, ns.wiki, if (gd) "gdwiktionary" else if (ky) "kywiktionary" else "nahwiktionary") or
+            !std.mem.eql(u8, ns.content_language, if (gd) "gd" else if (ky) "ky" else "nah") or !std.mem.eql(u8, ns.dump_date, "20261001") or
             self.context.container_disclosures != null or self.in_reference or self.pre_block or self.parsed_pre or
             self.poem_depth != 0 or self.in_template_literal_scope or self.body_link_target.len != 0 or
             self.explicit_wiki_label != null or self.navigation_target_probe != null) return null;
@@ -32216,18 +32261,33 @@ pub const Renderer = struct {
         const tracked = self.body_missing orelse return null;
         if (!noLiParentSourceRange(tracked, opening)) return null;
         const inner = source[tag.end..pair.inner_end];
-        const at = std.mem.indexOf(u8, inner, if (gd) F.gd_body else F.nah_body) orelse return null;
+        const body = if (gd) F.gd_body else if (related) F.ky_related_body else if (ky) F.ky_body else F.nah_body;
+        const at = std.mem.indexOf(u8, inner, body) orelse return null;
         const summary = trim(inner[0..at]);
         if (!noLiParentSourceRange(tracked, summary)) return null;
-        if (gd) {
-            if (!starts(summary, F.gd_title)) return null;
+        var heading_level: ?u8 = null;
+        var visible_source = inner[0..at];
+        if (gd or ky) {
+            if (!starts(summary, if (gd) F.gd_title else if (related) F.ky_related_title else F.ky_title)) return null;
             const title = syntax.tagAt(summary, 0) orelse return null;
             const end = syntax.matchingTag(summary, title) orelse return null;
-            if (end.end != summary.len or !self.genericDisclosureCaption(summary[title.end..end.inner_end])) return null;
+            if (end.end != summary.len) return null;
+            const title_source = summary[title.end..end.inner_end];
+            if (gd and starts(title_source, "<h4>")) {
+                const h = syntax.tagAt(title_source, 0) orelse return null;
+                const h_end = syntax.matchingTag(title_source, h) orelse return null;
+                if (h_end.end != title_source.len or !std.mem.endsWith(u8, title_source, "</h4>") or
+                    !self.genericDisclosureCaption(title_source[h.end..h_end.inner_end])) return null;
+                // Preserve the original cell heading and its source offsets. A
+                // disclosure cannot own headings inside its controlled container.
+                visible_source = title_source;
+                heading_level = 4;
+            } else if (!self.genericDisclosureCaption(title_source)) return null;
         } else {
             if (inner[0] != '\n' or inner[at - 1] != '\n' or std.mem.indexOfAny(u8, summary, "\r\n") != null) return null;
             const heading = headingLine(summary) orelse return null;
             if (heading.level != 5 or heading.title.len == 0) return null;
+            heading_level = 5;
         }
         const content = trim(inner[at..]);
         const child = syntax.tagAt(content, 0) orelse return null;
@@ -32235,27 +32295,36 @@ pub const Renderer = struct {
         if (close.end != content.len or !noLiParentSourceRange(tracked, content[0..child.end])) return null;
         // The original title stays visible, with its inherited style or heading identity.
         // Only the second direct child participates in the disclosure.
-        const visible = try self.renderBodySlice(inner[0..at], false, false, null, null);
+        const visible = try self.renderBodySlice(visible_source, false, false, null, null);
         // Headings own section anchors and TOC positions at the document level.
         // Keep the original heading as a sibling of the single controlled body.
-        if (visible.len == 0 or (!gd and (visible.len != 1 or visible[0].kind != .heading or visible[0].level != 5)))
+        if (visible.len == 0 or (heading_level != null and (visible.len != 1 or visible[0].kind != .heading or visible[0].level != heading_level.?)))
             return error.UncompiledPresentation;
-        const caption = if (gd) visible else visible[0..0];
+        const caption = if (heading_level == null) visible else visible[0..0];
         const details = try self.renderBodySlice(content, false, false, null, null);
         if (details.len == 0) return error.UncompiledPresentation;
         const blocks = try self.a.alloc(Block, caption.len + 1);
         @memcpy(blocks[0..caption.len], caption);
         blocks[caption.len] = if (details.len == 1 and details[0].container != null) details[0] else
             .{ .kind = .container, .container = .{ .blocks = details } };
+        var margins = presentation_types.StyleEdges.all(.{ .unit = .px, .value = 0 });
+        margins.top.value = 10;
         const box: Container = .{
             // The Gaelic border-box has a zero border and a final padding of zero.
-            .style = if (gd) .{ .width = .{ .length = .{ .unit = .percent, .value = 100 } }, .owner_font_scale = 0.95 } else .{},
+            .style = if (gd) .{ .width = .{ .length = .{ .unit = .percent, .value = 100 } }, .owner_font_scale = 0.95 } else if (ky) .{
+                .width = .{ .length = .{ .unit = .percent, .value = if (related) 100 else 65 } },
+                .margins = if (related) null else margins,
+                .border = .{ .solid = .{ .width = .{ .unit = .px, .value = 1 }, .color = .{ .rgb = "#aaaaaa" } } },
+                .background = if (related) .{ .rgb = "#f9f9f9" } else null,
+                .font_family = .sans_serif,
+                .owner_font_scale = if (related) 0.92 else 0.95,
+            } else .{},
             .blocks = blocks,
             .disclosure = .{ .content_index = @intCast(caption.len), .initially_collapsed = true,
                 .expand_label = labels.expand_label, .collapse_label = labels.collapse_label, .placement = .float_right },
         };
         if (!presentation_types.validContainerHeader(box)) return error.UncompiledPresentation;
-        return .{ .heading = if (gd) null else visible[0], .box = box };
+        return .{ .heading = if (heading_level == null) null else visible[0], .box = box };
     }
 
     fn localizedDivDisclosure(self: *Renderer, source: []const u8, tag: syntax.Tag, pair: syntax.Pair) Error!?Container {
@@ -117615,6 +117684,45 @@ test "observed Missing caption links retain exact original tokens and refuse alt
 }
 
 
+test "observed Missing local red links preserve encoded title order and refuse stale actions" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try ObservedMixedReadyCaptionTest.registry(a); defer ns.deinit();
+    var base = try table_style_profile.parseForTargetAlloc(a, "", .screen); defer base.deinit();
+    var styles = try table_style_profile.joinPageSourcesAlloc(a, &base, &.{.{ .css = ElMissingCaptionTest.css, .base_url = "" }}, &.{}); defer styles.deinit();
+    var renderer: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+    const caption = "[[elektrownia]] [[jądrowa]] w Czarnobylu.";
+    const shape = (try renderer.observedFigureCaptionSource(caption, false, true)) orelse return error.TestUnexpectedResult;
+    const first = [_]table_style_profile.FigureObservedAttribute{
+        .{ .name = "class", .value = "new" }, .{ .name = "title", .value = "elektrownia" },
+        .{ .name = "href", .value = "/w/index.php?title=elektrownia&action=edit&redlink=1" },
+    };
+    var second = [_]table_style_profile.FigureObservedAttribute{
+        .{ .name = "class", .value = "new" }, .{ .name = "title", .value = "jądrowa" },
+        .{ .name = "href", .value = "/w/index.php?title=j%C4%85drowa&action=edit&redlink=1" },
+    };
+    var nodes: [9]table_style_profile.FigureObservedNode = undefined;
+    @memcpy(nodes[0..7], ElMissingCaptionTest.mixed_nodes[0..7]);
+    nodes[6].has_text = true;
+    nodes[7] = .{ .tag = "a", .parent = 6, .attributes = &first, .has_text = true };
+    nodes[8] = .{ .tag = "a", .parent = 6, .attributes = &second, .has_text = true };
+    const context: table_style_profile.FigureObservedContext = .{ .styles = &styles, .nodes = &nodes,
+        .root = 2, .frame = 3, .anchor = 4, .media = 5, .caption = 6, .media_kind = .missing };
+    try std.testing.expect(Renderer.observedReadyCaptionSourceMatches(shape, context));
+    std.mem.swap(table_style_profile.FigureObservedNode, &nodes[7], &nodes[8]);
+    try std.testing.expect(!Renderer.observedReadyCaptionSourceMatches(shape, context));
+    std.mem.swap(table_style_profile.FigureObservedNode, &nodes[7], &nodes[8]);
+    const original = second;
+    for ([_][]const u8{ "/wiki/j%C4%85drowa", "/w/index.php?title=Other&action=edit&redlink=1",
+        "/w/index.php?title=j%C4%85drowa&action=edit&redlink=1&other=1" }) |bad| {
+        second[2].value = bad;
+        try std.testing.expect(!Renderer.observedReadyCaptionSourceMatches(shape, context));
+    }
+    second = original;
+    second[0].value = "extiw";
+    try std.testing.expect(!Renderer.observedReadyCaptionSourceMatches(shape, context));
+}
+
 test "observed Missing plain quote and remote captions preserve whole caption actions styles and codec" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
     var ns = try ObservedMixedReadyCaptionTest.registry(a); defer ns.deinit();
@@ -117625,13 +117733,13 @@ test "observed Missing plain quote and remote captions preserve whole caption ac
         "span.mw-broken-media{display:inline-block;line-height:1.6em;word-break:break-word}";
     var base = try table_style_profile.parseForTargetAlloc(a, "", .screen); defer base.deinit();
     var styles = try table_style_profile.joinPageSourcesAlloc(a, &base, &.{.{ .css = css, .base_url = "" }}, &.{}); defer styles.deinit();
-    var reference_styles = try table_style_profile.parseAlloc(a, "a.extiw{color:#3366cc}"); defer reference_styles.deinit();
+    var reference_styles = try table_style_profile.parseAlloc(a, "a{color:#bf3c2c}a.extiw{color:#3366cc}"); defer reference_styles.deinit();
     const root: table_style_profile.TextElement = .{ .tag = "div", .classes = "mw-parser-output" };
     const scope: table_style_profile.BoundedTextClassScope = .{ .root_tag = "div", .root_classes = "mw-parser-output",
         .subtree_classes = "new mw-broken-media mw-file-element extiw", .complete_ancestor_class_superset = "mw-parser-output new mw-broken-media mw-file-element extiw",
         .page_styles = &styles, .page_style_root = &root };
     for ([_][]const u8{ "un peluche", "Il ''Deutsche Meisterschale'' o semplicemente \"'''Meisterschale'''\"",
-        "una bella mora [[Wikispecies:Demi Moore|Demi Moore]]" }, 0..) |label, ordinal| {
+        "una bella mora [[Wikispecies:Demi Moore|Demi Moore]]", "[[elektrownia]] [[jądrowa]] w Czarnobylu." }, 0..) |label, ordinal| {
         const source = try std.mem.concat(a, u8, &.{ "[[File:Missing.png|thumb|", label, "]]" });
         const caption = source["[[File:Missing.png|thumb|".len..source.len - 2];
         var nodes: std.ArrayList(table_style_profile.FigureObservedNode) = .empty;
@@ -117650,6 +117758,14 @@ test "observed Missing plain quote and remote captions preserve whole caption ac
         });
         if (ordinal == 2) try nodes.append(a, .{ .tag = "a", .parent = 6, .attributes = &.{
             .{ .name = "class", .value = "extiw" }, .{ .name = "href", .value = "https://species.wikimedia.org/wiki/Demi_Moore" } }, .has_text = true });
+        if (ordinal == 3) try nodes.appendSlice(a, &.{
+            .{ .tag = "a", .parent = 6, .has_text = true, .attributes = &.{
+                .{ .name = "class", .value = "new" }, .{ .name = "title", .value = "elektrownia" },
+                .{ .name = "href", .value = "/w/index.php?title=elektrownia&action=edit&redlink=1" } } },
+            .{ .tag = "a", .parent = 6, .has_text = true, .attributes = &.{
+                .{ .name = "class", .value = "new" }, .{ .name = "title", .value = "jądrowa" },
+                .{ .name = "href", .value = "/w/index.php?title=j%C4%85drowa&action=edit&redlink=1" } } },
+        });
         const context: table_style_profile.FigureObservedContext = .{ .styles = &styles, .nodes = nodes.items,
             .root = 2, .frame = 3, .anchor = 4, .media = 5, .caption = 6, .media_kind = .missing };
         var sizing = FigureProducerTest.sizing_source;
@@ -117668,6 +117784,20 @@ test "observed Missing plain quote and remote captions preserve whole caption ac
         try std.testing.expectEqualStrings(MissingFigureProducerTest.href, prepared.value.content.missing.label.target);
         try std.testing.expectEqual(@as(f32, 100), prepared.value.content.missing.width.value);
         actual.observed_figure_caption = prepared.observed_caption; actual.figure_caption_depth = 1;
+        if (ordinal == 3) {
+            const captured = prepared.observed_caption.?.preflight.?.captured_input orelse return error.TestUnexpectedResult;
+            try std.testing.expect(captured.ptr == caption.ptr and captured.len == caption.len);
+            const body_copy = try a.dupe(u8, caption);
+            const owner_before = actual.body_missing;
+            const previous_copy = actual.plain_body_source_copy;
+            defer actual.body_missing = owner_before;
+            defer actual.plain_body_source_copy = previous_copy;
+            actual.body_missing = MissingText.untracked(caption);
+            actual.plain_body_source_copy = .{ .copied = body_copy, .original = caption };
+            try std.testing.expect(actual.observedCaptionPagePreflightCovered(MissingText.untracked(body_copy), prepared.caption_style));
+            actual.body_missing = null;
+            try std.testing.expect(!actual.observedCaptionPagePreflightCovered(MissingText.untracked(body_copy), prepared.caption_style));
+        }
         try std.testing.expect(actual.observedCaptionPagePreflightCovered(MissingText.untracked(caption), prepared.caption_style));
         if (ordinal == 0) {
             const held_session = actual.observed_figure_caption.?;
@@ -117717,7 +117847,7 @@ test "observed Missing plain quote and remote captions preserve whole caption ac
         try CenteredImageTest.equivalent(a, &actual, blocks, &reference, expected);
         try std.testing.expect(!actual.fallbacks.unresolved_table_style and !actual.fallbacks.unsupported_element);
         const session = actual.observed_figure_caption.?;
-        try std.testing.expectEqual(@as(usize, if (ordinal == 2) 1 else 0), session.links.len);
+        try std.testing.expectEqual(@as(usize, if (ordinal == 3) 2 else if (ordinal == 2) 1 else 0), session.links.len);
         for (session.links) |item| try std.testing.expect(item.seen);
         try std.testing.expectError(error.UncompiledPresentation, actual.prepareObservedMissingFigure(choice, parent,
             MissingText.untracked(try a.dupe(u8, source)), false, observation));
@@ -144491,6 +144621,39 @@ test "observed fixed atom callback emits only the exact agreeing owner and leave
         fixture.tracked.bytes[fixture.pair.end..].ptr);
     try std.testing.expect(fixture.renderer.context.figure_sizing.?.resolve_authored_element_style_fn == null);
     try presentation_types.validateInlineBoxGroupTree(owner, 0, 0);
+}
+
+test "GD and KY localized summaries preserve heading and linked caption ownership" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const F = Renderer.LocalizedSummary;
+    for ([_][]const u8{
+        F.gd_owner ++ F.gd_title ++ "<h4>Co-fhaclan</h4></div>" ++ F.gd_body ++ "\n* ''scoticus''\n</div></div>",
+        F.ky_owner ++ F.ky_title ++ "китеп сөзүнүн [[жөндөлүш|жөндөлүшү]]</div>" ++ F.ky_body ++ "\n* [[китеп]]\n</div></div>",
+        F.ky_related_owner ++ F.ky_related_title ++ "Жакын тектеш сөздөрү</div>" ++ F.ky_related_body ++ "\n* [[китепче]]\n</div></div>",
+    }, 0..) |source, i| {
+        var ns = try FigureProducerTest.namespaces(a, true);
+        ns.wiki = if (i == 0) "gdwiktionary" else "kywiktionary";
+        ns.content_language = if (i == 0) "gd" else "ky";
+        ns.dump_date = "20261001";
+        ns.table_caption_disclosure_labels = .{ .expand_label = if (i == 0) "Leudaich" else "жаюу", .collapse_label = if (i == 0) "Co-theannaich" else "түрүү" };
+        var r: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+        const blocks = try r.renderBody(source);
+        const box = blocks[blocks.len - 1].container.?;
+        const policy = box.disclosure.?;
+        try std.testing.expect(policy.initially_collapsed);
+        try std.testing.expectEqualStrings(ns.table_caption_disclosure_labels.?.expand_label, policy.expand_label);
+        try std.testing.expectEqualStrings(ns.table_caption_disclosure_labels.?.collapse_label, policy.collapse_label);
+        if (i == 0) {
+            try std.testing.expect(blocks.len == 2 and blocks[0].kind == .heading and blocks[0].level == 4);
+            try std.testing.expectEqual(@as(u32, 0), policy.content_index);
+        } else {
+            try std.testing.expect(blocks.len == 1 and policy.content_index > 0);
+            try std.testing.expect(box.style.width.?.length.value == (if (i == 1) @as(f32, 65) else 100));
+        }
+        try FigureProducerTest.roundtrip(a, &r, blocks);
+    }
 }
 
 test "GD and NAH localized summaries require edition messages and isolate the controlled child" {
