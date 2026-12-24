@@ -49,12 +49,25 @@ internal class NativeClippedAbsoluteGeometry private constructor(
             clippedAbsoluteLocation = location)
     }
     override val positionedGroups: List<NativePositionedGroup> by lazy {
-        inner.positionedGroups.map { group ->
+        val swatches = located.mapNotNull { item ->
+            val format = item.occurrence.format
+            val swatch = format.owner.span.clippedAbsolute?.swatch ?: return@mapNotNull null
+            val box = item.location.bounds
+            val content = RectF(box).apply { inset(format.border, format.border) }
+            val edge = Paint().apply { color = android.graphics.Color.parseColor(swatch.borderColor) }
+            val fill = Paint().apply { color = android.graphics.Color.parseColor(swatch.fill) }
+            NativePositionedGroup(listOf(box), emptySet(), item.occurrence.start, paint = { canvas ->
+                canvas.drawRect(box, edge)
+                canvas.drawRect(content, fill)
+            })
+        }
+        val textGroups = inner.positionedGroups.map { group ->
             val offset = map.toSource(group.sourceOffset, NativeClippedSourceAffinity.After)
             group.copy(sourceOffset = offset, nodeIds = nodes.filter {
                 it.start <= offset && offset < it.end && it.clippedAbsoluteLocation == null
             }.map { it.id }.toSet())
         }
+        if (swatches.isEmpty()) textGroups else (textGroups + swatches).sortedBy { it.sourceOffset }
     }
     override val ordinaryPaintBounds: List<NativeFloatBounds> get() = if (!hasFlow) emptyList()
         else inner.ordinaryPaintBounds + listOfNotNull(decorationBounds(this))
@@ -263,6 +276,21 @@ internal class NativeClippedAbsoluteGeometry private constructor(
             val located = projection.occurrences.map { occurrence ->
                 val scope = occurrence.format.coordinateScope ?: throw UnsupportedFloatLayout(
                     "Clipped absolute containing-block coordinate owner is unavailable")
+                val model = checkNotNull(occurrence.format.owner.span.clippedAbsolute)
+                if (model.swatch != null) {
+                    // Use the actual caret and line top without inserting a glyph.
+                    val offset = projection.map.toVisual(occurrence.start)
+                    val line = inner.nativeLineAt(offset)
+                    val rtl = model.staticParentDirection == BidiResolvedDirection.Rtl
+                    if ((inner.nativeRubyLineDirection(line) < 0) != rtl)
+                        throw UnsupportedFloatLayout("Swatch parent direction differs from its paragraph")
+                    val format = occurrence.format
+                    val left = inner.caretRect(offset).left - if (rtl) format.width else 0f
+                    val top = inner.nativeRubyLineTop(line)
+                    val box = RectF(left, top, left + format.width, top + format.height)
+                    nativeClippedCoordinates(box.left, box.top, box.right, box.bottom)
+                    return@map Located(occurrence, line, NativeClippedAbsoluteSemanticLocation(box, coordinateScope = scope))
+                }
                 val input = projection.hypothetical(occurrence)
                 val visualStart = projection.map.toVisual(input.originalParagraphStart)
                 val visualEnd = projection.map.toVisual(input.originalParagraphEnd)

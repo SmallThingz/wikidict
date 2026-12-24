@@ -16,7 +16,7 @@ internal data class NativeClippedAbsoluteMargins(val top: Float, val right: Floa
 
 internal class NativeClippedAbsoluteFormat(val owner: NativeClippedAbsoluteOwner,
     val width: Float, val height: Float, val margins: NativeClippedAbsoluteMargins,
-    val coordinateScope: NativeClippedAbsoluteCoordinateScope? = null) {
+    val coordinateScope: NativeClippedAbsoluteCoordinateScope? = null, val border: Float = 0f) {
     init {
         nativeClippedCoordinates(width, height)
         if (width < 0f || height < 0f) throw UnsupportedFloatLayout("Clipped absolute dimensions are negative")
@@ -52,7 +52,7 @@ internal class NativeClippedVisibleMetricMarker(val key: NativeClippedVisibleMet
 /** Public source bytes never enter the private visual buffer for a clipped owner. */
 internal class NativeClippedAbsoluteProjection private constructor(val source: Spanned,
     val occurrences: List<NativeClippedAbsoluteOccurrence>, private val prepared: List<Prepared>) {
-    val map = NativeClippedSourceMap(source.toString(), occurrences.map { NativeClippedSourceRange(it.start, it.end) })
+    val map = NativeClippedSourceMap(source.toString(), occurrences.filter { it.start < it.end }.map { NativeClippedSourceRange(it.start, it.end) })
     private val sourceParagraphStarts = listOf(0) + map.source.indices.filter { map.source[it] == '\n' }.map { it + 1 }
     private fun paragraphStart(offset: Int): Int {
         val found = sourceParagraphStarts.binarySearch(offset)
@@ -161,7 +161,7 @@ internal class NativeClippedAbsoluteProjection private constructor(val source: S
             ?: throw UnsupportedFloatLayout("Clipped hypothetical occurrence is not owned by this source")
         val first = paragraph.start
         val last = paragraph.end - if (paragraph.end > first && source[paragraph.end - 1] == '\n') 1 else 0
-        val removed = paragraphOwners.getValue(first).filter { it !== occurrence }
+        val removed = paragraphOwners.getValue(first).filter { it !== occurrence && it.start < it.end }
         val localMap = NativeClippedSourceMap(source.subSequence(first, last).toString(),
             removed.map { NativeClippedSourceRange(it.start - first, it.end - first) })
         val target = SpannableString(localMap.visual)
@@ -303,7 +303,8 @@ internal class NativeClippedAbsoluteProjection private constructor(val source: S
                     val declaring = value.groups[range.path]
                     val format = declaring?.clippedAbsolute
                         ?: throw UnsupportedFloatLayout("Clipped absolute declaring geometry is unavailable")
-                    if (format.owner.span !== range.span || format.owner.path != range.path || range.start == range.end)
+                    if (format.owner.span !== range.span || format.owner.path != range.path ||
+                        (range.start == range.end) != (range.span?.clippedAbsolute?.swatch != null))
                         throw UnsupportedFloatLayout("Clipped absolute declaring occurrence changed")
                     occurrences += NativeClippedAbsoluteOccurrence(item.start + range.start, item.start + range.end, format,
                         checkNotNull(declaring), value.parentScript)

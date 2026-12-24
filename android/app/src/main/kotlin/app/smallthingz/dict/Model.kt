@@ -88,6 +88,9 @@ data class Span(
             PresentationSpanVisitor { _, _ -> }.spans(listOf(this))
         }
         clippedAbsolute?.let {
+            if (it.swatch != null) require(copy(clippedAbsolute = null) == Span("text", "")) {
+                "A color swatch cannot carry text attributes or actions"
+            }
             require(text.isEmpty() && trail.isEmpty() && image == null && ruby == null &&
                 inlinePaddingGroup == null && inlineActionGroup == null && inlineBoxGroup == null && validRubyChild(this)) {
                 "Invalid clipped absolute inline owner"
@@ -300,13 +303,28 @@ private class CitationNavigationValidation {
 }
 
 /** An authored empty clip keeps its source body and static-position box, never a text spacer. */
+data class AbsoluteSwatch(val fill: String, val borderColor: String, val borderWidth: StyleLength) {
+    init {
+        require(Regex("#[0-9a-f]{6}").matches(fill) && Regex("#[0-9a-f]{6}").matches(borderColor))
+        require(borderWidth.unit == StyleLengthUnit.Px && borderWidth.value > 0f)
+    }
+}
+
 data class ClippedAbsoluteInline(val width: StyleLength, val height: StyleLength,
-    val margin: ContainerMargins, val children: List<Span>, val staticParentDirection: BidiResolvedDirection) {
+    val margin: ContainerMargins, val children: List<Span>, val staticParentDirection: BidiResolvedDirection,
+    val swatch: AbsoluteSwatch? = null) {
     init {
         require(listOf(margin.top, margin.right, margin.bottom, margin.left).all { it is ContainerMargin.Length }) {
             "Clipped absolute margins must be definite lengths"
         }
-        require(children.isNotEmpty()) { "Clipped absolute inline requires a child" }
+        if (swatch == null) require(children.isNotEmpty()) { "Clipped absolute inline requires a child" }
+        else {
+            require(children.isEmpty() && listOf(width, height).all { it.unit == StyleLengthUnit.Px && it.value > 0f })
+            require(listOf(margin.top, margin.right, margin.bottom, margin.left).all {
+                val length = (it as ContainerMargin.Length).value
+                length.unit == StyleLengthUnit.Px && length.value == 0f
+            })
+        }
         PresentationSpanVisitor { _, _ -> }.clippedAbsolute(this)
     }
 }
@@ -1737,6 +1755,10 @@ internal class PresentationSpanVisitor(private val visit: (List<Span>, Boolean) 
     fun clippedAbsolute(value: ClippedAbsoluteInline, contentDepth: Int = 0, actionOwner: Span? = null) {
         require(!clippedNonstaticAncestor) { "Clipped absolute inline requires static ancestry to the Entry root" }
         val depth = descend(contentDepth)
+        if (value.swatch != null) {
+            require(actionOwner == null)
+            return
+        }
         val before = actualTextLeaves
         spanList(value.children, false, depth, display = false, rubyChild = false, clippedChild = true,
             actionOwner = actionOwner)

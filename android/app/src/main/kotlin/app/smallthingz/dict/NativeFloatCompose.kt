@@ -880,9 +880,11 @@ internal fun prepareNativeFloatText(
                         ?: throw UnsupportedFloatLayout("Clipped absolute margin is not definite")
                     return pixels(signed.value, signed.unit)
                 }
-                NativeClippedAbsoluteFormat(clippedOwners.getValue(path), length(model.width), length(model.height),
+                val border = model.swatch?.let { length(it.borderWidth) } ?: 0f
+                NativeClippedAbsoluteFormat(clippedOwners.getValue(path),
+                    length(model.width) + 2 * border, length(model.height) + 2 * border,
                     NativeClippedAbsoluteMargins(margin(model.margin.top), margin(model.margin.right),
-                        margin(model.margin.bottom), margin(model.margin.left)), scope)
+                        margin(model.margin.bottom), margin(model.margin.left)), scope, border)
             }
             val annotationMargins = range.annotation?.margins?.let {
                 nativeRubyAnnotationMargins(it, paint.textSize, density.density)

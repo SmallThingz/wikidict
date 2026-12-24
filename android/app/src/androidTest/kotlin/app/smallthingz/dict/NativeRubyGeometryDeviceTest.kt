@@ -4649,14 +4649,14 @@ class NativeRubyGeometryDeviceTest {
             val formats = ranges.associate { range -> range.path to NativeRubyGroupFormat(root,
                 TextDirectionHeuristics.LTR, NativeLineHeightPolicy.Pixels(24f),
                 clippedAbsolute = NativeClippedAbsoluteFormat(NativeClippedAbsoluteOwner(checkNotNull(range.span), range.path),
-                    boxWidth, boxHeight, margins, scope)) }
-            val actions = ranges.mapIndexed { index, range ->
+                    boxWidth, boxHeight, margins, scope, range.span?.clippedAbsolute?.swatch?.borderWidth?.value ?: 0f)) }
+            val actions = ranges.filter { it.start < it.end }.mapIndexed { index, range ->
                 Triple(range.start, range.end, { hit += "original-$index" })
             }
             val source: Spanned = SpannedString(SpannableString(projection.text).apply {
                 setSpan(NativeRunLineMetrics(NativePrimaryFontMetrics.from(root), NativeLineHeightPolicy.Pixels(24f), strut = true),
                     0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                ranges.forEach { range ->
+                ranges.filter { it.start < it.end }.forEach { range ->
                     setSpan(SourcePaint(root), range.start, range.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     setSpan(NativeAuthoredInlineMetrics(NativePrimaryFontMetrics.from(root), NativeLineHeightPolicy.Pixels(500f)),
                         range.start, range.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -4688,6 +4688,27 @@ class NativeRubyGeometryDeviceTest {
             return NativeFloatGeometry.build(source, root, width, emptyList(), includeFontPadding = false,
                 textDirection = if (rtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.LTR)
         }
+        val zero = ContainerMargin.Length(StyleLength(StyleLengthUnit.Px, 0f))
+        val patch = Span("text", "", clippedAbsolute = ClippedAbsoluteInline(
+            StyleLength(StyleLengthUnit.Px, 12f), StyleLength(StyleLengthUnit.Px, 9f),
+            ContainerMargins(zero, zero, zero, zero), emptyList(), BidiResolvedDirection.Ltr,
+            AbsoluteSwatch("#c60800", "#000000", StyleLength(StyleLengthUnit.Px, 1f))))
+        val painted = Prepared(listOf(Span("text", "red"), patch),
+            NativeClippedAbsoluteMargins(0f, 0f, 0f, 0f), 14f, 11f).build(400)
+        val unpainted = ordinary("red", 400)
+        assertEquals("red", painted.text.toString())
+        assertEquals(unpainted.height, painted.height)
+        assertTrue(painted.nodes.isEmpty())
+        val paintBox = painted.positionedGroups.single().bounds.single()
+        assertEquals(14f, paintBox.width(), .01f)
+        assertEquals(11f, paintBox.height(), .01f)
+        assertEquals(unpainted.caretRect(3).left, paintBox.left, .01f)
+        val pixels = android.graphics.Bitmap.createBitmap(400, 60, android.graphics.Bitmap.Config.ARGB_8888)
+        try {
+            painted.paint(android.graphics.Canvas(pixels))
+            assertEquals(0xffc60800.toInt(), pixels.getPixel(paintBox.centerX().toInt(), paintBox.centerY().toInt()))
+            assertEquals(0xff000000.toInt(), pixels.getPixel(paintBox.centerX().toInt(), paintBox.top.toInt()))
+        } finally { pixels.recycle() }
         val mixed = Prepared(listOf(Span(kind = "text", text = "A"), clipped, Span(kind = "text", text = "B")))
         val wide = 400
         val geometry = mixed.build(wide)

@@ -476,7 +476,11 @@ object BlobDecoder {
             require(!atomicDeclared || inlineBoxGroup != null) { "Atomic layout requires its same-owner inline box" }
             val citationMarker = if (citationNavigation && presence()) citationMarker() else null
             val audioControl = if (audioControls && presence()) audioControl() else null
-            val clippedAbsolute = if (clippedAbsolutes && presence()) clippedAbsolute() else null
+            val clippedAbsolute = if (!clippedAbsolutes) null else when (val marker = byte()) {
+                0 -> null
+                1, 2 -> clippedAbsolute(marker)
+                else -> throw IllegalArgumentException("Invalid absolute inline marker")
+            }
             val create = if (pageCreation && presence()) {
                 require(!citationBacklink && (rawScale == null || tooltips && fontScale == null)) {
                     "Invalid page creation span owner"
@@ -551,7 +555,7 @@ object BlobDecoder {
             remainingItems--
             ReferenceBacklink.withPolicies(occurrence, span(citationBacklink = true)).also { hasCitationNavigation = true }
         }
-        private fun clippedAbsolute(): ClippedAbsoluteInline = content {
+        private fun clippedAbsolute(marker: Int): ClippedAbsoluteInline = content {
             require(buffer.remaining() >= 35) { "Truncated clipped absolute inline" }
             val staticParentDirection = when (byte()) {
                 1 -> BidiResolvedDirection.Ltr
@@ -560,9 +564,15 @@ object BlobDecoder {
             }
             val width = styleLength()
             val height = styleLength()
-            val margin = ContainerMargins(ContainerMargin.Length(containerMarginLength()), ContainerMargin.Length(containerMarginLength()),
-                ContainerMargin.Length(containerMarginLength()), ContainerMargin.Length(containerMarginLength()))
-            ClippedAbsoluteInline(width, height, margin, spans(), staticParentDirection).also { hasClippedAbsolute = true }
+            val result = if (marker == 2) {
+                val zero = ContainerMargin.Length(StyleLength(StyleLengthUnit.Px, 0f))
+                val swatch = AbsoluteSwatch(string(), string(), styleLength())
+                ClippedAbsoluteInline(width, height, ContainerMargins(zero, zero, zero, zero), emptyList(), staticParentDirection, swatch)
+            } else {
+                fun edge() = ContainerMargin.Length(containerMarginLength())
+                ClippedAbsoluteInline(width, height, ContainerMargins(edge(), edge(), edge(), edge()), spans(), staticParentDirection)
+            }
+            result.also { hasClippedAbsolute = true }
         }
         private fun imageOccurrenceLayout(): InlineImageOccurrenceLayout {
             require(imageOccurrences && remainingItems > 0 && buffer.remaining() >= 20) {
