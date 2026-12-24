@@ -7045,7 +7045,8 @@ fn staticInlineEdgeWhitespace(cp: u21) bool {
 // A run of nonbreaking spaces in a square swatch has measured advance even
 // though its glyphs have no ink. It has no collapsible edge to transfer.
 fn staticInlineNonbreakingSwatch(span: Span, group: presentation_types.InlineBoxGroup(Span)) bool {
-    if (span.kind != .text or span.target.len != 0 or span.background == null or
+    // A transparent interior still advances and paints the same four borders.
+    if (span.kind != .text or span.target.len != 0 or
         group.radius != null or group.overlays.len != 0 or group.spans.len != 1) return false;
     const child = group.spans[0];
     if (child.kind != .text or child.target.len != 0 or child.text.len == 0) return false;
@@ -7637,6 +7638,12 @@ test "plain square nonbreaking swatch keeps its source next to an independent la
     var run = [_]Span{ .{ .text = "", .background = "#ffffff", .inline_box_group = &group }, .{ .text = " " },
         .{ .kind = .link, .text = "white", .target = "white#Енглески", .language = "en" } };
     try validateInlineBoxParagraph(&run);
+    run[0].background = null;
+    child[0].background = null;
+    try validateInlineBoxParagraph(&run);
+    try std.testing.expect(run[0].background == null and child[0].background == null);
+    run[0].background = "#ffffff";
+    child[0].background = "#ffffff";
     for ([_][]const u8{ "", " ", "\u{a0} ", " \u{a0}", "\u{2007}", "\u{a0}X", "X\u{a0}" }) |invalid| {
         child[0].text = invalid;
         try std.testing.expectError(error.UncompiledPresentation, validateInlineBoxParagraph(&run));
@@ -14460,6 +14467,7 @@ pub const Renderer = struct {
         root: *const NativeInlineMotionRoot,
         epoch: u64,
         bullet_box: ?BulletBoxSource = null,
+        empty_prefix_copy: ?*const QuoteSourceMap = null,
         operation: *const OrdinaryBulletLink,
         map: *const QuoteSourceMap,
         original: MissingText,
@@ -15193,6 +15201,22 @@ pub const Renderer = struct {
         return prefix;
     }
 
+    // Later misnested citation markup can reallocate an otherwise unchanged
+    // definition prefix. Authenticate the entire italic wrapper through both
+    // normalizers. Reopened tags and generated markup cannot issue a copy.
+    fn copiedEmptyDefinitionPrefix(self: *const Renderer, tracked: MissingText, token: []const u8) bool {
+        const list = self.static_list_quotes orelse return false;
+        const copies = list.empty_prefix_copy orelse return false;
+        if (!QuoteSourceMap.cleanLocal(tracked) or !inlineOverlaySameSourceSlice(copies.original, list.output.bytes) or
+            copies.output.len < token.len + 7 or !starts(copies.output, "<i>") or
+            token.ptr != copies.output[3..].ptr or !starts(copies.output[3 + token.len ..], "</i>")) return false;
+        const prefix = copies.copiedOriginal(copies.output[0 .. token.len + 7]) orelse return false;
+        if (prefix.ptr != list.output.bytes.ptr) return false;
+        const original = self.staticListOriginal(list.output, prefix, true) orelse return false;
+        const body = self.currentStaticListBody() orelse return false;
+        return original.ptr == body.ptr and std.mem.eql(u8, original, prefix);
+    }
+
     fn staticInlineFrameSource(self: *Renderer, tracked: MissingText, at: usize, tag: syntax.Tag, pair: syntax.Pair,
         effective: Style, inherited: Style, depth: usize) Error!bool
     {
@@ -15317,7 +15341,9 @@ pub const Renderer = struct {
         trace_stage = "source_tracked";
         const source = frame.tracked orelse return error.UncompiledPresentation;
         trace_stage = "source_scope";
-        if (((tracked.unknown or source.unknown) and example == null and self.staticListOriginal(tracked, token, false) == null and
+        const copied_empty = tag.end == pair.inner_end and htmlNestedAttributes(tag.attrs, &.{"style"}) and
+            self.copiedEmptyDefinitionPrefix(tracked, token);
+        if (((tracked.unknown or source.unknown) and !copied_empty and example == null and self.staticListOriginal(tracked, token, false) == null and
             !self.standaloneExamplePaint(token)) or
             source.bytes.ptr != frame.source.ptr or source.bytes.len != frame.source.len or
             !noLiParentSourceRange(tracked, token) or !noLiParentSourceRange(source, token) or depth >= max_depth or
@@ -15416,7 +15442,7 @@ pub const Renderer = struct {
         // original empty placeholder on a proved list line. Use the same
         // ownership witness as source_scope and retain the neutrality check.
         const empty_owner = empty_example or (body.len == 0 and htmlNestedAttributes(tag.attrs, &.{"style"}));
-        if (empty_owner and ((!tracked.unknown and !source.unknown) or
+        if (empty_owner and (copied_empty or (!tracked.unknown and !source.unknown) or
             (if (self.staticListOriginal(tracked, token, true)) |original| std.mem.eql(u8, original, token) else false)) and
             staticEmptyFrameCanOmit(emitted, interval, omission_style, inherited)) {
             self.spans.items.len = before;
@@ -16559,7 +16585,7 @@ pub const Renderer = struct {
     {
         const spans = self.spans.items;
         if (!box.static_decoration or box.cursor != null or spans.len == 0 or
-            style.kind != .text or style.target.len != 0 or style.background == null or
+            style.kind != .text or style.target.len != 0 or
             self.currentAuthoredSwatchRange(tracked, body, style.native_inline_motion) == null) return false;
         const group: presentation_types.InlineBoxGroup(Span) = .{ .padding = box.padding, .border = box.border,
             .radius = box.radius, .spans = spans[0..1] };
@@ -20041,6 +20067,12 @@ pub const Renderer = struct {
         if (hsb) return .{ .ctx = null, .get = languageCaptionThumbnailAttribute };
         return .{ .ctx = null, .get = defaultThumbnailAttribute };
     }
+    // A complete File on the first physical line has no authored ancestor.
+    // Require the live operation at offset zero, never a later equal spelling.
+    fn leadingGaelicThumbnail(page: []const u8, token: []const u8) bool {
+        return token.ptr == page.ptr and starts(token, "[[Faidhle:") and
+            uniqueStandaloneThumbnail(page, token);
+    }
     fn centeredCellThumbnail(page: []const u8, token: []const u8) bool {
         if (std.mem.indexOfAny(u8, token, "=&{}\r\n") != null) return false;
         var iterator: ir.InlineIterator = .{ .input = token, .renderer_boundaries = true };
@@ -21667,6 +21699,33 @@ pub const Renderer = struct {
         const caption_tags: ?[]const []const u8 = if (no_list_nodes and !self.figure_implicit_list_context and !self.html_list_item_flow and figureCaptionInlineNodes(choice.caption))
             &.{ "span", "b", "i", "strong", "em", "a", "p", "br", "small", "sup" } else null;
         var resolved_choice = choice;
+        // The initial unclassified fragment can precede the Gaelic language
+        // heading. Its following infobox markup cannot enclose the very first
+        // File. Bind the operation to the current Writer page and the exact
+        // dated image provider before projecting its ancestor inventory.
+        if (self.content_root == .unknown and parent.text_element == null and !self.in_reference and
+            self.typed_table_depth == 0 and !self.figure_implicit_list_context and nativeSourceClassClean(tracked) and
+            choice.format == .thumbnail and choice.content == .image and choice.content.image.static_poster == null)
+        leading: {
+            const ns = self.context.namespace_catalog orelse break :leading;
+            if (!std.mem.eql(u8, ns.wiki, "gdwiktionary") or !std.mem.eql(u8, ns.content_language, "gd") or
+                !std.mem.eql(u8, ns.dump_date, "20261001")) break :leading;
+            const provider = self.context.figure_sizing orelse break :leading;
+            const file = provider.default_thumbnail_file_fn orelse break :leading;
+            const page = provider.default_thumbnail_page orelse break :leading;
+            const fragment = self.heading_source orelse break :leading;
+            const anchor = choice.default_anchor_token orelse break :leading;
+            if (!inlineOverlaySameSourceSlice(anchor, tracked.bytes)) break :leading;
+            const copied = if (self.selected_thumbnail_quote_source) |map| map.copiedOriginal(anchor) orelse anchor else anchor;
+            const body = self.body_missing orelse break :leading;
+            const original = self.wikiCellCurrentBodyRange(body, copied) orelse break :leading;
+            // Later external links and references may change fragment size.
+            // Compare the full first physical operation in all three domains.
+            if (!leadingGaelicThumbnail(body.bytes, original) or !starts(fragment, original) or !starts(page, original) or
+                !uniqueStandaloneThumbnail(fragment, original) or !uniqueStandaloneThumbnail(page, original) or
+                !try file(provider.ctx, self.a, choice.file)) break :leading;
+            resolved_choice.script_classes = .{ .classes = native_source_root_class_tokens, .ids = "" };
+        }
         if (self.figure_script_range) |range| script: {
             if (self.content_root != .unknown or parent.text_element != null or self.in_reference or
                 choice.content != .image or choice.format != .thumbnail or choice.content.image.static_poster != null or
@@ -43641,8 +43700,22 @@ pub const Renderer = struct {
         const page_quotes = self.page_style_quote_source;
         const observed_input = if (page_quotes) |held| held.html_copies == null and
             inlineOverlaySameSourceSlice(held.map.output, source.bytes) and QuoteSourceMap.cleanLocal(source) else false;
-        const copy_sink: ?*QuoteSourceMap = if (observed_input or self.nativeHtmlCopyInputCurrent(source, quotes, input_domain)) &copies else null;
+        const list_prefix = if (self.static_list_quotes) |held|
+            depth == 0 and held.empty_prefix_copy == null and held.operation == self.static_list_item and
+            source.unknown and QuoteSourceMap.cleanLocal(source) and starts(source.bytes, "<i><span ") and
+            inlineOverlaySameSourceSlice(held.output.bytes, source.bytes) else false;
+        const copy_sink: ?*QuoteSourceMap = if (list_prefix or observed_input or self.nativeHtmlCopyInputCurrent(source, quotes, input_domain)) &copies else null;
         const normalized = try normalizeMisnestedHtmlWithBodyLinksAndCopies(self.a, source, depth, recognize_external_links, &links, null, copy_sink);
+        const prior_list = self.static_list_quotes;
+        var repaired_list: StaticListQuotes = undefined;
+        if (list_prefix and links.items.len == 0 and normalized.bytes.ptr != source.bytes.ptr and
+            QuoteSourceMap.cleanLocal(normalized) and inlineOverlaySameSourceSlice(copies.output, normalized.bytes))
+        {
+            repaired_list = prior_list.?.*;
+            repaired_list.empty_prefix_copy = &copies;
+            self.static_list_quotes = &repaired_list;
+        }
+        defer self.static_list_quotes = prior_list;
         // HTML normalization can allocate even when no repair took place.
         // Rebind the live quote coordinates only to this complete unchanged
         // output, never to a searched substring or a reopened link.
@@ -45222,7 +45295,8 @@ pub const Renderer = struct {
                 if (!thumbnail_quote_input) if (self.context.figure_sizing) |provider| {
                     thumbnail_quote_input = provider.default_thumbnail_page != null and provider.default_thumbnail_file_fn != null and
                         std.mem.indexOf(u8, prepared.source.bytes, "|thumb|") != null and
-                        std.mem.indexOf(u8, prepared.source.bytes, "''") != null;
+                        (std.mem.indexOf(u8, prepared.source.bytes, "''") != null or
+                            (starts(prepared.source.bytes, "[[Faidhle:") and starts(provider.default_thumbnail_page.?, prepared.source.bytes)));
                 };
             }
             local_target_quote_live = ordinary and figure_quote_input_live and
@@ -52947,7 +53021,7 @@ pub const Renderer = struct {
         var owned_children = children;
         if (try self.containerHasUnresolvedBlockDefaultsIn(inner_source, children, scoped.text_element)) {
             owned_children = (try self.authoredRuleAnonymousChildren(tag, scoped, inner_source, children)) orelse
-                if (try self.authoredRuleMixedChildren(tag, scoped, inner_source, children)) children else {
+                if (anonymousDivSiblings(tag, inner_source, children) or try self.authoredRuleMixedChildren(tag, scoped, inner_source, children)) children else {
                     self.traceContainerGeometryRefusal(.unresolved_block_margins, inner_source);
                     self.fallbacks.unsupported_element = true;
                     return null;
@@ -53112,6 +53186,36 @@ pub const Renderer = struct {
         for (token.target[1..]) |ch| if (!std.ascii.isAlphanumeric(ch) and ch != '_' and ch != '-' and ch != '.' and ch != ':') return null;
         return .{ .target = token.target, .label = token.text };
     }
+    // In a DIV opened on the same physical line as its leading inline
+    // content, a nested DIV splits the anonymous flow. Neither sibling
+    // starts a new source line, so neither has an authored paragraph box.
+    fn anonymousDivSiblings(tag: syntax.Tag, source: []const u8, children: []const Block) bool {
+        if (!tag.is("div") or children.len != 3 or children[1].kind != .container) return false;
+        const middle = children[1].container orelse return false;
+        if (middle.blocks.len != 1 or middle.blocks[0].kind != .paragraph or
+            middle.blocks[0].style != null or middle.disclosure != null or middle.style.margins == null) return false;
+        inline for (.{ 0, 2 }) |index| {
+            const child = children[index];
+            if (child.kind != .paragraph or child.style != null or child.spans.len == 0 or child.flow != null or
+                child.figure != null or child.container != null or child.rule_style != null or
+                !presentation_types.validBlockStyleContext(.paragraph, child.depth, child.table != null, child.feature != null, child.list_path)) return false;
+            for (child.spans) |span| if (span.kind != .text and span.kind != .link) return false;
+        }
+        if (!starts(source, "[[") or !std.unicode.utf8ValidateSlice(source)) return false;
+        const at = std.mem.indexOfScalar(u8, source, '<') orelse return false;
+        const opening = syntax.tagAt(source, at) orelse return false;
+        if (!opening.is("div") or opening.closing or opening.self_closing or !htmlNestedAttributes(opening.attrs, &.{"style"})) return false;
+        const pair = syntax.matchingTag(source, opening) orelse return false;
+        if (std.mem.indexOfAny(u8, source[opening.end..pair.inner_end], "<>\r\n") != null) return false;
+        const lead = std.mem.trimEnd(u8, source[0..at], "\n");
+        const tail = std.mem.trimEnd(u8, source[pair.end..], "\n");
+        if (at - lead.len > 1 or source.len - pair.end - tail.len > 1 or trim(tail).len == 0 or
+            std.mem.indexOfAny(u8, lead, "{}<>\r\n\x7f") != null or
+            std.mem.indexOfAny(u8, tail, "[]{}<>|&'\r\n\x7f") != null) return false;
+        return std.mem.eql(u8, trim(tail), tail) and children[2].spans.len == 1 and
+            children[2].spans[0].kind == .text and std.mem.eql(u8, children[2].spans[0].text, tail);
+    }
+
     fn authoredRuleAnonymousChildren(self: *Renderer, tag: syntax.Tag, scoped: Style,
         inner_source: []const u8, children: []const Block) Error!?[]const Block
     {
@@ -54692,6 +54796,37 @@ pub const Renderer = struct {
         notice_icon: ?[]const u8 = null,
     };
 
+    // In the HTML notice's image-only TD the leading newline and indentation
+    // are collapsible cell whitespace. Keep the borrowed token and all of
+    // its directives for the ordinary File or ImageMap parser.
+    fn noticeImageCell(self: *Renderer, tag: syntax.Tag, body: []const u8) Error![]const u8 {
+        if (!tag.is("td") or !std.mem.eql(u8, trim(tag.attrs), "class=\"mbox-image\"") or
+            !starts(body, "\n  ") or self.parsed_pre or self.pre_block or self.figure_caption_depth != 0) return body;
+        const token = body[3..];
+        const header = if (starts(token, "<imagemap>\n")) map: {
+            const open = syntax.tagAt(token, 0) orelse return body;
+            const pair = syntax.matchingTag(token, open) orelse return body;
+            if (pair.end != token.len or pair.inner_end <= open.end + 1) return body;
+            const inner = token[open.end + 1 .. pair.inner_end];
+            break :map trim(inner[0 .. std.mem.indexOfScalar(u8, inner, '\n') orelse return body]);
+        } else if (starts(token, "[[")) file: {
+            const pair = syntax.balanced(token, 0) orelse return body;
+            if (pair.end != token.len or !std.mem.endsWith(u8, token, "]]")) return body;
+            break :file token[2 .. token.len - 2];
+        } else return body;
+        const pipe = std.mem.indexOfScalar(u8, header, '|') orelse return body;
+        const file = header[0..pipe];
+        const width = header[pipe + 1 ..];
+        if (std.mem.indexOfAny(u8, file, "[]{}<>\r\n&") != null or self.namespaceOfTarget(file) != 6 or
+            !std.ascii.endsWithIgnoreCase(file, ".svg") or width.len < 3 or width.len > 6 or width[0] == '0' or
+            !std.mem.endsWith(u8, width, "px")) return body;
+        for (width[0 .. width.len - 2]) |byte| if (!std.ascii.isDigit(byte)) return body;
+        if (self.body_missing) |parent| {
+            const local = try self.missingSliceWithHeadingSource(parent, body);
+            if (!noLiParentSourceRange(local, body)) return body;
+        }
+        return token;
+    }
     fn appendHtmlRowCell(self: *Renderer, cells: *std.ArrayList(Cell), cell_tag: syntax.Tag,
         body: []const u8, row: HtmlCellRow, nested_grid: ?HtmlNestedGrid) Error!void
     {
@@ -54781,7 +54916,7 @@ pub const Renderer = struct {
                 const previous_han_cell_depth = self.linked_han_cell_depth;
                 self.linked_han_cell_depth = self.typed_table_depth;
                 defer self.linked_han_cell_depth = previous_han_cell_depth;
-                break :scoped try self.cellSpansWithLanguageDirection(body, cell_style, &cell_blocks, self.body_formatting_attributes.text_align);
+                break :scoped try self.cellSpansWithLanguageDirection(try self.noticeImageCell(cell_tag, body), cell_style, &cell_blocks, self.body_formatting_attributes.text_align);
             },
             .background = resolved_cell.background,
             .style = resolved_cell.style,
@@ -57588,6 +57723,31 @@ test "quoted definition paint retains repeated bold examples inside generated it
     };
     try std.testing.expectEqual(@as(usize, 2), count);
     try FigureProducerTest.roundtrip(a, &renderer, blocks);
+}
+
+test "empty definition paint before repaired citation requires a copied neutral prefix" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{ "", "padding-left:1px;" }, 0..) |extra, n| {
+        const line = try std.mem.concat(a, u8, &.{ "# <i><span style=\"background-color:#BBEEEE;", extra,
+            "\"></span></i> китоб <span> ''<span class=\"citation-source\"> ''</span></span>" });
+        const source: MissingText = .{ .bytes = line, .unknown = true };
+        var renderer: Renderer = .{ .a = a, .context = .{ .title = "китоб" }, .content_root = .parser_output, .native_body_language = "tg" };
+        var host: NativeArticleHost = .{ .renderer = &renderer, .source = source, .title = "китоб", .language_code = "tg",
+            .active_source = source, .active_snapshot = NativeArticleHost.snapshot(source),
+            .active_whole_page = true, .native_paragraph_css_subjects = true };
+        renderer.native_article_host = &host;
+        if (n == 1) {
+            try std.testing.expectError(error.UncompiledPresentation, renderer.renderBodyWithHeadingOffsets(source));
+            continue;
+        }
+        const blocks = try renderer.renderBodyWithHeadingOffsets(source);
+        try std.testing.expectEqual(@as(usize, 1), blocks.len);
+        try std.testing.expectEqualStrings("китоб", trim(try plainText(a, blocks[0].spans)));
+        try std.testing.expect(!blocks[0].spans[0].flags.italic and renderer.static_list_quotes == null);
+        try FigureProducerTest.roundtrip(a, &renderer, blocks);
+    }
 }
 
 test "empty definition paint after unrelated missing dependencies preserves italic scope and rejects padding" {
@@ -94164,6 +94324,30 @@ test "wiki cell attribute boundary keeps complete multiline strip regions opaque
     try std.testing.expectEqualStrings(ordinary_link, (try r.cellContent(ordinary_link)).text);
 }
 
+test "indented HTML notice image and image map keep original width and action" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const open = "<td class=\"mbox-image\">";
+    const prefix = "<table><tr>" ++ open;
+    const suffix = "</td></tr></table>";
+    const map = "<imagemap>\n File:Interrobang.svg|30px \n default [[Wiktionary:Дастурамал|Қоидаҳо]] \n desc none\n</imagemap>";
+    inline for (.{ "[[File:Interrobang.svg|30px]]", map }) |token| {
+        var renderer: Renderer = .{ .a = a, .context = .{} };
+        var reference: Renderer = .{ .a = a, .context = .{} };
+        const actual = try renderer.renderBodyWithMissing(.{ .bytes = prefix ++ "\n  " ++ token ++ suffix, .unknown = true });
+        const expected = try reference.renderBodyWithMissing(.{ .bytes = prefix ++ token ++ suffix, .unknown = true });
+        const stored = try FormattingScopeTest.encode(a, &renderer, actual);
+        try std.testing.expectEqualDeep(try FormattingScopeTest.encode(a, &reference, expected), stored);
+        try std.testing.expectEqual(@as(usize, 1), stored.entry.media.len);
+        try FigureProducerTest.roundtrip(a, &renderer, actual);
+    }
+    var renderer: Renderer = .{ .a = a, .context = .{} };
+    const tag = syntax.tagAt(open, 0).?;
+    for ([_][]const u8{ "\n  " ++ map ++ " extra", "\n  [[File:F.svg|30px|thumb]]", "\n  plain text" }) |bad|
+        try std.testing.expectEqualStrings(bad, try renderer.noticeImageCell(tag, bad));
+}
+
 test "multiline imagemap table cell preserves image ordered actions paint and complete codec" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -100537,6 +100721,21 @@ test "complete parser output figure ancestry preserves source direction parents 
     try std.testing.expectEqual(@as(?presentation_types.CellTextAlign, .left), ltr_figure.caption_text_align);
     try FigureProducerTest.roundtrip(a, &rtl_with_ltr, ltr_blocks);
 
+}
+
+test "Gaelic page-leading thumbnail requires a unique first-line operation" {
+    const token = "[[Faidhle:Compañia de teatro infantil \"La Colmenita RD\".jpg|thumb|caileagan]]";
+    const page = token ++ "\n\n{| class=\"infobox biota\"";
+    try std.testing.expect(Renderer.leadingGaelicThumbnail(page, page[0..token.len]));
+    const copy = try std.testing.allocator.dupe(u8, token);
+    defer std.testing.allocator.free(copy);
+    try std.testing.expect(!Renderer.leadingGaelicThumbnail(page, copy));
+    const duplicate = page ++ "\n" ++ token;
+    try std.testing.expect(!Renderer.leadingGaelicThumbnail(duplicate, duplicate[0..token.len]));
+    const tail = token ++ " tail";
+    try std.testing.expect(!Renderer.leadingGaelicThumbnail(tail, tail[0..token.len]));
+    const custom = "[[Faidhle:File.jpg|thumb|link=Other]]";
+    try std.testing.expect(!Renderer.leadingGaelicThumbnail(custom, custom));
 }
 
 test "dated default thumbnail Gaelic panel requires a unique default file and eligible raster" {
@@ -109915,6 +110114,33 @@ test "container geometry rebases every em length once while inherited line heigh
     var multiplier: presentation_types.ContainerStyle = .{ .line_height = .{ .multiplier = 1.5 } };
     try std.testing.expect(Renderer.normalizeContainerStyle(&multiplier, null));
     try std.testing.expectEqual(@as(f32, 1.5), multiplier.line_height.?.multiplier);
+}
+
+test "anonymous inline siblings around a margin DIV preserve link and reject paragraph boundaries" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var profile = try table_style_profile.parseAlloc(a, "");
+    defer profile.deinit();
+    const start = "<div style='margin-left:60px'>";
+    const middle = "<div style='margin-left:10px'>[[Kept|kept]]</div>";
+    const body = "[[Project]] prose\n" ++ middle ++ "tail.\n";
+    var renderer: Renderer = .{ .a = a, .context = .{ .table_styles = &profile } };
+    const blocks = try renderer.renderBody(start ++ body ++ "</div>");
+    try std.testing.expect(!renderer.fallbacks.unsupported_element);
+    const owner = blocks[0].container orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(usize, 3), owner.blocks.len);
+    const nested = owner.blocks[1].container orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("Kept", nested.blocks[0].spans[0].target);
+    const tag = syntax.tagAt(start, 0).?;
+    for ([_][]const u8{ "[[Project]] prose\n\n" ++ middle ++ "tail.", "[[Project]]" ++ middle ++ "\ntail.",
+        "<p>[[Project]]</p>" ++ middle ++ "tail.", "[[Project]]" ++ middle ++ "changed." }) |bad|
+        try std.testing.expect(!Renderer.anonymousDivSiblings(tag, bad, owner.blocks));
+    const stored = try FormattingScopeTest.encode(a, &renderer, blocks);
+    const codec = @import("blob_encoder").presentation_codec;
+    const bytes = try codec.encodeAlloc(a, stored);
+    const decoded = try codec.decodeAlloc(a, bytes, "formatting scope", .language, .{ .heading = "English", .code = "en" });
+    try std.testing.expectEqualDeep(stored, decoded);
 }
 
 test "container anonymous flow has zero added margins while unresolved paragraph pre and rule defaults retain refusal and body" {
