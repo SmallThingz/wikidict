@@ -3677,6 +3677,18 @@ const QuoteSourceMap = struct {
         }
         return null;
     }
+    // Quote-generated tags may touch the first or last caption byte. Include
+    // the two copied delimiters so both ends have exact source coordinates.
+    fn framedCaption(self: *const @This(), token: []const u8, caption: []const u8, original: []const u8) ?[]const u8 {
+        if (caption.len == 0 or !Renderer.wikiClassContains(token, caption)) return null;
+        const start = @intFromPtr(caption.ptr) - @intFromPtr(token.ptr);
+        if (start == 0 or token[start - 1] != '|' or !std.mem.eql(u8, token[start + caption.len ..], "]]")) return null;
+        const framed = self.coveredOriginal(token[start - 1 ..], self.original) orelse return null;
+        if (framed.len <= 3 or framed[0] != '|' or !std.mem.endsWith(u8, framed, "]]") or
+            !Renderer.wikiClassContains(original, framed)) return null;
+        return framed[1 .. framed.len - 2];
+    }
+
     // A bounded operation-coverage query, not class or HTML ancestry authority.
     // Both ends must remain authored copies; only complete, monotone quote-token
     // groups may replace original bytes between them. Ambiguous/deferred flows
@@ -7927,6 +7939,8 @@ pub const Renderer = struct {
             // For individually bound anchors retain custody of the complete
             // nested caption input. Each link still requires its original
             // source interval and exact destination before taking paint.
+            .quoted_input = if (!std.mem.eql(u8, choice.caption, operation.caption) and session.nodes.len != 0 and
+                session.links.len == 0 and self.figure_caption_quote_source != null) trim(choice.caption) else null,
             .captured_input = if (missing.yi_missing_style or (session.nodes.len != 0 and session.links.len != 0)) choice.caption else null };
         return .{ .value = value, .caption_style = caption_style, .missing_style = label_style,
             .observed_plain_caption = if (source_shape) |shape| shape.has_text and shape.nodes.len == 0 else false,
@@ -8711,6 +8725,7 @@ pub const Renderer = struct {
             root: *const table_style_profile.TextElement,
             style: Style,
             // Live caption input already mapped by the Figure source operation.
+            quoted_input: ?[]const u8 = null,
             captured_input: ?[]const u8 = null,
         } = null,
         italic: ?Style = null,
@@ -9796,7 +9811,8 @@ pub const Renderer = struct {
                 if (!self.figureStyleQuoteDomainCurrent(selected, domain)) continue;
                 const token = domain.map.coveredOriginal(tracked.bytes, domain.map.original) orelse continue;
                 const original_caption = if (caption.len == 0) emptyCaptionMappedWithToken(tracked.bytes, caption, token) orelse continue
-                    else domain.map.coveredOriginal(caption, domain.map.original) orelse continue;
+                    else domain.map.coveredOriginal(caption, domain.map.original) orelse
+                        domain.map.framedCaption(tracked.bytes, caption, token) orelse continue;
                 if (self.figureStyleOriginalPairForKind(selected, token, original_caption, file, format, layout_kind)) |operation| return operation;
                 if (selected_phase) {
                     const selected_token = self.figureStyleQuoteOriginalSlice(selected, domain, token) orelse continue;
@@ -22915,6 +22931,10 @@ pub const Renderer = struct {
         const authored = session.operation.caption;
         if (self.figureStyleOriginalSlice(selected, source.bytes)) |original|
             return original.ptr == authored.ptr and original.len == authored.len;
+
+        // The quote map verified the complete frame and its authored caption.
+        // Retain only the exact trimmed slice passed to captureFigureCaption.
+        if (proof.quoted_input) |quoted| if (inlineOverlaySameSourceSlice(source.bytes, quoted)) return true;
 
         // A selected Figure already mapped this live caption before entering
         // its nested body. The nested entry replaces the surrounding copy
@@ -111817,6 +111837,26 @@ test "quote copy cannot lend ancestry to copied unknown or tainted body sources"
         try std.testing.expectEqualSlices(u8, bytes, try codec.encodeAlloc(a, decoded));
         try std.testing.expect(renderer.bounded_text_class_source.?.ptr == source.ptr and renderer.bounded_text_class_source.?.len == source.len);
     }
+}
+
+test "quote caption ending in bold maps only through its own file delimiters" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const caption = " ஒரு தமிழ் '''actress'''";
+    const prefix = "[[File:Example.jpg|thumb|right|210px|";
+    const token = prefix ++ caption ++ "]]";
+    const source = token ++ token;
+    var map: QuoteSourceMap = .{};
+    defer map.deinit(a);
+    const normalized = try normalizeWikiQuotesPreparedMappedWithMissing(a, MissingText.untracked(source), 0, false, .{}, null, &map);
+    const first = normalized.bytes[0 .. normalized.bytes.len / 2];
+    const part = first[prefix.len .. first.len - 2];
+    try std.testing.expectEqualStrings(" ஒரு தமிழ் <b>actress</b>", part);
+    const original = map.framedCaption(first, part, source[0..token.len]) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings(caption, original);
+    try std.testing.expect(map.framedCaption(first, part, source[token.len..]) == null);
+    try std.testing.expect(map.framedCaption(first, part[1..], source[0..token.len]) == null);
 }
 
 test "quote covered intervals retain the original Cubeb caption and repeated occurrence identity" {
