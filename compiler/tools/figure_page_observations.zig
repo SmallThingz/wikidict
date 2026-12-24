@@ -1586,14 +1586,23 @@ fn missingCategorySwitches(a: A, source: []const u8, after: usize, behavior: ?*c
     // A single leading category can also carry the switch at the end
     // of its line. No sort key, link syntax or subsequent control is hidden.
     const prefix = "[[Category:";
-    if (std.mem.startsWith(u8, source, prefix)) {
-        const end = std.mem.indexOfScalar(u8, source, '\n') orelse return false;
+    // A single standalone category can immediately follow the File.
+    const category_at: ?usize = if (std.mem.startsWith(u8, source, prefix)) 0
+        else if (after < source.len and source[after] == '\n' and std.mem.startsWith(u8, source[after + 1 ..], prefix)) after + 1
+        else null;
+    if (category_at) |line| {
+        const end = std.mem.indexOfScalarPos(u8, source, line, '\n') orelse return false;
         const suffix = "]]" ++ missing_category_switch;
-        if (end > prefix.len + suffix.len and end < after and std.mem.endsWith(u8, source[0..end], suffix)) {
-            const name = source[prefix.len .. end - suffix.len];
-            if (std.mem.trim(u8, name, " ").len != name.len or std.mem.indexOf(u8, source[end..], "__") != null)
-                return false;
-            for (name) |byte| if (!std.ascii.isAlphabetic(byte) and byte != ' ') return false;
+        if (end > line + prefix.len + suffix.len and (line != 0 or end < after) and std.mem.endsWith(u8, source[line..end], suffix)) {
+            const name = source[line + prefix.len .. end - suffix.len];
+            if (std.mem.trim(u8, name, " ").len != name.len or std.mem.indexOf(u8, source[end..], "__") != null or
+                std.mem.indexOf(u8, source[0..line], "__") != null) return false;
+            const utf8 = std.unicode.Utf8View.init(name) catch return false;
+            var letters = utf8.iterator();
+            while (letters.nextCodepoint()) |cp| switch (cp) {
+                'A'...'Z', 'a'...'z', ' ', 0x0410...0x044f, 0x0401, 0x0451, 0x04ae, 0x04af, 0x04e8, 0x04e9 => {},
+                else => return false,
+            };
             if (behavior) |registry| if (try registry.matchAt(a, source, end - missing_category_switch.len) != end) return false;
             return true;
         }
@@ -1618,6 +1627,71 @@ fn v11BareReference(source: []const u8, tag: syntax.Tag) !struct { inner_end: us
         std.mem.indexOf(u8, body, "__") != null or std.mem.count(u8, source, body) != 1) return invalid;
     return .{ .inner_end = whole.inner_end, .end = whole.end };
 }
+
+// A later traditional gallery is a separate media producer. Its two
+// simple rows have their own observed anchors and cannot own the earlier
+// standalone thumbnail. This census grants no gallery rendering authority.
+const LaterGalleryPair = struct {
+    file: []const u8,
+    labels: [2][]const u8,
+    anchors: [2]?usize = .{ null, null },
+
+    fn parse(a: A, ns: *const namespaces.Registry, input: []const u8) !LaterGalleryPair {
+        var lines = std.mem.splitScalar(u8, input, '\n');
+        if (!equal(lines.next() orelse return invalid, "<gallery>")) return invalid;
+        var result: LaterGalleryPair = .{ .file = "", .labels = undefined };
+        for (&result.labels) |*label| {
+            const row = lines.next() orelse return invalid;
+            const pipe = std.mem.indexOfScalar(u8, row, '|') orelse return invalid;
+            if (pipe == 0 or std.mem.indexOfAny(u8, row[0..pipe], "[]{}<>&%#") != null) return invalid;
+            const file = try canonicalFile(a, ns, row[0..pipe]);
+            if (!std.ascii.endsWithIgnoreCase(file, ".jpg") or (result.file.len != 0 and !equal(result.file, file))) return invalid;
+            result.file = file;
+            label.* = row[pipe + 1 ..];
+            if (label.len == 0 or label.len > 64) return invalid;
+            for (label.*) |byte| if (!std.ascii.isAlphanumeric(byte)) return invalid;
+        }
+        if (!equal(lines.next() orelse return invalid, "</gallery>") or equal(result.labels[0], result.labels[1]) or
+            std.mem.indexOfAny(u8, lines.rest(), "|{}\x00") != null or std.mem.indexOf(u8, lines.rest(), "<gallery") != null) return invalid;
+        return result;
+    }
+
+    fn bind(self: *LaterGalleryPair, a: A, ns: *const namespaces.Registry, html: []const u8, nodes: []const ObservedSiblingNode, missing: []const u8) !void {
+        var gallery: ?usize = null;
+        var rows: usize = 0;
+        for (nodes, 0..) |node, index| {
+            if (node.tag.is("ul") and equal(node.attributes.get("class") orelse "", "gallery mw-gallery-traditional")) {
+                if (gallery != null or node.parent != 0) return invalid;
+                gallery = index;
+                continue;
+            }
+            if (gallery == null or node.parent != gallery) continue;
+            if (rows == 2 or !node.tag.is("li") or !equal(node.attributes.get("class") orelse "", "gallerybox")) return invalid;
+            const thumb = nodes[node.first_child orelse return invalid];
+            const media = nodes[thumb.first_child orelse return invalid];
+            const anchor = nodes[media.first_child orelse return invalid];
+            const child = nodes[anchor.first_child orelse return invalid];
+            if (!thumb.tag.is("div") or !equal(thumb.attributes.get("class") orelse "", "thumb") or
+                !media.tag.is("span") or !anchor.tag.is("a") or child.first_child != null) return invalid;
+            const href = anchor.attributes.get("href") orelse return invalid;
+            if (equal(self.file, missing)) {
+                if (!equal(media.attributes.get("typeof") orelse "", "mw:Error mw:File") or
+                    !equal((try missingAnchorFile(a, ns, anchor.attributes)) orelse return invalid, self.file) or
+                    !equal((try missingStyleUploadDestination(a, ns, href)) orelse return invalid, self.file) or
+                    !child.tag.is("span") or !equal(child.attributes.get("class") orelse "", "mw-file-element mw-broken-media") or
+                    !equal(html[child.tag.end .. child.inner_end orelse return invalid], self.labels[rows])) return invalid;
+            } else if (!equal(media.attributes.get("typeof") orelse "", "mw:File") or !child.tag.is("img") or
+                !equal((try fileHref(a, ns, href)) orelse return invalid, self.file) or
+                !equal(child.attributes.get("alt") orelse "", self.labels[rows])) return invalid;
+            self.anchors[rows] = anchor.start;
+            rows += 1;
+        }
+        if (rows != 2) return invalid;
+    }
+    fn contains(self: LaterGalleryPair, at: usize) bool {
+        return self.anchors[0] == at or self.anchors[1] == at;
+    }
+};
 
 const missing_switch_line = "__NOEDITSECTION__ __NOTOC__\n";
 
@@ -1736,12 +1810,37 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
             const tag = syntax.tagAt(source, at) orelse return invalid;
             if (ready_native != null and std.mem.indexOf(u8, source[at..tag.end], "__") != null) return invalid;
             try missingStyleSourceAttributesIn(a, tag, v11_missing_caption);
+            if (v11_missing_caption and proofs.len == 1 and at > proofs[0].range.end and
+                line_start and wiki_tables == 0 and tag.is("gallery") and !tag.closing)
+            {
+                for (tags) |active| if (active != 0) return invalid;
+                proofs[0].later_gallery = try LaterGalleryPair.parse(a, ns, source[at..]);
+                complete_missing_figures = false;
+                break;
+            }
             if (tag.is("center")) {
                 if (selected_get == null or wiki_tables == 0) return invalid;
                 const end = try selectedGetLiteralCenterEnd(source, at);
                 for (proofs) |proof| if (proof.range.start < end and proof.range.end > at) return invalid;
                 complete_missing_figures = false;
                 at = end; continue;
+            }
+            // Later closed transcription text cannot hide a File or
+            // establish an ancestor of the selected operation.
+            if (v11_missing_caption and proofs.len == 1 and at > proofs[0].range.end and
+                tag.is("font") and !tag.closing and !tag.self_closing)
+            {
+                const attrs = try sourceInventoryWithRepeatedClass(a, tag, false);
+                const face = attrs.get("face") orelse return invalid;
+                const size = attrs.get("size") orelse return invalid;
+                if (attrs.attributes.len != 2 or face.len == 0 or size.len != 1 or size[0] < '1' or size[0] > '7') return invalid;
+                for (face) |byte| if (!std.ascii.isAlphabetic(byte) and byte != ' ') return invalid;
+                const whole = syntax.matchingTag(source, tag) orelse return invalid;
+                const text = source[tag.end..whole.inner_end];
+                if (!equal(source[whole.inner_end..whole.end], "</font>") or text.len == 0 or
+                    std.mem.indexOfAny(u8, text, "<>[]{}&\x00\r\n_") != null) return invalid;
+                complete_missing_figures = false;
+                at = whole.end; continue;
             }
             if (v11_missing_caption and tag.is("references") and !tag.closing) {
                 // An empty list has no nested source producer. Leave actual
@@ -1939,8 +2038,10 @@ fn figureStyleMissingCandidatesIn(a: A, ns: *const namespaces.Registry, html: []
     proof: *FigureStyleProof, current_literal: bool, normal_missing: bool) !void
 {
     if (proof.v11_literal_lines) |lines| try v11ObservedLiteralLines(a, html, nodes, lines);
+    if (proof.later_gallery) |*gallery| try gallery.bind(a, ns, html, nodes, proof.canonical_file);
     var candidates: std.ArrayList(FigureStyleCandidate) = .empty;
     for (nodes, 0..) |anchor, anchor_index| {
+        if (proof.later_gallery) |gallery| if (gallery.contains(anchor.start)) continue;
         if (!anchor.tag.is("a")) continue;
         const title = anchor.attributes.get("title") orelse "";
         const href = anchor.attributes.get("href") orelse "";
@@ -2000,6 +2101,11 @@ fn figureStyleMissingCandidatesIn(a: A, ns: *const namespaces.Registry, html: []
             .media = @intCast(media_index), .caption = @intCast(caption_index) });
     }
     if (candidates.items.len == 0 or (normal_missing and candidates.items.len != 1)) return invalid;
+    if (proof.later_gallery) |gallery| {
+        const frame = nodes[candidates.items[0].frame];
+        if (candidates.items.len != 1 or frame.parent != 0 or
+            (frame.inner_end orelse return invalid) >= (gallery.anchors[0] orelse return invalid)) return invalid;
+    }
     proof.candidates = try candidates.toOwnedSlice(a);
 }
 
@@ -2703,6 +2809,7 @@ const FigureStyleRange = struct { start: usize, end: usize, media_kind: profile.
 const FigureStyleCandidate = struct { frame: u32, anchor: u32, media: u32, caption: u32 };
 const FigureStyleProof = struct {
     ordered_frame_start: ?usize = null,
+    later_gallery: ?LaterGalleryPair = null,
     range: FigureStyleRange,
     canonical_file: []const u8,
     // Separate authenticated media identity; source token/options keep their lexical key.
@@ -10038,6 +10145,9 @@ fn observedImagesWithServedPaintFailureMode(a: A, ns: *const namespaces.Registry
             };
             if (try missingAnchorFile(a, ns, inv)) |file| {
                 for (occurrences, 0..) |occurrence, index| if (occurrence.missing_content and equal(file, occurrence.canonical_file)) {
+                    if (missing_operations.len == 1) if (missing_operations[0].later_gallery) |gallery| {
+                        if (gallery.contains(at)) continue;
+                    };
                     if (index < missing_operations.len) if (missing_operations[index].ordered_frame_start) |start| {
                         if (depth == 0 or stack[depth - 1].start != start) continue;
                     };
@@ -10743,6 +10853,18 @@ test "supplied Figure Book balanced cite evidence preserves inert unknown raw an
     }
 }
 
+
+test "v11 Missing separates a later two row traditional gallery from an earlier standalone thumbnail" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, namespaces.english_test_fixture); defer ns.deinit();
+    const source = "<gallery>\nFile:Example.jpg|First\nExample.jpg|Second\n</gallery>\n";
+    const pair = try LaterGalleryPair.parse(a, &ns, source);
+    try std.testing.expectEqualStrings("File:Example.jpg", pair.file);
+    for ([_][]const u8{ source ++ "[[File:New.jpg|thumb]]", source ++ source,
+        "<gallery>\nA.jpg|First\nB.jpg|Second\n</gallery>", "<gallery>\nA.jpg|First\nA.jpg|[[Second]]\n</gallery>" }) |bad|
+        try std.testing.expectError(invalid, LaterGalleryPair.parse(a, &ns, bad));
+}
 
 test "ordered missing pair requires exact initial WikiTable alignment and quoted remaining hints" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
@@ -20252,6 +20374,23 @@ test "v11 Missing census binds table delimiters numeric headers and literal cate
         "<span style=\"font-family:X[[File:Y]];\">", "<span style=\"font-family:X[[Category:Y|Z]];\">",
         "<span class=\"[[Category:Y]]\">", "<span style=\"font-family:X[[Category:Y]];\" title=\"[x]\">",
     }) |raw| try std.testing.expectError(invalid, missingStyleSourceAttributesIn(a, syntax.tagAt(raw, 0).?, true));
+}
+
+test "v11 Missing handles adjacent category control and closed font transcription" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, namespaces.english_test_fixture); defer ns.deinit();
+    const token = "[[File:Absent.png|thumbnail]]";
+    const category = "[[Category:Монголоор]]__NOEDITSECTION__\n";
+    const font = "<font face=\"CMs Ulaanbaatar\" size=\"6\">Text</font>";
+    const ranges = [_]FigureStyleRange{.{ .start = 0, .end = token.len, .media_kind = .missing }};
+    const source = token ++ "\n" ++ category ++ font;
+    const result = try figureStyleFlowSourceProofsIn(a, &ns, source, &ranges, false, true);
+    try std.testing.expect(result[0].v11_category_switches and !result[0].complete_missing_figure_source);
+    try std.testing.expect(try missingCategorySwitches(a, category ++ token, category.len + token.len, null));
+    for ([_][]const u8{ category ++ category, "[[Category:A|B]]__NOEDITSECTION__\n",
+        "<font face=\"Example\" size=\"6\">[[File:Other.png]]</font>", "<font face=\"X\" size=\"8\">Text</font>" }) |bad|
+        try std.testing.expectError(invalid, figureStyleFlowSourceProofsIn(a, &ns, try std.mem.concat(a, u8, &.{ token, "\n", bad }), &ranges, false, true));
 }
 
 test "v11 Missing keeps exact standalone switches separate from restored phonetic labels" {
@@ -30144,6 +30283,38 @@ test "ordered missing pair requires two identical source and observed thumbnail 
     for ([_][]const u8{ root ++ frame ++ "</div>", root ++ frame ++ frame ++ frame ++ "</div>",
         try std.mem.replaceOwned(u8, a, html, "Name", "Else") }) |bad|
         try std.testing.expectError(invalid, orderedMissingPair(a, &ns, source, &ranges, &occurrences, bad, try CenteredMissingCellTesting.nodes(a, &ns, bad)));
+}
+
+test "v11 Missing separates a later gallery by its own title label and DOM position" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, namespaces.english_test_fixture); defer ns.deinit();
+    const file = "File:Absent.jpg";
+    const token = "[[File:Absent.jpg|thumbnail|Name]]";
+    const source = token ++ "\n<gallery>\nFile:Absent.jpg|First\nAbsent.jpg|Second\n</gallery>\n";
+    const link = "<a href=\"//commons.wikimedia.org/wiki/Special:UploadWizard?wpDestFile=Absent.jpg&amp;uselang=en\" class=\"new\" title=\"File:Absent.jpg\">";
+    const media = "<span class=\"mw-file-element mw-broken-media\" data-width=\"";
+    const frame = "<figure class=\"mw-default-size\" typeof=\"mw:Error mw:File/Thumb\">" ++ link ++ media ++
+        "180\">File:Absent.jpg</span></a><figcaption>Name</figcaption></figure>";
+    const row = "<li class=\"gallerybox\"><div class=\"thumb\"><span typeof=\"mw:Error mw:File\">" ++ link ++ media ++ "120\" data-height=\"120\">";
+    const close = "</span></a></span></div></li>";
+    const gallery = "<ul class=\"gallery mw-gallery-traditional\">" ++ row ++ "First" ++ close ++ row ++ "Second" ++ close ++ "</ul>";
+    const root = "<div class=\"mw-content-ltr mw-parser-output\" lang=\"en\" dir=\"ltr\">";
+    const html = root ++ frame ++ gallery ++ "</div>";
+    const ranges = [_]FigureStyleRange{.{ .start = 0, .end = token.len, .media_kind = .missing }};
+    const occurrence: RawOccurrence = .{ .start = 0, .end = token.len, .canonical_file = file, .missing_content = true };
+    const proofs = try figureStyleFlowSourceProofsIn(a, &ns, source, &ranges, false, true);
+    try figureStyleCandidates(a, &ns, html, try CenteredMissingCellTesting.nodes(a, &ns, html), proofs);
+    try std.testing.expect(proofs[0].candidates.len == 1 and !proofs[0].complete_missing_figure_source);
+    const images = try observedImagesWithServedPaintFailureMode(a, &ns, html, &.{occurrence}, null, null, false, null, proofs, false, false, false);
+    try std.testing.expect(images.len == 1 and images[0].missing_content.?.data_width == 180);
+    try std.testing.expectError(invalid, observedImages(a, &ns, html, &.{occurrence}));
+    for ([_][]const u8{ root ++ gallery ++ frame ++ "</div>", root ++ frame ++ frame ++ gallery ++ "</div>",
+        try std.mem.replaceOwned(u8, a, html, "First", "Shifted") }) |bad|
+    {
+        const rejected = try figureStyleFlowSourceProofsIn(a, &ns, source, &ranges, false, true);
+        try std.testing.expectError(invalid, figureStyleCandidates(a, &ns, bad, try CenteredMissingCellTesting.nodes(a, &ns, bad), rejected));
+    }
 }
 
 test "actual SR centered Missing first cell retains full source and exact containing owner" {
