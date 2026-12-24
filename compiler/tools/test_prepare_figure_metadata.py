@@ -257,6 +257,52 @@ class ExplicitFigureTitleInputs(unittest.TestCase):
   with self.assertRaises(ValueError):self.names([row])
 
 
+class Wmf9FigureTests(unittest.TestCase):
+    def test_full_inventory_and_empty_stream_require_matching_plan(self):
+        for titles in ([], ['ملف:Example.png']):
+            inventory = dict(schema=figure.INVENTORY_SCHEMA, date='20261001', titles=titles)
+            plan = dict(replay_contract=figure.REPLAY_CONTRACT, records_count=len(titles),
+                        defaults={site.SNAPSHOT: 'a' * 64}, observed_batches=0,
+                        query_inputs=[], retained=[], observed=[])
+            if titles:
+                plan['figure_profile'] = figure.FIGURE_PROFILE_V4
+            figure.require_wmf9_plan(plan, inventory, 'a' * 64)
+            for changed in (dict(defaults={}), dict(records_count=2), dict(retained=[{}]),
+                            dict(query_inputs=[{}]), dict(observed_batches=1), dict(metadata_mode='lean-tiff-v1')):
+                with self.subTest(titles=titles, changed=changed), self.assertRaises(ValueError):
+                    figure.require_wmf9_plan(plan | changed, inventory, 'a' * 64)
+            with self.assertRaises(ValueError):
+                figure.require_wmf9_plan(plan, dict(inventory, schema=figure.SELECTED_PAGE_INVENTORY_SCHEMA), 'a' * 64)
+
+    def test_same_deployment_ordinary_imageinfo_and_empty_inventory(self):
+        general = {'wikiid': 'arwiktionary', 'lang': 'ar', 'server': '//ar.wiktionary.org',
+                   'git-hash': site.WMF9_SITEINFO_CORE, 'generator': 'MediaWiki 1.48.0-wmf.9',
+                   'rtl': True, 'case': 'case-sensitive', 'thumblimits': {'0': 180, '1': 250, '2': 400}}
+        raw = figure.encoded({'query': {'general': general}})
+        options = dict(allow_compatible_epochs=True, current_file_supplements=True)
+        empty = figure.file_records([], registry_bytes(), 'arwiktionary', '20261001', raw,
+                                    has_batches=False, record_limit=0, **options)
+        self.assertIsNone(empty['source_profile'])
+        self.assertEqual(empty['records'], [])
+        title = 'ملف:Example.png'
+        page = present_page(title, 800, 600)
+        page['imageinfo'][0].update(mime='image/png', mediatype='BITMAP')
+        media = figure.WMF9_FIGURE_PROFILE['media_extensions']
+        query = dict(general=general, pages=[page], extensions=[
+            {'type': 'media', 'name': name, 'vcs-version': sha} for name, sha in media.items()])
+        def replay():
+            raw = figure.encoded(dict(batchcomplete=True, curtimestamp='2026-12-24T00:00:00Z', query=query))
+            return figure.file_records([dict(requests=[title], response=raw.decode())], registry_bytes(),
+                'arwiktionary', '20261001', raw, has_batches=True, record_limit=1,
+                profile_kind=figure.FIGURE_PROFILE_V4, **options)
+        self.assertEqual(replay()['records'][0]['state'], 'eligible')
+        with patch.dict(general, generator='MediaWiki 1.48.0-wmf.7'), self.assertRaises(ValueError):
+            replay()
+        query['extensions'].pop()
+        with self.assertRaisesRegex(ValueError, 'media registration'):
+            replay()
+
+
 class D191ProfileTests(unittest.TestCase):
     def test_exact_registration_retains_reviewed_v4_model(self):
         registration = dict(figure.FIGURE_MEDIA_VARIANTS[D191_F03])
