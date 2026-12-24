@@ -993,5 +993,37 @@ class SupportedLanguageSourceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     names.supported_language_profile(root, dict(profile, siteinfo_sha256=names.evidence.digest(raw)), 'nlwiktionary', '20261001', 'nl')
 
+
+class VenetianNamesTest(unittest.TestCase):
+    def test_explicit_italian_and_venetian_require_current_source_observations(self):
+        identity = dict(wiki='vecwiktionary', date='20261001', content_language='vec',
+                        namespace_registry_sha256='b2cfb820198a1b985ee1a03eee91c665577e08b0dffe9e997a2b8b41184a993e',
+                        core='1926376d4a1eb25801d603d6df59268826efd4bb', languages=['it', 'vec'])
+        profile = names.VEC_SOURCE_PROFILE
+        config = names.select_name_source(identity, profile)
+        self.assertEqual(names.name_source_config(config), profile)
+        with self.assertRaises(ValueError):
+            names.select_name_source(identity, None)
+        for field, wrong in [('date', '20260901'), ('wiki', 'itwiktionary'), ('content_language', 'it'),
+                             ('languages', ['it']), ('namespace_registry_sha256', '0' * 64), ('core', names.GV_CORE)]:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                names.name_source_config({**config, field: wrong})
+
+        extensions = [{'name': 'Scribunto', 'vcs-system': 'git', 'vcs-version': 'cd605dc74041faedf9658e913a0b9c1d4e0ae39f'},
+                      {'name': 'cldr', 'vcs-system': 'git', 'vcs-version': '71d6e5872ce7b54cf4620a8312ef44ac4b026db6'}]
+        def parse(rows):
+            query = {'general': {'wikiid': 'vecwiktionary', 'lang': 'vec', 'git-hash': identity['core']},
+                     'languageinfo': {'it': {'code': 'it', 'name': 'italiano'}},
+                     'languages': [{'code': 'it', 'name': 'italiano'}], 'extensions': rows}
+            return names.parse_response({'query': query}, 'vecwiktionary', 'vec', False, identity['core'], profile)
+        self.assertEqual(parse(extensions)[0], {'it': 'italiano'})
+        for display in identity['languages']:
+            self.assertIn('extensions', names.request_query(display, False, {}, profile)['siprop'].split('|'))
+        for first, other in (extensions, extensions[::-1]):
+            for wrong in ([first], [first, first, other], [first, {**other, 'vcs-version': first['vcs-version']}]):
+                with self.assertRaisesRegex(ValueError, 'extension source contract mismatch'):
+                    parse(wrong)
+
+
 if __name__ == '__main__':
     unittest.main()

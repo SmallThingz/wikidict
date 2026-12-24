@@ -216,10 +216,30 @@ GV_LOCALE_PINS = {
     'cldr-zh-hans.json': '89e865a3a03e487d35b5803dfb49ebff9d059b4fdb0f5e6d7a9df21f0dddd9c6',
     'cldr-zh-hant.json': '2ee0c90191153410617cb2760992a438beebb6eb5c21258b019ba73b24061691',
 }
-DEPLOYED_EXTENSION_PROFILES = (*GD_CHR_PROFILES, GV_SOURCE_PROFILE)
+# The seven core files, Scribunto library and CLDR implementation match the
+# reviewed GD/CHR sources byte for byte. The locale data and commits differ.
+VEC_CORE = '1926376d4a1eb25801d603d6df59268826efd4bb'
+VEC_NAMESPACE_SHA256 = 'b2cfb820198a1b985ee1a03eee91c665577e08b0dffe9e997a2b8b41184a993e'
+VEC_SOURCE_PROFILE = 'cldr-71d6-it-vec-core1926-v1'
+VEC_CLDR_COMMIT = '71d6e5872ce7b54cf4620a8312ef44ac4b026db6'
+VEC_CLDR_TREE = '10b1d0e920b1dbd0ddb2a17f52b1f6e7ba4531aa'
+VEC_SCRIBUNTO_COMMIT = 'cd605dc74041faedf9658e913a0b9c1d4e0ae39f'
+VEC_SOURCE_PINS = {
+    **GD_CHR_SOURCE_PINS,
+    'cldr-commit.json': '6e2bd9bbfbf7a15fb8dd75333c68177f529250f8d5276579de4cfad2b219158c',
+    'cldr-tree.json': '38344a9cc88215d1170dc8ff50df02c2506ad1c49f8cde689a1e272e378f0223',
+    'cldr-en.json': '9cff0522eaaac2fac072f2ecba2daf3876ed33bff4c449ddb8e29b29bf03263b',
+    'cldr-it.json': '4cb2be6686c956a30bae9c33cc3d82cc9daa3e8c6677450651ca210dbe8ad579',
+    'cldr-vec.json': 'ca0f3481604be12690ef46d6c76fe98c1d5df67dd63dc076db4213458e91a4f8',
+}
+DEPLOYED_EXTENSION_PROFILES = (*GD_CHR_PROFILES, GV_SOURCE_PROFILE, VEC_SOURCE_PROFILE)
 
 
 def explicit_source_profile(profile):
+    if profile == VEC_SOURCE_PROFILE:
+        return (VEC_CORE, ['it', 'vec'], VEC_CLDR_COMMIT, ('en', 'it', 'vec'), VEC_SOURCE_PINS,
+                {**ENGLISH_SOURCE_PATHS, 'cldr-commit.json': None,
+                 'cldr-it.json': 'i18n/LanguageNames/it.json', 'cldr-vec.json': 'i18n/LanguageNames/vec.json'})
     if profile == GV_SOURCE_PROFILE:
         locales = tuple(name[5:-5] for name in GV_LOCALE_PINS)
         paths = {name: 'i18n/LanguageNames/' + name[5:] for name in GV_LOCALE_PINS}
@@ -247,10 +267,14 @@ def explicit_source_profile(profile):
 def name_source_config(config):
     fields = {'name_source_profile', 'name_source_profile_scope'} & set(config)
     if not fields:
-        if config.get('core') in (ENGLISH_CORE, FJ_CORE, GD_CHR_CORE, GV_CORE, *TT_CORES):
+        if config.get('core') in (ENGLISH_CORE, FJ_CORE, GD_CHR_CORE, GV_CORE, VEC_CORE, *TT_CORES):
             raise ValueError('Reviewed current core requires its explicit language-name source profile')
         return None
     core, languages, *_ = explicit_source_profile(config.get('name_source_profile'))
+    if config.get('name_source_profile') == VEC_SOURCE_PROFILE and (
+            config.get('wiki'), config.get('date'), config.get('content_language'),
+            config.get('namespace_registry_sha256')) != ('vecwiktionary', '20261001', 'vec', VEC_NAMESPACE_SHA256):
+        raise ValueError('Venetian language-name source profile requires its edition, date and namespace')
     if config.get('name_source_profile') == GV_SOURCE_PROFILE and (
             config.get('wiki'), config.get('date'), config.get('content_language'),
             config.get('namespace_registry_sha256')) != ('gvwiktionary', '20261001', 'gv', GV_NAMESPACE_SHA256):
@@ -283,7 +307,7 @@ def explicit_source_tables(root, prefix, sources, profile):
     fj_or_tt = profile == FJ_SOURCE_PROFILE or profile in TT_PROFILES
     expected_tree = FJ_CLDR_TREE if fj_or_tt else commit
     if profile in DEPLOYED_EXTENSION_PROFILES:
-        expected_tree = GD_CHR_CLDR_TREE
+        expected_tree = VEC_CLDR_TREE if profile == VEC_SOURCE_PROFILE else GD_CHR_CLDR_TREE
         commit_record = evidence.decode(sources['cldr-commit.json'])
         if (commit_record.get('sha') != commit
                 or commit_record.get('tree', {}).get('sha') != expected_tree):
@@ -356,7 +380,7 @@ def explicit_source_tables(root, prefix, sources, profile):
 
 
 def core_revision(value):
-    if not isinstance(value, str) or value not in (*CORE_TREE_SHA256, CURRENT_CORE, ENGLISH_CORE, FJ_CORE, GD_CHR_CORE, GV_CORE, *TT_CORES):
+    if not isinstance(value, str) or value not in (*CORE_TREE_SHA256, CURRENT_CORE, ENGLISH_CORE, FJ_CORE, GD_CHR_CORE, GV_CORE, VEC_CORE, *TT_CORES):
         raise ValueError('Unreviewed core source revision')
     return value
 
@@ -388,6 +412,10 @@ def namespace_identity(raw, wiki, date):
 def primary_contract(root, prefix='', core=CORE, name_source_profile=None):
     core = core_revision(core)
     pins = SOURCE_PINS if core not in (CURRENT_CORE, ENGLISH_CORE, FJ_CORE, *TT_CORES) else {**SOURCE_PINS, **CURRENT_CORE_OVERRIDES}
+    if core == VEC_CORE:
+        if name_source_profile != VEC_SOURCE_PROFILE:
+            raise ValueError('Reviewed Venetian core requires its explicit language-name source profile')
+        pins = {**SOURCE_PINS, **GD_CHR_CORE_PINS}
     if core == GV_CORE:
         if name_source_profile != GV_SOURCE_PROFILE:
             raise ValueError('Reviewed Manx core requires its explicit language-name source profile')
@@ -418,7 +446,7 @@ def primary_contract(root, prefix='', core=CORE, name_source_profile=None):
         if evidence.digest(raw) != digest:
             raise ValueError('Unreviewed primary source: ' + name)
         sources[name] = raw
-    if core in (CURRENT_CORE, ENGLISH_CORE, FJ_CORE, GD_CHR_CORE, GV_CORE, *TT_CORES):
+    if core in (CURRENT_CORE, ENGLISH_CORE, FJ_CORE, GD_CHR_CORE, GV_CORE, VEC_CORE, *TT_CORES):
         raw = evidence.small(root / (prefix + CORE_RECEIPTS), MAX_MANIFEST)
         record = evidence.decode(raw)
         source_paths = CORE_SOURCE_PATHS
@@ -454,10 +482,11 @@ def primary_contract(root, prefix='', core=CORE, name_source_profile=None):
             found.add(name)
         sources[CORE_RECEIPTS] = raw
     if name_source_profile in DEPLOYED_EXTENSION_PROFILES:
+        scribunto = VEC_SCRIBUNTO_COMMIT if name_source_profile == VEC_SOURCE_PROFILE else GD_CHR_SCRIBUNTO_COMMIT
         raw = evidence.small(root / (prefix + SCRIBUNTO_RECEIPTS), MAX_MANIFEST)
         record = evidence.decode(raw)
         rows = record.get('sources') if isinstance(record, dict) else None
-        if (not isinstance(record, dict) or record.get('commit') != GD_CHR_SCRIBUNTO_COMMIT
+        if (not isinstance(record, dict) or record.get('commit') != scribunto
                 or not isinstance(rows, list) or len(rows) != len(GD_CHR_SCRIBUNTO_PATHS)):
             raise ValueError('Incomplete reviewed Scribunto source receipts')
         found = set()
@@ -467,7 +496,7 @@ def primary_contract(root, prefix='', core=CORE, name_source_profile=None):
                 raise ValueError('Unexpected or duplicate Scribunto source role')
             path = GD_CHR_SCRIBUNTO_PATHS[name]
             if (row.get('source_path') != path or row.get('status') != 200
-                    or row.get('url') != f'https://raw.githubusercontent.com/wikimedia/mediawiki-extensions-Scribunto/{GD_CHR_SCRIBUNTO_COMMIT}/{path}'
+                    or row.get('url') != f'https://raw.githubusercontent.com/wikimedia/mediawiki-extensions-Scribunto/{scribunto}/{path}'
                     or row.get('bytes') != len(sources[name]) or row.get('sha256') != pins[name]):
                 raise ValueError('Reviewed Scribunto source receipt differs')
             found.add(name)
@@ -659,9 +688,13 @@ def parse_response(data, wiki, content_language, include_dir, core=CORE, source_
                             'name_source_profile_scope': NAME_SOURCE_SCOPE})
     if core == GV_CORE and (source_profile, wiki, content_language) != (GV_SOURCE_PROFILE, 'gvwiktionary', 'gv'):
         raise ValueError('API Manx language-name source contract mismatch')
-    if core in (GV_CORE, GD_CHR_CORE):
+    if core == VEC_CORE and (source_profile, wiki, content_language) != (VEC_SOURCE_PROFILE, 'vecwiktionary', 'vec'):
+        raise ValueError('API Venetian language-name source contract mismatch')
+    if core in (GV_CORE, GD_CHR_CORE, VEC_CORE):
         extensions = query.get('extensions')
         expected = {'Scribunto': GD_CHR_SCRIBUNTO_COMMIT, 'cldr': GD_CHR_CLDR_COMMIT}
+        if core == VEC_CORE:
+            expected = {'Scribunto': VEC_SCRIBUNTO_COMMIT, 'cldr': VEC_CLDR_COMMIT}
         if not isinstance(extensions, list) or any(not isinstance(row, dict) for row in extensions):
             raise ValueError('API language-name extension source contract mismatch')
         observed = [row for row in extensions if row.get('name') in expected]
@@ -1319,7 +1352,7 @@ def main():
     for name in ('namespace-registry', 'primary-sources', 'output'):
         collect.add_argument('--' + name, required=True, type=Path)
     collect.add_argument('--languages', nargs='+', default=[])
-    collect.add_argument('--core', choices=sorted((*CORE_TREE_SHA256, CURRENT_CORE, ENGLISH_CORE, FJ_CORE, GD_CHR_CORE, GV_CORE, *TT_CORES)), default=CORE,
+    collect.add_argument('--core', choices=sorted((*CORE_TREE_SHA256, CURRENT_CORE, ENGLISH_CORE, FJ_CORE, GD_CHR_CORE, GV_CORE, VEC_CORE, *TT_CORES)), default=CORE,
                          help='Exact reviewed API core revision for this complete capture')
     collect.add_argument('--name-source-profile', choices=[ITALIAN_SOURCE_PROFILE, ENGLISH_SOURCE_PROFILE, FJ_SOURCE_PROFILE, *DEPLOYED_EXTENSION_PROFILES, *TT_PROFILES])
     collect.add_argument('--extra-direction-codes', nargs='+', default=[])
