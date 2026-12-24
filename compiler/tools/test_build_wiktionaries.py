@@ -3178,6 +3178,24 @@ class BuildTest(PreparedToolsFixture):
                     self.assertEqual(decode_staged_dump(dump), expected)
                     self.assertEqual(metadata['source_pages'], pages)
 
+    def test_parallel_cancellation_releases_queued_frames_before_serial_retry(self):
+        queued = threading.Event()
+        queues = []
+
+        def produce(part, write):
+            if part == 0:
+                self.assertTrue(queued.wait(5))
+                raise b.SplitXmlPage()
+            queues.append(write.__self__)
+            write(b'pending')
+            queued.set()
+            write(b'blocked')
+
+        with self.assertRaises(b.SplitXmlPage):
+            b.consume_ordered_part_frames([0, 1], 2, produce, self.fail, queue_bytes=7)
+        self.assertFalse(queues[0].items)
+        self.assertEqual(queues[0].bytes, 0)
+
     def test_parallel_part_boundary_page_uses_serial_framer(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);folder=root/'testwiktionary/20260901';folder.mkdir(parents=True);write_namespace_fixture(folder)

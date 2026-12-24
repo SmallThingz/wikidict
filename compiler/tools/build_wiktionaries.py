@@ -4273,6 +4273,8 @@ class _PartFrameQueue:
 
     def put_control(self, value):
         with self.condition:
+            if self.cancelled.is_set():
+                return
             self.items.append(value)
             self.condition.notify_all()
 
@@ -4286,8 +4288,13 @@ class _PartFrameQueue:
             self.condition.notify_all()
             return item
 
-    def wake(self):
-        with self.condition: self.condition.notify_all()
+    def discard_pending(self):
+        # A split page keeps the exception traceback alive during serial retry.
+        # Release speculative frames before waking blocked producers.
+        with self.condition:
+            self.items.clear()
+            self.bytes = 0
+            self.condition.notify_all()
 
 
 def consume_ordered_part_frames(parts, workers, produce, consume, *, queue_bytes):
@@ -4326,7 +4333,7 @@ def consume_ordered_part_frames(parts, workers, produce, consume, *, queue_bytes
         except BaseException:
             cancelled.set()
             for queue in queues:
-                queue.wake()
+                queue.discard_pending()
             for future in futures:
                 future.cancel()
             raise
