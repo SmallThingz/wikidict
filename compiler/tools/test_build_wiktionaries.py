@@ -54,6 +54,30 @@ def tool_arguments(command):
     return command[command.index('--')+1:]
 
 
+class FileMetadataExtensionTest(unittest.TestCase):
+    def test_extension_keeps_exact_authenticated_rows(self):
+        with tempfile.TemporaryDirectory() as directory:
+            original, selected = Path(directory)/'base', Path(directory)/'extended'
+            header = b'# wikidict-file-metadata-v2\n'
+            first = b'File:A\t1\t2\t3\tBITMAP\tFile:A\n'
+            last = b'File:C\t0\t0\t0\t-\t-\n'
+            extra = last.replace(b'File:C', b'File:B')
+            def digest(data):
+                return hashlib.sha256(data).hexdigest()
+            base = header + first + last
+            original.write_bytes(base)
+            valid = header + first + extra + last
+            selected.write_bytes(valid)
+            b.require_file_metadata_extension(original, selected, digest(base), digest(valid))
+            for bad in (header + first + extra, header + first.replace(b'2', b'4') + extra + last):
+                selected.write_bytes(bad)
+                with self.assertRaises(ValueError):
+                    b.require_file_metadata_extension(original, selected, digest(base), digest(bad))
+            selected.write_bytes(valid)
+            with self.assertRaises(ValueError):
+                b.require_file_metadata_extension(original, selected, digest(base), digest(base))
+
+
 class StoredSnapshotTests(unittest.TestCase):
     def test_closed_reference_inventory_and_unselected_corrupt_archive(self):
         def sha(raw):

@@ -2399,6 +2399,22 @@ def require_figure_capture_helper():
     return figure
 
 
+def require_file_metadata_extension(original, selected, original_digest, selected_digest):
+    """Both TSVs have already been replayed with unique, ordered titles."""
+    before, after = hashlib.sha256(), hashlib.sha256()
+    with original.open('rb') as base, selected.open('rb') as extension:
+        expected = base.readline()
+        if expected != b'# wikidict-file-metadata-v2\n':
+            raise ValueError('Expected shared v2 file metadata')
+        for line in extension:
+            after.update(line)
+            if line == expected:
+                before.update(line)
+                expected = base.readline()
+        if expected or before.hexdigest() != original_digest or after.hexdigest() != selected_digest:
+            raise ValueError('File metadata extension changed or omitted a shared Figure row')
+
+
 def validated_figure_tuple(snapshots, edition=None, date=None, *, parent_snapshots=None):
     paths={name:Path(path) for name,path in (snapshots or {}).items() if name in FIGURE_SNAPSHOT_FILES}
     if not paths:return {}
@@ -2411,6 +2427,20 @@ def validated_figure_tuple(snapshots, edition=None, date=None, *, parent_snapsho
     prepare_figure_metadata=require_figure_capture_helper()
     parent_paths = None if parent_snapshots is None else {
         name: Path(parent_snapshots[name]) for name in paths if name in parent_snapshots}
+    if provider is not None and 'file-metadata' not in paths and len({p.parent for p in paths.values()}) == 1:
+        original = next(iter(paths.values())).with_name(prepare_figure_metadata.PROVIDER)
+        if original.exists() or original.is_symlink():
+            # Replay and retain the complete shared capture including its original
+            # provider. Only the separately authenticated extension goes to Lua.
+            shared = verified_figure_tuple(prepare_figure_metadata, {**paths, 'file-metadata': original}, edition, date)
+            record, _ = shared['file-metadata']
+            extension = validated_auxiliary_capture('file-metadata', provider, record['wiki'], record['date'])
+            if (extension is None or extension[0]['schema'] != 'wikidict.file-metadata-capture.v2' or
+                    extension[0]['namespace_registry_sha256'] != record['namespace_registry_sha256'] or
+                    original.name in record.get('_packed_storage', {})):
+                raise ValueError('Expected matching independent v2 file metadata capture and unpacked shared provider')
+            require_file_metadata_extension(original, Path(provider), record['output_sha256'], extension[0]['output_sha256'])
+            return {role: shared[role] for role in paths}
     return verified_figure_tuple(prepare_figure_metadata,paths,edition,date,parent_paths=parent_paths)
 
 
