@@ -624,7 +624,14 @@ fn lowerHex(value: []const u8, count: usize) bool {
 // Allocation bounds precede JSON materialization. Braces inside strings do not
 // count; JSON syntax and all field shapes are checked independently below.
 fn preflight(bytes: []const u8, projection: bool) !void {
-    if (bytes.len > (if (projection) max_metadata else max_response) or !std.unicode.utf8ValidateSlice(bytes)) return invalid;
+    return preflightBounded(bytes, projection, if (projection) max_metadata else max_response);
+}
+
+// Some DjVu ImageInfo responses include a multi-megabyte page inventory.
+// Only the current streamed file batch may use this larger response cap.
+const max_file_response = 8 * 1024 * 1024;
+fn preflightBounded(bytes: []const u8, projection: bool, limit: usize) !void {
+    if (bytes.len > limit or !std.unicode.utf8ValidateSlice(bytes)) return invalid;
     var quoted = false; var escaped = false; var depth: usize = 0; var objects: usize = 0; var arrays: usize = 0;
     var containers: [32]u8 = undefined;
     var root_array_waiting = false; var root_array_items: usize = 0;
@@ -2874,7 +2881,7 @@ pub const Registry = struct {
             }
             const sr_occurrences = if (jpeg_supplement and sr_jpeg_document) false else try batch.requiresFreshSvgReceipts(doc.core_revision);
             if (supplement) observing = true else if (observing) return invalid;
-            try preflight(batch.response, false);
+            try preflightBounded(batch.response, false, max_file_response);
             const source = try std.json.parseFromSliceLeaky(Value, temp, batch.response, .{ .allocate = .alloc_always });
             const raw_general = try field(try field(source, "query"), "general");
             const batch_core = try string(raw_general, "git-hash");
@@ -4183,6 +4190,17 @@ test "figure sizing source initialization and immutable lookup preserve allocati
     try std.testing.checkAllAllocationFailures(std.testing.allocator, Check.init, .{ projection, &ns });
 }
 
+
+test "figure sizing preflight limits large file metadata to a single batch" {
+    const bytes = try std.testing.allocator.alloc(u8, max_file_response + 1);
+    defer std.testing.allocator.free(bytes);
+    @memset(bytes, ' ');
+    bytes[0] = '{';
+    bytes[1] = '}';
+    try preflightBounded(bytes[0..max_file_response], false, max_file_response);
+    try std.testing.expectError(error.InvalidFigureSizingSource, preflightBounded(bytes, false, max_file_response));
+    try std.testing.expectError(error.InvalidFigureSizingSource, preflight(bytes[0 .. max_response + 1], false));
+}
 
 test "figure sizing preflight bounds scalar record arrays before materialization" {
     const a = std.testing.allocator;

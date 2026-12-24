@@ -28,7 +28,8 @@ sys.dont_write_bytecode = True
 from category_tree_snapshot import rows as sql_rows
 from download_wiktionaries import AGENT, wiktionary_api
 
-MAX_RESPONSE = 2 * 1024 * 1024
+# The full SR ImageInfo batch containing a DjVu inventory is 7,341,022 bytes.
+MAX_RESPONSE = 8 * 1024 * 1024
 MAX_MANIFEST = 64 * 1024
 MAX_METADATA = 64 * 1024 * 1024
 MAX_INPUT = 256 * 1024 * 1024
@@ -38,6 +39,8 @@ MAX_SQL_ROWS = 1_000_000
 MAX_URL = 7 * 1024
 SCHEMA = 'wikidict.file-metadata-capture.v1'
 # Last collector before target-ID seeds; its original input contract permits image/il_to only.
+# The previous collector used the same evidence format with a smaller body limit.
+TWO_MIB_COLLECTOR = '88bd803e9a5aaa510097b876d9824bb60f1a3b1fd9ae12f603994a502427876b'
 LEGACY_SQL_COLLECTOR = 'cc8684fd9d0b8e38d4ccf53730cb0863249b2706132c474a2c5c42c0e738d802'
 EVIDENCE_FIELDS = ('namespace_registry', 'input_sources', 'dumpstatus', 'russian_variants', 'batches', 'artifacts')
 REPO = Path(__file__).resolve().parent.parent
@@ -708,7 +711,7 @@ def verify(root, require_complete=True):
     marker = decode(small(root / 'file-metadata.complete.json')) if require_complete else {'schema': SCHEMA, 'manifest_sha256': digest(raw)}
     if not isinstance(marker, dict) or not isinstance(manifest, dict) or marker.get('schema') != SCHEMA or marker.get('manifest_sha256') != digest(raw) or manifest.get('schema') != SCHEMA:
         raise ValueError('Capture completion/manifest identity mismatch')
-    if manifest.get('generator_sha256') not in (digest(small(Path(__file__))), LEGACY_SQL_COLLECTOR):
+    if manifest.get('generator_sha256') not in (digest(small(Path(__file__))), TWO_MIB_COLLECTOR, LEGACY_SQL_COLLECTOR):
         raise ValueError('Capture requires its original collector for replay')
     if manifest.get('dependency_sha256') != dependencies():
         raise ValueError('Capture preparation/normalization dependencies changed')
@@ -745,6 +748,7 @@ def verify(root, require_complete=True):
     if candidates != {'titles': titles, 'russian_variants': manifest['russian_variants']}:
         raise ValueError('Candidate set differs from preserved seeds')
     records, covered = {}, set()
+    limit = 2 * 1024 * 1024 if manifest['generator_sha256'] in (TWO_MIB_COLLECTOR, LEGACY_SQL_COLLECTOR) else MAX_RESPONSE
     for batch in manifest['batches']:
         for field in ('request', 'accepted_receipt'):
             if batch[field] not in manifest['artifacts']:
@@ -759,7 +763,7 @@ def verify(root, require_complete=True):
         receipt = decode(small(root / batch['accepted_receipt']))
         if receipt.get('accepted') is not True or receipt.get('status') != 200 or receipt.get('request') != batch['request'] or receipt.get('response') not in manifest['artifacts']:
             raise ValueError('Invalid accepted API receipt')
-        response = small(root / receipt['response'], MAX_RESPONSE)
+        response = small(root / receipt['response'], limit)
         if len(response) != receipt.get('response_bytes') or digest(response) != receipt.get('response_sha256'):
             raise ValueError('API response hash differs from receipt')
         data = decode(response)

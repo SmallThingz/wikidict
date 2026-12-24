@@ -453,10 +453,10 @@ class CaptureTest(unittest.TestCase):
         self.assertFalse(manifest['corpus_query_closure_proven'])
 
     def test_old_collector_replays_legacy_names_but_cannot_attest_a_new_join(self):
-        def previous_capture():
+        def previous_capture(collector=metadata.LEGACY_SQL_COLLECTOR):
             manifest = self.args.output/'file-metadata.manifest.json'
             data = json.loads(manifest.read_bytes())
-            data['generator_sha256'] = metadata.LEGACY_SQL_COLLECTOR
+            data['generator_sha256'] = collector
             manifest.write_bytes(metadata.encoded(data))
             marker = self.args.output/'file-metadata.complete.json'
             stamp = json.loads(marker.read_bytes())
@@ -467,6 +467,8 @@ class CaptureTest(unittest.TestCase):
         status_path.write_text(json.dumps(status))
         self.args.titles, self.args.sql, self.args.dumpstatus = [], [seed], status_path
         self.capture()
+        previous_capture(metadata.TWO_MIB_COLLECTOR)
+        self.assertEqual(metadata.verify(self.args.output)['generator_sha256'], metadata.TWO_MIB_COLLECTOR)
         previous_capture()
         self.assertEqual(metadata.verify(self.args.output)['generator_sha256'], metadata.LEGACY_SQL_COLLECTOR)
         links, targets, status = self.modern_links()
@@ -668,6 +670,13 @@ class BoundedHttpContentCodingTests(unittest.TestCase):
                 self.assertEqual(request.get_header('User-agent'), metadata.AGENT)
                 self.assertEqual(opened.call_args.kwargs, {'timeout': 7})
                 self.assertTrue(response.closed)
+
+    def test_large_djvu_imageinfo_stays_within_bounded_batch(self):
+        self.assertEqual(metadata.MAX_RESPONSE, 8 * 1024 * 1024)
+        raw = b'{}' + b' ' * (7341022 - 2)
+        response = self.http_response(gzip.compress(raw, mtime=0), 'gzip')
+        with mock.patch.object(metadata.urllib.request, 'urlopen', return_value=response):
+            self.assertEqual(metadata.get_response(self.url, 7)[2], raw)
 
     def test_gzip_decoded_cap_keeps_exact_oversized_prefix_and_wire_cap(self):
         limit = 1024
