@@ -84,7 +84,14 @@ pub fn candidate(source:[]const u8, offset:usize, catalog: ?*const Registry) !?C
     if(suffix.len==0 or suffix.len>6)return error.UncompiledPresentation;
     const begin=std.mem.lastIndexOfScalar(u8,source[0..offset],'\n');
     const prefix=std.mem.trim(u8,source[(if(begin)|p|p+1 else 0)..offset]," \t");
-    if(!std.mem.eql(u8,prefix,suffix))return error.UncompiledPresentation;
+    if (!std.mem.eql(u8, prefix, suffix)) {
+        // In an asymmetric heading the extra closing '=' is body text.
+        // Only bind the DIV and its invisible category, never that text.
+        const ns = catalog orelse return error.UncompiledPresentation;
+        if (!std.mem.eql(u8, prefix, "=") or !std.mem.eql(u8, suffix, "==") or
+            !std.mem.eql(u8, ns.wiki, "kaawiktionary") or !std.mem.eql(u8, ns.dump_date, "20261001") or
+            !std.mem.eql(u8, line[0..owner_end], kaa_banner)) return error.UncompiledPresentation;
+    }
     // Only already-supported, unpositioned formatting children. Text and wiki
     // links remain the ordinary parser's responsibility, never reparsed by a reader.
     var cursor=tag.end;
@@ -112,7 +119,7 @@ fn somaliLanguageBanner(bytes: []const u8) bool {
     const split = std.mem.indexOfPos(u8, bytes, prefix.len, middle) orelse return false;
     const label = bytes[prefix.len..split];
     if (label.len == 0 or label.len > 64) return false;
-    var words = std.mem.splitScalar(u8, label, '-');
+    var words = std.mem.splitAny(u8, label, "- ");
     while (words.next()) |word| {
         if (word.len == 0) return false;
         for (word) |c| if (!std.ascii.isAlphabetic(c)) return false;
@@ -122,15 +129,13 @@ fn somaliLanguageBanner(bytes: []const u8) bool {
 }
 fn fixedBannerOutsideMissing(source: Text, value: Candidate, catalog: ?*const Registry) bool {
     const ns = catalog orelse return false;
-    if (std.mem.eql(u8, ns.wiki, "sowiktionary") and std.mem.eql(u8, ns.content_language, "so"))
-        return std.mem.eql(u8, ns.dump_date, "20261001") and source.ranges.len == 0 and !source.lost_missing_range and
-            source.literal_curly_ranges.len == 0 and source.generated_source == null and source.generated_links.len == 0 and
-            somaliLanguageBanner(source.bytes[value.opening..value.end]);
+    const so = std.mem.eql(u8, ns.wiki, "sowiktionary") and std.mem.eql(u8, ns.content_language, "so");
     const kaa = std.mem.eql(u8, ns.wiki, "kaawiktionary") and std.mem.eql(u8, ns.content_language, "kaa");
     const tpi = std.mem.eql(u8, ns.wiki, "tpiwiktionary") and std.mem.eql(u8, ns.content_language, "tpi");
-    if ((!kaa and !tpi) or !std.mem.eql(u8, ns.dump_date, "20261001") or source.ranges.len == 0 or source.lost_missing_range or
+    if ((!kaa and !tpi and !so) or !std.mem.eql(u8, ns.dump_date, "20261001") or (!so and source.ranges.len == 0) or source.lost_missing_range or
         source.literal_curly_ranges.len != 0 or source.generated_source != null or source.generated_links.len != 0 or
-        !std.mem.eql(u8, source.bytes[value.opening..value.end], if (kaa) kaa_banner else tpi_banner)) return false;
+        (if (so) !somaliLanguageBanner(source.bytes[value.opening..value.end]) else
+            !std.mem.eql(u8, source.bytes[value.opening..value.end], if (kaa) kaa_banner else tpi_banner))) return false;
     var previous: usize = 0;
     for (source.ranges) |range| {
         if (range.start < previous or range.end <= range.start or range.end > source.bytes.len or
@@ -142,7 +147,7 @@ fn fixedBannerOutsideMissing(source: Text, value: Candidate, catalog: ?*const Re
         if (std.mem.indexOfAny(u8, target, "<>[]{}|#&\r\n") != null or ns.ofTitle(target).id != 10) return false;
         previous = range.end;
     }
-    return tpi or std.mem.eql(u8, std.mem.trimStart(u8, source.bytes[previous..value.opening], " \t\r\n"), "== ");
+    return so or tpi or std.mem.eql(u8, std.mem.trimStart(u8, source.bytes[previous..value.opening], " \t\r\n"), "== ");
 }
 
 /// items come from the normal complete-page heading parser. Resolve exact
@@ -211,6 +216,19 @@ pub fn assign(a:A,source:Text,items:anytype, catalog: ?*const Registry) !void {
                         return error.UncompiledPresentation;
                 }
                 owned = true;
+            }
+            // A second, inline language banner can follow a category on
+            // the same line. It cannot supersede the first physical ID.
+            if (!owned and tag.is("div") and !tag.closing and !source.unknown and
+                source.ranges.len == 0 and std.mem.eql(u8, source.bytes[pos..tag.end], "<div id=\"toc\" class=\"toccolours\" >"))
+            {
+                if (catalog) |ns| if (std.mem.eql(u8, ns.wiki, "anwiktionary") and std.mem.endsWith(u8, source.bytes[0..pos], "]] =") and
+                    std.mem.startsWith(u8, source.bytes[tag.end..], "[[Image:Flag_of_"))
+                {
+                    for (selected) |earlier| if (earlier) |first| {
+                        if (first.opening < pos and std.mem.eql(u8, first.id, "toc")) owned = true;
+                    };
+                };
             }
             if(!owned)return error.UncompiledPresentation;
         }

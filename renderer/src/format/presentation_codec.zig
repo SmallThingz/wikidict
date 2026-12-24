@@ -22548,6 +22548,40 @@ test "heading content destination has exact capability census collision and old 
     try std.testing.expectError(error.InvalidPresentation,encodeAlloc(a,stored));
 }
 
+test "heading content destination keeps one literal equals after the closing boundary" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const file = "Flag of Karakalpakstan.svg";
+    const media = [_]types.Media{.{ .file = file, .kind = .image, .caption = "" }};
+    var spans = [_]types.Span{
+        .{ .kind = .link, .target = "File:" ++ file, .image = .{ .file = file, .width_px = 50 } },
+        .{ .text = "Language (kaa)" },
+        .{ .kind = .line_break, .text = "\n" },
+        .{ .text = " =" },
+    };
+    const blocks = [_]types.Block{.{ .kind = .heading, .level = 1, .anchor = "Language_(kaa)__=", .spans = &spans }};
+    var sections = [_]types.Section{.{
+        .level = 1, .title = "Language (kaa)\n =", .anchor = "Language_(kaa)__=", .blocks = &blocks, .heading_content_destination = "toc",
+    }};
+    const stored: types.Stored = .{ .entry = .{ .kind = .supplemental, .title = "entry", .sections = &sections, .media = &media } };
+    const bytes = try encodeAlloc(a, stored);
+    const decoded = try decodeAlloc(a, bytes, "entry", .supplemental, null);
+    const section = decoded.entry.sections[0];
+    try std.testing.expectEqualStrings("toc", section.heading_content_destination);
+    try std.testing.expectEqualStrings("Language (kaa)\n =", section.title);
+    try std.testing.expectEqualDeep(@as([]const types.Span, &spans), section.blocks[0].spans);
+    try std.testing.expectEqualSlices(u8, bytes, try encodeAlloc(a, decoded));
+    sections[0].title = "Language (kaa)";
+    try std.testing.expectError(error.InvalidPresentation, encodeAlloc(a, stored));
+    sections[0].title = section.title;
+    for ([_]types.Span{ .{ .text = "==" }, .{ .text = " =", .bold = true },
+        .{ .kind = .link, .target = "Elsewhere", .text = " =" }, .{ .text = " =", .tooltip = "extra" } }) |bad| {
+        spans[3] = bad;
+        try std.testing.expectError(error.InvalidPresentation, encodeAlloc(a, stored));
+    }
+}
+
 test "Aragonese heading keeps its linked flag and authored destination outside the title" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

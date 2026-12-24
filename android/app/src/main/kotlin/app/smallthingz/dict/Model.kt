@@ -2117,9 +2117,7 @@ private fun headingContentTextMatchesTitle(spans: List<Span>, title: String): Bo
     var first = -1L
     var end = 0L
     var exact = true
-    // Exclude the already-validated closing boundary; scan text and trail as one sequence.
-    for (i in 0 until spans.lastIndex) {
-        val span = spans[i]
+    for (span in spans) {
         for (part in 0..1) {
             val text = if (part == 0) span.text else span.trail
             for (j in text.indices) {
@@ -2137,8 +2135,7 @@ private fun headingContentTextMatchesTitle(spans: List<Span>, title: String): Bo
     if (first < 0L || end - first != title.length.toLong()) return false
 
     var offset = 0L
-    for (i in 0 until spans.lastIndex) {
-        val span = spans[i]
+    for (span in spans) {
         for (part in 0..1) {
             val text = if (part == 0) span.text else span.trail
             for (j in text.indices) {
@@ -2165,13 +2162,26 @@ data class Section(val level: Int, val title: String, val blocks: List<Block>, v
                 block.listPath.isEmpty() && block.number.isEmpty() && block.textAlign == null &&
                 block.feature == null && block.style == null && block.ruleStyle == null && block.table == null &&
                 block.figure == null && block.flow == null && block.contentBox == null && block.columnBreakInside == null &&
-                block.spans.size >= 2 && block.spans.last().isHeadingContentBoundary()) { "Invalid heading content owner" }
-            for (i in 0 until block.spans.lastIndex) {
-                val span = block.spans[i]
-                require((span.kind == "text" || span.kind == "link" || span.kind == "external_link") &&
+                block.spans.size >= 2) { "Invalid heading content owner" }
+            val runs = block.spans
+            val hasTail = runs.last().kind != "line_break"
+            if (hasTail) require(level == 1 && headingContentDestination == "toc" && runs.size >= 4 &&
+                runs.first().image != null && runs.last() == Span("text", " =")) { "Invalid heading content suffix" }
+            val boundary = if (hasTail) runs.lastIndex - 1 else runs.lastIndex
+            require(runs[boundary].isHeadingContentBoundary()) { "Invalid heading content boundary" }
+            for (i in 0 until boundary) {
+                val span = runs[i]
+                val image = span.image
+                if (image != null) {
+                    require(span.kind == "link" && span.text.isEmpty() && span.trail.isEmpty() &&
+                        span.target == "File:" + image.file && image.map == null && image.staticPoster == null &&
+                        image.occurrenceLayout == null && !span.copy(image = null).hasHeadingContentLayout()) {
+                        "Invalid heading content image"
+                    }
+                } else require((span.kind == "text" || span.kind == "link" || span.kind == "external_link") &&
                     !span.hasHeadingContentLayout()) { "Invalid heading content text" }
             }
-            require(headingContentTextMatchesTitle(block.spans, title)) { "Incomplete heading content text" }
+            require(headingContentTextMatchesTitle(if (hasTail) runs else runs.subList(0, boundary), title)) { "Incomplete heading content text" }
         }
         if (headingStyle != null) {
             headingStyle.anchorReveal?.let { reveal ->

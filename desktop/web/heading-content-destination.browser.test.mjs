@@ -97,6 +97,34 @@ try {
   await verifyCompleteHeadingRuns(page, retainedOwner);
   for (const width of [390, 1000]) {
     await page.setViewportSize({width, height: 720});
+    const tail = await page.evaluate(async row => {
+      const {decode} = await import('/blob.js');
+      const {renderEntry} = await import('/renderer.js');
+      const bytes = Uint8Array.from(atob(row.payload_b64), c => c.charCodeAt(0));
+      const entry = decode(bytes, {kind:'language', title:row.title, language:row.language, language_code:row.code});
+      const section = entry.sections.find(s => s.heading_content_destination === 'toc');
+      const block = section.blocks[0];
+      const file = 'Flag of Karakalpakstan.svg';
+      entry.sections = [section];
+      entry.media = [{file,kind:'image',caption:''}];
+      section.level = block.level = 1;
+      section.title = 'Qaraqalpaqsha (kaa)\n =';
+      section.blocks = [block];
+      block.spans = [
+        {kind:'link',text:'',target:'File:'+file,image:{file,width_px:50}},
+        {kind:'text',text:'Qaraqalpaqsha (kaa)',bold:true},
+        block.spans.at(-1), {kind:'text',text:' ='},
+      ];
+      document.querySelector('.entry').replaceChildren(renderEntry(entry, () => {}));
+      const owner = document.getElementById('toc');
+      const suffix = owner.nextSibling;
+      const range = document.createRange();
+      range.selectNodeContents(suffix);
+      return {text:suffix.textContent, outside:!owner.contains(suffix),
+        below:range.getBoundingClientRect().top >= owner.getBoundingClientRect().bottom - 1,
+        ownerHasTail:owner.textContent.includes('='), images:owner.querySelectorAll('img').length};
+    }, retainedOwner);
+    assert.deepEqual(tail, {text:' =',outside:true,below:true,ownerHasTail:false,images:1});
     for (const row of fixture.records) {
       const bytes = Buffer.from(row.payload_b64, 'base64');
       assert.equal(createHash('sha256').update(bytes).digest('hex'), row.sha256);

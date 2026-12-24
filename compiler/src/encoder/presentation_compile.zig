@@ -105,6 +105,30 @@ pub const RejectedCompilerCapture = struct {
     }
 };
 threadlocal var rejected_compiler_capture: ?*RejectedCompilerCapture = null;
+// Large editions can repeat the same nonfatal style fallback millions
+// of times. Keep the first examples per worker. The full viewport trace,
+// fatal rejections and all per-record fallback flags remain independent.
+const FallbackSamples = struct {
+    remaining: u8 = 16,
+
+    fn take(self: *FallbackSamples, full_trace: bool) bool {
+        if (full_trace) return true;
+        if (self.remaining == 0) return false;
+        self.remaining -= 1;
+        return true;
+    }
+};
+threadlocal var table_samples: FallbackSamples = .{};
+threadlocal var container_samples: FallbackSamples = .{};
+
+test "fallback log sampling bounds ordinary reports and preserves explicit tracing" {
+    var samples: FallbackSamples = .{};
+    for (0..16) |_| try std.testing.expect(samples.take(false));
+    try std.testing.expect(!samples.take(false));
+    try std.testing.expect(samples.take(true));
+    try std.testing.expect(!samples.take(false));
+}
+
 threadlocal var probe_rejection_reporting_suspended = false;
 pub fn rejectedCompilerSnapshot(failure: anyerror) ?RejectedCompilerCapture.Snapshot {
     return if (rejected_compiler_capture) |capture| capture.snapshot(failure) else null;
@@ -7202,6 +7226,7 @@ fn staticRtlPaintRun(owner: Span, body: []const u8) ?Span {
     var it = (std.unicode.Utf8View.init(leaf.text) catch return null).iterator();
     var after_letter = false;
     while (it.nextCodepoint()) |cp| {
+        if (after_letter and cp >= 0x064b and cp <= 0x065f) continue;
         if ((cp == '-' or cp == ' ') and after_letter) {
             after_letter = false;
             continue;
@@ -8937,6 +8962,14 @@ pub const Renderer = struct {
             var end = cursor;
             while (end < caption.len and caption[end] == '\'') : (end += 1) {}
             const count = end - cursor;
+            // An isolated apostrophe inside a word is literal text. It
+            // neither opens nor closes a quote run in the source caption.
+            if (count == 1 and cursor > start and end < caption.len and
+                std.ascii.isAlphabetic(caption[cursor - 1]) and std.ascii.isAlphabetic(caption[end]))
+            {
+                cursor = end;
+                continue;
+            }
             if (count != 2 and count != 3) return null;
             if (active) |kind| {
                 if (kind != count or cursor == opening_end) return null;
@@ -11221,6 +11254,7 @@ pub const Renderer = struct {
     fn traceUnresolvedTableStyle(self: *Renderer, unresolved: bool, branch: []const u8, hint: []const u8) bool {
         if (!unresolved or self.fallbacks.unresolved_table_style or self.rejection_probe_scope or self.table_style_trace_branch != null) return unresolved;
         self.table_style_trace_branch = branch;
+        if (!table_samples.take(self.context.table_viewport_trace)) return unresolved;
         const source = if (self.source_element_binding) |binding| binding.owner.bytes else self.bounded_text_class_source orelse "";
         const first = @intFromPtr(source.ptr); const pointer = @intFromPtr(hint.ptr);
         const offset: ?usize = if (hint.len != 0 and pointer >= first and pointer - first <= source.len and hint.len <= source.len - (pointer - first)) pointer - first else null;
@@ -11311,6 +11345,7 @@ pub const Renderer = struct {
     fn traceContainerGeometryRefusal(self: *Renderer, reason: ContainerGeometryRefusal, fragment: []const u8) void {
         if (self.rejection_probe_scope or self.container_geometry_refusal != null) return;
         self.container_geometry_refusal = reason;
+        if (!container_samples.take(self.context.table_viewport_trace)) return;
         var fragment_buffer: [512]u8 = undefined;
         var title_buffer: [256]u8 = undefined;
         const fragment_hex = boundedTraceHex(&fragment_buffer, fragment[0..@min(fragment.len, 256)]);
@@ -14043,17 +14078,24 @@ pub const Renderer = struct {
         digest: [32]u8,
     };
 
-    // A language partition may project the complete page as one
-    // fragment. Require a byte-identical page, never a prefix or a later
-    // range, before using the same classless ancestor inventory.
+    // The ordinary case requires an intact whole page. A source-identical
+    // leading language partition can also prove a local Sundanese help
+    // link when the following sibling begins a new language heading.
     fn completeHelpPage(self: *const Renderer, token: []const u8) bool {
         const host = self.native_article_host orelse return false;
         if (host.active_whole_page) return host.matchesActive(self, host.source) and
             (nativeSourceClassClean(host.source) or self.localHelpToken(token));
         const fragment = host.active_fragment orelse return false;
         const root = self.native_inline_motion_root orelse return false;
-        return fragment.page.len == root.source.bytes.len and nativeSourceClassClean(root.source) and
-            host.startsPage(self, root.source);
+        if (!nativeSourceClassClean(root.source) or !host.startsPage(self, root.source)) return false;
+        if (fragment.page.len == root.source.bytes.len) return true;
+        const ns = self.context.namespace_catalog orelse return false;
+        const tail = fragment.page[root.source.bytes.len..];
+        return std.mem.eql(u8, ns.wiki, "suwiktionary") and std.mem.eql(u8, ns.dump_date, "20261001") and
+            fragment.original_page != null and std.mem.eql(u8, token, su_help_token) and
+            std.mem.indexOf(u8, root.source.bytes, token) != null and
+            std.mem.endsWith(u8, root.source.bytes, "\n") and
+            std.mem.startsWith(u8, tail, "==<span class=\"lang\" data-code=\"");
     }
 
     const su_help_token = "[[Citakan:tarjamahan|<span style=\"color:#6B5A40; cursor: help; border-bottom: 1px dotted;\" title=\"Klik pikeun pitulung maké citakan tarjamahan\">[?]</span>]]";
@@ -15369,6 +15411,7 @@ pub const Renderer = struct {
     const icon_prefix = "<span style=\"position:relative;top:-1px; padding-right: 0.4em;\">[[";
     const icon_suffix = "-ltr-progressive.svg|12px|link=]]</span>";
     const list_icon = icon_prefix ++ "Gepokan:OOjs UI icon listBullet" ++ icon_suffix;
+    const min_list_icon = "<span style=\"position:relative;top:-1px;padding-right: 0.4em;\">[[Berkas:OOjs UI icon listBullet" ++ icon_suffix;
     const book_icon = icon_prefix ++ "Berkas:OOjs UI icon book" ++ icon_suffix;
 
     // Unknown dependency locations elsewhere do not identify an image.
@@ -15380,6 +15423,8 @@ pub const Renderer = struct {
         if (!std.mem.eql(u8, ns.dump_date, "20261001")) return false;
         const expected = if (std.mem.eql(u8, ns.wiki, "bewwiktionary") and std.mem.eql(u8, ns.content_language, "bew"))
             list_icon
+        else if (std.mem.eql(u8, ns.wiki, "minwiktionary") and std.mem.eql(u8, ns.content_language, "min"))
+            min_list_icon
         else if (std.mem.eql(u8, ns.wiki, "bjnwiktionary") and std.mem.eql(u8, ns.content_language, "bjn"))
             book_icon
         else return false;
@@ -15460,7 +15505,7 @@ pub const Renderer = struct {
         defer if (refined) |owned| self.a.free(owned);
         const peers = if (refined) |owned| owned else prefix;
         const list_classes = if (current == null and tracked.unknown and no_script and
-            std.mem.eql(u8, tracked.bytes[at..pair.end], list_icon) and profile.page_style_parent == null and
+            (std.mem.eql(u8, tracked.bytes[at..pair.end], list_icon) or std.mem.eql(u8, tracked.bytes[at..pair.end], min_list_icon)) and profile.page_style_parent == null and
             !profile.globally_unresolved) try self.listIconClasses(effective.native_inline_motion, element) else null;
         defer if (list_classes) |owned| self.a.free(owned);
         const absence: ?table_style_profile.InlineImageSourceAbsence = if (current) |node| .{
@@ -15489,6 +15534,18 @@ pub const Renderer = struct {
         return true;
     }
 
+    // Crossed emphasis is repaired after wiki quote normalization.
+    // Only an unchanged opener copied through both passes can use the
+    // original page's negative position query. Reopened tags have no copy.
+    fn quotedPositionTag(held: PageStyleQuoteSource, opening: []const u8) ?syntax.Tag {
+        const copies = held.html_copies orelse return null;
+        if (!inlineOverlaySameSourceSlice(copies.original, held.map.output)) return null;
+        const original = copies.copiedOriginal(opening) orelse return null;
+        const tag = syntax.tagAt(original, 0) orelse return null;
+        if (tag.end != original.len or !tag.is("span") or tag.closing or tag.self_closing) return null;
+        return tag;
+    }
+
     fn observedInlineBoxPositionAbsent(self: *Renderer, tracked: MissingText, tag: syntax.Tag,
         inherited: Style, css: []const u8) Error!bool
     {
@@ -15497,7 +15554,8 @@ pub const Renderer = struct {
         if (domain.scope.page_styles != styles) return false;
         const opening = localTrackedTagOpening(tracked, tag) orelse return false;
         if (!noLiParentSourceRange(tracked, opening)) return false;
-        const source_opening = if (self.pageStyleQuotedTag(tag)) |mapped| anchor: {
+        const quoted_tag = if (self.page_style_quote_source) |held| quotedPositionTag(held, opening) orelse tag else tag;
+        const source_opening = if (self.pageStyleQuotedTag(quoted_tag)) |mapped| anchor: {
             if (mapped.generated) return false;
             break :anchor mapped.anchor;
         } else self.pageStyleCopiedAnchor(tracked, opening) orelse copied: {
@@ -15516,6 +15574,51 @@ pub const Renderer = struct {
         return styles.inlineBoxPositionAbsentIn(self.a, element, css, classes, ids);
     }
 
+    const empty_reference_marker = "<span style=\"border-bottom: dotted 1px #555; padding-bottom: 2px;\"></span>";
+
+    // An empty inline with only bottom padding has zero horizontal
+    // advance. Its bottom border spans zero pixels, and vertical padding
+    // on a non-replaced inline does not increase the line box height.
+    fn emptyReferenceMarker(self: *Renderer, tracked: MissingText, at: usize, tag: syntax.Tag, pair: syntax.Pair, inherited: Style) Error!bool {
+        if (!self.in_reference or at != 0 or tag.end != pair.inner_end or self.inline_box_owner != null or
+            !std.mem.eql(u8, tracked.bytes[at..pair.end], empty_reference_marker) or
+            !nativeSourceClassClean(tracked) or !std.mem.startsWith(u8, tracked.bytes[pair.end..], "&nbsp;(")) return false;
+        const ns = self.context.namespace_catalog orelse return false;
+        if (!std.mem.eql(u8, ns.wiki, "urwiktionary") or !std.mem.eql(u8, ns.content_language, "ur") or
+            !std.mem.eql(u8, ns.dump_date, "20261001")) return false;
+        if (self.textPaintProfile()) |profile| {
+            const element = try self.textElement(tag, inherited.text_element, inherited.language);
+            // This is the first literal child in an independently
+            // rendered citation. Include all reference wrapper classes.
+            if (inherited.text_element != null or self.typed_table_depth != 0) return false;
+            var scoped = element.*;
+            scoped.source_inline_box_ancestor_classes = native_source_root_class_tokens ++
+                " mw-references-wrap mw-references-columns references mw-references reference reference-text mw-reference-text mw-cite-dir-auto mw-cite-dir-rtl mw-cite-dir-ltr";
+            scoped.source_direct_parent_classes = scoped.source_inline_box_ancestor_classes;
+            scoped.source_nonlink_element = true;
+            scoped.source_normal_paint_run = !inherited.italic and !self.block_formatting.italic;
+            if (!table_style_profile.staticInlineOwnerRulesAbsent(profile, &scoped)) return false;
+        }
+        return true;
+    }
+
+    // Roman numerals use a double vinculum to multiply by one million.
+    // The exact nested overline and top rule encode one marked letter.
+    // Keep the base and U+033F together in the ordinary inherited text run.
+    const RomanVinculum = struct {
+        const before = "<span style=\"display:table-cell; border-top:1px solid; padding-top:1px;\"><span style=\"text-decoration:overline\">";
+        const after = "</span></span>";
+
+        fn marked(tracked: MissingText, token: []const u8) ?[]const u8 {
+            if (tracked.unknown or token.len != before.len + 1 + after.len or !starts(token, before) or
+                !std.mem.endsWith(u8, token, after) or !Renderer.noLiParentSourceRange(tracked, token)) return null;
+            inline for (.{ "I", "V", "X", "L", "C", "D", "M" }) |letter| {
+                if (token[before.len] == letter[0]) return letter ++ "\u{033f}";
+            }
+            return null;
+        }
+    };
+
     fn typedInlineBox(self: *Renderer, tracked: MissingText, at: usize, tag: syntax.Tag, pair: syntax.Pair,
         effective: Style, inherited: Style, depth: usize) Error!bool
     {
@@ -15524,6 +15627,17 @@ pub const Renderer = struct {
         // child traversal without demanding the final geometry proof that the
         // source-observation pipeline has not yet constructed.
         if (self.context.observe_structure_only) return false;
+        if (self.inline_box_owner == null and effective.kind == .text and effective.target.len == 0 and
+            effective.image == null and !effective.code and (effective.bold or self.block_formatting.bold) and
+            !effective.superscript and !effective.subscript and !self.in_template_literal_scope and
+            self.body_link_target.len == 0 and self.explicit_wiki_label == null)
+        {
+            if (RomanVinculum.marked(tracked, tracked.bytes[at..pair.end])) |marked| {
+                try self.text(marked, effective);
+                return true;
+            }
+        }
+        if (try self.emptyReferenceMarker(tracked, at, tag, pair, inherited)) return true;
         var geometry_reason: InlineBoxResolutionDiagnostic = .none;
         var native_reason: NativeInlineMotionDeclarationDiagnostic = .none;
         var source_reason: NativeSourceClassQueryDiagnostic = .{};
@@ -19501,13 +19615,44 @@ pub const Renderer = struct {
         const token = choice.default_anchor_token orelse return null;
         const page = provider.default_thumbnail_page orelse return null;
         const file = provider.default_thumbnail_file_fn orelse return null;
-        if (!uniqueStandaloneThumbnail(page, token) or !try file(provider.ctx, self.a, choice.file)) return null;
+        // Wiki quote normalization may replace apostrophes inside a
+        // caption with emphasis tags. Only the current normalizer can
+        // recover the complete authored File for the standalone check.
+        const authored = if (self.selected_thumbnail_quote_source) |quotes|
+            quotes.coveredOriginal(token, quotes.original) orelse token else token;
+        if (!uniqueStandaloneThumbnail(page, authored) or !try file(provider.ctx, self.a, choice.file)) return null;
         return .{ .ctx = null, .get = defaultThumbnailAttribute };
     }
+    // In a single final caption, the equals signs in one language-tagged
+    // italic run belong to HTML attributes, never to a File option. Prove the
+    // exact option boundary and reject encoded, nested or unbalanced markup.
+    fn defaultThumbnailLanguageCaption(token: []const u8) bool {
+        var iterator: ir.InlineIterator = .{ .input = token, .renderer_boundaries = true };
+        const node = iterator.next() orelse return false;
+        if (node.kind != .link or !node.link_has_pipe or node.link_label_restored_close or node.trail.len != 0 or
+            iterator.cursor != token.len or std.mem.indexOfAny(u8, node.target, "=&<>{}") != null or
+            !std.mem.startsWith(u8, node.text, "thumb|")) return false;
+        const caption = node.text["thumb|".len..];
+        if (syntax.delimiter(caption, "|", 0) != null or std.mem.indexOfAny(u8, caption, "&{}\r\n") != null) return false;
+        const open = std.mem.indexOfScalar(u8, caption, '<') orelse return false;
+        if (std.mem.indexOfAny(u8, caption[0..open], "=>") != null) return false;
+        const prefix = "<i class=\"";
+        if (!std.mem.startsWith(u8, caption[open..], prefix)) return false;
+        const attrs = caption[open + prefix.len ..];
+        const separator = "\" lang=\"";
+        const split = std.mem.indexOf(u8, attrs, separator) orelse return false;
+        if (split == 0) return false;
+        for (attrs[0..split]) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '-' and byte != '_' and byte != ' ') return false;
+        const lang = attrs[split + separator.len ..];
+        const end = std.mem.indexOf(u8, lang, "\">") orelse return false;
+        if (!mediaLanguageTag(lang[0..end])) return false;
+        const body = lang[end + 2 ..];
+        const close = std.mem.indexOf(u8, body, "</i>") orelse return false;
+        return close != 0 and std.mem.indexOfAny(u8, body[0..close], "=<>") == null and
+            std.mem.indexOfAny(u8, body[close + 4 ..], "=<>") == null;
+    }
     fn uniqueStandaloneThumbnail(page: []const u8, token: []const u8) bool {
-        // Both authenticated link-option spellings and manual-thumbnail forms
-        // require '='. Exclude encoded or markup-bearing alternatives too.
-        if (std.mem.indexOfAny(u8, token, "=&<>{}") != null or
+        if ((std.mem.indexOfAny(u8, token, "=&<>{}") != null and !defaultThumbnailLanguageCaption(token)) or
             !std.mem.startsWith(u8, token, "[[") or !std.mem.endsWith(u8, token, "]]") or
             std.mem.indexOfScalar(u8, token, '\n') != null) return false;
         const start = std.mem.indexOf(u8, page, token) orelse return false;
@@ -21978,6 +22123,7 @@ pub const Renderer = struct {
         return observed.source[start..][0..original.len];
     }
     const PageStyleQuoteSource = struct {
+        html_copies: ?*const QuoteSourceMap = null,
         map: *const QuoteSourceMap,
         owner: []const u8,
     };
@@ -42798,13 +42944,20 @@ pub const Renderer = struct {
         defer copies.deinit(self.a);
         const quotes = self.native_quote_source;
         const input_domain = self.inline_source_domain;
-        const copy_sink: ?*QuoteSourceMap = if (self.nativeHtmlCopyInputCurrent(source, quotes, input_domain)) &copies else null;
+        const page_quotes = self.page_style_quote_source;
+        const observed_input = if (page_quotes) |held| held.html_copies == null and
+            inlineOverlaySameSourceSlice(held.map.output, source.bytes) and QuoteSourceMap.cleanLocal(source) else false;
+        const copy_sink: ?*QuoteSourceMap = if (observed_input or self.nativeHtmlCopyInputCurrent(source, quotes, input_domain)) &copies else null;
         const normalized = try normalizeMisnestedHtmlWithBodyLinksAndCopies(self.a, source, depth, recognize_external_links, &links, null, copy_sink);
         // The prepared crossing domain already contains its physical repair.
         // A second unrelated HTML rewrite needs its own source-copy receipt.
         if (self.context.body_link_continuations != null and normalized.bytes.ptr != source.bytes.ptr)
             return error.UncompiledPresentation;
         var copy_domain = if (copy_sink != null) self.nativeHtmlCopyDomainInit(&copies, source, normalized, quotes, input_domain) else null;
+        if (observed_input and normalized.bytes.ptr != source.bytes.ptr and QuoteSourceMap.cleanLocal(normalized) and
+            inlineOverlaySameSourceSlice(copies.output, normalized.bytes))
+            self.page_style_quote_source.?.html_copies = &copies;
+        defer self.page_style_quote_source = page_quotes;
         const prior_copy_domain = self.native_html_copy_source;
         if (copy_domain) |*domain| self.native_html_copy_source = domain;
         defer self.native_html_copy_source = prior_copy_domain;
@@ -44352,6 +44505,11 @@ pub const Renderer = struct {
                 if (self.selected_thumbnail_binding) |binding| {
                     thumbnail_quote_input = self.registeredOriginalInterval(prepared.source.bytes, binding.owner.bytes) != null;
                 }
+                if (!thumbnail_quote_input) if (self.context.figure_sizing) |provider| {
+                    thumbnail_quote_input = provider.default_thumbnail_page != null and provider.default_thumbnail_file_fn != null and
+                        std.mem.indexOf(u8, prepared.source.bytes, "|thumb|") != null and
+                        std.mem.indexOf(u8, prepared.source.bytes, "''") != null;
+                };
             }
             local_target_quote_live = ordinary and figure_quote_input_live and
                 self.context.local_link_targets != null and QuoteSourceMap.clean(prepared.source);
@@ -56632,6 +56790,8 @@ test "static background on one Arabic bold word preserves text paint and native 
     const bytes = try codec.encodeAlloc(a, stored);
     const decoded = try codec.decodeAlloc(a, bytes, "formatting scope", .language, .{ .heading = "English", .code = "en" });
     try std.testing.expectEqualDeep(stored, decoded);
+    const marked = try renderer.renderBody("Гарәп имләсе: " ++ opening ++ "<b>سئٖحئر</b></span>");
+    try FigureProducerTest.roundtrip(a, &renderer, marked);
     const spaced = try renderer.renderBody("Гарәп имләсе: " ++ opening ++ "<b>موڭ زار</b></span>");
     try FigureProducerTest.roundtrip(a, &renderer, spaced);
     for ([_][]const u8{ opening ++ "<b>حالx</b></span>", opening ++ "<b>حال  حال</b></span>", opening ++ "<b>حال</b> text</span>",
@@ -99470,6 +99630,31 @@ test "complete parser output figure ancestry preserves source direction parents 
 
 }
 
+test "dated default thumbnail uses only the live quoted File when a language caption owns equals signs" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const source = "[[Dataja:Example.jpg|thumb|[[word|Word]] '''name''' (''<i class=\"Latn mention\" lang=\"az\">[[:ana dili#az|ana dili]]</i>'')]]";
+    var map: QuoteSourceMap = .{};
+    defer map.deinit(a);
+    const quoted = try normalizeWikiQuotesPreparedMappedWithMissing(a, MissingText.untracked(source), 0, false, .{}, null, &map);
+    try std.testing.expect(!std.mem.eql(u8, source, quoted.bytes));
+    const Control = struct {
+        fn sizing(_: ?*const anyopaque, _: A, _: []const u8, _: presentation_types.FigureFormat, _: ?u32, _: ?u32) A.Error!?presentation_types.FigureSizingPolicy { return null; }
+        fn file(_: ?*const anyopaque, _: A, name: []const u8) A.Error!bool { return std.mem.eql(u8, name, "Example.jpg"); }
+    };
+    var renderer: Renderer = .{ .a = a, .selected_thumbnail_quote_source = &map,
+        .context = .{ .figure_sizing = .{ .resolve_fn = Control.sizing, .default_thumbnail_file_fn = Control.file, .default_thumbnail_page = source } } };
+    var choice: Renderer.FigureChoice = .{ .file = "Example.jpg", .content = .{ .image = .{ .file = "Example.jpg" } },
+        .format = .thumbnail, .horizontal = null, .caption = "", .default_anchor_token = quoted.bytes };
+    try std.testing.expect(try renderer.observedFigureAnchorAttributes(choice) != null);
+    choice.default_anchor_token = try a.dupe(u8, quoted.bytes);
+    try std.testing.expect(try renderer.observedFigureAnchorAttributes(choice) == null);
+    choice.default_anchor_token = quoted.bytes;
+    renderer.selected_thumbnail_quote_source = null;
+    try std.testing.expect(try renderer.observedFigureAnchorAttributes(choice) == null);
+}
+
 test "dated default thumbnail refutes only its own rel on an unambiguous standalone file" {
     const token = "[[Hình:Latin dictionary.jpg|thumb|từ điển]]";
     try std.testing.expect(Renderer.uniqueStandaloneThumbnail("first\n" ++ token ++ "\nlast", token));
@@ -99478,6 +99663,12 @@ test "dated default thumbnail refutes only its own rel on an unambiguous standal
     inline for (.{ "[[Hình:Latin dictionary.jpg|thumb|link=]]", "[[Hình:Latin dictionary.jpg|thumb|liên_kết=https://example.org]]",
         "[[Hình:Latin dictionary.jpg|thumb|link&#61;target]]", "[[Hình:Latin dictionary.jpg|thumbnail=old.jpg]]" }) |custom|
         try std.testing.expect(!Renderer.uniqueStandaloneThumbnail(custom, custom));
+    const tagged = "[[Dataja:Image.jpg|thumb|[[word|Word]] <i class=\"Latn mention\" lang=\"az\">[[:ana dili#az|ana dili]]</i>]]";
+    try std.testing.expect(Renderer.uniqueStandaloneThumbnail(tagged, tagged));
+    inline for (.{ "link=other|", "alt=other|", "link&#61;", "=", "<i>", "&lt;" }) |other| {
+        const unsafe = "[[File:Image.jpg|thumb|" ++ other ++ "<i class=\"Latn\" lang=\"az\">word</i>]]";
+        try std.testing.expect(!Renderer.uniqueStandaloneThumbnail(unsafe, unsafe));
+    }
     try std.testing.expectEqual(table_style_profile.AttributePresence.absent, Renderer.defaultThumbnailAttribute(null, "rel"));
     inline for (.{ "href", "title", "class", "style", "data-mw" }) |attribute|
         try std.testing.expectEqual(table_style_profile.AttributePresence.unknown, Renderer.defaultThumbnailAttribute(null, attribute));
@@ -110198,6 +110389,31 @@ test "quote copy preserves source owned biota caption complete actions font and 
     try std.testing.expectEqualStrings(try std.json.Stringify.valueAlloc(a, reference_stored, .{}), try std.json.Stringify.valueAlloc(a, stored, .{}));
     try std.testing.expectEqualSlices(u8, try codec.encodeAlloc(a, reference_stored), try codec.encodeAlloc(a, stored));
     try std.testing.expect(actual.bounded_text_class_source.?.ptr == source.ptr and actual.bounded_text_class_source.?.len == source.len);
+}
+
+test "quoted position proof follows copied IPA spans through crossed italic markup" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const opener = "<span class=\"IPA\">";
+    const body = opener ++ "one''</span>,'' " ++ opener ++ "two</span>";
+    var map: QuoteSourceMap = .{};
+    defer map.deinit(a);
+    const quoted = try normalizeWikiQuotesMappedWithMissing(a, MissingText.untracked(body), 0, false, .{}, null, &map);
+    var copies: QuoteSourceMap = .{ .original = quoted.bytes };
+    defer copies.deinit(a);
+    const output = try normalizeMisnestedHtmlWithBodyLinksAndCopies(a, quoted, 0, true, null, null, &copies);
+    try std.testing.expect(output.bytes.ptr != quoted.bytes.ptr);
+    const held: Renderer.PageStyleQuoteSource = .{ .owner = body, .map = &map, .html_copies = &copies };
+    const second = std.mem.lastIndexOf(u8, output.bytes, opener).?;
+    for ([_]usize{ 0, second }) |offset| {
+        const token = output.bytes[offset..][0..opener.len];
+        const tag = Renderer.quotedPositionTag(held, token) orelse return error.TestUnexpectedResult;
+        const original = map.tagOriginal(tag) orelse return error.TestUnexpectedResult;
+        const expected = if (offset == 0) 0 else std.mem.lastIndexOf(u8, body, opener).?;
+        try std.testing.expect(original.original.ptr == body[expected..].ptr and !original.generated);
+        try std.testing.expect(Renderer.quotedPositionTag(held, try a.dupe(u8, token)) == null);
+    }
 }
 
 test "quote copy keeps repeated identical span occurrences under their real styled parents" {
@@ -128069,6 +128285,15 @@ test "manual HTML prefix complete ordinary link keeps borrowed body bold action 
 }
 
 
+test "Ready thumbnail keeps a word apostrophe literal without accepting broken quote runs" {
+    const shape = Renderer.observedReadyCaptionOperationShape(" Birai (jam'in Biri)") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(usize, 0), shape.italic + shape.bold);
+    const italic = Renderer.observedReadyCaptionOperationShape("''jam'in''") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(usize, 1), italic.italic);
+    for ([_][]const u8{ "jam''in", "jam'''in", "jam''''in", "jam' in", "'text", "text'" }) |bad|
+        try std.testing.expect(Renderer.observedReadyCaptionOperationShape(bad) == null);
+}
+
 test "observed Figure leading numeric caption is literal root text and preserves refusal boundaries" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
     var ns = try ObservedMixedReadyCaptionTest.registry(a); defer ns.deinit();
@@ -138655,8 +138880,51 @@ test "literal header icon requires complete source and disjoint missing ranges" 
     ns.wiki = "bjnwiktionary";
     ns.content_language = "bjn";
     try std.testing.expect(renderer.literalHeaderIcon(root.source.bytes));
+    const min_input = Renderer.min_list_icon ++ "<b>Papatah-patitiah</b>[[:Templat:sfnRef]]";
+    const min_token = min_input[0..Renderer.min_list_icon.len];
+    root.source = .{ .bytes = min_input, .unknown = true };
+    try std.testing.expect(!renderer.literalHeaderIcon(min_token));
+    ns.wiki = "minwiktionary";
+    ns.content_language = "min";
+    root.source.ranges = &.{.{ .start = min_token.len, .end = min_input.len, .occurrence = 1 }};
+    try std.testing.expect(renderer.literalHeaderIcon(min_token));
+    try std.testing.expect(!renderer.literalHeaderIcon(try a.dupe(u8, min_token)));
+    root.source.ranges = &.{.{ .start = min_token.len - 1, .end = min_input.len, .occurrence = 1 }};
+    try std.testing.expect(!renderer.literalHeaderIcon(min_token));
+    root.source = .{ .bytes = Renderer.book_icon, .unknown = true };
+    ns.wiki = "bjnwiktionary";
+    ns.content_language = "bjn";
     root.source.lost_missing_range = true;
     try std.testing.expect(!renderer.literalHeaderIcon(root.source.bytes));
+}
+
+test "Urdu empty reference marker preserves neighboring citation and requires zero width" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try FigureProducerTest.namespaces(a, false);
+    ns.wiki = "urwiktionary";
+    ns.content_language = "ur";
+    ns.dump_date = "20261001";
+    const marker = Renderer.empty_reference_marker;
+    const citation = "&nbsp;(1914ء) سیرۃ النبی";
+    var renderer: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns }, .in_reference = true };
+    var paint = try table_style_profile.parseForTargetAlloc(a, ".partlynew :link{color:#B88D00} Kthi *{font-style:normal} .character-sample > :only-child{display:block}", .screen);
+    defer paint.deinit();
+    renderer.context.table_styles = &paint;
+    const spans = try renderer.parseSpans(marker ++ citation, .{});
+    var baseline: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns }, .in_reference = true };
+    const expected = try baseline.parseSpans(citation, .{});
+    try std.testing.expectEqualDeep(expected, spans);
+    var geometric = try table_style_profile.parseForTargetAlloc(a, "span { display:block; }", .screen);
+    defer geometric.deinit();
+    renderer.context.table_styles = &geometric;
+    const source = marker ++ citation;
+    const opener = syntax.tagAt(source, 0).?;
+    try std.testing.expect(!try renderer.emptyReferenceMarker(MissingText.untracked(source), 0, opener, syntax.matchingTag(source, opener).?, .{}));
+    const wider = "<span style=\"border-bottom: dotted 1px #555; padding: 2px;\"></span>" ++ citation;
+    const tag = syntax.tagAt(wider, 0).?;
+    try std.testing.expect(!try renderer.emptyReferenceMarker(MissingText.untracked(wider), 0, tag, syntax.matchingTag(wider, tag).?, .{}));
 }
 
 test "image script absence is bounded by live native source custody and clears on refusal" {
@@ -141560,6 +141828,38 @@ test "Serbian numbered mouse classifier retains authenticated unknown coordinate
     const decoded = try codec.decodeAlloc(a, encoded, stored.entry.title, .language, .{ .heading = stored.entry.language.?, .code = stored.entry.language_code });
     try std.testing.expectEqualDeep(stored, decoded);
     try std.testing.expect(prepared.missing.unknown and renderer.static_list_quotes == null and renderer.static_list_item == null);
+}
+
+test "Roman double vinculum retains bold numeral and definition links in the codec" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    const R = Renderer.RomanVinculum;
+    const token = R.before ++ "M" ++ R.after;
+    const source = "# [[amar]]ê [[1 000 000 000]] (<b>" ++ token ++ "</b>)";
+    var renderer: Renderer = .{ .a = a, .context = .{ .title = "milyar" } };
+    const blocks = try renderer.renderBody(source);
+    var links: usize = 0;
+    var marks: usize = 0;
+    for (blocks[0].spans) |span| {
+        if (span.kind == .link) links += 1;
+        if (std.mem.eql(u8, span.text, "M\u{033f}")) {
+            try std.testing.expect(span.flags.bold);
+            marks += 1;
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 2), links);
+    try std.testing.expectEqual(@as(usize, 1), marks);
+    try FigureProducerTest.roundtrip(a, &renderer, blocks);
+    var tracked = MissingText.untracked(token);
+    try std.testing.expect(R.marked(tracked, try a.dupe(u8, token)) == null);
+    tracked.unknown = true;
+    try std.testing.expect(R.marked(tracked, token) == null);
+    tracked.unknown = false;
+    tracked.ranges = &.{.{ .start = R.before.len, .end = R.before.len + 1, .occurrence = 1 }};
+    try std.testing.expect(R.marked(tracked, token) == null);
+    for ([_][]const u8{ R.before ++ "N" ++ R.after, R.before ++ "MM" ++ R.after,
+        R.before ++ "[[M]]" ++ R.after, R.before ++ "M</span>" }) |bad|
+        try std.testing.expect(R.marked(.untracked(bad), bad) == null);
 }
 
 test "static inline decoration accepts only authored span siblings under the operation's paired wiki bold" {

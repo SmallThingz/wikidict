@@ -2734,11 +2734,29 @@ fn figureStyleSourceProofs(a: A, ns: *const namespaces.Registry, source: []const
 fn figureStyleSourceProofsIn(a: A, ns: *const namespaces.Registry, source: []const u8,
     ranges: []const FigureStyleRange, comptime root_missing: bool, preceding_table: ?*?[]const u8) ![]FigureStyleProof
 {
-    return figureStyleSourceProofsRootIn(a, ns, source, ranges, root_missing, preceding_table, false);
+    return figureStyleSourceProofsRootIn(a, ns, source, ranges, root_missing, preceding_table, false, false);
+}
+
+// A later caption replaces an earlier plain description. Retain the entire
+// authored operation, including the discarded option, for the renderer join.
+// No nested File, namespace, piped link or markup can be hidden here.
+fn pairedSupersededCaption(options: []const u8, caption_at: usize) bool {
+    const prefix = "thumb|";
+    if (caption_at <= prefix.len + 1 or caption_at >= options.len or !std.mem.startsWith(u8, options, prefix) or
+        options[caption_at - 1] != '|' or std.mem.indexOfAny(u8, options[caption_at..], "[]{}<>|&=\r\n") != null) return false;
+    const prior = options[prefix.len .. caption_at - 1];
+    const open = std.mem.indexOf(u8, prior, "[[") orelse return false;
+    const close = std.mem.indexOfPos(u8, prior, open + 2, "]]") orelse return false;
+    if (open == 0 or close == open + 2 or close + 2 >= prior.len) return false;
+    for ([_][]const u8{ prior[0..open], prior[open + 2 .. close], prior[close + 2 ..] }) |part| {
+        if (std.mem.trim(u8, part, " ").len == 0) return false;
+        for (part) |byte| if (!std.ascii.isAlphabetic(byte) and byte != ' ' and byte != '.') return false;
+    }
+    return true;
 }
 
 fn figureStyleSourceProofsRootIn(a: A, ns: *const namespaces.Registry, source: []const u8,
-    ranges: []const FigureStyleRange, comptime root_missing: bool, preceding_table: ?*?[]const u8, comptime root_without_table: bool) ![]FigureStyleProof
+    ranges: []const FigureStyleRange, comptime root_missing: bool, preceding_table: ?*?[]const u8, comptime root_without_table: bool, comptime paired: bool) ![]FigureStyleProof
 {
     if (root_missing and (ranges.len != 1 or ranges[0].media_kind != .missing or preceding_table == null)) return invalid;
     if (ranges.len == 0 or ranges.len > 64) return invalid;
@@ -2759,7 +2777,8 @@ fn figureStyleSourceProofsRootIn(a: A, ns: *const namespaces.Registry, source: [
         var caption_at: usize = 0;
         while (syntax.delimiter(node.text, "|", caption_at)) |separator| caption_at = separator + 1;
         if (caption_at == 0 or std.mem.trim(u8, node.text[caption_at..], " \t\r\n").len == 0 or
-            std.mem.indexOfAny(u8, node.text, "{}<>\r\n") != null or std.mem.indexOf(u8, node.text, "[[") != null) return invalid;
+            std.mem.indexOfAny(u8, node.text, "{}<>\r\n") != null or
+            (std.mem.indexOf(u8, node.text, "[[") != null and (!paired or !pairedSupersededCaption(node.text, caption_at)))) return invalid;
         for (proofs[0..proof_index]) |old| {
             if (equal(old.canonical_file, canonical)) return invalid;
         }
@@ -2835,9 +2854,13 @@ fn figureStyleSourceProofsRootIn(a: A, ns: *const namespaces.Registry, source: [
             const node = iterator.next() orelse return invalid;
             if (node.kind != .link or node.link_label_restored_close or iterator.cursor <= at) return invalid;
             const end = iterator.cursor - node.trail.len;
-            // Nested File operations inside a different link are not ordinary
-            // emissions. This bounded domain declines every nested opener.
-            if (std.mem.indexOf(u8, source[at + 2..end], "[[") != null) return invalid;
+            if (std.mem.indexOf(u8, source[at + 2..end], "[[") != null) {
+                if (!paired) return invalid;
+                for (proofs) |proof| {
+                    if (proof.range.start == at and proof.range.end == end and
+                        pairedSupersededCaption(node.text, proof.caption_start - proof.options_start)) break;
+                } else return invalid;
+            }
             if (try compiler.figureObservationFileTargetAlloc(a, node.target, .{ .namespace_catalog = ns })) |target| {
                 const canonical = try canonicalFile(a, ns, target);
                 for (proofs, seen) |proof, *count| if (equal(proof.canonical_file, canonical)) {
@@ -3005,7 +3028,7 @@ fn rootMissingAfterCategoryProofs(a: A, ns: *const namespaces.Registry, source: 
         ns.ofTitle(token.target).id != 14) return invalid;
     const line_end = std.mem.indexOfScalarPos(u8, source, range.end, '\n') orelse source.len;
     var table: ?[]const u8 = null;
-    const proofs = try figureStyleSourceProofsRootIn(a, ns, source[0..line_end], ranges, true, &table, true);
+    const proofs = try figureStyleSourceProofsRootIn(a, ns, source[0..line_end], ranges, true, &table, true, false);
     if (table != null) return invalid;
     try figureStyleMissingCandidates(a, ns, html, nodes, &proofs[0], false);
     if (proofs[0].candidates.len != 1 or nodes.len == 0 or !nodes[0].tag.is("div") or nodes[0].parent != null) return invalid;
@@ -4187,6 +4210,27 @@ test "source attribute query keys preserve literal ampersands without changing o
     const collision = try std.mem.concat(a, u8, &.{ body, "\n", hidden });
     try std.testing.expectError(invalid, figureStyleSourceProofs(a, &ns, collision, &.{range}));
 }
+test "paired Ready source isolates one superseded caption with a plain local link" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, @embedFile(PageStylesV7Testing.prefix ++ "namespace-registry.tsv"));
+    defer ns.deinit();
+    const prefix = "[[Datei:Absent.png|thumb|]]\n\n";
+    const token = "[[Datei:Example.png|thumb|The [[Barbary macaque]] is also known as the Barbary ape.| Birai (jam'in Biri)]]";
+    const body = prefix ++ token;
+    const range: FigureStyleRange = .{ .start = prefix.len, .end = body.len };
+    const proof = (try figureStyleSourceProofsRootIn(a, &ns, body, &.{range}, false, null, false, true))[0];
+    try std.testing.expectEqualStrings(" Birai (jam'in Biri)", body[proof.caption_start..proof.options_end]);
+    try std.testing.expectError(invalid, figureStyleSourceProofs(a, &ns, body, &.{range}));
+    try std.testing.expectError(invalid, figureStyleSourceProofsRootIn(a, &ns, body ++ "\n" ++ token, &.{range}, false, null, false, true));
+    for ([_][]const u8{ "Datei:Other.png", "Name|link", "A]][[B", "link=x", "<span>", "&#58;", "" }) |invalid_target| {
+        const other = try std.fmt.allocPrint(a, "[[Datei:Example.png|thumb|The [[{s}]] is here.| Caption]]", .{invalid_target});
+        try std.testing.expectError(invalid, figureStyleSourceProofsRootIn(a, &ns, other,
+            &.{.{ .start = 0, .end = other.len }}, false, null, false, true));
+    }
+}
+
 test "retained Ready mixed caption uses complete ordinary source and preserves collision refusals" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
     var ns = try namespaces.Registry.init(a, @embedFile("testdata/vi-dau100/namespace-registry.tsv")); defer ns.deinit();
@@ -6687,7 +6731,7 @@ pub const Book = struct {
                             }
                         }
                         const missing = try figureStyleFlowSourceProofsIn(a, ns, source_and_html.source, ranges[missing_index..][0..1], false, true);
-                        const ready = try figureStyleSourceProofs(a, ns, source_and_html.source, images);
+                        const ready = try figureStyleSourceProofsRootIn(a, ns, source_and_html.source, images, false, null, false, true);
                         const selected = try a.alloc(FigureStyleProof, ranges.len);
                         @memcpy(selected[0..missing_index], ready[0..missing_index]);
                         selected[missing_index] = missing[0];

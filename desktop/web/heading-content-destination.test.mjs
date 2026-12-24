@@ -57,6 +57,25 @@ test('linked flag retains its heading destination without adding title text',()=
   assert.throws(()=>validateHeadingContentDestinations(entry));
  }
 });
+test('linked heading allows one plain equals suffix beyond its DIV boundary',()=>{
+ const entry=decode(wire('toc','Language'),metadata),section=entry.sections[0];
+ const spans=section.blocks[0].spans;
+ spans.unshift({kind:'link',text:'',target:'File:Flag.svg',image:{file:'Flag.svg',width_px:50}});
+ spans.push({kind:'text',text:' ='});
+ section.title='Language\n =';
+ assert.deepEqual([...validateHeadingContentDestinations(entry)],['toc']);
+ for(const change of [{bold:true},{kind:'link',target:'Other'},{tooltip:'extra'},{text:' =='}]){
+  spans[3]={kind:'text',text:' =',...change};
+  section.title='Language\n'+spans[3].text;
+  assert.throws(()=>validateHeadingContentDestinations(entry));
+ }
+ spans[3]={kind:'text',text:' ='};
+ section.title='Language';
+ assert.throws(()=>validateHeadingContentDestinations(entry));
+ section.title='Language\n =';
+ spans.shift();
+ assert.throws(()=>validateHeadingContentDestinations(entry));
+});
 test('heading content destination rejects a repeated section object',()=>{
  const entry=decode(wire(),metadata);
  entry.sections.push(entry.sections[0]);

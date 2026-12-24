@@ -4371,11 +4371,11 @@ pub const heading_content_destination_feature: u32 = 0x40000000;
 pub fn headingContentDestination(section: anytype) []const u8 {
     return if (comptime @hasField(@TypeOf(section), "heading_content_destination")) section.heading_content_destination else "";
 }
-fn headingTextMatchesTitle(block: anytype, title: []const u8, trim_edges: bool) bool {
+fn headingTextMatchesTitle(spans: anytype, title: []const u8, trim_edges: bool) bool {
     var total: usize = 0;
     var first: ?usize = null;
     var last: usize = 0;
-    for (block.spans[0 .. block.spans.len - 1]) |span| {
+    for (spans) |span| {
         const trail: []const u8 = if (comptime @hasField(@TypeOf(span), "trail")) span.trail else "";
         for ([_][]const u8{ span.text, trail }) |text| {
             const end = std.math.add(usize, total, text.len) catch return false;
@@ -4398,7 +4398,7 @@ fn headingTextMatchesTitle(block: anytype, title: []const u8, trim_edges: bool) 
     if (end - start != title.len) return false;
     var cursor: usize = 0;
     var offset: usize = 0;
-    for (block.spans[0 .. block.spans.len - 1]) |span| {
+    for (spans) |span| {
         const trail: []const u8 = if (comptime @hasField(@TypeOf(span), "trail")) span.trail else "";
         for ([_][]const u8{ span.text, trail }) |text| {
             const piece_end = cursor + text.len;
@@ -4427,6 +4427,26 @@ pub fn validHeadingContentDestination(section: anytype) bool {
         inlineDestinations(block).len!=0 or block.spans.len<2) return false;
     inline for(.{"figure","flow","container","description_body","rule_style","column_break_inside","style","text_align"})|name|
         if(comptime @hasField(@TypeOf(block),name)){if(@field(block,name)!=null)return false;};
+    // An unmatched closing equals sign can follow the DIV boundary
+    // as a single ordinary text run. It is part of the section title,
+    // but outside the inner heading destination.
+    const last = block.spans[block.spans.len - 1];
+    const has_tail = !std.mem.eql(u8, @tagName(last.kind), "line_break");
+    if (has_tail) {
+        if (section.level != 1 or !std.mem.eql(u8, id, "toc") or block.spans.len < 4 or
+            !std.mem.eql(u8, @tagName(last.kind), "text") or last.target.len != 0 or
+            !std.mem.eql(u8, last.text, " =") or !validInlineDestinationFollowingRun(last)) return false;
+        if (comptime @hasField(@TypeOf(last), "image")) {
+            if (block.spans[0].image == null) return false;
+        } else return false;
+        inline for (.{ "trail", "explanation", "direction" }) |field| {
+            if (comptime @hasField(@TypeOf(last), field)) if (@field(last, field).len != 0) return false;
+        }
+        inline for (.{ "target_fragment", "tooltip", "foreground", "background", "link_paint", "inputbox_create" }) |field| {
+            if (comptime @hasField(@TypeOf(last), field)) if (@field(last, field) != null) return false;
+        }
+    }
+    const boundary = block.spans.len - 1 - @as(usize, @intFromBool(has_tail));
     for(block.spans,0..)|span,i|{
         const kind=@tagName(span.kind);
         const trail:[]const u8=if(comptime @hasField(@TypeOf(span),"trail"))span.trail else "";
@@ -4440,7 +4460,7 @@ pub fn validHeadingContentDestination(section: anytype) bool {
         };
         inline for (.{"ruby","inline_padding_group","inline_action_group","inline_box_group","audio_control","clipped_absolute","inline_style"}) |name|
             if (comptime @hasField(@TypeOf(span),name)) { if (@field(span,name)!=null) return false; };
-        if(i+1==block.spans.len){
+        if(i==boundary){
             // The ordinary inline DIV parser emitted this closing block boundary.
             // A reader renders one real DIV instead of an extra trailing BR.
             if(!std.mem.eql(u8,kind,"line_break") or !std.mem.eql(u8,span.text,"\n") or span.target.len!=0 or trail.len!=0)return false;
@@ -4454,7 +4474,8 @@ pub fn validHeadingContentDestination(section: anytype) bool {
 
         }
     }
-    return headingTextMatchesTitle(block, section.title, false) or headingTextMatchesTitle(block, section.title, true);
+    const text = if (has_tail) block.spans else block.spans[0..boundary];
+    return headingTextMatchesTitle(text, section.title, false) or headingTextMatchesTitle(text, section.title, true);
 }
 pub const Section = struct {
     level: u8,

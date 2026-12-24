@@ -224,7 +224,8 @@ internal fun sectionHeadingCompanion(section: Section): Block? {
 
 /** The final break in a content-owner heading closes the source DIV. */
 internal fun Section.headingDisplaySpans(companion: Block): List<Span> =
-    if (headingContentDestination.isEmpty()) companion.spans else companion.spans.subList(0, companion.spans.lastIndex)
+    if (headingContentDestination.isEmpty() || companion.spans.last().kind != "line_break") companion.spans
+    else companion.spans.subList(0, companion.spans.lastIndex)
 
 /** Presentation-only rows. No source parsing: explicit semantic breaks are layout boundaries. */
 data class ReadingRow(val key: String, val heading: Section? = null, val block: Block? = null, val compact: Boolean = false, val sectionKey: String = "", val meaningSection: Boolean = false, val headingBlock: Block? = null, val etymologySection: Boolean = false, val reference: Reference? = null, val referenceIndex: Int? = null, val referenceBatch: ReferenceBatchPlacement? = null)

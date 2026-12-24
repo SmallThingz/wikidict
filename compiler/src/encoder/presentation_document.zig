@@ -17789,6 +17789,13 @@ test "SO repeated banner verifies only literal language labels on unknown pages"
     try std.testing.expect(items[0].fixed_banner_verified and !items[1].fixed_banner_verified);
     try std.testing.expectEqualStrings("toc", items[0].heading_content_destination);
     try std.testing.expectEqualStrings("", items[1].heading_content_destination);
+    const link = "[[:Template:-vo-]]";
+    const repeated = head ++ start ++ "Iskot Giilik" ++ end;
+    tracked.bytes = repeated ++ link;
+    tracked.ranges = &.{.{ .start = repeated.len, .end = repeated.len + link.len, .occurrence = 1 }};
+    try helper.assign(a, tracked, &items, &ns);
+    try std.testing.expectEqualStrings("toc", items[0].heading_content_destination);
+    tracked.ranges = &.{};
     tracked.bytes = head ++ start ++ "[[:Template:Basquu]]" ++ end;
     try std.testing.expectError(error.UncompiledPresentation, helper.assign(a, tracked, &items, &ns));
     tracked.bytes = head ++ head;

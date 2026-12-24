@@ -1187,8 +1187,19 @@ export function validateHeadingContentDestinations(entry,legacyDestinationIds=nu
      typeof section.title!=='string'||!section.title.length||!Array.isArray(b.spans)||b.spans.length<2)fail();
   const title=section.title;
   const trimEdges=!headingEdgeSpace(title.charCodeAt(0))&&!headingEdgeSpace(title.charCodeAt(title.length-1));
+  const tail=b.spans.at(-1);
+  const hasTail=tail.kind!=='line_break';
+  if(hasTail){
+   if(section.level!==1||id!=='toc'||b.spans.length<4||!b.spans[0].image||
+      tail.kind!=='text'||tail.text!==' ='||(tail.role??'normal')!=='normal'||
+      (tail.font_scale_basis??'context')!=='context'||
+      inlineDestinationFlags.some(flag=>tail[flag]!==undefined&&tail[flag]!==false)||
+      ['target','trail','explanation','classes','language','direction'].some(key=>(tail[key]??'')!=='')||
+      ['target_fragment','tooltip','foreground','background','link_paint','font_scale','font_family','font_features','inputbox_create','citation_marker'].some(key=>tail[key]!=null))fail();
+  }
+  const boundary=b.spans.length-(hasTail?2:1);
   let offset=0;
-  for(let i=0;i<b.spans.length-1;i++){
+  for(let i=0;i<(hasTail?b.spans.length:boundary);i++){
    const span=b.spans[i],text=span.text??'',trail=span.trail??'';
    if(typeof text!=='string'||typeof trail!=='string')fail();
    for(const part of [text,trail]){
@@ -1201,6 +1212,7 @@ export function validateHeadingContentDestinations(entry,legacyDestinationIds=nu
      offset++;
     }
    }
+   if(i===boundary)continue;
    if(!['text','link','external_link'].includes(span.kind)||
       ['ruby','inline_padding_group','inline_action_group','inline_box_group','audio_control','clipped_absolute','inline_style'].some(key=>span[key]!=null))fail();
    if(span.image!=null){
@@ -1209,7 +1221,7 @@ export function validateHeadingContentDestinations(entry,legacyDestinationIds=nu
        span.target!=='File:'+image.file||image.map!=null||image.static_poster!=null||image.occurrence_layout!=null)fail();
    }
   }
-  const end=b.spans.at(-1);
+  const end=b.spans[boundary];
   if(end.kind!=='line_break'||end.text!=='\n'||(end.target??'')!==''||(end.trail??'')!==''||
      inlineDestinationFlags.some(flag=>end[flag]!==undefined&&end[flag]!==false)||
      ['font_scale','font_family','font_features','image','ruby','inline_padding_group','inline_action_group','inline_box_group','audio_control','clipped_absolute','inline_style'].some(key=>end[key]!=null)||

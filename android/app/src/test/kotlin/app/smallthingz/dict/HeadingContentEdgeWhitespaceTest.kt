@@ -14,6 +14,26 @@ class HeadingContentEdgeWhitespaceTest {
         anchor = anchor, anchorFallback = anchor + "_fallback",
         headingContentDestination = id)
 
+    @Test fun linkedHeadingKeepsLiteralEqualsAfterTheContentBoundary() {
+        val flag = Span("link", "", target = "File:Flag.svg", image = InlineImage("Flag.svg", widthPx = 50))
+        val runs = listOf(flag, Span("text", "Language"), Span("line_break", "\n"), Span("text", " ="))
+        fun section(spans: List<Span>, title: String = "Language\n =") = Section(1, title,
+            listOf(Block(kind = "heading", depth = 0, spans = spans, level = 1)), headingContentDestination = "toc")
+        val ordinary = section(runs.dropLast(1), "Language")
+        assertEquals(runs.take(2), ordinary.headingDisplaySpans(ordinary.blocks.single()))
+        assertThrows(IllegalArgumentException::class.java) {
+            section(listOf(flag.copy(target = "File:Other.svg")) + runs.drop(1))
+        }
+        val value = section(runs)
+        assertEquals(runs, value.headingDisplaySpans(value.blocks.single()))
+        for (bad in listOf(Span("text", " =", bold = true), Span("link", " =", target = "Elsewhere"),
+            Span("text", " =="), Span("text", " =", tooltip = "extra"))) {
+            assertThrows(IllegalArgumentException::class.java) { section(runs.dropLast(1) + bad, "Language\n" + bad.text) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { section(runs, "Language") }
+        assertThrows(IllegalArgumentException::class.java) { section(runs.drop(1)) }
+    }
+
     @Test fun acceptsOnlySpecifiedEdgeWhitespaceWithoutChangingTheCarrier() {
         val labels = listOf(
             "Portuguese (Please translate \"Portuguese\" here)",

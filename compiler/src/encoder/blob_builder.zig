@@ -6506,6 +6506,25 @@ fn selectedPhonosSourceCurrent(styles: ?*const @import("table_style_profile.zig"
 }
 
 
+// A full-page owner can contain the selected missing File alongside other
+// prose. Carry only an issued projection that maps the exact observed token.
+// The renderer still replays the File options, caption and stylesheet proof.
+fn selectedEmptyMissingFigure(sizing: presentation_document.FigureSizingSource,
+    projection: *const presentation_document.SourceElementProjection) bool
+{
+    if (sizing.figure_style_ctx == null or sizing.resolve_figure_style_fn == null or
+        sizing.resolve_missing_content_fn == null) return false;
+    const selected = sizing.text_class_scope orelse return false;
+    const observed = projection.observed_source orelse return false;
+    const proof = selected.scope.empty_missing_figure_captions orelse return false;
+    if (observed.scope != selected.scope or selected.scope.page_styles != proof.styles or
+        selected.scope.page_style_root != proof.root or proof.operations.len != 1) return false;
+    for ([_][]const u8{ selected.source, observed.source, projection.original.bytes }) |source|
+        if (source.ptr != proof.source.ptr or source.len != proof.source.len) return false;
+    const token = proof.operations[0];
+    return token.start < token.end and projection.preparedRange(token.start, token.end - token.start) != null;
+}
+
 fn observeSourceElements(sizing: ?presentation_document.FigureSizingSource, source: []const u8) bool {
     const selected = sizing orelse return false;
     if (selected.selected_default_thumbnails) |thumbnails|
@@ -8813,8 +8832,8 @@ fn processMain(
                 ((table.root_only and !table.root_language_only) or
                     (table.root_language_only and table.source_root_language != null)) and
                     table.source.ptr == source_raw.ptr and table.source.len == source_raw.len else false;
-            const selected_figure = if (numbered.source_element_projection) |issued|
-                issued.whole_figure_before_language_tail else false;
+            const selected_figure = if (numbered.source_element_projection) |*issued|
+                issued.whole_figure_before_language_tail or selectedEmptyMissingFigure(sizing, issued) else false;
             if (!selected_table and !selected_figure) break :root &.{};
             const projection = if (numbered.source_element_projection) |*issued| issued else
                 if (root_table_projection) |*issued| issued else break :root &.{};
@@ -24440,6 +24459,50 @@ test "Writer Malagasy Ankapobeny preserves exact support ownership and prefix re
             try std.testing.expect(std.mem.indexOf(u8, report, "missing_language_heading") != null);
         }
     }
+}
+
+test "whole page missing figure requires the selected complete thumbnail range through citation numbering" {
+    const compiler = @import("presentation_compile.zig");
+    const styles = @import("table_style_profile.zig");
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const token = "[[File:Absent.jpg|thumb]]";
+    const raw = "==Heading==\nprose\n" ++ token ++ "\n\n==Other==\ntext<ref>https://example.org</ref>";
+    const start = std.mem.indexOf(u8, raw, token).?;
+    var profile = try styles.parseForTargetAlloc(a, "", .screen);
+    defer profile.deinit();
+    const root: styles.TextElement = .{ .tag = "div", .classes = "mw-parser-output" };
+    const op: styles.EmptyMissingCaptionOperation = .{ .start = start, .end = start + token.len };
+    var scope: styles.BoundedTextClassScope = .{
+        .root_tag = "div", .root_classes = "mw-parser-output", .subtree_classes = "",
+        .page_styles = &profile, .page_style_root = &root,
+        .empty_missing_figure_captions = .{ .source = raw, .root = &root, .styles = &profile, .operations = &.{op} },
+    };
+    const Control = struct {
+        fn sizing(_: ?*const anyopaque, _: std.mem.Allocator, _: []const u8, _: blobs.presentation_types.FigureFormat, _: ?u32, _: ?u32) std.mem.Allocator.Error!?blobs.presentation_types.FigureSizingPolicy { return null; }
+        fn style(_: ?*const anyopaque, _: std.mem.Allocator, _: compiler.FigureStyleOperation) std.mem.Allocator.Error!?compiler.FigureStyleObservation { return null; }
+        fn missing(_: ?*const anyopaque, _: std.mem.Allocator, _: []const u8, _: blobs.presentation_types.FigureFormat, _: []const u8) std.mem.Allocator.Error!?compiler.MissingFigureObservation { return null; }
+    };
+    var figure: presentation_document.FigureSizingSource = .{
+        .resolve_fn = Control.sizing, .text_class_scope = .{ .source = raw, .scope = &scope },
+        .figure_style_ctx = &profile, .resolve_figure_style_fn = Control.style, .resolve_missing_content_fn = Control.missing,
+    };
+    const numbered = try presentation_document.preparePageExternalLinksWithMissingAlloc(a, MissingText.untracked(raw),
+        .{ .title = "selected missing figure", .observe_source_elements = true, .figure_sizing = figure });
+    const projection = numbered.source_element_projection orelse return error.TestUnexpectedResult;
+    try std.testing.expect(selectedEmptyMissingFigure(figure, &projection));
+    var partial = projection;
+    partial.copies = &.{.{ .original_start = 0, .prepared_start = 0, .len = op.end - 1 }};
+    try std.testing.expect(!selectedEmptyMissingFigure(figure, &partial));
+    var foreign = projection;
+    foreign.original = MissingText.untracked(try a.dupe(u8, raw));
+    try std.testing.expect(!selectedEmptyMissingFigure(figure, &foreign));
+    scope.empty_missing_figure_captions.?.operations = &.{ op, op };
+    try std.testing.expect(!selectedEmptyMissingFigure(figure, &projection));
+    scope.empty_missing_figure_captions.?.operations = &.{op};
+    figure.resolve_missing_content_fn = null;
+    try std.testing.expect(!selectedEmptyMissingFigure(figure, &projection));
 }
 
 test "normal copied owner page stylesheet reaches complete body actions and codec only through its issued source projection" {
