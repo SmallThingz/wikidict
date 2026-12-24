@@ -14113,7 +14113,7 @@ pub const Renderer = struct {
     };
 
     // The ordinary case requires an intact whole page. A source-identical
-    // leading language partition can also prove a local Sundanese help
+    // language partition can also prove a local Sundanese help
     // link when the following sibling begins a new language heading.
     fn completeHelpPage(self: *const Renderer, token: []const u8) bool {
         const host = self.native_article_host orelse return false;
@@ -14121,15 +14121,23 @@ pub const Renderer = struct {
             (nativeSourceClassClean(host.source) or self.localHelpToken(token));
         const fragment = host.active_fragment orelse return false;
         const root = self.native_inline_motion_root orelse return false;
-        if (!nativeSourceClassClean(root.source) or !host.startsPage(self, root.source)) return false;
-        if (fragment.page.len == root.source.bytes.len) return true;
+        if (!nativeSourceClassClean(root.source)) return false;
+        const body = root.source.bytes;
+        const boundary = "==<span class=\"lang\" data-code=\"";
+        if (host.startsPage(self, root.source)) {
+            if (fragment.page.len == body.len) return true;
+        } else if (fragment.start == 0 or fragment.starts_page or !host.matchesActive(self, root.source) or
+            self.content_root != .parser_output or fragment.prepared.ptr != body.ptr or fragment.prepared.len != body.len or
+            fragment.start >= fragment.page.len or body.len > fragment.page.len - fragment.start or
+            fragment.page[fragment.start - 1] != '\n' or !std.mem.startsWith(u8, body, boundary) or
+            !std.mem.eql(u8, body, fragment.page[fragment.start..][0..body.len])) return false;
         const ns = self.context.namespace_catalog orelse return false;
-        const tail = fragment.page[root.source.bytes.len..];
+        const original = fragment.original_page orelse return false;
+        const tail = fragment.page[fragment.start + body.len ..];
         return std.mem.eql(u8, ns.wiki, "suwiktionary") and std.mem.eql(u8, ns.dump_date, "20261001") and
-            fragment.original_page != null and std.mem.eql(u8, token, su_help_token) and
-            std.mem.indexOf(u8, root.source.bytes, token) != null and
-            std.mem.endsWith(u8, root.source.bytes, "\n") and
-            std.mem.startsWith(u8, tail, "==<span class=\"lang\" data-code=\"");
+            std.mem.eql(u8, original, fragment.page) and std.mem.eql(u8, token, su_help_token) and
+            std.mem.indexOf(u8, body, token) != null and
+            (tail.len == 0 or (std.mem.endsWith(u8, body, "\n") and std.mem.startsWith(u8, tail, boundary)));
     }
 
     const su_help_token = "[[Citakan:tarjamahan|<span style=\"color:#6B5A40; cursor: help; border-bottom: 1px dotted;\" title=\"Klik pikeun pitulung maké citakan tarjamahan\">[?]</span>]]";
@@ -56657,6 +56665,21 @@ test "dotted help action after unrelated missing template retains source and rej
     try std.testing.expect(renderer.completeHelpPage(Renderer.su_help_token));
     host.active_fragment.?.page = heading ++ "tail";
     host.active_fragment.?.original_page = heading ++ "tail";
+    try std.testing.expect(!renderer.completeHelpPage(Renderer.su_help_token));
+    ns.wiki = "suwiktionary";
+    const prefix = "==First==\n";
+    const body = "==<span class=\"lang\" data-code=\"su\">Basa Sunda</span>==\n" ++ heading;
+    const page = prefix ++ body;
+    const last: NativeInlineMotionRoot = .{ .source = MissingText.untracked(body) };
+    renderer.native_inline_motion_root = &last;
+    host.active_source = last.source;
+    host.active_snapshot = NativeArticleHost.snapshot(last.source);
+    host.active_fragment = .{ .page = page, .original_page = page, .prepared = body, .starts_page = false, .start = prefix.len };
+    try std.testing.expect(renderer.completeHelpPage(Renderer.su_help_token));
+    host.active_fragment.?.original_page = page ++ "changed";
+    try std.testing.expect(!renderer.completeHelpPage(Renderer.su_help_token));
+    host.active_fragment.?.original_page = page;
+    host.active_fragment.?.start -= 1;
     try std.testing.expect(!renderer.completeHelpPage(Renderer.su_help_token));
 }
 
