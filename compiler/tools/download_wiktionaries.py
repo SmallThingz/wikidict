@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download the latest complete XML/SQL snapshots of every Wiktionary edition.
+"""Download dated or latest complete XML/SQL snapshots of every Wiktionary edition.
 
 Uses Python for discovery and aria2 for transfers. Dated URLs, resume, checksums, atomic
 publication and at most three connections keep reruns safe and predictable.
@@ -104,10 +104,13 @@ def files_from_status(wiki, date, jobs, status):
     return list(files.values())
 
 
-def snapshot(wiki, jobs):
+def snapshot(wiki, jobs, requested_date=None):
     if not re.fullmatch(r"[a-z0-9_]+wiktionary", wiki):
         raise ValueError(f"Invalid edition: {wiki}")
-    dates = sorted(set(re.findall(r'href=["\'](\d{8})/', fetch(f"{BASE}/{wiki}/"))), reverse=True)
+    if requested_date is not None:
+        dates = [requested_date]
+    else:
+        dates = sorted(set(re.findall(r'href=["\'](\d{8})/', fetch(f"{BASE}/{wiki}/"))), reverse=True)
     for date in dates:
         if not valid_dump_date(date):
             continue
@@ -1182,6 +1185,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", "--out", type=Path, default=Path("data/dumps"), metavar="DIR")
     parser.add_argument("--wikis", nargs="+", help="Edition IDs, e.g. enwiktionary simplewiktionary; default: all")
+    parser.add_argument("--date", metavar="YYYYMMDD",
+                        help="Require this exact XML/SQL dump date during discovery. Registry data is current.")
     parser.add_argument("--connections", type=int, choices=range(1, 4), default=2)
     parser.add_argument("--xml-only", action="store_true", help="Omit companion SQL snapshots")
     parser.add_argument("--plan", action="store_true", help="Resolve and save manifest without downloading dump files")
@@ -1202,6 +1207,11 @@ def main():
     parser.add_argument('--input-manifest', type=Path, help='Explicit authenticated original or derived manifest for --resume')
     parser.add_argument('--input-manifest-sha256')
     args = parser.parse_args()
+    if args.date is not None:
+        if not valid_dump_date(args.date):
+            parser.error('--date requires a valid YYYYMMDD calendar date')
+        if args.resume or args.interwiki_map_only or args.derive_reviewed_language_aliases:
+            parser.error('--date applies only to new dump discovery')
     if args.check_dumpstatus and not (args.resume and args.plan and args.wikis and
             len(set(args.wikis)) == len(args.wikis) == len(args.check_dumpstatus)):
         parser.error('--check-dumpstatus requires --resume --plan and one FILE SHA256 pair per distinct --wikis edition, in order')
@@ -1289,7 +1299,7 @@ def main():
     dump_jobs = JOBS[:1] if args.xml_only else JOBS
 
     def discover(wiki):
-        selected = snapshot(wiki, dump_jobs)
+        selected = snapshot(wiki, dump_jobs, args.date)
         if not selected:
             raise ValueError(f"No dump files for {wiki}")
         dates = {item["date"] for item in selected}

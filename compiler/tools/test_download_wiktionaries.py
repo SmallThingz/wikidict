@@ -161,7 +161,7 @@ class DownloaderTest(unittest.TestCase):
     def test_output_exists_before_snapshot_discovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             output=Path(tmp)/'new'/'dumps'
-            def snapshot(wiki,jobs):
+            def snapshot(wiki,jobs,requested_date=None):
                 self.assertTrue(output.is_dir())
                 return [self.item()]
             registry='# wikidict-language-registry-v2\n# content-language\ten\n# mediawiki\nen\tEnglish\ten\n# iso-639-3\neng\tEnglish\teng\n'
@@ -491,6 +491,34 @@ class ReviewedRegistryDerivationTest(unittest.TestCase):
 
 
 class FigureOfficialSourceSelectionTests(unittest.TestCase):
+    def test_dated_plan_fetches_only_requested_status(self):
+        status = gzip.decompress((Path(__file__).parent /
+            'testdata/gv-current-figure/dumpstatus.json.gz').read_bytes()).decode()
+        with tempfile.TemporaryDirectory() as tmp:
+            argv = ['download_wiktionaries.py', '--out', tmp, '--wikis', 'gvwiktionary',
+                    '--date', '20261001', '--plan']
+            with (patch.object(sys, 'argv', argv), patch.object(d, 'fetch', return_value=status) as fetch,
+                  patch.object(d, 'language_registry_snapshot', return_value=('gv', 'registry'))):
+                d.main()
+            fetch.assert_called_once_with(f'{d.BASE}/gvwiktionary/20261001/dumpstatus.json')
+            manifest = json.loads((Path(tmp) / 'manifest.json').read_text())
+            self.assertEqual({row['date'] for row in manifest['files']}, {'20261001'})
+
+        for invalid in ('{"jobs":{}}', status.replace('20261001', '20261020')):
+            with patch.object(d, 'fetch', return_value=invalid) as fetch:
+                with self.assertRaises(ValueError):
+                    d.snapshot('gvwiktionary', d.JOBS, '20261001')
+                fetch.assert_called_once_with(f'{d.BASE}/gvwiktionary/20261001/dumpstatus.json')
+
+    def test_date_rejects_invalid_calendar_and_conflicting_modes(self):
+        for args in (['20260229'], ['20261001', '--resume'], ['20261001', '--interwiki-map-only'],
+                     ['20261001', '--derive-reviewed-language-aliases', 'manifest.json']):
+            with (self.subTest(args=args), patch.object(sys, 'argv', ['download', '--date', *args]),
+                  patch.object(sys, 'stderr', io.StringIO()) as stderr, self.assertRaises(SystemExit)):
+                d.main()
+            self.assertIn('--date', stderr.getvalue())
+
+
     def test_retained_generation_job_inventories_select_the_actual_members(self):
         base = Path(__file__).parent / 'testdata'
         for folder, wiki, xml_sha in [
