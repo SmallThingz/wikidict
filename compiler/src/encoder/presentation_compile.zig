@@ -13892,7 +13892,8 @@ pub const Renderer = struct {
                     tag.attr("title") != null and std.ascii.findIgnoreCase(css, "dotted") != null and
                     self.native_article_host != null and self.native_article_host.?.active_whole_page and
                     self.native_article_host.?.matchesActive(self, self.native_article_host.?.source) and
-                    nativeSourceClassClean(self.native_article_host.?.source) and
+                    (nativeSourceClassClean(self.native_article_host.?.source) or
+                    self.localHelpToken(self.explicit_wiki_label.?.ordinary_token orelse "")) and
                     profile.?.page_style_parent == null and !profile.?.globally_unresolved)
                 {
                     const held = style.native_inline_motion.proved;
@@ -14015,13 +14016,50 @@ pub const Renderer = struct {
         digest: [32]u8,
     };
 
+    const su_help_token = "[[Citakan:tarjamahan|<span style=\"color:#6B5A40; cursor: help; border-bottom: 1px dotted;\" title=\"Klik pikeun pitulung maké citakan tarjamahan\">[?]</span>]]";
+
+    // An unrelated missing template can mark the page unknown. Require a
+    // complete article, an unmodified physical help link and its enclosing
+    // quote map. Never issue a general class or selector inventory from it.
+    fn localHelpSource(self: *const Renderer, original: MissingText) bool {
+        const ns = self.context.namespace_catalog orelse return false;
+        const host = self.native_article_host orelse return false;
+        const root = self.native_inline_motion_root orelse return false;
+        if (!std.mem.eql(u8, ns.wiki, "suwiktionary") or !std.mem.eql(u8, ns.dump_date, "20261001") or
+            !host.active_whole_page or !host.matchesActive(self, root.source) or
+            root.source.ranges.len == 0 or !root.source.unknown or !QuoteSourceMap.cleanLocal(original) or
+            std.mem.indexOf(u8, original.bytes, su_help_token) == null) return false;
+        const owned = self.wikiCellCurrentBodyRange(root.source, original.bytes) orelse return false;
+        return std.mem.eql(u8, owned, original.bytes);
+    }
+
+    fn localHelpMap(self: *const Renderer, map: *const QuoteSourceMap, original: MissingText, output: MissingText) bool {
+        if (!self.localHelpSource(original) or !QuoteSourceMap.cleanLocal(output) or
+            !inlineOverlaySameSourceSlice(map.original, original.bytes) or !inlineOverlaySameSourceSlice(map.output, output.bytes) or
+            !rootLanguageQuoteMapClean(map)) return false;
+        const at = std.mem.indexOf(u8, output.bytes, su_help_token) orelse return false;
+        const authored = map.copiedOriginal(output.bytes[at..][0..su_help_token.len]) orelse return false;
+        return std.mem.eql(u8, authored, su_help_token);
+    }
+
+    fn localHelpToken(self: *const Renderer, token: []const u8) bool {
+        if (!std.mem.eql(u8, token, su_help_token)) return false;
+        const issued = self.decorated_link_quotes orelse return false;
+        if (issued.root != self.native_inline_motion_root or issued.epoch != self.native_inline_motion_epoch or
+            !self.localHelpMap(issued.map, issued.original, issued.output) or
+            !std.mem.eql(u8, &issued.digest, &nativeQuoteMapDigest(issued.map))) return false;
+        const copied = issued.map.copiedOriginal(token) orelse return false;
+        return std.mem.eql(u8, copied, token);
+    }
+
     fn decoratedQuoteInput(self: *const Renderer, original: MissingText) ?*const NativeInlineMotionRoot {
         const root = self.native_inline_motion_root orelse return null;
         if (!self.native_inline_motion_active or self.native_inline_motion_epoch == 0 or root.reference != null or
             self.in_reference or self.in_template_literal_scope or self.pre_block or self.parsed_pre or self.poem_depth != 0 or
             self.ruby_depth != 0 or self.figure_caption_depth != 0 or self.typed_table_depth != 0 or
-            self.content_root != .parser_output or self.context.observe_structure_only or !QuoteSourceMap.clean(root.source) or
-            !QuoteSourceMap.clean(original) or !self.nativeQuoteContainingSourcesClean(original.bytes) or
+            self.content_root != .parser_output or self.context.observe_structure_only or
+            ((!QuoteSourceMap.clean(root.source) or !QuoteSourceMap.clean(original) or
+            !self.nativeQuoteContainingSourcesClean(original.bytes)) and !self.localHelpSource(original)) or
             self.wikiCellCurrentBodyRange(root.source, original.bytes) == null) return null;
         return root;
     }
@@ -14037,7 +14075,7 @@ pub const Renderer = struct {
             return if (self.nativeQuoteDomainCurrent(issued)) issued.map else null;
         const issued = self.decorated_link_quotes orelse return null;
         if (issued.root != self.native_inline_motion_root or issued.epoch != self.native_inline_motion_epoch or
-            self.decoratedQuoteInput(issued.original) != issued.root or !decoratedQuoteMapBound(issued.map, issued.original, issued.output) or
+            self.decoratedQuoteInput(issued.original) != issued.root or (!decoratedQuoteMapBound(issued.map, issued.original, issued.output) and !self.localHelpToken(token)) or
             !std.mem.eql(u8, &issued.digest, &nativeQuoteMapDigest(issued.map)) or issued.map.outputOffset(token) == null) return null;
         return issued.map;
     }
@@ -14051,11 +14089,13 @@ pub const Renderer = struct {
             self.table_viewport_cell_source != null or self.html_list_item_flow or self.html_blockquote_flow or
             self.inline_box_owner != null or effective.provenance != .parsed or effective.kind != .link or
             effective.target.len == 0 or effective.self_link_target != null or effective.code or effective.preserve_whitespace or
-            at != 0 or pair.end != tracked.bytes.len or tracked.unknown or
+            at != 0 or pair.end != tracked.bytes.len or
             !noLiParentSourceRange(tracked, tracked.bytes)) return false;
         const scope = self.explicit_wiki_label orelse return false;
         const label = scope.ordinary_label orelse return false;
         const token = scope.ordinary_token orelse return false;
+        const local_help = allow_quote_copy and effective.superscript and self.localHelpToken(token);
+        if (tracked.unknown and !local_help) return false;
         const digest = scope.rounded_box_token_hash orelse return false;
         const current_digest = roundedInlineBoxTokenDigest(token);
         if (!std.mem.eql(u8, &digest, &current_digest)) return false;
@@ -14064,7 +14104,7 @@ pub const Renderer = struct {
             label.ptr != tracked.bytes.ptr or label.len != tracked.bytes.len) return false;
         const motion = switch (effective.native_inline_motion) { .proved => |value| value, else => return false };
         if (!self.native_inline_motion_active or self.native_inline_motion_root != motion.root or
-            self.native_inline_motion_epoch != motion.epoch or motion.epoch == 0 or motion.root.source.unknown) return false;
+            self.native_inline_motion_epoch != motion.epoch or motion.epoch == 0 or (motion.root.source.unknown and !local_help)) return false;
         if (!noLiParentSourceRange(motion.root.source, token)) {
             if (!allow_quote_copy) return false;
             const map = self.decoratedLinkMap(token) orelse return false;
@@ -14091,7 +14131,7 @@ pub const Renderer = struct {
             if (remaining == 0) return false;
             remaining -= 1;
             const held = current.tracked orelse return false;
-            if (held.bytes.ptr != current.source.ptr or held.bytes.len != current.source.len or held.unknown or
+            if (held.bytes.ptr != current.source.ptr or held.bytes.len != current.source.len or (held.unknown and !local_help) or
                 !noLiParentSourceRange(held, label)) return false;
             if (current == issuing_frame) {
                 if (!noLiParentSourceRange(held, token)) return false;
@@ -14911,7 +14951,8 @@ pub const Renderer = struct {
         trace_stage = "source_tracked";
         const source = frame.tracked orelse return error.UncompiledPresentation;
         trace_stage = "source_scope";
-        if (((tracked.unknown or source.unknown) and example == null and self.staticListOriginal(tracked, token, false) == null) or
+        if (((tracked.unknown or source.unknown) and example == null and self.staticListOriginal(tracked, token, false) == null and
+            !self.standaloneExamplePaint(token)) or
             source.bytes.ptr != frame.source.ptr or source.bytes.len != frame.source.len or
             !noLiParentSourceRange(tracked, token) or !noLiParentSourceRange(source, token) or depth >= max_depth or
             effective.font_size_unknown or effective.ruby_script_ambiguous or effective.image != null or effective.self_link_target != null or
@@ -38911,6 +38952,21 @@ pub const Renderer = struct {
         return true;
     }
 
+    // Mal:st-form wraps an already linked infinitive in another pair.
+    // nnwiktionary frysast r13369 renders bold literal brackets around
+    // the ordinary child action. Only protect the two punctuation spans.
+    fn nnBoldInfinitiveShell(self: *const Renderer, tracked: MissingText, raw: []const u8, inherited: Style) bool {
+        const ns = self.context.namespace_catalog orelse return false;
+        if (!std.mem.eql(u8, ns.wiki, "nnwiktionary") or !inherited.bold or
+            inherited.provenance != .parsed or inherited.kind != .text or inherited.target.len != 0 or
+            inherited.self_link_target != null or inherited.code or inherited.preserve_whitespace or inherited.missing_nonaction or
+            !self.interruptedBodyTargetDomain() or self.inline_image_attribute or self.figure_caption_depth != 0 or
+            tracked.unknown or !noLiParentSourceRange(tracked, raw) or raw.len <= 8 or raw.len > 263 or
+            !starts(raw, "[[[[") or !std.mem.endsWith(u8, raw, "]]]]")) return false;
+        for (raw[4 .. raw.len - 4]) |byte| if (!std.ascii.isLower(byte)) return false;
+        return true;
+    }
+
     fn malformedInternalBody(self: *Renderer, tracked: MissingText, body: []const u8, trail: []const u8, following: []const u8, inherited: Style, depth: usize) Error!void {
         var nonaction = inherited;
         nonaction.kind = .text;
@@ -43315,7 +43371,14 @@ pub const Renderer = struct {
                                 nonaction.target = "";
                                 nonaction.self_link_target = null;
                                 self.fallbacks.literal_markup = true;
+                                const literal_shell = token.trail.len == 0 and !token.link_has_pipe and
+                                    !token.link_label_restored_close and self.nnBoldInfinitiveShell(prepared_missing, input[raw_start..outer_end], s);
+                                if (literal_shell) try self.protectedLiteral("[[", nonaction);
                                 try self.inlineTextWithMissing(try missingSlice(self.a, prepared_missing, input[raw_start + 2 .. outer_end - 2]), nonaction, depth + 1);
+                                if (literal_shell) {
+                                    try self.protectedLiteral("]]", nonaction);
+                                    continue;
+                                }
                                 try self.text(token.trail, nonaction);
                                 try self.malformedLinkMarker(nonaction, true, input[it.cursor..]);
                                 continue;
@@ -44194,7 +44257,8 @@ pub const Renderer = struct {
                 if (table_tails.seed) |seed| prepared.forwardSeed(comparisons.forwardSeed(seed)) else null,
                 if (page_style_quote_owner != null or phonos_quote_input or thumbnail_quote_input or heading_quote_input or paragraph_parent_input or list_quote_operation != null or quote_scope != null or table_link_quote_live or local_target_quote_live or native_quote_input_live or decorated_quote_root != null or box_quote_input_live or literal_paragraph_live or root_language_quote_proof != null or
                     (ordinary and figure_quote_input_live and (figure_source_domain != null or self.context.body_link_continuations != null))) &quote_map else null,
-                phonos_quote_input or thumbnail_quote_input or heading_quote_input or paragraph_parent_input or list_quote_operation != null or selected_quote_source or selected_table_quote_source);
+                phonos_quote_input or thumbnail_quote_input or heading_quote_input or paragraph_parent_input or
+                    list_quote_operation != null or decorated_quote_root != null or selected_quote_source or selected_table_quote_source);
             prepared.release(self.a, comparisons.source, output);
             comparisons.release(self.a, table_tails.source, output);
             table_tails.release(self.a, unmatched, output);
@@ -44267,7 +44331,7 @@ pub const Renderer = struct {
         const previous_decorated_quotes = self.decorated_link_quotes;
         var decorated_quotes: DecoratedLinkQuotes = undefined;
         self.decorated_link_quotes = null;
-        if (decorated_quote_root) |root| if (self.decoratedQuoteInput(unmatched) == root and decoratedQuoteMapBound(&quote_map, unmatched, quoted)) {
+        if (decorated_quote_root) |root| if (self.decoratedQuoteInput(unmatched) == root and (decoratedQuoteMapBound(&quote_map, unmatched, quoted) or self.localHelpMap(&quote_map, unmatched, quoted))) {
             decorated_quotes = .{ .map = &quote_map, .original = unmatched, .output = quoted, .root = root,
                 .epoch = self.native_inline_motion_epoch, .digest = nativeQuoteMapDigest(&quote_map) };
             self.decorated_link_quotes = &decorated_quotes;
@@ -46409,12 +46473,37 @@ pub const Renderer = struct {
     // Both the whole-page parser and the active section must select the same
     // unjoined physical paragraph. A copied SPAN in its inline-only source
     // can have a P, formatting element or ordinary link parent, never a LI.
+    // Isolated example paragraphs can contain quote formatting after
+    // the selected word. Carry their exact quote map like other inline
+    // paragraphs, without assuming the page-wide dependency state is clean.
+    fn standaloneExampleLine(line: []const u8) bool {
+        if (std.mem.indexOf(u8, line, "&#8226;&nbsp;<span style=\"color:darkgreen\"><b>") != null and
+            std.mem.endsWith(u8, line, "</b> <span style=\"font-size:smaller;\"> <i></i> </span></span>")) return true;
+        if (!starts(line, "<span class=\"example-fullblock \">&#9670;&nbsp;<span class=\"example-block\" style=\"color:darkgreen\">")) return false;
+        const opening = syntax.tagAt(line, 0) orelse return false;
+        const pair = syntax.matchingTag(line, opening) orelse return false;
+        return pair.end == line.len;
+    }
+
+    fn standaloneExamplePaint(self: *Renderer, token: []const u8) bool {
+        const receipt = self.paragraph_span_quotes orelse return false;
+        const line = self.dispatched_static_paragraph orelse return false;
+        const plain_example = starts(token, "<span style=\"background-color:#EDF0FF\">");
+        const start: []const u8 = if (plain_example) "<span style=\"background-color:#EDF0FF\">" else "<span class=\"example-select\" style=\"background-color:#EDF0FF\"><b>";
+        const end: []const u8 = if (plain_example) "</span>" else "</b></span>";
+        if (receipt.root != self.native_inline_motion_root or receipt.epoch != self.native_inline_motion_epoch or
+            (!plain_example and self.textPaintProfile() != null) or self.body_depth != 1 or !self.wikiClassOrdinaryState() or
+            !starts(token, start) or !std.mem.endsWith(u8, token, end) or token.len <= start.len + end.len or
+            !paintExamplePrefix(token[start.len .. token.len - end.len]) or !standaloneExampleLine(line)) return false;
+        const copied = receipt.map.copiedOriginal(token) orelse return false;
+        const original = self.wikiCellCurrentBodyRange(receipt.root.source, copied) orelse return false;
+        return wikiClassContains(line, original) and std.mem.eql(u8, original, token);
+    }
+
     fn ordinaryParagraphSpanInput(self: *Renderer, tracked: MissingText) bool {
         const line = self.dispatched_static_paragraph orelse return false;
         const root = self.native_inline_motion_root orelse return false;
         const host = self.native_article_host orelse return false;
-        const fragment = host.active_fragment orelse return false;
-        const original = fragment.original_page orelse return false;
         const catalog = self.context.namespace_catalog orelse return false;
         const hints = self.semantic_capture orelse return false;
         if (!hints.ordinary_paragraph or !host.native_paragraph_css_subjects or !self.wikiClassOrdinaryDomain() or
@@ -46422,11 +46511,16 @@ pub const Renderer = struct {
             self.media_depth != 0 or self.ruby_depth != 0 or self.figure_caption_depth != 0 or self.typed_table_depth != 0 or
             self.table_viewport_cell_source != null or self.native_inline_motion_epoch == 0 or root.reference != null or
             !host.matchesActive(self, root.source) or !QuoteSourceMap.cleanLocal(tracked) or
-            !noLiParentSourceRange(root.source, line) or !inlineOverlaySameSourceSlice(fragment.prepared, root.source.bytes) or
-            rootStaticParagraphLine(root.source.bytes, line) != null) return false;
+            !noLiParentSourceRange(root.source, line) or
+            (rootStaticParagraphLine(root.source.bytes, line) != null and !standaloneExampleLine(line))) return false;
         const current = self.wikiCellCurrentBodyRange(root.source, tracked.bytes) orelse return false;
         if (!inlineOverlaySameSourceSlice(current, line)) return false;
         const local = rootPhysicalParagraphLine(root.source.bytes, line) orelse return false;
+        const fragment = host.active_fragment orelse return host.active_whole_page and
+            NativeArticleHost.sameSource(host.source, root.source) and standaloneExampleLine(line) and
+            ordinaryParagraphInlineLine(catalog, line);
+        const original = fragment.original_page orelse return false;
+        if (!inlineOverlaySameSourceSlice(fragment.prepared, root.source.bytes)) return false;
         if (fragment.start > fragment.page.len or root.source.bytes.len > fragment.page.len - fragment.start) return false;
         const start = fragment.start + local;
         if (start > original.len or line.len > original.len - start or !containsSortedOffset(fragment.static_paragraph_openings, start) or
@@ -46632,10 +46726,21 @@ pub const Renderer = struct {
         var tracked = try missingSlice(self.a, parent, child);
         // A whole-page table observation uses the same rebased ranges as the
         // pre observer. Preserve the original address only for its exact root.
+        // Slicing a tracked article copies the bytes even when only an
+        // unrelated missing link needed rebasing. Preserve the parser's
+        // address for this exact root or an intact, clean child of it.
+        const native_copy = if (self.native_inline_motion_root) |root|
+            self.native_article_host != null and parent.ranges.len != 0 and
+            !parent.lost_missing_range and parent.generated_source == null and
+            parent.literal_curly_ranges.len == 0 and parent.generated_links.len == 0 and
+            inlineOverlaySameSourceSlice(parent.bytes, root.source.bytes) and
+            (inlineOverlaySameSourceSlice(child, parent.bytes) or noLiParentSourceRange(parent, child)) and
+            self.native_article_host.?.matchesActive(self, root.source)
+        else false;
         const observing_root_tables = self.context.observe_structure_only and self.page_static_paragraph_openings != null and
             self.heading_source != null and inlineOverlaySameSourceSlice(child, self.heading_source.?) and
             inlineOverlaySameSourceSlice(parent.bytes, child);
-        if ((self.pre_scope_observer != null or observing_root_tables) and
+        if ((self.pre_scope_observer != null or observing_root_tables or native_copy) and
             (parent.ranges.len != 0 or parent.literal_curly_ranges.len != 0 or parent.generated_links.len != 0) and
             tracked.bytes.ptr != child.ptr and tracked.bytes.len == child.len)
         {
@@ -56146,6 +56251,48 @@ test "native inline box retains Japanese pitch empty child geometry fonts action
     try std.testing.expectEqualSlices(u8, bytes, try codec.encodeAlloc(a, decoded));
 }
 
+test "dotted help action after unrelated missing template retains source and rejects overlap" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try FigureProducerTest.namespaces(a, false);
+    ns.wiki = "suwiktionary";
+    ns.content_language = "su";
+    ns.dump_date = "20261001";
+    const missing = "[[:Citakan:-ssb-]]";
+    const heading = "'''Tarjamahan'''<sup>" ++ Renderer.su_help_token ++ "</sup>";
+    const input = missing ++ "\n\n" ++ heading;
+    const tracked: MissingText = .{ .bytes = input, .unknown = true,
+        .ranges = &.{.{ .start = 0, .end = missing.len, .occurrence = 1 }} };
+    var renderer: Renderer = .{ .a = a, .context = .{ .title = "gaang", .namespace_catalog = &ns },
+        .content_root = .parser_output, .native_body_language = "su" };
+    var host: NativeArticleHost = .{ .renderer = &renderer, .source = tracked, .title = "gaang", .language_code = "su",
+        .active_source = tracked, .active_snapshot = NativeArticleHost.snapshot(tracked),
+        .active_whole_page = true, .native_paragraph_css_subjects = true };
+    renderer.native_article_host = &host;
+    const blocks = try renderer.renderBodyWithMissing(tracked);
+    try std.testing.expect(!renderer.fallbacks.unrepresented_inline_geometry);
+    var count: usize = 0;
+    for (blocks) |block| for (block.spans) |span| {
+        if (span.inline_box_group) |group| {
+            try std.testing.expect(staticDottedHelpLink(span, group.*));
+            try std.testing.expectEqualStrings("Citakan:tarjamahan", span.target);
+            count += 1;
+        }
+    };
+    try std.testing.expectEqual(@as(usize, 1), count);
+    try FigureProducerTest.roundtrip(a, &renderer, blocks);
+    const root: NativeInlineMotionRoot = .{ .source = tracked };
+    renderer.native_inline_motion_root = &root;
+    const exact: MissingText = .{ .bytes = input[missing.len + 2 ..], .unknown = true };
+    try std.testing.expect(renderer.localHelpSource(exact));
+    var overlap = exact;
+    overlap.ranges = &.{.{ .start = 1, .end = 4, .occurrence = 1 }};
+    try std.testing.expect(!renderer.localHelpSource(overlap));
+    ns.wiki = "otherwiktionary";
+    try std.testing.expect(!renderer.localHelpSource(exact));
+}
+
 test "dotted help action keeps single superscript label and tooltip through codec" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -56233,6 +56380,17 @@ test "dotted inline label retains upright owner italic child help cursor and nei
     defer profile.deinit();
     var positioned: Renderer = .{ .a = a, .context = .{ .table_styles = &profile, .text_paint_styles = &profile } };
     try std.testing.expectError(error.UncompiledPresentation, positioned.renderBody(annotation));
+}
+
+test "standalone example paint requires a complete authored paragraph" {
+    const head = "<span class=\"example-fullblock \">&#9670;&nbsp;<span class=\"example-block\" style=\"color:darkgreen\">";
+    const word = "<span class=\"example-select\" style=\"background-color:#EDF0FF\"><b>карын</b></span>";
+    const line = head ++ word ++ "овны</span></span>";
+    try std.testing.expect(Renderer.standaloneExampleLine(line));
+    try std.testing.expect(!Renderer.standaloneExampleLine(line ++ word));
+    try std.testing.expect(!Renderer.standaloneExampleLine(head ++ word));
+    var renderer: Renderer = .{ .a = std.testing.allocator, .context = .{} };
+    try std.testing.expect(!renderer.standaloneExamplePaint(word));
 }
 
 test "empty example placeholder retains surrounding text under unknown dependency locations" {
@@ -62040,6 +62198,44 @@ test "external delimiter fixture protected literals and existing URLs" {
     try freeExternalBoundaryCheck("https://example.test&lt;word", "https://example.test<word", "https://example.test");
     try externalDelimiterCheck("[https://example.test&#60;word label]", "label", "https://example.test%3Cword");
     try externalDelimiterCheck("[https://example.test&LT;word label]", "label", "https://example.test%3Cword");
+}
+
+test "NN st-form linked infinitive preserves bold punctuation and one action" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const registry_bytes =
+        "# wikidict-namespace-registry-v1\n# wiki\tnnwiktionary\n# dump-date\t20261001\n# content-language\tnn\n" ++
+        "0\t\t\tcase-sensitive\t0\t1\t0\t\tmain\tdictionary_entries\n" ++
+        "4\tWiktionary\tProject\tcase-sensitive\t1\t0\t0\t\tcompile_only\tstandard_build_input\tWT\n" ++
+        "10\tMal\tTemplate\tcase-sensitive\t1\t0\t0\t\tcompile_only\tstandard_build_input\n" ++
+        "14\tKategori\tCategory\tcase-sensitive\t0\t0\t0\t\tcompile_only\tstandard_build_input\n";
+    var registry = try @import("namespace_registry").Registry.init(a, registry_bytes);
+    defer registry.deinit();
+    var renderer: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &registry } };
+    const spans = try renderer.parseSpans("st-form av '''[[[[frysa]]]]'''", .{});
+    try std.testing.expectEqualStrings("st-form av [[frysa]]", try flattened(a, spans));
+    try std.testing.expect(renderer.fallbacks.literal_markup);
+    var links: usize = 0;
+    var brackets: usize = 0;
+    for (spans) |span| {
+        if (span.kind == .link) {
+            try std.testing.expectEqualStrings("frysa", span.target);
+            try std.testing.expectEqualStrings("frysa", span.text);
+            try std.testing.expect(span.flags.bold);
+            links += 1;
+        } else if (std.mem.indexOfAny(u8, span.text, "[]") != null) {
+            try std.testing.expect(span.flags.bold and span.provenance == .protected_literal and span.target.len == 0);
+            brackets += 1;
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 1), links);
+    try std.testing.expectEqual(@as(usize, 2), brackets);
+    for ([_][]const u8{ "[[[[frysa]]]]", "'''[[[[frysa]]|label]]'''", "'''[[[[frysa]]s]]'''" }) |other| {
+        var rejected: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &registry } };
+        const visible = try flattened(a, try rejected.parseSpans(other, .{}));
+        try std.testing.expect(std.mem.indexOf(u8, visible, "[malformed link]") != null);
+    }
 }
 
 test "NAH adjacent IPA brackets retain the visible shell and only the inner action" {

@@ -861,7 +861,7 @@ pub const DisplayTitle = struct {
 
 const heading_ids = @import("presentation_heading_anchors.zig");
 pub const HeadingSourceRange = struct { owner_start: usize, page_start: usize, len: usize };
-pub const HeadingAnchor = struct { source_offset: usize, anchor: []const u8, anchor_fallback: []const u8 = "", heading_content_destination: []const u8 = "" };
+pub const HeadingAnchor = struct { source_offset: usize, anchor: []const u8, anchor_fallback: []const u8 = "", heading_content_destination: []const u8 = "", fixed_banner_verified: bool = false };
 pub const HeadingObservation = struct {
     items: []const HeadingAnchor = &.{},
     page_html_openings: []const usize = &.{},
@@ -1197,12 +1197,14 @@ const AssignHeadings = struct {
                 const page=std.math.add(usize,range.page_start,local-range.owner_start) catch return error.InvalidHeadingProjection;
                 for(observation.items)|item|if(item.source_offset==page){
                     if(item.heading_content_destination.len==0)return "";
-                    if(owner.unknown or owner.lost_missing_range)return error.InvalidHeadingProjection;
+                    if ((owner.unknown and !item.fixed_banner_verified) or owner.lost_missing_range) return error.InvalidHeadingProjection;
                     const page_source=observation.page_html_source orelse return error.InvalidHeadingProjection;
                     const original=(try @import("heading_content_destinations.zig").candidate(page_source,page,self.namespace_catalog)) orelse return error.InvalidHeadingProjection;
                     const current=(try @import("heading_content_destinations.zig").candidate(owner.bytes,local,self.namespace_catalog)) orelse return error.InvalidHeadingProjection;
                     const owner_slice=try missing_dependency.slice(self.a,owner,local,current.end);
-                    if(owner_slice.unknown or owner_slice.lost_missing_range or owner_slice.ranges.len!=0)return error.InvalidHeadingProjection;
+                    if ((owner_slice.unknown and !item.fixed_banner_verified) or owner_slice.lost_missing_range or
+                        owner_slice.ranges.len != 0 or (item.fixed_banner_verified and
+                        (owner_slice.literal_curly_ranges.len != 0 or owner_slice.generated_links.len != 0))) return error.InvalidHeadingProjection;
                     const length=original.end-page;
                     if(!std.mem.eql(u8,item.heading_content_destination,original.id) or current.end-local!=length or length>range.len-(local-range.owner_start) or
                         !std.mem.eql(u8,page_source[page..original.end],owner.bytes[local..current.end]))return error.InvalidHeadingProjection;
@@ -17754,6 +17756,58 @@ test "heading content destination binds invisible category membership before the
     }
 }
 
+test "TPI repeated banner keeps only first destination around a missing template" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try NamespaceRegistry.init(a, @import("namespace_registry").english_test_fixture);
+    defer ns.deinit();
+    ns.wiki = "tpiwiktionary";
+    ns.content_language = "tpi";
+    const helper = @import("heading_content_destinations.zig");
+    const head = "==" ++ helper.tpi_banner ++ "==\n";
+    const link = "[[:Template:ceb]]";
+    const middle = link ++ "\n";
+    const source = head ++ middle ++ head;
+    var tracked: MissingText = .{ .bytes = source, .unknown = true,
+        .ranges = &.{.{ .start = head.len, .end = head.len + link.len, .occurrence = 1 }} };
+    var items = [_]HeadingAnchor{
+        .{ .source_offset = 2, .anchor = "Tok_Pisin" },
+        .{ .source_offset = head.len + middle.len + 2, .anchor = "Tok_Pisin_2" },
+    };
+    try helper.assign(a, tracked, &items, &ns);
+    try std.testing.expect(items[0].fixed_banner_verified and !items[1].fixed_banner_verified);
+    try std.testing.expectEqualStrings("toc", items[0].heading_content_destination);
+    try std.testing.expectEqualStrings("", items[1].heading_content_destination);
+    tracked.lost_missing_range = true;
+    try std.testing.expectError(error.UncompiledPresentation, helper.assign(a, tracked, &items, &ns));
+}
+
+test "KAA heading matches exact dated banner after traced missing links" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const registry = @import("namespace_registry");
+    const fixture = try std.mem.replaceOwned(u8, a, registry.english_test_fixture, "\tCAT\n", "\tKategoriya\n");
+    var ns = try NamespaceRegistry.init(a, fixture);
+    defer ns.deinit();
+    ns.wiki = "kaawiktionary";
+    ns.content_language = "kaa";
+    const helper = @import("heading_content_destinations.zig");
+    const link = "[[:Template:Orphan]]";
+    const prefix = link ++ "\n\n== ";
+    const source = prefix ++ helper.kaa_banner ++ " ==";
+    var tracked: MissingText = .{ .bytes = source, .unknown = true, .ranges = &.{.{ .start = 0, .end = link.len, .occurrence = 1 }} };
+    var items = [_]HeadingAnchor{.{ .source_offset = prefix.len, .anchor = "Language" }};
+    try helper.assign(a, tracked, &items, &ns);
+    try std.testing.expect(items[0].fixed_banner_verified);
+    try std.testing.expectEqualStrings("toc", items[0].heading_content_destination);
+    tracked.ranges = &.{.{ .start = 0, .end = link.len - 1, .occurrence = 1 }};
+    try std.testing.expectError(error.UncompiledPresentation, helper.assign(a, tracked, &items, &ns));
+    tracked.ranges = &.{.{ .start = 0, .end = prefix.len + 1, .occurrence = 1 }};
+    try std.testing.expectError(error.UncompiledPresentation, helper.assign(a, tracked, &items, &ns));
+}
+
 test "heading content destination refuses unproved owner collision taint and projection changes" {
     var arena=std.heap.ArenaAllocator.init(std.testing.allocator);defer arena.deinit();const a=arena.allocator();
     const good="=<div id='toc' class='toccolours'><big>[[French]]</big></div>=\n# value";
@@ -17777,6 +17831,10 @@ test "heading content destination refuses unproved owner collision taint and pro
         if(i==0)tainted.unknown=true else tainted.lost_missing_range=true;
         try std.testing.expectError(error.UncompiledPresentation,helper.assign(a,tainted,&items,null));
     }
+    const table = "<table style='background:#fff'><tr><td>x</td></tr></table></div>";
+    try helper.assign(a, MissingText.untracked(good ++ "\n<div id=\"w.es.v.conj\"> " ++ table), &items, null);
+    try std.testing.expectEqualStrings("toc", items[0].heading_content_destination);
+    try std.testing.expectError(error.UncompiledPresentation, helper.assign(a, MissingText.untracked(good ++ "\n<div id=\"toc\"> " ++ table), &items, null));
     const prefix="<div id='toc'>outside</div>\n";
     const collision=prefix++good;
     items[0].source_offset=prefix.len+1;

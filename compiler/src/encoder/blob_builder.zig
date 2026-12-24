@@ -7845,7 +7845,9 @@ fn processMain(
             null,
             codes.table_styles,
             codes.figure_sizing,
-            if (timed_audio == null and selected_video == null) .unknown else .parser_output,
+            // The unresolved owner still retains the entire page. A figure
+            // has the same parser-output ancestry as timed media here.
+            if (codes.figure_sizing != null or timed_audio != null or selected_video != null) .parser_output else .unknown,
         );
         try spools.appendLanguage(page_allocator, .{ .heading = "Unclassified", .code = "" }, title, payload);
         stats.language_records += 1;
@@ -23383,6 +23385,11 @@ test "unpaired unresolved owner whole page transports Figure authority without b
     var expected_report: presentation_document.Fallbacks = .{};
     const expected_bytes = try F.body(a, codes, "unpaired-figure", .language, "Unclassified", reference, &expected_report);
     const expected = try blobs.presentation_codec.decodeAlloc(a, expected_bytes, "unpaired-figure", .language, .{ .heading = "Unclassified", .code = "" });
+    // A selector outside this figure must be ruled out by full page
+    // ancestry even when the language heading could not be paired.
+    var scoped = try @import("table_style_profile.zig").parseForTargetAlloc(a, ".nodeco a:hover{text-decoration:none}", .screen);
+    defer scoped.deinit();
+    codes.table_styles = &scoped;
     const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/unpaired-figure", .{tmp.sub_path});
     var writer = try Writer.init(std.testing.io, a, root);
     defer writer.deinit();

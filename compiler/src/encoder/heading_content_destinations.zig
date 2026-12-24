@@ -87,6 +87,32 @@ pub fn candidate(source:[]const u8, offset:usize, catalog: ?*const Registry) !?C
     }
     return .{.id=id,.opening=offset,.end=offset+owner_end};
 }
+// These dated banners have a fixed literal ID and no dynamic content token.
+// Require disjoint tracked missing-template links, the exact
+// banner bytes, and ordinary ID-collision checks. The page remains unknown.
+pub const kaa_banner = "<div id=\"toc\" class=\"toccolours\" ><big>[[Fayl:Flag of Karakalpakstan.svg|50px|]] '''Qaraqalpaqsha<small><small> (kaa)</small></small>'''</big></div>[[Kategoriya:Qaraqalpaq tili]]";
+pub const tpi_banner = "<div id=\"toc\" class=\"toccolours\" ><big><big>[[File:Flag of Papua New Guinea.svg|border|32px]] Tok Pisin</big></big></div>";
+fn fixedBannerOutsideMissing(source: Text, value: Candidate, catalog: ?*const Registry) bool {
+    const ns = catalog orelse return false;
+    const kaa = std.mem.eql(u8, ns.wiki, "kaawiktionary") and std.mem.eql(u8, ns.content_language, "kaa");
+    const tpi = std.mem.eql(u8, ns.wiki, "tpiwiktionary") and std.mem.eql(u8, ns.content_language, "tpi");
+    if ((!kaa and !tpi) or !std.mem.eql(u8, ns.dump_date, "20261001") or source.ranges.len == 0 or source.lost_missing_range or
+        source.literal_curly_ranges.len != 0 or source.generated_source != null or source.generated_links.len != 0 or
+        !std.mem.eql(u8, source.bytes[value.opening..value.end], if (kaa) kaa_banner else tpi_banner)) return false;
+    var previous: usize = 0;
+    for (source.ranges) |range| {
+        if (range.start < previous or range.end <= range.start or range.end > source.bytes.len or
+            (range.start < value.end and range.end > value.opening) or
+            (kaa and (range.end > value.opening or std.mem.trim(u8, source.bytes[previous..range.start], " \t\r\n").len != 0))) return false;
+        const link = source.bytes[range.start..range.end];
+        if (link.len <= 5 or !std.mem.startsWith(u8, link, "[[:") or !std.mem.endsWith(u8, link, "]]")) return false;
+        const target = link[3 .. link.len - 2];
+        if (std.mem.indexOfAny(u8, target, "<>[]{}|#&\r\n") != null or ns.ofTitle(target).id != 10) return false;
+        previous = range.end;
+    }
+    return tpi or std.mem.eql(u8, std.mem.trimStart(u8, source.bytes[previous..value.opening], " \t\r\n"), "== ");
+}
+
 /// items come from the normal complete-page heading parser. Resolve exact
 /// author IDs once before projected records; duplicate spellings are not renamed.
 pub fn assign(a:A,source:Text,items:anytype, catalog: ?*const Registry) !void {
@@ -94,12 +120,12 @@ pub fn assign(a:A,source:Text,items:anytype, catalog: ?*const Registry) !void {
     var count:usize=0;
     for(items,selected)|item,*slot|{slot.*=try candidate(source.bytes,item.source_offset,catalog);if(slot.*!=null)count+=1;}
     if(count==0)return;
-    if(source.unknown or source.lost_missing_range)return error.UncompiledPresentation;
-    // Complete known coordinates may belong to unrelated body text. The exact
-    // author owner must remain clean; global unknown/lost provenance never does.
-    for(selected)|value|if(value)|v|{
-        const owner=try @import("missing_dependency").slice(a,source,v.opening,v.end);
-        if(owner.unknown or owner.lost_missing_range or owner.ranges.len!=0)return error.UncompiledPresentation;
+    if (source.lost_missing_range) return error.UncompiledPresentation;
+    for (selected) |value| if (value) |v| {
+        const owner = try @import("missing_dependency").slice(a, source, v.opening, v.end);
+        if (owner.lost_missing_range or owner.ranges.len != 0 or
+            ((source.unknown or owner.unknown) and !fixedBannerOutsideMissing(source, v, catalog)))
+            return error.UncompiledPresentation;
     };
     // Closed source domain: any other literal ID owner is an unresolved possible
     // collision, including opaque/protected source. Never guess past it.
@@ -133,6 +159,26 @@ pub fn assign(a:A,source:Text,items:anytype, catalog: ?*const Registry) !void {
                     }
                 }
             }
+            // A table wrapper with a single literal ASCII ID is disjoint
+            // if it matches neither an explicit destination nor a heading.
+            if (!owned and tag.is("div") and !tag.closing and !tag.self_closing and
+                safeId(id) and tag.attrs.len == id.len + 6 and
+                std.mem.startsWith(u8, tag.attrs, " id=\"") and tag.attrs[tag.attrs.len - 1] == '"' and
+                std.mem.startsWith(u8, std.mem.trimStart(u8, source.bytes[tag.end..], " \t\r\n"), "<table ") and
+                syntax.matchingTag(source.bytes, tag) != null)
+            {
+                const owner = try @import("missing_dependency").slice(a, source, pos, tag.end);
+                if (owner.unknown or owner.lost_missing_range or owner.ranges.len != 0)
+                    return error.UncompiledPresentation;
+                for (selected) |value| if (value) |v| {
+                    if (std.mem.eql(u8, v.id, id)) return error.UncompiledPresentation;
+                };
+                for (items) |item| {
+                    if (std.mem.eql(u8, item.anchor, id) or std.mem.eql(u8, item.anchor_fallback, id))
+                        return error.UncompiledPresentation;
+                }
+                owned = true;
+            }
             if(!owned)return error.UncompiledPresentation;
         }
     }
@@ -142,6 +188,8 @@ pub fn assign(a:A,source:Text,items:anytype, catalog: ?*const Registry) !void {
         for(selected)|previous|if(previous)|p|{
             if(p.opening<v.opening and std.mem.eql(u8,p.id,v.id))first=false;
         };
+        if (comptime @hasField(@TypeOf(item.*), "fixed_banner_verified"))
+            item.fixed_banner_verified = source.unknown and first;
         item.heading_content_destination=if(first)try a.dupe(u8,v.id) else "";
     };
 }
