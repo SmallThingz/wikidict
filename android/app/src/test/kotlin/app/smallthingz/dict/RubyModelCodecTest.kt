@@ -208,6 +208,7 @@ class RubyModelCodecTest {
                     InlineBoxBorderEdge.Hidden -> byte(1)
                     is InlineBoxBorderEdge.Solid -> { byte(2); boxLength(edge.width, "$name.width"); boxColor(edge.color, "$name.color") }
                     is InlineBoxBorderEdge.Dotted -> { byte(3); boxLength(edge.width, "$name.width"); boxColor(edge.color, "$name.color") }
+                    is InlineBoxBorderEdge.Dashed -> { byte(4); boxLength(edge.width, "$name.width"); boxColor(edge.color, "$name.color") }
                 }
             }
         }
