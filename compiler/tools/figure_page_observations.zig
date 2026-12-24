@@ -19005,12 +19005,15 @@ const MissingPosterSvgCompositionTesting = if (@import("builtin").is_test) struc
 
 const ElRelationStyleConjunctionTesting = if (@import("builtin").is_test) struct {
     const prefix = "testdata/el-relation-style-conjunction/";
-    const candidate = @embedFile(prefix ++ "candidate-source.json");
+    fn loadCandidate(a: A) ![]const u8 {
+        return @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile(prefix ++ "candidate-source.json.zst"), 8 * 1024 * 1024);
+    }
     const original = @embedFile(prefix ++ "original.json");
     fn defaults() [32]u8 {
         return Testing.hash(@embedFile("testdata/figure-page-observations/el-height/figure-siteinfo.raw.json"));
     }
     fn shape(a: A) !Value {
+        const candidate = try loadCandidate(a);
         if (candidate.len == 0 or candidate.len > max_input) return invalid;
         var value = try std.json.parseFromSliceLeaky(Value, a, candidate, .{ .allocate = .alloc_always });
         try value.object.put(a, "schema", .{ .string = "wikidict.figure-page-observations.v11" });
@@ -19151,7 +19154,7 @@ test "v11 genuine EL conjunction preserves original relation page and all indepe
 test "v11 requires both actual proof kinds without changing v4 v8 or reserved schema contracts" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
     var ns = try namespaces.Registry.init(a, @embedFile("testdata/figure-page-observations/el-height/namespace-registry.tsv")); defer ns.deinit();
-    const doc = try std.json.parseFromSliceLeaky(Document, a, ElRelationStyleConjunctionTesting.candidate, .{});
+    const doc = try std.json.parseFromSliceLeaky(Document, a, try ElRelationStyleConjunctionTesting.loadCandidate(a), .{});
     var files = try ElRelationStyleConjunctionTesting.registry(a, &ns, doc); defer files.deinit();
     for ([_][]const u8{ "wikidict.figure-page-observations.v4", "wikidict.figure-page-observations.v7", "wikidict.figure-page-observations.v8", "wikidict.figure-page-observations.v9", "wikidict.figure-page-observations.v10" }) |schema| {
         var value = try ElRelationStyleConjunctionTesting.shape(a);
@@ -19175,7 +19178,7 @@ test "v11 requires both actual proof kinds without changing v4 v8 or reserved sc
 test "v11 preserves strict relation operation context paint and independent Missing fact refusals" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
     var ns = try namespaces.Registry.init(a, @embedFile("testdata/figure-page-observations/el-height/namespace-registry.tsv")); defer ns.deinit();
-    const doc = try std.json.parseFromSliceLeaky(Document, a, ElRelationStyleConjunctionTesting.candidate, .{});
+    const doc = try std.json.parseFromSliceLeaky(Document, a, try ElRelationStyleConjunctionTesting.loadCandidate(a), .{});
     var files = try ElRelationStyleConjunctionTesting.registry(a, &ns, doc); defer files.deinit();
     for ([_]Value{ .null, .{ .integer = 1 }, .{ .string = "true" } }) |bad| {
         var value = try ElRelationStyleConjunctionTesting.shape(a);
@@ -19204,7 +19207,7 @@ test "v11 preserves strict relation operation context paint and independent Miss
 test "v11 Missing source permits only captured empty caption or bare top level BR while old grammars refuse" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
     var ns = try namespaces.Registry.init(a, @embedFile("testdata/figure-page-observations/el-height/namespace-registry.tsv")); defer ns.deinit();
-    const doc = try std.json.parseFromSliceLeaky(Document, a, ElRelationStyleConjunctionTesting.candidate, .{});
+    const doc = try std.json.parseFromSliceLeaky(Document, a, try ElRelationStyleConjunctionTesting.loadCandidate(a), .{});
     for (doc.pages) |page| if (page.page_id == 59754 or page.page_id == 90415) {
         const supplied = try responseSource(a, &ns, page);
         const ranges = page.figure_style_operations.?;
@@ -19567,7 +19570,7 @@ test "selected GET free link correspondence is exact local and cannot grant whol
 test "v11 whole EL source retains literal WikiTable prefix citations and local Missing operation without global closure" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
     var ns = try namespaces.Registry.init(a, @embedFile("testdata/figure-page-observations/el-height/namespace-registry.tsv")); defer ns.deinit();
-    const doc = try std.json.parseFromSliceLeaky(Document, a, ElRelationStyleConjunctionTesting.candidate, .{});
+    const doc = try std.json.parseFromSliceLeaky(Document, a, try ElRelationStyleConjunctionTesting.loadCandidate(a), .{});
     var pages: usize = 0;
     for (doc.pages) |page| if (page.page_id == 59754 or page.page_id == 90415) {
         pages += 1; const supplied = try responseSource(a, &ns, page);
@@ -19710,7 +19713,7 @@ test "selected GET literal CENTER census retains four actual KU cells and refuse
 test "v11 source title literal amp space preserves exact text while observed HTML and entities stay strict" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
     var ns = try namespaces.Registry.init(a, @embedFile("testdata/figure-page-observations/el-height/namespace-registry.tsv")); defer ns.deinit();
-    const doc = try std.json.parseFromSliceLeaky(Document, a, ElRelationStyleConjunctionTesting.candidate, .{});
+    const doc = try std.json.parseFromSliceLeaky(Document, a, try ElRelationStyleConjunctionTesting.loadCandidate(a), .{});
     var found: usize = 0;
     for (doc.pages) |page| if (page.page_id == 59754) {
         found += 1; const supplied = try responseSource(a, &ns, page); const before = Testing.hash(supplied.source);
@@ -19823,7 +19826,7 @@ test "selected GET caption correspondence preserves normalized text emphasis and
 test "v11 selected Missing keeps exact File range and captured independent empty clear sibling" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
     var ns = try namespaces.Registry.init(a, @embedFile("testdata/figure-page-observations/el-height/namespace-registry.tsv")); defer ns.deinit();
-    const doc = try std.json.parseFromSliceLeaky(Document, a, ElRelationStyleConjunctionTesting.candidate, .{});
+    const doc = try std.json.parseFromSliceLeaky(Document, a, try ElRelationStyleConjunctionTesting.loadCandidate(a), .{});
     var found: usize = 0;
     for (doc.pages) |page| if (page.page_id == 90415) {
         found += 1; const supplied = try responseSource(a, &ns, page); const before = Testing.hash(supplied.source);
@@ -19865,7 +19868,7 @@ test "v11 selected Missing keeps exact File range and captured independent empty
 test "v11 ordinary leading LF Wikipedia source link requires exact native token and captured label custody" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
     var ns = try namespaces.Registry.init(a, @embedFile("testdata/figure-page-observations/el-height/namespace-registry.tsv")); defer ns.deinit();
-    const doc = try std.json.parseFromSliceLeaky(Document, a, ElRelationStyleConjunctionTesting.candidate, .{});
+    const doc = try std.json.parseFromSliceLeaky(Document, a, try ElRelationStyleConjunctionTesting.loadCandidate(a), .{});
     var found: usize = 0;
     for (doc.pages) |page| if (page.page_id == 47830) {
         found += 1; const supplied = try responseSource(a, &ns, page); const before = Testing.hash(supplied.source);
@@ -19913,7 +19916,7 @@ test "v11 actual EL left Missing binds exact source options observed opening and
     var ns = try namespaces.Registry.init(a, @embedFile(P ++ "namespace-registry.tsv")); defer ns.deinit();
     var options = try namespaces.image_options.Registry.init(a, @embedFile(P ++ "image-options.tsv"), ns.wiki, ns.dump_date,
         ns.content_language, ns.source_sha256, Testing.hash(@embedFile(P ++ "behavior-switches.tsv"))); defer options.deinit();
-    const doc = try std.json.parseFromSliceLeaky(Document, a, ElRelationStyleConjunctionTesting.candidate, .{});
+    const doc = try std.json.parseFromSliceLeaky(Document, a, try ElRelationStyleConjunctionTesting.loadCandidate(a), .{});
     var found: usize = 0;
     for (doc.pages) |page| if (page.page_id == 90415) {
         found += 1;
@@ -27938,8 +27941,8 @@ test "normal Rule capability admits authenticated HR preserves prior six pages a
     var ns = try namespaces.Registry.init(a, @embedFile(AuthoredHeadTesting.prefix ++ "namespace-registry.tsv")); defer ns.deinit();
     try ns.attachInterwikiMap(@embedFile(AuthoredHeadTesting.prefix ++ "interwiki-map.tsv"));
     try ns.attachLanguageConversion(@embedFile(AuthoredHeadTesting.prefix ++ "figure-siteinfo.raw.json"));
-    const seven = try std.json.parseFromSliceLeaky(Document, a, @embedFile(AuthoredHeadTesting.prefix ++ "candidate-seven01.json"), .{});
-    const six = try std.json.parseFromSliceLeaky(Document, a, @embedFile(AuthoredHeadTesting.prefix ++ "candidate-six-source01.json"), .{});
+    const seven = try std.json.parseFromSliceLeaky(Document, a, try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile(AuthoredHeadTesting.prefix ++ "candidate-seven01.json.zst"), 8 * 1024 * 1024), .{});
+    const six = try std.json.parseFromSliceLeaky(Document, a, try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile(AuthoredHeadTesting.prefix ++ "candidate-six-source01.json.zst"), 8 * 1024 * 1024), .{});
     try std.testing.expectEqual(@as(usize, 7), seven.pages.len);
     try std.testing.expectEqual(@as(usize, 6), six.pages.len);
     try std.testing.expectEqualDeep(six.pages, seven.pages[0..six.pages.len]);
@@ -27996,7 +27999,7 @@ test "normal Rule head role rejects coexistence and forged capability on a genui
     var ns = try namespaces.Registry.init(a, @embedFile(AuthoredHeadTesting.prefix ++ "namespace-registry.tsv")); defer ns.deinit();
     try ns.attachInterwikiMap(@embedFile(AuthoredHeadTesting.prefix ++ "interwiki-map.tsv"));
     try ns.attachLanguageConversion(@embedFile(AuthoredHeadTesting.prefix ++ "figure-siteinfo.raw.json"));
-    const seven = try std.json.parseFromSliceLeaky(Document, a, @embedFile(AuthoredHeadTesting.prefix ++ "candidate-seven01.json"), .{});
+    const seven = try std.json.parseFromSliceLeaky(Document, a, try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile(AuthoredHeadTesting.prefix ++ "candidate-seven01.json.zst"), 8 * 1024 * 1024), .{});
     const missing = seven.pages[1];
     try std.testing.expect(missing.missing_head_context != null and missing.authored_head_context == null and
         missing.authored_style_operations == null and missing.occurrences.len != 0);
@@ -30208,7 +30211,7 @@ test "ordered DIV issuer leaves unrelated returned graphs untouched and validate
 
 const RootMissingAfterTableTesting = struct {
     fn document(a: A) !Document {
-        return std.json.parseFromSliceLeaky(Document, a, @embedFile("testdata/sr-authored-head/candidate-seven01.json"), .{});
+        return std.json.parseFromSliceLeaky(Document, a, try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile("testdata/sr-authored-head/candidate-seven01.json.zst"), 8 * 1024 * 1024), .{});
     }
     fn nodes(a: A, ns: *const namespaces.Registry, html: []const u8) ![]const ObservedSiblingNode {
         var values: std.ArrayList(ObservedSiblingNode) = .empty;
@@ -33877,7 +33880,7 @@ const AlexanderReady210Testing = if (@import("builtin").is_test) struct {
             // Preserve raw JSON field presence: typed MissingLinkStyles has
             // legacy response/receipt defaults which are forbidden beside served_set.
             var document = try std.json.parseFromSliceLeaky(Value, a,
-                @embedFile("testdata/sr-authored-head/candidate-seven01.json"), .{ .allocate = .alloc_always });
+                try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile("testdata/sr-authored-head/candidate-seven01.json.zst"), 8 * 1024 * 1024), .{ .allocate = .alloc_always });
             const original_styles = try field(document, "missing_link_styles");
             try std.testing.expect(original_styles == .object and original_styles.object.count() == 3);
             try std.testing.expect(original_styles.object.get("response") == null and original_styles.object.get("receipt") == null);

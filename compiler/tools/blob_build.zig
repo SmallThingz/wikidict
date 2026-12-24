@@ -32094,7 +32094,7 @@ test "normal Writer retained FA kas khol meshang preserves matched hidden list s
     try std.testing.expect(std.mem.startsWith(u8, reference, "# \xe2\x80\x8e\n\n==فارسی=="));
     try std.testing.expect(std.mem.indexOf(u8, F.raw, "==فارسی==\n\n===صفت===") != null);
     try std.testing.expect(std.mem.indexOf(u8, F.source, "==فارسی==\n\n===صفت===") != null);
-    const metadata_bytes = @embedFile("testdata/fa-kas-khol-meshang/normal-metadata.json");
+    const metadata_bytes = try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile("testdata/fa-kas-khol-meshang/normal-metadata.json.zst"), 8 * 1024 * 1024);
     try F.hash(metadata_bytes, "233d5d6f7be0ee90835d4969158c2f6969cc6902be2b06517fc6aed335f88373");
     const parsed = try std.json.parseFromSlice(F.Metadata, a, metadata_bytes, .{ .ignore_unknown_fields = true });
     const metadata = parsed.value;
@@ -33522,7 +33522,7 @@ test "normal Writer retained TE apsarasa preserves definition-detail literal clo
     // Only the same-line literal delimiter receives independent nowiki proof.
     // Do not add a physical table close or alter source whitespace/list markers.
     try std.testing.expect(std.mem.indexOf(u8, F.source, ";[[తమిళం]]:*[[కన్నడం]]") != null);
-    const metadata_bytes = @embedFile("testdata/te-apsarasa/normal-metadata.json");
+    const metadata_bytes = try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile("testdata/te-apsarasa/normal-metadata.json.zst"), 8 * 1024 * 1024);
     try F.hash(metadata_bytes, "08ddd4520fa00b2c57f9569d233c0cd6d957a3aeae49ef4a161732c685cc0b8b");
     const parsed = try std.json.parseFromSlice(F.Metadata, a, metadata_bytes, .{ .ignore_unknown_fields = true });
     const metadata = parsed.value;
@@ -33725,7 +33725,7 @@ test "normal Writer retained SG belasting preserves literal initialism Dutch own
     const reference = try std.mem.replaceOwned(u8, a, F.source, "<B.T.W.>", "<nowiki><</nowiki>B.T.W.>");
     // Only the original opening angle gains independent literal provenance.
     // The complete acronym, source-error heading and all quote runs stay exact.
-    const metadata_bytes = @embedFile("testdata/sg-belasting/normal-metadata.json");
+    const metadata_bytes = try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile("testdata/sg-belasting/normal-metadata.json.zst"), 8 * 1024 * 1024);
     try F.hash(metadata_bytes, "4e9d133c878cca7e55de22ef26eecf246b41836eb0fbf4d8b440be39f3d63e29");
     const parsed = try std.json.parseFromSlice(F.Metadata, a, metadata_bytes, .{ .ignore_unknown_fields = true });
     const metadata = parsed.value;
@@ -33968,7 +33968,7 @@ test "normal Writer retained UZ baqiroq preserves authored linked brace remainde
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, F.raw, "|[[w:Maqol|Maqol.]]|}{ "));
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, F.source, "|[[w:Maqol|Maqol.]]|}{ "));
     const reference = try std.mem.replaceOwned(u8, a, F.source, "|}{", "<nowiki>|}</nowiki>{");
-    const metadata_bytes = @embedFile("testdata/uz-baqiroq/normal-metadata.json");
+    const metadata_bytes = try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile("testdata/uz-baqiroq/normal-metadata.json.zst"), 8 * 1024 * 1024);
     try F.hash(metadata_bytes, "e023b676fdb78b17c7d170ded468445bb807f9377f5f65440d293d0c0965c149");
     const parsed = try std.json.parseFromSlice(F.Metadata, a, metadata_bytes, .{ .ignore_unknown_fields = true });
     const metadata = parsed.value;
@@ -36576,7 +36576,7 @@ test "normal Writer J retained MG tope preserves physical literal list rows Ainu
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, F.source, "* {|class=\"wikitable\""));
     try std.testing.expectEqualStrings("[[:Endrika:R:ain:HattoriAndChiri:1960]]", F.source[813..852]);
     const reference = try std.mem.replaceOwned(u8, a, F.source, "* {|", "* <nowiki>{|</nowiki>");
-    const metadata_bytes = @embedFile("testdata/mg-tope/normal-metadata02.json");
+    const metadata_bytes = try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile("testdata/mg-tope/normal-metadata02.json.zst"), 8 * 1024 * 1024);
     try F.hash(metadata_bytes, "2a4541648dbaf3a12d236aa14ce3778de84f745d1d0fa886d021109acecfd533");
     const metadata = (try std.json.parseFromSlice(F.Metadata, a, metadata_bytes, .{ .ignore_unknown_fields = true })).value;
     var ns = try namespace_registry.Registry.init(a, try F.file(metadata, "namespace-registry.tsv"));
@@ -36928,7 +36928,7 @@ test "normal figure defaults role preserves original UZ conversion across succes
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
     const a = arena.allocator(); const io = std.testing.io;
     const root = try std.Io.Dir.cwd().realPathFileAlloc(io, try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path}), a);
-    const metadata_bytes = @embedFile("testdata/uz-baqiroq/normal-metadata.json");
+    const metadata_bytes = try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile("testdata/uz-baqiroq/normal-metadata.json.zst"), 8 * 1024 * 1024);
     try std.testing.expectEqualStrings("e023b676fdb78b17c7d170ded468445bb807f9377f5f65440d293d0c0965c149", try auditHash(a, metadata_bytes));
     const metadata = try std.json.parseFromSlice(struct { files: []const struct { path: []const u8, data: []const u8, sha256: []const u8 } }, a, metadata_bytes, .{ .ignore_unknown_fields = true });
     var namespace_bytes: ?[]const u8 = null;
@@ -37241,7 +37241,7 @@ test "retained Uzbek ipak Writer with controlled stylesheet absence uses authent
     // in this complete captured page is replaced, removed or normalized.
     const reference = try std.mem.replaceOwned(u8, a, F.source, "-{ä)k", "<nowiki>-{</nowiki>ä)k");
     checkpoint = "normal metadata namespace effective conversion certificate and snapshots";
-    const metadata_bytes = @embedFile("testdata/uz-baqiroq/normal-metadata.json");
+    const metadata_bytes = try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile("testdata/uz-baqiroq/normal-metadata.json.zst"), 8 * 1024 * 1024);
     try F.hash(metadata_bytes, "e023b676fdb78b17c7d170ded468445bb807f9377f5f65440d293d0c0965c149");
     const metadata = (try std.json.parseFromSlice(F.Metadata, a, metadata_bytes, .{ .ignore_unknown_fields = true })).value;
     var ns = try namespace_registry.Registry.init(a, try F.file(metadata, "namespace-registry.tsv")); defer ns.deinit();
@@ -37629,7 +37629,7 @@ test "normal Writer retained MG tope preserves physical literal list rows Ainu d
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, F.source, "<ref>"));
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, F.source, "</ref>"));
     const reference = try std.mem.replaceOwned(u8, a, F.source, "* {|", "* <nowiki>{|</nowiki>");
-    const metadata_bytes = @embedFile("testdata/mg-tope/normal-metadata02.json");
+    const metadata_bytes = try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile("testdata/mg-tope/normal-metadata02.json.zst"), 8 * 1024 * 1024);
     try F.hash(metadata_bytes, "2a4541648dbaf3a12d236aa14ce3778de84f745d1d0fa886d021109acecfd533");
     // Preserve the source-backed occurrence and unknown phase state in both arms.
     try F.hash(@embedFile("testdata/mg-tope/missing.json"), "6a83c6095d5802978023be9f8dd0f203d919fe88888b7461db455652646da8b3");
@@ -39467,7 +39467,7 @@ test "normal Writer retained FA hesabdari preserves literal translation tail unf
     // line. This exact marker stays visible; do not add a newline or close the
     // outer table before the complete sister-project table. EOF closes it.
     const reference = try std.mem.replaceOwned(u8, a, F.source, needle, "فرانسوی: [[La comptabilité]]<nowiki>|}</nowiki>");
-    const metadata_bytes = @embedFile("testdata/fa-kas-khol-meshang/normal-metadata.json");
+    const metadata_bytes = try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile("testdata/fa-kas-khol-meshang/normal-metadata.json.zst"), 8 * 1024 * 1024);
     try F.hash(metadata_bytes, "233d5d6f7be0ee90835d4969158c2f6969cc6902be2b06517fc6aed335f88373");
     const metadata = (try std.json.parseFromSlice(F.Metadata, a, metadata_bytes, .{ .ignore_unknown_fields = true })).value;
     // All 65 used bodies were independently compared with the current FA125
@@ -39710,7 +39710,7 @@ test "normal Writer retained TE muttadi preserves inline table tail diagnostic c
     // Do not add a physical table close or alter source whitespace/list markers.
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, F.source, "|} /[[\n"));
     try std.testing.expect(std.mem.indexOf(u8, F.source, "*[[తమిళం]]:*[[కన్నడం]]") != null);
-    const metadata_bytes = @embedFile("testdata/te-apsarasa/normal-metadata.json");
+    const metadata_bytes = try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile("testdata/te-apsarasa/normal-metadata.json.zst"), 8 * 1024 * 1024);
     try F.hash(metadata_bytes, "08ddd4520fa00b2c57f9569d233c0cd6d957a3aeae49ef4a161732c685cc0b8b");
     const parsed = try std.json.parseFromSlice(F.Metadata, a, metadata_bytes, .{ .ignore_unknown_fields = true });
     const metadata = parsed.value;
@@ -40686,7 +40686,7 @@ test "normal Uzbek base conversion profile requires matched core variants and ke
         }
     };
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
-    const parsed = try std.json.parseFromSlice(F.Metadata, a, @embedFile("testdata/uz-baqiroq/normal-metadata.json"), .{ .ignore_unknown_fields = true });
+    const parsed = try std.json.parseFromSlice(F.Metadata, a, try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile("testdata/uz-baqiroq/normal-metadata.json.zst"), 8 * 1024 * 1024), .{ .ignore_unknown_fields = true });
     const site = try F.file(parsed.value, "namespace-siteinfo.raw.json");
     var ns = try namespace_registry.Registry.init(a, try F.file(parsed.value, "namespace-registry.tsv")); defer ns.deinit();
     try ns.attachLanguageConversion(site);
@@ -40728,7 +40728,7 @@ test "normal Uzbek effective conversion identity preserves uncovered present and
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
-    const metadata = (try std.json.parseFromSlice(F.Metadata, a, @embedFile("testdata/uz-baqiroq/normal-metadata.json"), .{ .ignore_unknown_fields = true })).value;
+    const metadata = (try std.json.parseFromSlice(F.Metadata, a, try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile("testdata/uz-baqiroq/normal-metadata.json.zst"), 8 * 1024 * 1024), .{ .ignore_unknown_fields = true })).value;
     const root = try tmp.dir.realPathFileAlloc(io, ".", a);
     const index_path = try std.fs.path.join(a, &.{ root, "page-index.tsv" });
     const title_path = try std.fs.path.join(a, &.{ root, dump_source.page_title_index_filename });
@@ -40931,7 +40931,7 @@ test "normal Writer retained Uzbek ipak preserves literal unmatched conversion f
     // in this complete captured page is replaced, removed or normalized.
     const reference = try std.mem.replaceOwned(u8, a, F.source, "-{ä)k", "<nowiki>-{</nowiki>ä)k");
     checkpoint = "normal metadata namespace effective conversion certificate and snapshots";
-    const metadata_bytes = @embedFile("testdata/uz-baqiroq/normal-metadata.json");
+    const metadata_bytes = try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile("testdata/uz-baqiroq/normal-metadata.json.zst"), 8 * 1024 * 1024);
     try F.hash(metadata_bytes, "e023b676fdb78b17c7d170ded468445bb807f9377f5f65440d293d0c0965c149");
     const metadata = (try std.json.parseFromSlice(F.Metadata, a, metadata_bytes, .{ .ignore_unknown_fields = true })).value;
     var ns = try namespace_registry.Registry.init(a, try F.file(metadata, "namespace-registry.tsv")); defer ns.deinit();
@@ -47453,7 +47453,7 @@ test "normal Writer retained MG blo preserves interrupted colon citation three o
     var reference_hash: [32]u8 = undefined; std.crypto.hash.sha2.Sha256.hash(reference, &reference_hash, .{});
     const reference_hex = std.fmt.bytesToHex(reference_hash, .lower);
     const reference_phase = try std.mem.replaceOwned(u8, a, F.phase, phase.value.output_sha256, &reference_hex);
-    const metadata_bytes = @embedFile("testdata/mg-tope/normal-metadata02.json");
+    const metadata_bytes = try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile("testdata/mg-tope/normal-metadata02.json.zst"), 8 * 1024 * 1024);
     try F.hash(metadata_bytes, "2a4541648dbaf3a12d236aa14ce3778de84f745d1d0fa886d021109acecfd533");
     const parsed_metadata = try std.json.parseFromSlice(F.Metadata, a, metadata_bytes, .{ .ignore_unknown_fields = true }); defer parsed_metadata.deinit();
     const metadata = parsed_metadata.value;
@@ -55845,7 +55845,7 @@ const MgZeroWidthCitationSaved = struct {
         var reference_hash: [32]u8 = undefined; std.crypto.hash.sha2.Sha256.hash(reference, &reference_hash, .{});
         const reference_hex = std.fmt.bytesToHex(reference_hash, .lower);
         const reference_phase = try std.mem.replaceOwned(u8, a, case.phase, phase.value.output_sha256, &reference_hex);
-        const metadata_bytes = @embedFile("testdata/mg-tope/normal-metadata02.json");
+        const metadata_bytes = try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile("testdata/mg-tope/normal-metadata02.json.zst"), 8 * 1024 * 1024);
         try hash(metadata_bytes, "2a4541648dbaf3a12d236aa14ce3778de84f745d1d0fa886d021109acecfd533");
         const parsed_metadata = try std.json.parseFromSlice(Metadata, a, metadata_bytes, .{ .ignore_unknown_fields = true }); defer parsed_metadata.deinit();
         const metadata = parsed_metadata.value;
@@ -62918,7 +62918,7 @@ const MgLieUponBorrowedHtmlSaved = struct {
         var reference_digest: [32]u8 = undefined; std.crypto.hash.sha2.Sha256.hash(reference, &reference_digest, .{});
         const reference_hex = std.fmt.bytesToHex(reference_digest, .lower); reference_phase.output_sha256 = &reference_hex;
         const reference_phase_bytes = try std.json.Stringify.valueAlloc(a, reference_phase, .{});
-        const metadata_bytes = @embedFile("testdata/mg-tope/normal-metadata02.json");
+        const metadata_bytes = try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile("testdata/mg-tope/normal-metadata02.json.zst"), 8 * 1024 * 1024);
         try Base.hash(metadata_bytes, "2a4541648dbaf3a12d236aa14ce3778de84f745d1d0fa886d021109acecfd533");
         const parsed_metadata = try std.json.parseFromSlice(Base.Metadata, a, metadata_bytes, .{ .ignore_unknown_fields = true }); defer parsed_metadata.deinit();
         const metadata = parsed_metadata.value;
@@ -63537,7 +63537,7 @@ const MgAptoInvalidTitleSaved = struct {
         try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, source, rejected));
         try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, raw, rejected));
         const reference = try std.mem.concat(a, u8, &.{ source[0..at], "<nowiki>[[</nowiki>{&#124;class=\"wikitable\"<nowiki>]]</nowiki>", source[at + rejected.len ..] });
-        const metadata_bytes = @embedFile("testdata/mg-tope/normal-metadata02.json");
+        const metadata_bytes = try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile("testdata/mg-tope/normal-metadata02.json.zst"), 8 * 1024 * 1024);
         try Base.hash(metadata_bytes, "2a4541648dbaf3a12d236aa14ce3778de84f745d1d0fa886d021109acecfd533");
         const parsed_metadata = try std.json.parseFromSlice(Base.Metadata, a, metadata_bytes, .{ .ignore_unknown_fields = true }); defer parsed_metadata.deinit();
         const metadata = parsed_metadata.value;
@@ -66445,7 +66445,7 @@ const MgKampiUnknownOpeningSaved = struct {
         var reference_digest: [32]u8 = undefined; std.crypto.hash.sha2.Sha256.hash(reference, &reference_digest, .{});
         const reference_hex = std.fmt.bytesToHex(reference_digest, .lower); reference_phase.output_sha256 = &reference_hex;
         const reference_phase_bytes = try std.json.Stringify.valueAlloc(a, reference_phase, .{});
-        const metadata_bytes = @embedFile("testdata/mg-tope/normal-metadata02.json");
+        const metadata_bytes = try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile("testdata/mg-tope/normal-metadata02.json.zst"), 8 * 1024 * 1024);
         try Base.hash(metadata_bytes, "2a4541648dbaf3a12d236aa14ce3778de84f745d1d0fa886d021109acecfd533");
         const parsed_metadata = try std.json.parseFromSlice(Base.Metadata, a, metadata_bytes, .{ .ignore_unknown_fields = true }); defer parsed_metadata.deinit();
         const metadata = parsed_metadata.value;
@@ -70356,7 +70356,7 @@ test "normal HR only Writer binding is independent of Figures and resets on abse
     const width = source_defaults.default_thumbnail_width orelse return error.TestUnexpectedResult;
     var defaults_sha256: [32]u8 = undefined; std.crypto.hash.sha2.Sha256.hash(site, &defaults_sha256, .{});
     const page = try std.json.parseFromSliceLeaky(figure_page_observations.RawPage, a, @embedFile(prefix ++ "alexander.page.json"), .{});
-    var document = try std.json.parseFromSliceLeaky(figure_page_observations.Document, a, @embedFile(prefix ++ "candidate-seven01.json"), .{});
+    var document = try std.json.parseFromSliceLeaky(figure_page_observations.Document, a, try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile(prefix ++ "candidate-seven01.json.zst"), 8 * 1024 * 1024), .{});
     document.pages = &.{page};
     var files: figure_sizing.Registry = .{ .arena = std.heap.ArenaAllocator.init(a), .namespace_catalog = &ns,
         .records = &.{}, .file_authority = true }; defer files.deinit();
@@ -70848,7 +70848,7 @@ test "ordinary MG prefix Writer keeps authentic unknown Missing phase and comple
     const prefix_end = (std.mem.indexOf(u8, source, "\n|}") orelse return error.TestUnexpectedResult) + 3;
     try std.testing.expect(prefix_end < 557);
     checkpoint = "normal namespace language and screen CSS inputs";
-    const metadata_bytes = @embedFile("testdata/mg-tope/normal-metadata02.json");
+    const metadata_bytes = try @import("wikimedia_dump").decompressZstdBytesAlloc(a, @embedFile("testdata/mg-tope/normal-metadata02.json.zst"), 8 * 1024 * 1024);
     try Base.hash(metadata_bytes, "2a4541648dbaf3a12d236aa14ce3778de84f745d1d0fa886d021109acecfd533");
     const metadata = try std.json.parseFromSlice(Base.Metadata, a, metadata_bytes, .{ .ignore_unknown_fields = true }); defer metadata.deinit();
     var ns = try namespace_registry.Registry.init(a, try Base.file(metadata.value, "namespace-registry.tsv")); defer ns.deinit();
