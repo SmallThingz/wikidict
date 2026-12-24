@@ -64,6 +64,7 @@ pub const LanguageCodes = struct {
         articles: []const ScreenStyleArticle,
     } = null,
     page_style_parent: ?*const @import("table_style_profile.zig").Profile = null,
+    page_style_indexed_absence: bool = false,
     figure_sizing: ?presentation_document.FigureSizingSource = null,
     table_styles: ?*const @import("table_style_profile.zig").Profile = null,
     behavior_switches: ?*const @import("namespace_registry").behavior_switches.Registry = null,

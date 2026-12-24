@@ -1273,6 +1273,13 @@ fn attachFigurePageObservationWithNah(a: std.mem.Allocator, codes: *encoder.blob
 {
     // Restore the stable global pointer before touching a prior page-arena view,
     // including absent inputs and errors on the following page.
+    if (codes.page_style_indexed_absence) {
+        codes.table_styles = null;
+        codes.page_style_indexed_absence = false;
+        if (codes.figure_sizing) |*provider| {
+            if (provider.source_context) |*source| source.stylesheet_absence = .indexed_common_css_absent;
+        }
+    }
     if (codes.page_style_parent) |parent| codes.table_styles = parent;
     codes.page_style_parent = null;
     if (codes.screen_style_article) |article| {
@@ -1392,7 +1399,19 @@ fn attachFigurePageObservationWithNah(a: std.mem.Allocator, codes: *encoder.blob
             .table_styles = codes.table_styles, .figure_sizing = codes.figure_sizing,
             .local_link_targets = codes.local_link_targets,
         });
-    const page_styles = if (codes.table_styles) |parent|
+    // A complete index can establish that the global sheet contributes
+    // zero sources. The paired Missing occurrence still has page CSS.
+    const style_parent: ?*const encoder.table_style_profile.Profile = codes.table_styles orelse absent: {
+        const media = selected orelse break :absent null;
+        if (defaults.stylesheet_absence != .indexed_common_css_absent or
+            !std.mem.eql(u8, &defaults.namespace_sha256, &namespaces.source_sha256) or
+            media.occurrences.len != 1 or media.occurrences[0].source.missing_content == null or
+            media.missing_link_paint != null) break :absent null;
+        const empty = try a.create(encoder.table_style_profile.Profile);
+        empty.* = try encoder.table_style_profile.parseSourcesForTargetAlloc(a, &.{}, .screen);
+        break :absent empty;
+    };
+    const page_styles = if (style_parent) |parent|
         try observations.selectPageStylesForCompiler(a, namespaces, namespace_id, page_id, revision_id, title, raw, expanded, selected_defaults, parent, .{
             .title = title, .namespace_catalog = namespaces, .behavior_switches = codes.behavior_switches,
             .image_options = codes.image_options, .link_trail = codes.link_trail,
@@ -1434,7 +1453,12 @@ fn attachFigurePageObservationWithNah(a: std.mem.Allocator, codes: *encoder.blob
         sizing_source.resolve_image_map_no_link_fn = if (media.image_map_no_link != null) figure_page_observations.SelectedPage.imageMapNoLink else null;
     }
     if (page_styles) |styles| {
-        if (codes.page_style_parent == null) codes.page_style_parent = codes.table_styles;
+        if (codes.table_styles == null) {
+            if (styles.figure_styles.len != 1 or styles.figure_styles[0].proof.range.media_kind != .missing)
+                return error.InvalidFigurePageObservations;
+            codes.page_style_indexed_absence = true;
+            sizing_source.source_context.?.stylesheet_absence = null;
+        } else if (codes.page_style_parent == null) codes.page_style_parent = codes.table_styles;
         codes.table_styles = styles.styles;
         sizing_source.text_class_scope = .{ .source = styles.source, .scope = &styles.scope };
         if (styles.floating_tables.len != 0) sizing_source.table_float_source = .{ .source = styles.source,

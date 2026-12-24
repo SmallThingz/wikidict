@@ -17705,6 +17705,12 @@ test "heading content destination accepts separate authored language variant hea
     try std.testing.expectEqual(@as(usize, 2), observed.items.len);
     try std.testing.expectEqualStrings("toc", observed.items[0].heading_content_destination);
     try std.testing.expectEqualStrings("BEN", observed.items[1].anchor);
+    const compound = head ++ "<h2 id=\"RIB+BEN\">__NOEDITSECTION__Ribagorzano e benasqués</h2>";
+    const variants = try observeHeadingAnchorsAlloc(a, "entry", MissingText.untracked(compound), .{}, null, null, null, .{}, null);
+    try std.testing.expectEqualStrings("RIB+BEN", variants.items[1].anchor);
+    try std.testing.expectEqualStrings("toc", variants.items[0].heading_content_destination);
+    const malformed = head ++ "<h2 id=\"RIB++BEN\">__NOEDITSECTION__Other</h2>";
+    try std.testing.expectError(error.UncompiledPresentation, observeHeadingAnchorsAlloc(a, "entry", MissingText.untracked(malformed), .{}, null, null, null, .{}, null));
     const collision = head ++ "<h2 id=\"toc\">__NOEDITSECTION__Other</h2>";
     try std.testing.expectError(error.UncompiledPresentation, observeHeadingAnchorsAlloc(a, "entry", MissingText.untracked(collision), .{}, null, null, null, .{}, null));
 }
@@ -17754,6 +17760,34 @@ test "heading content destination binds invisible category membership before the
         defer a.free(bad);
         try std.testing.expectError(error.UncompiledPresentation, helper.candidate(bad, 3, &ns));
     }
+}
+
+test "SO repeated banner verifies only literal language labels on unknown pages" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try NamespaceRegistry.init(a, @import("namespace_registry").english_test_fixture);
+    defer ns.deinit();
+    ns.wiki = "sowiktionary";
+    ns.content_language = "so";
+    const helper = @import("heading_content_destinations.zig");
+    const start = "==<div id=\"toc\" class=\"toccolours\" ><big><big><big> ";
+    const end = "</big></big></big> (eu)</div>==\n";
+    const head = start ++ "Basquu" ++ end;
+    var items = [_]HeadingAnchor{
+        .{ .source_offset = 2, .anchor = "Basquu" },
+        .{ .source_offset = head.len + 2, .anchor = "Basquu_2" },
+    };
+    var tracked: MissingText = .{ .bytes = head ++ head, .unknown = true };
+    try helper.assign(a, tracked, &items, &ns);
+    try std.testing.expect(items[0].fixed_banner_verified and !items[1].fixed_banner_verified);
+    try std.testing.expectEqualStrings("toc", items[0].heading_content_destination);
+    try std.testing.expectEqualStrings("", items[1].heading_content_destination);
+    tracked.bytes = head ++ start ++ "[[:Template:Basquu]]" ++ end;
+    try std.testing.expectError(error.UncompiledPresentation, helper.assign(a, tracked, &items, &ns));
+    tracked.bytes = head ++ head;
+    tracked.lost_missing_range = true;
+    try std.testing.expectError(error.UncompiledPresentation, helper.assign(a, tracked, &items, &ns));
 }
 
 test "TPI repeated banner keeps only first destination around a missing template" {
@@ -17831,6 +17865,12 @@ test "heading content destination refuses unproved owner collision taint and pro
         if(i==0)tainted.unknown=true else tainted.lost_missing_range=true;
         try std.testing.expectError(error.UncompiledPresentation,helper.assign(a,tainted,&items,null));
     }
+    const notice = "\n|<div class=\"notice metadata plainlinks\" id=\"qátesiz\">verified</div>";
+    try helper.assign(a, MissingText.untracked(good ++ notice), &items, null);
+    try std.testing.expectEqualStrings("toc", items[0].heading_content_destination);
+    items[0].anchor = "qátesiz";
+    try std.testing.expectError(error.UncompiledPresentation, helper.assign(a, MissingText.untracked(good ++ notice), &items, null));
+    items[0].anchor = "French";
     const table = "<table style='background:#fff'><tr><td>x</td></tr></table></div>";
     try helper.assign(a, MissingText.untracked(good ++ "\n<div id=\"w.es.v.conj\"> " ++ table), &items, null);
     try std.testing.expectEqualStrings("toc", items[0].heading_content_destination);

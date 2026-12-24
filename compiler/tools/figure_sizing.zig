@@ -3273,8 +3273,11 @@ pub const Registry = struct {
             .file_authority = true, .it_inventory = it_current, .resolved_files = resolved_files, .missing_files = missing_files, .height_bound_records = height_bounds, .height_occurrences = height_occurrences,
             .static_poster_files = static_poster_files, .svg_language_file_models = svg_languages,
             .intrinsic_only_jpeg_index = intrinsic_only_jpeg_index,
-            .reviewed_thumbnail_site = equal(doc.core_revision, current_core) and equal(ns.wiki, "viwiktionary") and
-                equal(ns.dump_date, "20261001") and digestMatches(site, "57cd978150654f7298d9343d8cf6c69d3c1f03b160cbb042589774b17c02b83c"),
+            .reviewed_thumbnail_site = equal(ns.dump_date, "20261001") and
+                ((equal(doc.core_revision, current_core) and equal(ns.wiki, "viwiktionary") and
+                digestMatches(site, "57cd978150654f7298d9343d8cf6c69d3c1f03b160cbb042589774b17c02b83c")) or
+                (equal(doc.core_revision, wmf9_core) and equal(ns.wiki, "ckbwiktionary") and
+                digestMatches(site, "8873ba247fcc951ab30227c35190226e3ed9a057f57d2c5b9a10ea4fa852f62b"))),
             .image_map_no_link_policy = image_map_no_link_policy };
     }
     // This does not authorize an upload destination, placeholder dimensions,
@@ -3328,6 +3331,13 @@ pub const Registry = struct {
     pub fn defaultThumbnailPageIndex(self: *const Registry, page_index: []const u8, defaults_sha256: ?[32]u8) bool {
         if (!self.reviewed_thumbnail_site or !self.file_authority) return false;
         const defaults = defaults_sha256 orelse return false;
+        // CKB Common.css tests a[rel="mw:referencedBy"]::before. At core
+        // 1926376d, ThumbnailImage::toHtml and getDescLinkAttribs omit rel
+        // on ordinary description links. Confirmed on Anemone r39105,
+        // bento r44425 and Isthmus r40076 (JPEG, PNG and SVG).
+        if (equal(self.namespace_catalog.wiki, "ckbwiktionary"))
+            return equal(&std.fmt.bytesToHex(defaults, .lower), "c2762e77bfd6358c1a44d2f0137f72b8352dabedf4e5900da8f96b526a168d17") and
+                digestMatches(page_index, "c258ccc94e31fa3f3dbb796e63cbaad3efb24acfe294415411438b4a82f271bb");
         return equal(&std.fmt.bytesToHex(defaults, .lower), "eb0dd59011bfb846be294843217806fa3c2de3eeec75d24fb9960eb083d19efc") and
             digestMatches(page_index, "c5194890c97c8b6412ba9fb4aee75834c9bd30c29db56c4519d27bbacfb40690");
     }
@@ -3347,6 +3357,7 @@ pub const Registry = struct {
                 .lt => lo = mid + 1,
                 .gt => hi = mid,
                 .eq => return switch (self.height_bound_records[mid]) {
+                    .svg_redundant_height => equal(self.namespace_catalog.wiki, "ckbwiktionary"),
                     .bitmap, .jpeg_unrotated, .png, .gif => true,
                     else => false,
                 },
@@ -4290,6 +4301,32 @@ test "figure sizing compound profile refuses legacy unknown and changed handler 
         }
         try std.testing.expectError(error.InvalidFigureSizingSource, profile(value, JpegTestSource.raw, accepted_core, "", null));
     }
+}
+
+test "CKB thumbnail anchor evidence admits an inventoried SVG only after site and file review" {
+    const a = std.testing.allocator;
+    var ns = try namespaces.Registry.init(a,
+        "# wikidict-namespace-registry-v1\n# wiki\tckbwiktionary\n# dump-date\t20261001\n# content-language\tckb\n" ++
+        "0\t\t\tcase-sensitive\t0\t1\t0\t\tmain\tdictionary_entries\n" ++
+        "6\tپەڕگە\tFile\tcase-sensitive\t0\t0\t0\t\tcompile_only\tstandard_build_input\tImage\n" ++
+        "10\tداڕێژە\tTemplate\tcase-sensitive\t1\t0\t0\t\tcompile_only\tstandard_build_input\tقاڵب\n" ++
+        "14\tپۆل\tCategory\tcase-sensitive\t0\t0\t0\t\tcompile_only\tstandard_build_input\n");
+    defer ns.deinit();
+    const file = "پەڕگە:Isthmus (general).svg";
+    const record: Record = .{ .canonical_file = file, .file_sha1 = "aeb6de0cb9decf9c43197169692ba56e30a96a66",
+        .file_timestamp = "2013-05-19T11:59:34Z", .original_width = 744, .original_height = 744,
+        .format = .thumbnail, .width_px = 250, .height_px = null, .sizing = .requested_fit,
+        .proof_kind = "thumbnail-width-not-above-original" };
+    var registry: Registry = .{ .arena = std.heap.ArenaAllocator.init(a), .namespace_catalog = &ns,
+        .records = &.{record}, .file_authority = true, .height_bound_records = &.{.svg_redundant_height} };
+    defer registry.deinit();
+    try std.testing.expect(!try Registry.defaultThumbnailFile(&registry, a, file));
+    registry.reviewed_thumbnail_site = true;
+    try std.testing.expect(try Registry.defaultThumbnailFile(&registry, a, file));
+    try std.testing.expect(!try Registry.defaultThumbnailFile(&registry, a, "Other.svg"));
+    try std.testing.expect(!registry.defaultThumbnailPageIndex("other index", @as([32]u8, @splat(0))));
+    registry.file_authority = false;
+    try std.testing.expect(!try Registry.defaultThumbnailFile(&registry, a, file));
 }
 
 test "intrinsic raster axes require the matching canonical record and independent file evidence" {

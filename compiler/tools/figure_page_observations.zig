@@ -1578,6 +1578,23 @@ fn figureStyleFlowSourceProofsWithGet(a: A, ns: *const namespaces.Registry, sour
     return figureStyleFlowSourceProofsWithNative(a, ns, source, ranges, ready_caption, v11_missing_caption, selected_get, null);
 }
 const ReadyFigureNativeContext = struct { files: *const sizing.Registry, context: compiler.Context };
+const missing_category_switch = "__NOEDITSECTION__";
+
+// After the last Missing operation, a category line can carry the explicit
+// edit control. Native behavior matching remains required at page selection.
+fn missingCategorySwitches(a: A, source: []const u8, after: usize, behavior: ?*const namespaces.behavior_switches.Registry) !bool {
+    var at: usize = 0;
+    var count: usize = 0;
+    while (std.mem.indexOfPos(u8, source, at, "__")) |start| {
+        if (count >= 64 or start <= after or source[start - 1] != '\n' or
+            !std.mem.startsWith(u8, source[start..], missing_category_switch ++ "[[Category:")) return false;
+        at = start + missing_category_switch.len;
+        if (behavior) |registry| if (try registry.matchAt(a, source, start) != at) return false;
+        count += 1;
+    }
+    return count != 0;
+}
+
 const missing_switch_line = "__NOEDITSECTION__ __NOTOC__\n";
 
 fn figureStyleFlowSourceProofsWithNative(a: A, ns: *const namespaces.Registry, source: []const u8,
@@ -1595,7 +1612,10 @@ fn figureStyleFlowSourceProofsWithNative(a: A, ns: *const namespaces.Registry, s
     // behavior registry. No other controls may occur in the Missing source.
     const switched = v11_missing_caption and selected_get == null and std.mem.startsWith(u8, source, missing_switch_line);
     const after_switches: usize = if (switched) missing_switch_line.len else 0;
-    if (ranges.len == 0 or ranges.len > 64 or (ready_native == null and std.mem.indexOf(u8, source[after_switches..], "__") != null)) return invalid;
+    if (ranges.len == 0 or ranges.len > 64) return invalid;
+    const category_switches = ready_native == null and std.mem.indexOf(u8, source[after_switches..], "__") != null;
+    if (category_switches and (!v11_missing_caption or switched or selected_get != null or ranges.len != 1 or
+        !try missingCategorySwitches(a, source, ranges[0].end, null))) return invalid;
     const proofs = try a.alloc(FigureStyleProof, ranges.len);
     var previous: usize = 0;
     var mixed_caption = false;
@@ -1615,7 +1635,7 @@ fn figureStyleFlowSourceProofsWithNative(a: A, ns: *const namespaces.Registry, s
         while (syntax.delimiter(node.text, "|", caption_at)) |separator| caption_at = separator + 1;
         const empty_alt = if (v11_missing_caption) compiler.emptyMissingThumbnailAlt(node.text) else null;
         const alt_label = if (v11_missing_caption) empty_alt orelse compiler.rightMissingThumbnailAlt(node.text) else null;
-        if (empty_alt != null) caption_at = 0;
+        if (empty_alt != null or (v11_missing_caption and compiler.rightEmptyMissingWidth(node.text) != null)) caption_at = 0;
         const explicit_empty = v11_missing_caption and equal(node.text, "thumb|");
         const empty_caption = v11_missing_caption and (caption_at == 0 or explicit_empty);
         const option_end = if (empty_caption) node.text.len else caption_at;
@@ -1635,7 +1655,7 @@ fn figureStyleFlowSourceProofsWithNative(a: A, ns: *const namespaces.Registry, s
             .options_end = options_start + node.text.len, .caption_start = options_start + caption_at, .empty_caption = empty_caption, .alt_label = alt_label, .v11_missing_left = v11_missing_caption };
     }
     if (ready_caption and !mixed_caption and ready_native == null) return invalid;
-    var complete_missing_figures = !ready_caption and !switched;
+    var complete_missing_figures = !ready_caption and !switched and !category_switches;
     const seen = try a.alloc(usize, ranges.len); @memset(seen, 0);
     var tags: [missing_style_body_tags.len]usize = @splat(0);
     var wiki_tables: usize = 0;
@@ -1839,6 +1859,7 @@ fn figureStyleFlowSourceProofsWithNative(a: A, ns: *const namespaces.Registry, s
     const retained_newlines = try newline_links.toOwnedSlice(a);
     for (proofs) |*proof| {
         proof.v11_switch_line = switched;
+        proof.v11_category_switches = category_switches;
         proof.complete_missing_figure_source = complete_missing_figures;
         proof.v11_newline_links = retained_newlines;
     }
@@ -2640,6 +2661,7 @@ const FigureStyleProof = struct {
     // Every other File operation is bare and cannot choose a Figure format.
     complete_missing_figure_source: bool = false,
     v11_switch_line: bool = false,
+    v11_category_switches: bool = false,
     empty_caption: bool = false,
     layout_kind: profile.FigureObservedLayoutKind = .table_caption,
     block_renditions: ?FigureBlockRenditions = null,
@@ -3588,6 +3610,13 @@ fn hasAliasedReadyFigureRanges(a: A, ns: *const namespaces.Registry, files: *con
 fn selectedReadyFigureOperations(a: A, ns: *const namespaces.Registry, registry: ?*const sizing.Registry,
     source: []const u8, stored: *const PageStyleData, selected_context: ?compiler.Context) !*const PageStyleData
 {
+    for (stored.figure_styles) |proof| if (proof.v11_category_switches) {
+        const native = selected_context orelse return invalid;
+        const behavior = native.behavior_switches orelse return invalid;
+        if (native.namespace_catalog != ns or !equal(native.title, stored.page.title) or
+            !std.mem.eql(u8, &behavior.namespace_sha256, &ns.source_sha256) or
+            !try missingCategorySwitches(a, source, proof.range.end, behavior)) return invalid;
+    };
     for (stored.figure_styles) |proof| if (proof.v11_switch_line) {
         const native = selected_context orelse return invalid;
         const behavior = native.behavior_switches orelse return invalid;
@@ -9485,6 +9514,15 @@ fn missingThumbnailOptionsForOccurrence(registry: *const namespaces.image_option
             right.value == null and equal(alt.id, "img_alt") and equal(alt.value orelse return false, observed.label);
     }
     if (!occurrence.missing_empty_caption) return missingThumbnailOptionsForObservation(registry, options, observed);
+    if (compiler.rightEmptyMissingWidth(options)) |width| {
+        if (!equal(options, occurrence.original_options) or observed.default_size or !observed.right or
+            observed.left or observed.centered or observed.alt_proven or width != observed.data_width) return false;
+        const thumb = registry.match("thumb", .image) orelse return false;
+        const right = registry.match("right", .image) orelse return false;
+        const dimension = registry.match(options["thumb|right|".len..], .image) orelse return false;
+        return equal(thumb.id, "img_thumbnail") and thumb.value == null and equal(right.id, "img_right") and right.value == null and
+            equal(dimension.id, "img_width") and equal(dimension.value orelse return false, options["thumb|right|".len .. options.len - 2]);
+    }
     if (!observed.default_size or observed.right or observed.centered or observed.left) return false;
     // The operation proof independently checked the empty FIGCAPTION.
     if (equal(options, "thumb|") or compiler.emptyMissingThumbnailAlt(options) != null) {
@@ -19962,6 +20000,17 @@ test "v11 Missing keeps exact standalone switches pending registry validation" {
     const range = [_]FigureStyleRange{.{ .start = missing_switch_line.len, .end = source.len, .media_kind = .missing }};
     const proofs = try figureStyleFlowSourceProofsIn(a, &ns, source, &range, false, true);
     try std.testing.expect(proofs[0].v11_switch_line and !proofs[0].complete_missing_figure_source);
+    const sized = "[[File:Absent.jpg|thumb|right|300px]]";
+    const categories = "\n__NOEDITSECTION__[[Category:Listed]]\n__NOEDITSECTION__[[Category:Second]]";
+    const sized_range = [_]FigureStyleRange{.{ .start = 0, .end = sized.len, .media_kind = .missing }};
+    const with_categories = try figureStyleFlowSourceProofsIn(a, &ns, sized ++ categories, &sized_range, false, true);
+    try std.testing.expect(with_categories[0].v11_category_switches and with_categories[0].empty_caption and
+        !with_categories[0].complete_missing_figure_source);
+    try std.testing.expectError(invalid, figureStyleFlowSourceProofsIn(a, &ns, sized ++ categories, &sized_range, false, false));
+    for ([_][]const u8{ "\n__NOEDITSECTION__not a category", "\n__UNKNOWN__[[Category:X]]", categories ++ "\n__NOTOC__" }) |suffix| {
+        const changed = try std.mem.concat(a, u8, &.{ sized, suffix });
+        try std.testing.expectError(invalid, figureStyleFlowSourceProofsIn(a, &ns, changed, &sized_range, false, true));
+    }
     try std.testing.expectError(invalid, figureStyleFlowSourceProofsIn(a, &ns, source, &range, false, false));
     try std.testing.expectError(invalid, figureStyleFlowSourceProofsIn(a, &ns, source ++ "\n__UNKNOWN__", &range, false, true));
 }
@@ -22687,6 +22736,16 @@ test "v11 ordinary Missing selection binds the actual empty caption before rende
     try std.testing.expectEqualStrings("Αρχείο:Προφοραα", missing.label);
     try std.testing.expectEqual(@as(u32, 180), missing.data_width);
     try std.testing.expect(std.mem.indexOf(u8, missing.href, "Special:UploadWizard") != null);
+    var sized = occurrence.*;
+    sized.original_options = "thumb|right|300px";
+    sized.missing_content.?.right = true;
+    sized.missing_content.?.default_size = false;
+    sized.missing_content.?.data_width = 300;
+    try std.testing.expect(missingThumbnailOptionsForOccurrence(&images, sized.original_options, sized));
+    sized.missing_content.?.data_width = 250;
+    try std.testing.expect(!missingThumbnailOptionsForOccurrence(&images, sized.original_options, sized));
+    for ([_][]const u8{ "thumb|right|0px", "thumb|right|2px|x", "thumb|right|1_0px", "thumb|right|01px" }) |bad|
+        try std.testing.expect(compiler.rightEmptyMissingWidth(bad) == null);
     var labeled = occurrence.*;
     labeled.missing_empty_caption = false;
     labeled.original_options = "thumb|right|alt=Ndị ahịa|Ndị ahịa";

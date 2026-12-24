@@ -8,6 +8,15 @@ fn safeId(id:[]const u8) bool {
     for(id)|c| if(!std.ascii.isAlphanumeric(c) and c!='_' and c!='-' and c!='.' and c!=':')return false;
     return true;
 }
+fn compoundHeadingId(id: []const u8) bool {
+    if (id.len > 255 or std.mem.indexOfScalar(u8, id, '+') == null) return false;
+    var parts = std.mem.splitScalar(u8, id, '+');
+    while (parts.next()) |part| {
+        if (part.len == 0) return false;
+        for (part) |c| if (!std.ascii.isUpper(c)) return false;
+    }
+    return true;
+}
 const Registry = @import("namespace_registry").Registry;
 pub fn candidate(source:[]const u8, offset:usize, catalog: ?*const Registry) !?Candidate {
     if(offset>=source.len)return error.InvalidHeadingProjection;
@@ -92,8 +101,31 @@ pub fn candidate(source:[]const u8, offset:usize, catalog: ?*const Registry) !?C
 // banner bytes, and ordinary ID-collision checks. The page remains unknown.
 pub const kaa_banner = "<div id=\"toc\" class=\"toccolours\" ><big>[[Fayl:Flag of Karakalpakstan.svg|50px|]] '''Qaraqalpaqsha<small><small> (kaa)</small></small>'''</big></div>[[Kategoriya:Qaraqalpaq tili]]";
 pub const tpi_banner = "<div id=\"toc\" class=\"toccolours\" ><big><big>[[File:Flag of Papua New Guinea.svg|border|32px]] Tok Pisin</big></big></div>";
+// Somali pronunciation templates can leave an unknown page with no
+// residual links. The language label and code here contain only plain
+// ASCII words. Neither can change the literal destination or add an ID.
+fn somaliLanguageBanner(bytes: []const u8) bool {
+    const prefix = "<div id=\"toc\" class=\"toccolours\" ><big><big><big> ";
+    const middle = "</big></big></big> (";
+    const suffix = ")</div>";
+    if (!std.mem.startsWith(u8, bytes, prefix) or !std.mem.endsWith(u8, bytes, suffix)) return false;
+    const split = std.mem.indexOfPos(u8, bytes, prefix.len, middle) orelse return false;
+    const label = bytes[prefix.len..split];
+    if (label.len == 0 or label.len > 64) return false;
+    var words = std.mem.splitScalar(u8, label, '-');
+    while (words.next()) |word| {
+        if (word.len == 0) return false;
+        for (word) |c| if (!std.ascii.isAlphabetic(c)) return false;
+    }
+    const code = bytes[split + middle.len .. bytes.len - suffix.len];
+    return code.len == 2 and std.ascii.isLower(code[0]) and std.ascii.isLower(code[1]);
+}
 fn fixedBannerOutsideMissing(source: Text, value: Candidate, catalog: ?*const Registry) bool {
     const ns = catalog orelse return false;
+    if (std.mem.eql(u8, ns.wiki, "sowiktionary") and std.mem.eql(u8, ns.content_language, "so"))
+        return std.mem.eql(u8, ns.dump_date, "20261001") and source.ranges.len == 0 and !source.lost_missing_range and
+            source.literal_curly_ranges.len == 0 and source.generated_source == null and source.generated_links.len == 0 and
+            somaliLanguageBanner(source.bytes[value.opening..value.end]);
     const kaa = std.mem.eql(u8, ns.wiki, "kaawiktionary") and std.mem.eql(u8, ns.content_language, "kaa");
     const tpi = std.mem.eql(u8, ns.wiki, "tpiwiktionary") and std.mem.eql(u8, ns.content_language, "tpi");
     if ((!kaa and !tpi) or !std.mem.eql(u8, ns.dump_date, "20261001") or source.ranges.len == 0 or source.lost_missing_range or
@@ -145,7 +177,7 @@ pub fn assign(a:A,source:Text,items:anytype, catalog: ?*const Registry) !void {
             const ordinary = tag.is("h2") and std.mem.startsWith(u8, source.bytes[tag.end..], "__NOEDITSECTION__");
             const id = tag.attr("id").?;
             if (!owned and (colon or ordinary) and !tag.closing and !tag.self_closing and
-                safeId(id) and tag.attrs.len == id.len + 6 and
+                (safeId(id) or (ordinary and compoundHeadingId(id))) and tag.attrs.len == id.len + 6 and
                 std.mem.startsWith(u8, tag.attrs, " id=\"") and tag.attrs[tag.attrs.len - 1] == '"')
             {
                 const body = if (colon) tag.end + colon_prefix.len else tag.end;
@@ -159,12 +191,13 @@ pub fn assign(a:A,source:Text,items:anytype, catalog: ?*const Registry) !void {
                     }
                 }
             }
-            // A table wrapper with a single literal ASCII ID is disjoint
-            // if it matches neither an explicit destination nor a heading.
-            if (!owned and tag.is("div") and !tag.closing and !tag.self_closing and
-                safeId(id) and tag.attrs.len == id.len + 6 and
+            // Plain table wrappers and verification notices can have their
+            // own IDs. Check those literal attributes against every destination.
+            const table_wrapper = safeId(id) and tag.attrs.len == id.len + 6 and
                 std.mem.startsWith(u8, tag.attrs, " id=\"") and tag.attrs[tag.attrs.len - 1] == '"' and
-                std.mem.startsWith(u8, std.mem.trimStart(u8, source.bytes[tag.end..], " \t\r\n"), "<table ") and
+                std.mem.startsWith(u8, std.mem.trimStart(u8, source.bytes[tag.end..], " \t\r\n"), "<table ");
+            const notice = std.mem.eql(u8, tag.attrs, " class=\"notice metadata plainlinks\" id=\"qátesiz\"");
+            if (!owned and tag.is("div") and !tag.closing and !tag.self_closing and (table_wrapper or notice) and
                 syntax.matchingTag(source.bytes, tag) != null)
             {
                 const owner = try @import("missing_dependency").slice(a, source, pos, tag.end);

@@ -781,6 +781,19 @@ fn generatedLabelSlice(original: Span, text: []const u8) Error!Span {
 // lookup retains no request bytes and has only allocation failure to propagate.
 // A plain alt option can supply the visible broken-file label while the
 // anchor keeps its own title. The native observation also checks both aliases.
+// Syntax only. The observation binder also checks all three native options,
+// the observed data-width and the empty figcaption of the same occurrence.
+pub fn rightEmptyMissingWidth(options: []const u8) ?u32 {
+    const prefix = "thumb|right|";
+    if (options.len <= prefix.len + 2 or !std.mem.startsWith(u8, options, prefix) or
+        !std.mem.endsWith(u8, options, "px")) return null;
+    const digits = options[prefix.len .. options.len - 2];
+    if (digits.len > 8 or digits[0] == '0') return null;
+    for (digits) |digit| if (!std.ascii.isDigit(digit)) return null;
+    const width = std.fmt.parseInt(u32, digits, 10) catch return null;
+    return if (width <= 16_777_216) width else null;
+}
+
 pub fn emptyMissingThumbnailAlt(options: []const u8) ?[]const u8 {
     const prefix = "thumb|alt=";
     if (!std.mem.startsWith(u8, options, prefix)) return null;
@@ -7168,9 +7181,17 @@ fn staticRtlPaintRun(owner: Span, body: []const u8) ?Span {
         !std.mem.startsWith(u8, body, "<b>") or !std.mem.endsWith(u8, body, "</b>") or body.len <= 7) return null;
     inline for (.{ "top", "right", "bottom", "left" }) |edge| if (@field(box.padding, edge).value != 0) return null;
     var leaf = box.spans[0];
-    if (!plainStaticBoxText(leaf) or leaf.inline_box_group != null or leaf.provenance != .parsed or
+    const inner = body[3 .. body.len - 4];
+    var ordinary = leaf;
+    if (leaf.kind == .link) {
+        if (inner.len <= 4 or !std.mem.startsWith(u8, inner, "[[") or !std.mem.endsWith(u8, inner, "]]") or
+            !std.mem.eql(u8, inner[2 .. inner.len - 2], leaf.text) or !std.mem.eql(u8, leaf.target, leaf.text)) return null;
+        ordinary.kind = .text;
+        ordinary.target = "";
+    } else if (!std.mem.eql(u8, inner, leaf.text)) return null;
+    if (!plainStaticBoxText(ordinary) or leaf.inline_box_group != null or leaf.provenance != .parsed or
         !leaf.flags.bold or leaf.generated_diagnostic or leaf.generated_link != null or leaf.external_literal_parameter != null or
-        !presentation_types.validRubyChild(leaf) or !std.mem.eql(u8, body[3 .. body.len - 4], leaf.text) or
+        !presentation_types.validRubyChild(ordinary) or
         !Renderer.sameFigurePreparationValue(leaf.foreground, owner.foreground)) return null;
     var basis = owner;
     basis.flags.bold = true;
@@ -7179,7 +7200,16 @@ fn staticRtlPaintRun(owner: Span, body: []const u8) ?Span {
     var scan: StaticInlineTextScan = .{ .allow_rtl_siblings = true };
     scan.text(leaf.text) catch return null;
     var it = (std.unicode.Utf8View.init(leaf.text) catch return null).iterator();
-    while (it.nextCodepoint()) |cp| if (@import("unicode_bidi.zig").strongDirection(cp) != .rtl) return null;
+    var after_letter = false;
+    while (it.nextCodepoint()) |cp| {
+        if (cp == '-' and after_letter) {
+            after_letter = false;
+            continue;
+        }
+        if (@import("unicode_bidi.zig").strongDirection(cp) != .rtl) return null;
+        after_letter = true;
+    }
+    if (!after_letter) return null;
     return leaf;
 }
 
@@ -7644,7 +7674,7 @@ pub const Renderer = struct {
             proof.source.len != selected.selected.len or proof.operations.len == 0 or proof.operations.len > 64 or
             !wikiClassContains(selected.selected, token) or options.len == 0 or
             (syntax.delimiter(options, "|", 0) != null and !std.mem.eql(u8, options, "thumb|") and
-            emptyMissingThumbnailAlt(options) == null)) return false;
+            emptyMissingThumbnailAlt(options) == null and rightEmptyMissingWidth(options) == null)) return false;
         const start = @intFromPtr(token.ptr) - @intFromPtr(selected.selected.ptr);
         var found: usize = 0;
         for (proof.operations) |operation| {
@@ -13890,10 +13920,7 @@ pub const Renderer = struct {
                     complete.len == 3 and live_owner != null and style.kind == .link and style.superscript and
                     self.content_root == .parser_output and self.explicit_wiki_label != null and
                     tag.attr("title") != null and std.ascii.findIgnoreCase(css, "dotted") != null and
-                    self.native_article_host != null and self.native_article_host.?.active_whole_page and
-                    self.native_article_host.?.matchesActive(self, self.native_article_host.?.source) and
-                    (nativeSourceClassClean(self.native_article_host.?.source) or
-                    self.localHelpToken(self.explicit_wiki_label.?.ordinary_token orelse "")) and
+                    self.completeHelpPage(self.explicit_wiki_label.?.ordinary_token orelse "") and
                     profile.?.page_style_parent == null and !profile.?.globally_unresolved)
                 {
                     const held = style.native_inline_motion.proved;
@@ -14015,6 +14042,19 @@ pub const Renderer = struct {
         epoch: u64,
         digest: [32]u8,
     };
+
+    // A language partition may project the complete page as one
+    // fragment. Require a byte-identical page, never a prefix or a later
+    // range, before using the same classless ancestor inventory.
+    fn completeHelpPage(self: *const Renderer, token: []const u8) bool {
+        const host = self.native_article_host orelse return false;
+        if (host.active_whole_page) return host.matchesActive(self, host.source) and
+            (nativeSourceClassClean(host.source) or self.localHelpToken(token));
+        const fragment = host.active_fragment orelse return false;
+        const root = self.native_inline_motion_root orelse return false;
+        return fragment.page.len == root.source.bytes.len and nativeSourceClassClean(root.source) and
+            host.startsPage(self, root.source);
+    }
 
     const su_help_token = "[[Citakan:tarjamahan|<span style=\"color:#6B5A40; cursor: help; border-bottom: 1px dotted;\" title=\"Klik pikeun pitulung maké citakan tarjamahan\">[?]</span>]]";
 
@@ -15046,9 +15086,9 @@ pub const Renderer = struct {
         // A page-wide unknown dependency may coexist with the complete
         // original empty placeholder on a proved list line. Use the same
         // ownership witness as source_scope and retain the neutrality check.
-        if (((!tracked.unknown and !source.unknown) or
-            (empty_example and self.staticListOriginal(tracked, token, false) != null)) and
-            (empty_example or (body.len == 0 and htmlNestedAttributes(tag.attrs, &.{"style"}))) and
+        const empty_owner = empty_example or (body.len == 0 and htmlNestedAttributes(tag.attrs, &.{"style"}));
+        if (empty_owner and ((!tracked.unknown and !source.unknown) or
+            (if (self.staticListOriginal(tracked, token, true)) |original| std.mem.eql(u8, original, token) else false)) and
             staticEmptyFrameCanOmit(emitted, interval, omission_style, inherited)) {
             self.spans.items.len = before;
             self.a.destroy(interval);
@@ -31804,6 +31844,12 @@ pub const Renderer = struct {
 
     // The dated Kazakh inflection owner inherits the article language.
     // Its authored "lrt" is not an HTML direction keyword.
+    const KkDeclension = struct {
+        const owner = "<div role='presentation' class='mw-collapsible mw-collapsed' style='width:65%; background-color: #ecfcf4; border:1px solid #a2a9b1;'>";
+        const title = "<div class='' style='' >";
+        const body = "<div class='mw-collapsible-content'>";
+    };
+
     const KkInflection = struct {
         const owner = "<div class=\"mw-collapsible mw-collapsed\" style=\"width:auto; overflow:hidden; background-color:#ecfcf4; border:1px solid #a2a9b1; text-align:left;\" lang=\"kk\" dir=\"lrt\">";
         const title = "<div style=\"line-height:1.6\">";
@@ -31811,12 +31857,14 @@ pub const Renderer = struct {
     };
 
     fn localizedDivDisclosure(self: *Renderer, source: []const u8, tag: syntax.Tag, pair: syntax.Pair) Error!?Container {
-        if (!tag.is("div") or source.len > 65536 or !std.mem.startsWith(u8, source, "<div class=\"mw-collapsible ")) return null;
+        if (!tag.is("div") or source.len > 65536) return null;
+        const declension = std.mem.eql(u8, source[0..tag.end], KkDeclension.owner);
+        if (!declension and !std.mem.startsWith(u8, source, "<div class=\"mw-collapsible ")) return null;
         const ns = self.context.namespace_catalog orelse return null;
         const ks = std.mem.eql(u8, ns.wiki, "kswiktionary") and std.mem.eql(u8, ns.content_language, "ks");
         const zgh = std.mem.eql(u8, ns.wiki, "zghwiktionary") and std.mem.eql(u8, ns.content_language, "zgh");
         const kk = std.mem.eql(u8, ns.wiki, "kkwiktionary") and std.mem.eql(u8, ns.content_language, "kk");
-        if ((!ks and !zgh and !kk) or
+        if ((declension and !kk) or (!ks and !zgh and !kk) or
             !std.mem.eql(u8, ns.dump_date, "20261001") or self.context.container_disclosures != null or
             self.in_reference or self.pre_block or self.parsed_pre or self.poem_depth != 0 or self.in_template_literal_scope or
             self.body_link_target.len != 0 or self.explicit_wiki_label != null or self.navigation_target_probe != null) return null;
@@ -31826,20 +31874,20 @@ pub const Renderer = struct {
         const opening = source[0..tag.end];
         const closed = "<div class=\"mw-collapsible mw-collapsed\" style=\"";
         const open = "<div class=\"mw-collapsible \" style=\"";
-        const collapsed = std.mem.startsWith(u8, opening, closed);
-        const style = if (collapsed) opening[closed.len..] else if (std.mem.startsWith(u8, opening, open)) opening[open.len..] else return null;
+        const collapsed = declension or std.mem.startsWith(u8, opening, closed);
+        const style = if (declension) "" else if (collapsed) opening[closed.len..] else if (std.mem.startsWith(u8, opening, open)) opening[open.len..] else return null;
         const is_translation = std.mem.eql(u8, style, Z.translations ++ "\">");
         if (ks) {
             if (!std.mem.eql(u8, opening, KsInflection.owner)) return null;
         } else if (kk) {
-            if (!std.mem.eql(u8, opening, KkInflection.owner)) return null;
+            if (!declension and !std.mem.eql(u8, opening, KkInflection.owner)) return null;
         } else if (!is_translation and !std.mem.eql(u8, style, Z.related ++ "\">")) return null;
         const inner = trim(source[tag.end..pair.inner_end]);
-        if (!std.mem.startsWith(u8, inner, if (kk) KkInflection.title else if (ks) KsInflection.title else if (is_translation) Z.title else Z.related_title)) return null;
+        if (!std.mem.startsWith(u8, inner, if (declension) KkDeclension.title else if (kk) KkInflection.title else if (ks) KsInflection.title else if (is_translation) Z.title else Z.related_title)) return null;
         const heading = syntax.tagAt(inner, 0) orelse return null;
         const heading_pair = syntax.matchingTag(inner, heading) orelse return null;
         const content = trim(inner[heading_pair.end..]);
-        if (!std.mem.startsWith(u8, content, if (kk) KkInflection.body else if (ks) KsInflection.body else if (is_translation) Z.body else Z.related_body)) return null;
+        if (!std.mem.startsWith(u8, content, if (declension) KkDeclension.body else if (kk) KkInflection.body else if (ks) KsInflection.body else if (is_translation) Z.body else Z.related_body)) return null;
         const child = syntax.tagAt(content, 0) orelse return null;
         const child_pair = syntax.matchingTag(content, child) orelse return null;
         if (child_pair.end != content.len or !noLiParentSourceRange(self.body_missing orelse return null, opening)) return null;
@@ -31852,7 +31900,7 @@ pub const Renderer = struct {
         const children = try self.renderBodySlice(if (kk) content[child.end..child_pair.inner_end] else content, false, false, null, null);
         const blocks = try self.a.alloc(Block, caption.len + 1);
         @memcpy(blocks[0..caption.len], caption);
-        blocks[caption.len] = if (kk) .{ .kind = .container, .container = .{
+        blocks[caption.len] = if (kk and !declension) .{ .kind = .container, .container = .{
             .style = .{ .width = .auto, .overflow = .auto },
             .blocks = children,
         } } else if (children.len == 1 and children[0].container != null) children[0] else
@@ -31860,7 +31908,11 @@ pub const Renderer = struct {
         var margins = presentation_types.StyleEdges.all(.{ .unit = .px, .value = 0 });
         if (is_translation) margins.top.value = 5 else margins.bottom.value = 5;
         const result: Container = .{
-            .style = if (kk) .{
+            .style = if (declension) .{
+                .width = .{ .length = .{ .unit = .percent, .value = 65 } },
+                .background = .{ .rgb = "#ecfcf4" },
+                .border = .{ .solid = .{ .width = .{ .unit = .px, .value = 1 }, .color = .{ .rgb = "#a2a9b1" } } },
+            } else if (kk) .{
                 .width = .auto, .overflow = .hidden, .background = .{ .rgb = "#ecfcf4" },
                 .border = .{ .solid = .{ .width = .{ .unit = .px, .value = 1 }, .color = .{ .rgb = "#a2a9b1" } } },
                 .text_align = .left,
@@ -56291,6 +56343,17 @@ test "dotted help action after unrelated missing template retains source and rej
     try std.testing.expect(!renderer.localHelpSource(overlap));
     ns.wiki = "otherwiktionary";
     try std.testing.expect(!renderer.localHelpSource(exact));
+    const clean = MissingText.untracked(heading);
+    const projected: NativeInlineMotionRoot = .{ .source = clean };
+    renderer.native_inline_motion_root = &projected;
+    host.active_whole_page = false;
+    host.active_source = clean;
+    host.active_snapshot = NativeArticleHost.snapshot(clean);
+    host.active_fragment = .{ .page = heading, .original_page = heading, .prepared = heading, .starts_page = true, .start = 0 };
+    try std.testing.expect(renderer.completeHelpPage(Renderer.su_help_token));
+    host.active_fragment.?.page = heading ++ "tail";
+    host.active_fragment.?.original_page = heading ++ "tail";
+    try std.testing.expect(!renderer.completeHelpPage(Renderer.su_help_token));
 }
 
 test "dotted help action keeps single superscript label and tooltip through codec" {
@@ -56393,6 +56456,31 @@ test "standalone example paint requires a complete authored paragraph" {
     try std.testing.expect(!renderer.standaloneExamplePaint(word));
 }
 
+test "empty definition paint after unrelated missing dependencies preserves italic scope and rejects padding" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{ "", "padding-left:1px;" }, 0..) |extra, n| {
+        const line = try std.mem.concat(a, u8, &.{ "# <i><span style=\"background-color:#BBEEEE;", extra, "\"></span></i> сыр ''прыклад''" });
+        const source: MissingText = .{ .bytes = line, .unknown = true };
+        var renderer: Renderer = .{ .a = a, .context = .{ .title = "сыр" }, .content_root = .parser_output, .native_body_language = "be" };
+        var host: NativeArticleHost = .{ .renderer = &renderer, .source = source, .title = "сыр", .language_code = "be",
+            .active_source = source, .active_snapshot = NativeArticleHost.snapshot(source),
+            .active_whole_page = true, .native_paragraph_css_subjects = true };
+        renderer.native_article_host = &host;
+        if (n == 1) {
+            try std.testing.expectError(error.UncompiledPresentation, renderer.renderBodyWithHeadingOffsets(source));
+            continue;
+        }
+        const blocks = try renderer.renderBodyWithHeadingOffsets(source);
+        try std.testing.expectEqual(@as(usize, 1), blocks.len);
+        const spans = blocks[0].spans;
+        try std.testing.expect(!spans[0].flags.italic and spans[spans.len - 1].flags.italic);
+        try std.testing.expectEqualStrings("сыр прыклад", trim(try plainText(a, spans)));
+        try FigureProducerTest.roundtrip(a, &renderer, blocks);
+    }
+}
+
 test "empty example placeholder retains surrounding text under unknown dependency locations" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -56417,6 +56505,25 @@ test "empty example placeholder retains surrounding text under unknown dependenc
         var other: Renderer = .{ .a = a, .context = .{}, .content_root = .parser_output };
         try std.testing.expectError(error.UncompiledPresentation, other.renderBodyWithMissing(bad));
     }
+}
+
+test "static background on one Arabic bold link preserves target and interior hyphen" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var renderer: Renderer = .{ .a = a, .context = .{}, .content_root = .parser_output };
+    const opening = "<span class='example-select' style='background-color:#EDF0FF'>";
+    const blocks = try renderer.renderBody("Гарәп имләсе: " ++ opening ++ "<b>[[آشاو-اچمك]]</b></span>");
+    var found = false;
+    for (blocks[0].spans) |span| if (span.kind == .link) {
+        try std.testing.expectEqualStrings("آشاو-اچمك", span.text);
+        try std.testing.expectEqualStrings(span.text, span.target);
+        try std.testing.expect(span.flags.bold and span.inline_box_group == null);
+        try std.testing.expect(std.ascii.eqlIgnoreCase(span.background.?, "#edf0ff"));
+        found = true;
+    };
+    try std.testing.expect(found);
+    try FigureProducerTest.roundtrip(a, &renderer, blocks);
 }
 
 test "static background on one Arabic bold word preserves text paint and native bidi through codec" {
@@ -143668,6 +143775,29 @@ test "KS inflection custom caption uses the localized default labels" {
     try std.testing.expect(policy.initially_collapsed and policy.content_index > 0);
     try std.testing.expectEqualStrings("پھۄہلاوُن", policy.expand_label);
     try std.testing.expectEqualStrings("بَنٛد کٔرِو", policy.collapse_label);
+    try FigureProducerTest.roundtrip(a, &renderer, blocks);
+}
+
+test "KK inflection disclosure retains fixed percent declension without scrolling" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try FigureProducerTest.namespaces(a, false);
+    ns.wiki = "kkwiktionary";
+    ns.content_language = "kk";
+    ns.dump_date = "20261001";
+    ns.table_caption_disclosure_labels = .{ .expand_label = "Жаю", .collapse_label = "Жиыру" };
+    const K = Renderer.KkDeclension;
+    const source = K.owner ++ K.title ++ "göz сөзінің септелуі</div>" ++
+        K.body ++ "\n{|\n|-\n! Түбір\n| göz\n|}</div></div>";
+    var renderer: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+    const blocks = try renderer.renderBody(source);
+    const box = blocks[0].container orelse return error.TestUnexpectedResult;
+    const policy = box.disclosure orelse return error.TestUnexpectedResult;
+    try std.testing.expect(box.style.width.?.length.unit == .percent and box.style.width.?.length.value == 65);
+    try std.testing.expect(policy.initially_collapsed);
+    const child = box.blocks[policy.content_index].container orelse return error.TestUnexpectedResult;
+    try std.testing.expect(child.style.overflow != .auto and child.blocks[0].kind == .table);
     try FigureProducerTest.roundtrip(a, &renderer, blocks);
 }
 
