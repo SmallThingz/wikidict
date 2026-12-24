@@ -234,13 +234,22 @@ VEC_SOURCE_PINS = {
 }
 FJ_1926_SOURCE_PROFILE = 'cldr-71d6-fj-en-core1926-v1'
 FJ_1926_NAMESPACE_SHA256 = '754e3527169b7eeb2cbb7a55df940938da00130ab8a8dc9c0584e009e03104a5'
-CORE_1926_EDITIONS = {VEC_SOURCE_PROFILE: ('vecwiktionary', 'vec', VEC_NAMESPACE_SHA256),
+SW_1926_SOURCE_PROFILE = 'cldr-71d6-sw-en-core1926-v1'
+SW_1926_NAMESPACE_SHA256 = '4492e2dfe05a13eab3be6b748b951d0e38fe7a776295f95de6f46a4c6cabc5db'
+CORE_1926_EDITIONS = {SW_1926_SOURCE_PROFILE: ('swwiktionary', 'sw', SW_1926_NAMESPACE_SHA256),
+                      VEC_SOURCE_PROFILE: ('vecwiktionary', 'vec', VEC_NAMESPACE_SHA256),
                       FJ_1926_SOURCE_PROFILE: ('fjwiktionary', 'fj', FJ_1926_NAMESPACE_SHA256)}
 DEPLOYED_EXTENSION_PROFILES = (*GD_CHR_PROFILES, GV_SOURCE_PROFILE, *CORE_1926_EDITIONS)
 
 
 def explicit_source_profile(profile):
     if profile in CORE_1926_EDITIONS:
+        if profile == SW_1926_SOURCE_PROFILE:
+            return (VEC_CORE, ['sw'], VEC_CLDR_COMMIT, ('en', 'sw'),
+                    {**VEC_SOURCE_PINS, 'cldr-sw.json': '5e2c7b2de1ab35431e62ad32aed5bfef4d7a151f516645cb613d135ed2b3656f'},
+                    {**ENGLISH_SOURCE_PATHS, 'cldr-commit.json': None,
+                     'cldr-it.json': 'i18n/LanguageNames/it.json', 'cldr-vec.json': 'i18n/LanguageNames/vec.json',
+                     'cldr-sw.json': 'i18n/LanguageNames/sw.json'})
         # The same complete CLDR receipt inventory is verified for both editions.
         # Only the selected locale tables participate in fallback derivation.
         displays, locales = (['fj'], ('en',)) if profile == FJ_1926_SOURCE_PROFILE else (['it', 'vec'], ('en', 'it', 'vec'))

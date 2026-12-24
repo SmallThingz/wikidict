@@ -1035,6 +1035,21 @@ class FijianCurrentNamesTest(unittest.TestCase):
                 names.explicit_source_tables(Path('.'), '', sources, names.FJ_1926_SOURCE_PROFILE)
 
 
+class SwahiliNamesTest(unittest.TestCase):
+    def test_swahili_deployed_profile_binds_locale_and_namespace(self):
+        profile = names.SW_1926_SOURCE_PROFILE
+        config = dict(wiki='swwiktionary', date='20261001', content_language='sw', languages=['sw'],
+                      core=names.VEC_CORE, namespace_registry_sha256=names.SW_1926_NAMESPACE_SHA256)
+        self.assertEqual(names.select_name_source(config, profile)['name_source_profile'], profile)
+        _, _, _, locales, pins, paths = names.explicit_source_profile(profile)
+        self.assertEqual(locales, ('en', 'sw'))
+        self.assertIn('cldr-sw.json', pins)
+        self.assertEqual('i18n/LanguageNames/sw.json', paths['cldr-sw.json'])
+        for change in (dict(wiki='fjwiktionary'), dict(namespace_registry_sha256='0' * 64), dict(languages=['en'])):
+            with self.assertRaises(ValueError):
+                names.select_name_source({**config, **change}, profile)
+
+
 class VenetianNamesTest(unittest.TestCase):
     def test_explicit_italian_and_venetian_require_current_source_observations(self):
         identity = dict(wiki='vecwiktionary', date='20261001', content_language='vec',
