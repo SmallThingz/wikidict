@@ -1,1 +1,15 @@
-// Android renderer host. The application module owns its plugin/toolchain setup.
+// The app and retained controls must load the same Android and Kotlin plugins.
+buildscript {
+    if (providers.gradleProperty('nativeAndroid').orNull != 'true') {
+        repositories { google(); mavenCentral(); gradlePluginPortal() }
+        dependencies {
+            classpath 'com.android.tools.build:gradle:9.2.0'
+            classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.3.0'
+            classpath 'org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:2.3.0'
+        }
+    }
+}
+
+if (findProject(':native-ui') != null) {
+    project(':native-ui').layout.buildDirectory.set(layout.buildDirectory.dir('native-ui'))
+}

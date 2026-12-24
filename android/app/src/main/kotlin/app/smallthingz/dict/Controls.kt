@@ -1,7 +1,6 @@
 package app.smallthingz.dict
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -15,12 +14,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import smallthingz.ui.components.NativeMaterialSwitchPalette
+import smallthingz.ui.components.NativeMaterialSwitchView
 
 @Composable
 fun DockButton(icon: ImageVector, label: String, selected: Boolean, selectedActionLabel: String? = null, onClick: () -> Unit) {
@@ -51,12 +54,31 @@ fun <T> Segments(values: List<T>, selected: T, label: (T) -> String, onSelect: (
 
 @Composable
 fun ReaderSwitch(checked: Boolean, label: String, onChange: (Boolean) -> Unit) {
-    val track by animateColorAsState(if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh, label = "switch track")
-    val offset by animateDpAsState(if (checked) 18.dp else 0.dp, label = "switch thumb")
-    Box(Modifier.size(52.dp, 48.dp).toggleable(checked, role = Role.Switch, onValueChange = onChange).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-        Box(Modifier.size(44.dp, 26.dp).background(track, RoundedCornerShape(20.dp)).padding(4.dp)) {
-            Box(Modifier.offset(x = offset).size(18.dp).background(if (checked) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, RoundedCornerShape(20.dp)))
-        }
+    val palette = with(MaterialTheme.colorScheme) {
+        NativeMaterialSwitchPalette(
+            surface = surface.toArgb(),
+            onSurface = onSurface.toArgb(),
+            primary = primary.toArgb(),
+            onPrimary = onPrimary.toArgb(),
+            outline = outline.toArgb(),
+            surfaceContainerHighest = surfaceContainerHighest.toArgb(),
+        )
+    }
+    // The retained view paints the switch. Compose owns its single accessible action.
+    Box(
+        Modifier.size(52.dp, 48.dp)
+            .toggleable(checked, role = Role.Switch, onValueChange = onChange)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        AndroidView(
+            factory = { NativeMaterialSwitchView(it, palette, initialChecked = checked) },
+            modifier = Modifier.size(52.dp, 32.dp),
+            update = {
+                it.setPalette(palette)
+                it.setState(checked, enabled = true)
+            },
+        )
     }
 }
 

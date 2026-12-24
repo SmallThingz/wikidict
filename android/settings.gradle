@@ -10,5 +10,20 @@ if (providers.gradleProperty('nativeAndroid').orNull == 'true') {
     }
     include ':native'
 } else {
-    include ':app'
+    def revision = 'c337da027e385bfa3d42523c822d0a35b3f414a0'
+    def ui = file(providers.gradleProperty('kotlinUiDir').orElse('../../kotlin-ui').get())
+    if (!new File(ui, 'build.gradle').isFile() || !new File(ui, '.git').exists()) {
+        throw new GradleException("Set -PkotlinUiDir to a SmallThingz/kotlin-ui checkout at ${revision}")
+    }
+    def git = { String... args ->
+        providers.exec {
+            workingDir ui
+            commandLine(['git', '--no-optional-locks'] + args.toList())
+        }.standardOutput.asText.get().trim()
+    }
+    if (git('rev-parse', 'HEAD') != revision || git('status', '--porcelain')) {
+        throw new GradleException("Expected a clean SmallThingz/kotlin-ui checkout at ${revision} in ${ui}")
+    }
+    include ':app', ':native-ui'
+    project(':native-ui').projectDir = ui
 }

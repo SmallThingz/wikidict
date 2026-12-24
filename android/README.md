@@ -58,10 +58,16 @@ installation.
 
 Requirements:
 
-- JDK 21
+- JDK 21, Git and Python 3
 - Android SDK 37
 - Android build-tools 37.0.0
 - Android NDK 29.0.14206865 and CMake 3.22.1
+
+The settings switches use [SmallThingz UI](https://github.com/SmallThingz/kotlin-ui/tree/c337da027e385bfa3d42523c822d0a35b3f414a0).
+Use a clean checkout at that revision alongside the WikiDict repository, or pass
+`-PkotlinUiDir=/absolute/path/to/kotlin-ui` to reuse an existing checkout.
+The library builds under `android/build/native-ui`. The separate `:native` host
+does not use this dependency.
 
 The native Egyptian glyph shaper is in [renderer/src/shaping/android](../renderer/src/shaping/android/). The Android CMake target builds it with the HarfBuzz sources vendored in this app.
 
