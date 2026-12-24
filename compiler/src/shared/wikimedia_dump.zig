@@ -397,6 +397,83 @@ fn confirmedRevisionText(page: *const PageView, rev: []const u8, tag: []const u8
         .{ .ns = "10", .id = "1521", .revision = "2961", .reported = 242, .length = 244,
             .revision_hash = 0xa80989aecfcc28e14239fe1a17a928b060999e66,
             .text_hash = "e84e2e59361e67c566f528c6541f4b28e8118984773b08795beb95125b3325c9" },
+        // la.wiktionary.org/w/api.php?action=query&prop=revisions&revids=<revision>
+        // API text equals the decoded dump byte for byte, including final LFs.
+        .{ .ns = "14", .id = "909", .revision = "6691", .reported = 426, .length = 422,
+            .revision_hash = 0xb50cfc01de88aaa47d8715233caeed120f1d153e,
+            .text_hash = "1997881e4f51f5e3c7bf3d71ae953e8347720964fd2343569ef4470f1e634394" },
+        .{ .ns = "14", .id = "910", .revision = "6692", .reported = 165, .length = 164,
+            .revision_hash = 0xd5ed2420165ff1a888dc1f8351524d932cd0eebc,
+            .text_hash = "6f80b47f2e42d3bced121aef5fde6216c141d7f65eb045ad557dd17a2da706a7" },
+        .{ .ns = "14", .id = "911", .revision = "6693", .reported = 210, .length = 209,
+            .revision_hash = 0x7532f7c23bf67bc3495e93982eb6ec4d4de3ed36,
+            .text_hash = "ec855026df01bff78ea1940f2e62264c03973d678761e073f652dcef8cb56415" },
+        .{ .ns = "14", .id = "931", .revision = "6712", .reported = 185, .length = 184,
+            .revision_hash = 0x94a56b665bf937357c3ef17fa5771e05ffb898d7,
+            .text_hash = "e1990c7d18c9afb399f9fbac733f6649510cef093b3fb87315b3bcb69ab373ab" },
+        .{ .ns = "14", .id = "939", .revision = "6720", .reported = 168, .length = 167,
+            .revision_hash = 0x63bb236f6ea9605c22c2b824df9abeab4b29cbb8,
+            .text_hash = "2a6b8339503e17a02cd2c8daabf6fe4c2df7d19fdcc85f280422ce89f2bddc91" },
+        .{ .ns = "14", .id = "940", .revision = "6721", .reported = 105, .length = 104,
+            .revision_hash = 0x81aee49c23ab215aed637607f9d88f7f68528a3a,
+            .text_hash = "0b59da16fe8407176e816c75bb07a6209373a9a5d081231943c1bf6a19a50991" },
+        .{ .ns = "14", .id = "945", .revision = "6726", .reported = 192, .length = 191,
+            .revision_hash = 0xc5acf5718173b665b009469048c00cdd7eb90a83,
+            .text_hash = "65213aa19eb386f57fbc4b944af6b845c3c18b36ca431a15012e85267a5bb8e7" },
+        .{ .ns = "14", .id = "947", .revision = "6728", .reported = 102, .length = 101,
+            .revision_hash = 0xc24be3dcb8b44e5de4ba7469d759d7a2bf5ec459,
+            .text_hash = "baee863ddd1449cd6d63642d9f1b4c116ee69048f95f4926f02ae3aa7c335fda" },
+        .{ .ns = "14", .id = "960", .revision = "6741", .reported = 164, .length = 163,
+            .revision_hash = 0xbb53f02c124bde7f7a7d85c11919a16b08e43f9f,
+            .text_hash = "5659160d32d41ae1004c62c31797f9078a2924005ac3f87c10e0a394a71371d7" },
+        .{ .ns = "14", .id = "963", .revision = "6744", .reported = 157, .length = 156,
+            .revision_hash = 0x26269ce9f3ad9c6e16888b40bd1261bc1c9586e4,
+            .text_hash = "eb5bf8299a30aec726035953e0a0e1f0bb5b0094b668e12a5d535c57a4d2895f" },
+        .{ .ns = "14", .id = "983", .revision = "6762", .reported = 166, .length = 165,
+            .revision_hash = 0xb6a7fe7f879ea070fc843f43b83c7cef0ec25c2a,
+            .text_hash = "492640ec70b3b70bedcdafd4730782622468dfb630d6fd05a5bcf3513fb13650" },
+        .{ .ns = "14", .id = "1032", .revision = "6811", .reported = 226, .length = 224,
+            .revision_hash = 0x1ae7fe4287c5dbe348f9b45f6ae5da0ec5c60a1a,
+            .text_hash = "66702b9390d82770ddc1ca3639b3fe4a784e72368dfa5657a1a84e12ecb1e0b4" },
+        .{ .ns = "14", .id = "1046", .revision = "6825", .reported = 260, .length = 258,
+            .revision_hash = 0xfb407283d4fda88f3f81f0ba1ee678e542420f27,
+            .text_hash = "300c20ed12bd77e8df37f1014c9a38984a8ef8abef6fcb9303303481fb3cfc04" },
+        .{ .ns = "14", .id = "1187", .revision = "6966", .reported = 156, .length = 155,
+            .revision_hash = 0xa86b3e2f97d7311b7990a52121f1403eb11a20f8,
+            .text_hash = "558965983e528fea0b4351ba99c60b7479ad9704ea3de396f4db38c7211ac96a" },
+        .{ .ns = "14", .id = "1189", .revision = "6968", .reported = 236, .length = 234,
+            .revision_hash = 0xcded182d4a716896760810a6822923f06404c358,
+            .text_hash = "856f2ae679944f9c77658702f0d32f3695b0f46cd471b0e6904f6a58e38b17a2" },
+        .{ .ns = "14", .id = "1254", .revision = "7032", .reported = 152, .length = 151,
+            .revision_hash = 0xdb3c3080acd469bb401d1e025f821e840e2c3ed1,
+            .text_hash = "f86e3e42672a50037a7c9eafdadabf2e1a3e9e0862a698540320e79f989c796c" },
+        .{ .ns = "14", .id = "1295", .revision = "7073", .reported = 145, .length = 144,
+            .revision_hash = 0x9a9f2aa6d6ace12ad20a8de8d86b1a5081abdc44,
+            .text_hash = "d41579dd5f2bd20b2b209963b99a57741fc41a0c01b97bcd6a85b1bed942f6b2" },
+        .{ .ns = "14", .id = "1331", .revision = "7108", .reported = 164, .length = 163,
+            .revision_hash = 0x603ae4466be01137f2977c5ea1097c51d47e8aca,
+            .text_hash = "673aba8549fae3ce460723a346797ed5f51d179fc59d63cc0818a10c09d40e45" },
+        .{ .ns = "14", .id = "1332", .revision = "7109", .reported = 118, .length = 117,
+            .revision_hash = 0x2b32c2a5013afce41a2fad31791b29d773eebd19,
+            .text_hash = "2496f1b96e484bc9ffead2a8c51b4c8132b2c1daee423c0e776e938d039a41e6" },
+        .{ .ns = "14", .id = "1334", .revision = "7111", .reported = 158, .length = 157,
+            .revision_hash = 0x218d64b2b2cc2b5d0e3263355e7a7117e4eb7e0b,
+            .text_hash = "b1e3c570e175491bae0d961cbb098309273111ef248b0a124d7be0c569aa9808" },
+        .{ .ns = "14", .id = "2234", .revision = "8005", .reported = 168, .length = 167,
+            .revision_hash = 0xf6397ac0d9a77ffb005e05181575a6f7a0f21073,
+            .text_hash = "f97009c158e017a6b4e1eedeff38668c22318ce49ac641f5e6661fb7593e9636" },
+        .{ .ns = "14", .id = "2282", .revision = "8051", .reported = 290, .length = 288,
+            .revision_hash = 0x27243524946b07b6d76902125927c0fd56d575b9,
+            .text_hash = "ce7b5fbddf4ab713e6aa293e2b13f24b5eaab887b4d674bad2f4c370f7d671be" },
+        .{ .ns = "2", .id = "2966", .revision = "80881", .reported = 63, .length = 61,
+            .revision_hash = 0x4b50eef0496650d476dc37fbad790955f6be4e18,
+            .text_hash = "9dd1bea0bece662101d9ee3b2851d616041003cc38bfbc974b76f00de5e5a84e" },
+        .{ .ns = "0", .id = "4501", .revision = "21213", .reported = 24, .length = 25,
+            .revision_hash = 0xf85e0fe0dfbb17fefabade4bc7a7fbc5ccf8a1d8,
+            .text_hash = "87d62dc39a57a96cf16fad85a9f9e0b00093ca8b7ed9d1fcdd7215f3267e563a" },
+        .{ .ns = "0", .id = "4715", .revision = "25953", .reported = 23, .length = 24,
+            .revision_hash = 0x2375ebf50eaefab0f627d6e28efb35fad95cd020,
+            .text_hash = "a6d601c62b3c408014a56c3a9997f7141435f108012cdda016239c4512677d6f" },
     };
     for (receipts) |row| {
         if (size != row.reported or decoded != row.length or expected != row.revision_hash or
@@ -2111,6 +2188,27 @@ test "CRLF export discrepancy requires both revision hashes and the exact litera
     }) |text| {
         const xml = try T.document(std.testing.allocator, T.root, T.content, text, "");
         defer std.testing.allocator.free(xml);
+        var bad: PageIterator = .{ .bytes = xml };
+        try std.testing.expectError(error.InvalidPageSizeMetadata, bad.next());
+    }
+}
+
+test "Latin oxia receipt preserves exact source without establishing a page size" {
+    const T = SizeExportTest;
+    const sha = "8spwkiq27khz65bpw6mosi3c0qpql20";
+    const head = T.root ++ "<page><title>Usor:Muke/oxia</title><ns>2</ns><id>2966</id><revision><id>";
+    const tag = "</id><timestamp>2010-01-01T00:00:00Z</timestamp>" ++ T.content ++
+        "<text bytes='63' sha1='" ++ sha ++ "' xml:space='preserve'>";
+    const body = "[[ὀξύς]] with oxia ([[Special:whatlinkshere/ὀξύς]])";
+    const end = "</text><sha1>" ++ sha ++ "</sha1>" ++ T.end;
+    var input: PageIterator = .{ .bytes = head ++ "80881" ++ tag ++ body ++ end };
+    const page = (try input.next()).?;
+    try std.testing.expectEqualStrings(body, page.text_raw.?);
+    try std.testing.expect(page.revision_size == null);
+    for ([_][]const u8{
+        head ++ "80882" ++ tag ++ body ++ end,
+        head ++ "80881" ++ tag ++ "[[ὀξύς]] With oxia ([[Special:whatlinkshere/ὀξύς]])" ++ end,
+    }) |xml| {
         var bad: PageIterator = .{ .bytes = xml };
         try std.testing.expectError(error.InvalidPageSizeMetadata, bad.next());
     }
