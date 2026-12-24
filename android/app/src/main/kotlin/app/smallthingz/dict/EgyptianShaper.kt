@@ -68,6 +68,38 @@ internal class EgyptianGlyphRun internal constructor(
     }
 }
 
+// With character-level HarfBuzz clusters, preserve a joined quadrat as one
+// tracking unit. Each entry points to the first UTF-16 offset of its unit.
+private fun quadratStarts(text: String): IntArray {
+    val starts = IntArray(text.length)
+    var depth = 0
+    var joined = false
+    var start = 0
+    var at = 0
+    while (at < text.length) {
+        val point = text.codePointAt(at)
+        when (point) {
+            in 0x13430..0x13436, in 0x13439..0x1343B -> joined = true
+            0x13437, 0x1343C, 0x1343E -> {
+                if (depth == 0 && !joined) start = at
+                depth++
+            }
+            0x13438, 0x1343D, 0x1343F -> {
+                if (depth > 0) depth--
+                joined = false
+            }
+            0x13440, in 0x13447..0x13455, in 0xFE00..0xFE0F -> Unit // modifiers
+            else -> {
+                if (depth == 0 && !joined) start = at
+                joined = false
+            }
+        }
+        starts[at] = start
+        at += Character.charCount(point)
+    }
+    return starts
+}
+
 internal object EgyptianShaper {
     private data class LoadedFont(val font: Font, val bytes: ByteBuffer)
     @Volatile private var loaded: LoadedFont? = null
@@ -101,12 +133,14 @@ internal object EgyptianShaper {
         val ids = IntArray(count)
         val xy = FloatArray(count * 2)
         val clusters = IntArray(count)
+        val starts = quadratStarts(text)
         repeat(count) { index ->
             val at = 7 + index * 4
             ids[index] = raw[at].toInt()
             clusters[index] = raw[at + 3].toInt()
             check(ids[index] > 0 && raw[at] == ids[index].toFloat())
             check(clusters[index] in text.indices && raw[at + 3] == clusters[index].toFloat())
+            clusters[index] = starts[clusters[index]]
             xy[index * 2] = raw[at + 1] * scale
             xy[index * 2 + 1] = raw[at + 2] * scale
         }

@@ -670,7 +670,7 @@ class EgyptianFontDeviceTest {
             compose.runOnIdle { selected = entry; clicked.clear() }
             val button = compose.onNodeWithTag("entry-abbreviations")
             button.assertIsDisplayed().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
-            compose.onAllNodesWithText("Abbreviations").assertCountEquals(1)
+            compose.onAllNodesWithText("Text details").assertCountEquals(1)
             compose.onNodeWithText("feminine gender").assertDoesNotExist()
             // Touch-driven navigation precedes this keyboard interaction. System-defined
             // focusability requires the platform's actual keyboard input mode first.
@@ -702,7 +702,7 @@ class EgyptianFontDeviceTest {
             compose.onNodeWithText("feminine gender").assertIsDisplayed()
             compose.onNodeWithText("abbreviation").assertIsDisplayed()
             compose.onAllNodesWithText("Noun: f / abbr / f After", useUnmergedTree = true).assertCountEquals(1)
-            compose.onAllNodesWithText("Abbreviations").assertCountEquals(1)
+            compose.onAllNodesWithText("Text details").assertCountEquals(1)
             // Return from the keyboard check through the same real collapse touch a user makes.
             // Compose's direct view injection does not establish the platform touch-mode transition.
             button.performScrollTo().assertIsDisplayed()
@@ -1023,7 +1023,7 @@ class EgyptianFontDeviceTest {
             // Retain this owned Compose root before teardown; file export is separate from test acceptance.
             try {
                 val image = java.io.ByteArrayOutputStream()
-                check(compose.onRoot().captureToImage().asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, image))
+                check(node.captureToImage().asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, image))
                 saveOwnedCopyImage("copy-failure", image.toByteArray())
                 failure.addSuppressed(AssertionError("OWNED_COPY_IMAGE files/qa-copy-evidence/copy-failure.png expectedLength=${expected.length}"))
             } catch (captureFailure: Throwable) {
@@ -1067,39 +1067,76 @@ class EgyptianFontDeviceTest {
             .filter { it.packageName?.toString() == compose.activity.packageName }
             .distinctBy { it.windowId }
 
+    // Android may embed its selection toolbar under a SurfaceView in the
+    // app's non-focusable popup. Text searches on the host root do not cross
+    // that boundary. Only follow the directly attached surface, never search
+    // unrelated windows or act on a label outside the owned popup.
+    private fun toolbarTargets(label: String): List<Pair<Int, AccessibilityNodeInfo>> {
+        val matches = mutableListOf<Pair<Int, AccessibilityNodeInfo>>()
+        for (window in ownedToolbarWindows()) {
+            val root = window.root ?: continue
+            if (root.packageName?.toString() != compose.activity.packageName) continue
+            fun collect(scope: AccessibilityNodeInfo, bounds: android.graphics.Rect? = null) {
+                for (match in scope.findAccessibilityNodeInfosByText(label)) {
+                    if (!match.isVisibleToUser || match.text?.toString() != label ||
+                        match.windowId != scope.windowId || match.packageName != scope.packageName) continue
+                    var current: AccessibilityNodeInfo? = match
+                    for (depth in 0..3) {
+                        val candidate = current ?: break
+                        if (candidate.isClickable && candidate.isEnabled && candidate.isVisibleToUser) {
+                            val rect = android.graphics.Rect().also { candidate.getBoundsInScreen(it) }
+                            if (bounds == null || (!rect.isEmpty && bounds.contains(rect))) {
+                                matches.add(window.id to candidate)
+                            }
+                            break
+                        }
+                        if (candidate == scope) break
+                        current = candidate.parent?.takeIf {
+                            it.windowId == scope.windowId && it.packageName == scope.packageName
+                        }
+                    }
+                }
+            }
+            collect(root)
+            if (window.isFocused || window.isActive) continue
+            var host = root
+            for (depth in 0..5) {
+                if (host.windowId != root.windowId || host.packageName != root.packageName ||
+                    !host.isVisibleToUser || host.childCount != 1) break
+                val child = host.getChild(0) ?: break
+                if (host.className?.toString() == "android.view.SurfaceView") {
+                    val bounds = android.graphics.Rect().also { host.getBoundsInScreen(it) }
+                    collect(child, bounds)
+                    break
+                }
+                host = child
+            }
+        }
+        return matches.distinct()
+    }
+
     private fun clickOwnedToolbarAction(vararg labelResources: Int, diagnostics: CopyDiagnostics? = null): Int {
         val labels = labelResources.map { it to compose.activity.getString(it) }
-        var ready: Pair<Int, AccessibilityNodeInfo>? = null
+        var ready: Pair<Int, Pair<Int, AccessibilityNodeInfo>>? = null
         compose.waitUntil(10000) {
-            val roots = ownedToolbarRoots()
             for ((resource, label) in labels) {
-                val matches = roots.flatMap { root ->
-                    root.findAccessibilityNodeInfosByText(label).filter {
-                        it.isVisibleToUser && it.text?.toString() == label && it.windowId == root.windowId
-                    }
-                }
+                val matches = toolbarTargets(label)
                 if (matches.isEmpty()) continue
                 if (matches.size != 1) return@waitUntil false
-                var current: AccessibilityNodeInfo? = matches.single()
-                val windowId = current!!.windowId
-                repeat(4) {
-                    val candidate = current ?: return@repeat
-                    if (candidate.isClickable && candidate.isEnabled) {
-                        ready = resource to candidate
-                        return@waitUntil true
-                    }
-                    current = candidate.parent?.takeIf { it.windowId == windowId }
-                }
-                return@waitUntil false
+                ready = resource to matches.single()
+                return@waitUntil true
             }
             false
         }
-        // Readiness polling never sends an action. Revalidate this same owned
-        // application window and click once, retaining a false acknowledgement.
-        val (resource, target) = checkNotNull(ready)
-        val root = checkNotNull(ownedToolbarRoots().singleOrNull { it.windowId == target.windowId })
-        assertEquals(compose.activity.packageName, root.packageName?.toString())
-        assertEquals(root.windowId, target.windowId)
+        // Before the single click verify the same action is still attached to
+        // the same owned popup, including when its renderer has a separate ID.
+        val (resource, expectedTarget) = checkNotNull(ready)
+        val confirmed = toolbarTargets(compose.activity.getString(resource)).single()
+        assertEquals(expectedTarget, confirmed)
+        val target = confirmed.second
+        assertTrue(compose.activity.window.decorView.let {
+            it.display?.displayId == android.view.Display.DEFAULT_DISPLAY && it.hasWindowFocus()
+        })
         assertTrue(target.refresh())
         assertTrue(target.isVisibleToUser && target.isEnabled && target.isClickable)
         diagnostics?.append("clicked resource=$resource " + diagnosticNode(target))
@@ -1250,6 +1287,21 @@ class EgyptianFontDeviceTest {
     private fun interopExpectedEntry(j: org.json.JSONObject): Entry {
         fun <T> list(a: org.json.JSONArray, read: (org.json.JSONObject) -> T): List<T> =
             List(a.length()) { read(a.getJSONObject(it)) }
+        fun org.json.JSONObject.indices(key: String): List<Int> =
+            getJSONArray(key).let { a -> List(a.length()) { a.getInt(it) } }
+        fun org.json.JSONObject.index(key: String): Int? = if (isNull(key)) null else getInt(key)
+        val organization = j.getJSONObject("organization").let { org ->
+            PresentationOrganization(list(org.getJSONArray("lexemes")) { item ->
+                PresentationLexeme(item.getString("language"), item.getString("kind"), item.getInt("section"),
+                    item.index("etymology"), list(item.getJSONArray("definitions")) { sense ->
+                        check(sense.isNull("form"))
+                        PresentationSense(sense.getInt("block"), sense.index("parent"), sense.indices("examples"),
+                            sense.indices("quotations"), sense.indices("notes"), null,
+                            emptyList(), emptyList(), emptyList(), emptyList())
+                    }, item.indices("introduction"), item.indices("other_blocks"), item.indices("related_sections"),
+                    emptyList(), emptyList())
+            }, org.indices("other_sections"))
+        }
         fun spans(a: org.json.JSONArray): List<Span> = list(a) { s ->
             Span(s.getString("kind"), s.getString("text"), s.getString("target"), s.getString("trail"),
                 s.getString("language"), s.getString("classes"), s.getString("direction"),
@@ -1280,7 +1332,8 @@ class EgyptianFontDeviceTest {
             list(j.getJSONArray("sections")) { s -> Section(s.getInt("level"), s.getString("title"), list(s.getJSONArray("blocks"), ::block)) },
             list(j.getJSONArray("references")) { r -> Reference(r.getLong("number"), r.getLong("group_number"), r.getString("group"), spans(r.getJSONArray("spans"))) },
             spans(j.getJSONArray("preamble_spans")),
-            list(j.getJSONArray("media")) { m -> Media(m.getString("file"), m.getString("kind"), m.getString("caption")) })
+            list(j.getJSONArray("media")) { m -> Media(m.getString("file"), m.getString("kind"), m.getString("caption")) },
+            organization = organization)
     }
 
 }

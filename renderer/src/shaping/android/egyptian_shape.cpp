@@ -79,6 +79,9 @@ Java_app_smallthingz_dict_EgyptianNative_shape(JNIEnv* env, jobject, jobject byt
     Owned<hb_buffer_t, hb_buffer_destroy> buffer(hb_buffer_create(), hb_buffer_destroy);
     hb_ot_font_set_funcs(font.get());
     hb_font_set_scale(font.get(), static_cast<int>(upem), static_cast<int>(upem));
+    // Monotone clustering can merge adjacent independent signs during GSUB.
+    // Keep source offsets so the caller can apply tracking between quadrats.
+    hb_buffer_set_cluster_level(buffer.get(), HB_BUFFER_CLUSTER_LEVEL_CHARACTERS);
     hb_buffer_add_utf16(buffer.get(), input.chars, length, 0, length);
     hb_buffer_set_direction(buffer.get(), HB_DIRECTION_LTR);
     hb_buffer_set_script(buffer.get(), HB_SCRIPT_EGYPTIAN_HIEROGLYPHS);
