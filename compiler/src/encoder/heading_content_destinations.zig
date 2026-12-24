@@ -137,18 +137,21 @@ fn fixedBannerOutsideMissing(source: Text, value: Candidate, catalog: ?*const Re
         source.literal_curly_ranges.len != 0 or source.generated_source != null or source.generated_links.len != 0 or
         (if (so) !somaliLanguageBanner(source.bytes[value.opening..value.end]) else
             !std.mem.eql(u8, source.bytes[value.opening..value.end], if (kaa) kaa_banner else tpi_banner))) return false;
+    var prefix_end: usize = 0;
     var previous: usize = 0;
     for (source.ranges) |range| {
         if (range.start < previous or range.end <= range.start or range.end > source.bytes.len or
             (range.start < value.end and range.end > value.opening) or
-            (kaa and (range.end > value.opening or std.mem.trim(u8, source.bytes[previous..range.start], " \t\r\n").len != 0))) return false;
+            (kaa and range.end <= value.opening and std.mem.trim(u8, source.bytes[previous..range.start], " \t\r\n").len != 0)) return false;
         const link = source.bytes[range.start..range.end];
         if (link.len <= 5 or !std.mem.startsWith(u8, link, "[[:") or !std.mem.endsWith(u8, link, "]]")) return false;
         const target = link[3 .. link.len - 2];
         if (std.mem.indexOfAny(u8, target, "<>[]{}|#&\r\n") != null or ns.ofTitle(target).id != 10) return false;
+        // A later missing template cannot move the start of this heading.
+        if (range.end <= value.opening) prefix_end = range.end;
         previous = range.end;
     }
-    return so or tpi or std.mem.eql(u8, std.mem.trimStart(u8, source.bytes[previous..value.opening], " \t\r\n"), "== ");
+    return so or tpi or (prefix_end != 0 and std.mem.eql(u8, std.mem.trimStart(u8, source.bytes[prefix_end..value.opening], " \t\r\n"), "== "));
 }
 
 /// items come from the normal complete-page heading parser. Resolve exact
@@ -207,7 +210,14 @@ pub fn assign(a:A,source:Text,items:anytype, catalog: ?*const Registry) !void {
                 syntax.matchingTag(source.bytes, tag) != null)
             {
                 const owner = try @import("missing_dependency").slice(a, source, pos, tag.end);
-                if (owner.unknown or owner.lost_missing_range or owner.ranges.len != 0)
+                const fixed_notice = notice and count == 1 and source.unknown and blk: {
+                    for (selected) |candidate_value| if (candidate_value) |banner| {
+                        break :blk banner.end <= pos and std.mem.eql(u8, source.bytes[banner.opening..banner.end], kaa_banner) and
+                            fixedBannerOutsideMissing(source, banner, catalog);
+                    };
+                    break :blk false;
+                };
+                if ((owner.unknown and !fixed_notice) or owner.lost_missing_range or owner.ranges.len != 0)
                     return error.UncompiledPresentation;
                 for (selected) |value| if (value) |v| {
                     if (std.mem.eql(u8, v.id, id)) return error.UncompiledPresentation;

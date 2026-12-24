@@ -17865,6 +17865,19 @@ test "KAA heading matches exact dated banner after traced missing links" {
     try helper.assign(a, asymmetric, &second, &ns);
     try std.testing.expect(second[0].fixed_banner_verified);
     try std.testing.expectEqualStrings("toc", second[0].heading_content_destination);
+    const after = source ++ "\nDefinition\n";
+    const notice = "\n<div class=\"notice metadata plainlinks\" id=\"qátesiz\">Checked</div>";
+    var later = tracked;
+    later.bytes = after ++ link ++ notice;
+    later.ranges = &.{
+        .{ .start = 0, .end = link.len, .occurrence = 1 },
+        .{ .start = after.len, .end = after.len + link.len, .occurrence = 2 },
+    };
+    var third = [_]HeadingAnchor{.{ .source_offset = prefix.len, .anchor = "Language" }};
+    try helper.assign(a, later, &third, &ns);
+    try std.testing.expectEqualStrings("toc", third[0].heading_content_destination);
+    third[0].anchor = "qátesiz";
+    try std.testing.expectError(error.UncompiledPresentation, helper.assign(a, later, &third, &ns));
     asymmetric.bytes = source ++ "==";
     try std.testing.expectError(error.UncompiledPresentation, helper.assign(a, asymmetric, &second, &ns));
     tracked.ranges = &.{.{ .start = 0, .end = link.len - 1, .occurrence = 1 }};
