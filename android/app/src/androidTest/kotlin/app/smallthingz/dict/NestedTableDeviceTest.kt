@@ -539,22 +539,31 @@ class NestedTableDeviceTest {
                         compose.waitForIdle()
                         assertEquals(0f, scrollValue(), 0f)
                     }
+                    // One unmerged snapshot per settled viewport. Re-querying the
+                    // entire tree for each ancestor forces hundreds of idle barriers.
+                    val all = compose.onAllNodes(SemanticsMatcher("compiled table owner") {
+                        it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("compiled-table-") == true
+                    }, useUnmergedTree = true).fetchSemanticsNodes()
+                    val byTag = all.groupBy { it.config[SemanticsProperties.TestTag] }
                     var path = "root"
-                    var previous: androidx.compose.ui.unit.DpRect? = null
+                    var previous: androidx.compose.ui.geometry.Rect? = null
                     repeat(levels) { level ->
-                        val grid = compose.onNodeWithTag(if (level == 0) "compiled-table-grid" else "compiled-table-grid-$path",
-                            useUnmergedTree = true).assertExists()
-                        val info = grid.fetchSemanticsNode().config[SemanticsProperties.CollectionInfo]
+                        val grid = byTag.getValue(if (level == 0) "compiled-table-grid" else "compiled-table-grid-$path").single()
+                        val info = grid.config[SemanticsProperties.CollectionInfo]
                         assertEquals(1, info.rowCount); assertEquals(1, info.columnCount)
-                        val bounds = grid.getUnclippedBoundsInRoot()
-                        assertEquals((expectedWidth - 2 * level).toFloat(), (bounds.right - bounds.left).value, 0f)
-                        assertEquals((expectedHeight - 2 * level).toFloat(), (bounds.bottom - bounds.top).value, 0f)
+                        // These dimensions are authored pixels under Density(1f).
+                        // positionInRoot plus the measured size preserves unclipped extents.
+                        val origin = grid.positionInRoot
+                        val bounds = androidx.compose.ui.geometry.Rect(origin.x, origin.y,
+                            origin.x + grid.size.width, origin.y + grid.size.height)
+                        assertEquals((expectedWidth - 2 * level).toFloat(), bounds.width, 0f)
+                        assertEquals((expectedHeight - 2 * level).toFloat(), bounds.height, 0f)
                         previous?.let { parent ->
-                            assertEquals(parent.left.value + 1f, bounds.left.value, 0f)
-                            assertEquals(parent.top.value + 1f, bounds.top.value, 0f)
+                            assertEquals(parent.left + 1f, bounds.left, 0f)
+                            assertEquals(parent.top + 1f, bounds.top, 0f)
                         }
-                        val cell = compose.onNodeWithTag("compiled-table-cell-$path-0", useUnmergedTree = true)
-                            .fetchSemanticsNode().config[SemanticsProperties.CollectionItemInfo]
+                        val cell = byTag.getValue("compiled-table-cell-$path-0").single()
+                            .config[SemanticsProperties.CollectionItemInfo]
                         assertEquals(0, cell.rowIndex); assertEquals(0, cell.columnIndex)
                         assertEquals(1, cell.rowSpan); assertEquals(1, cell.columnSpan)
                         previous = bounds
@@ -691,14 +700,18 @@ class NestedTableDeviceTest {
         val phase = mutableStateOf(phases.first())
         val calls = mutableListOf<EntryLink>()
         var activityRoot: android.view.View? = null
+        val diagnostics = mutableListOf<String>()
         fun owner(value: String): NativeFloatTextView {
             val found = mutableListOf<NativeFloatTextView>()
+            val available = mutableListOf<String>()
             fun visit(view: android.view.View) {
+                if (view is NativeFloatTextView) available += view.isShown.toString() + "=" + view.logicalText
                 if (view is NativeFloatTextView && view.isShown &&
                     view.currentMeasuredGeometry?.text?.toString() == value) found += view
                 if (view is android.view.ViewGroup) repeat(view.childCount) { visit(view.getChildAt(it)) }
             }
             visit(checkNotNull(activityRoot))
+            check(found.size == 1) { "Missing $value, candidates $available, refused $diagnostics" }
             return found.single()
         }
         data class Raster(val bitmap: android.graphics.Bitmap, val left: Int, val top: Int)
@@ -750,6 +763,7 @@ class NestedTableDeviceTest {
                 activityRoot = activity.window.decorView
                 activity.setContent {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr,
+                        LocalNativeFloatContextFailureObserver provides { diagnostics += it },
                         androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(1f, 1f)) {
                         DictTheme("light") {
                             val ink = androidx.compose.ui.graphics.Color(phase.value.ink)

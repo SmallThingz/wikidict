@@ -601,6 +601,31 @@ class NativeFloatContextGeometryTest {
         }
     }
 
+    @Test fun fullWidthAnonymousFloatKeepsItsExclusionWithoutAdvancingTheNextMargin() {
+        for (side in listOf(FigurePlacement.FloatLeft, FigurePlacement.FloatRight)) {
+            val figure = anonymousFigure(side)
+            val content = anonymousFlowContent(Block("paragraph", 0, emptyList(), figure = figure),
+                AnonymousFlowContext(BidiResolvedDirection.Ltr, "en", null))
+            val child = measuredAnonymousFigure()
+            fun measure(width: Int, markerHeight: Float = 0f) = NativeAnonymousFlowGeometry.build(
+                content, paint, width, { error("No authored inline text") },
+                { _, _ -> MeasuredAnonymousFigure(child, FloatMargins(0f, 0f, 0f, 0f)) },
+                outsideMarkerHeight = markerHeight)
+            for (width in listOf(child.width, child.width + 1)) {
+                val flow = measure(width)
+                assertNull(flow.textBaselines)
+                assertEquals(0f, flow.textBottom, 0f)
+                assertEquals(child.height, flow.height)
+                assertEquals(child.height.toFloat(), flow.ownExclusions.single().outer.bottom, 0f)
+                assertEquals(child.text.toString(), flow.text.toString())
+                assertEquals(0f, flow.figures.single().bounds.top, 0f)
+            }
+            val marked = measure(child.width + 1, 12f)
+            assertNotNull(marked.textBaselines)
+            assertTrue(marked.textBottom > 0f)
+        }
+    }
+
     @Test fun anonymousFigureOnlyCentersItsMarginBoxAndDoesNotInventAParentTextStrut() {
         val figure = anonymousFigure(FigurePlacement.Center)
         val content = anonymousFlowContent(Block("paragraph", 0, emptyList(), figure = figure),

@@ -639,6 +639,17 @@ internal fun nativeInlineActionEmptyLine(source: CharSequence): Boolean {
 internal class NativeRubyLayout(val source: Spanned, val native: Spanned,
     val pieces: List<NativeRubyPiece>, val actionScopes: List<NativeRubyActionScope> = emptyList(),
     val boxScopes: List<NativeRubyBoxScope> = emptyList()) {
+    fun usesUndecoratedRubySibling(scope: NativeRubyBoxScope): Boolean {
+        val box = checkNotNull(scope.format.box)
+        return boxScopes.size == 1 && pieces.any { it is NativeRubyPiece.Column } && actionScopes.isEmpty() &&
+            scope.format.actionOwner == null && scope.format.cursor == null && scope.format.underline == null &&
+            scope.format.paint.bgColor == 0 && scope.overlays.isEmpty() && box.overlays.isEmpty() &&
+            scope.isolatedRtl == null && box.radius == null && !box.isAtomic && box.verticalAlign == null &&
+            box.leftAdvance == 0f && box.rightAdvance == 0f && box.padding.top == 0f && box.padding.bottom == 0f &&
+            box.border.top.width == 0f && box.border.bottom.width == 0f &&
+            pieces.none { it is NativeRubyPiece.Column && it.nativeStart < scope.nativeEnd && it.nativeEnd > scope.nativeStart }
+    }
+
     fun nativeOffset(offset: Int, endAffinity: Boolean = false): Int {
         require(offset in 0..source.length)
         val atoms = pieces.filterIsInstance<NativeRubyPiece.AtomicBox>()
@@ -1003,6 +1014,9 @@ internal class NativeRubyPlacedProjection(val compiled: NativeRubyLayout,
         val scope = compiled.boxScopes.singleOrNull {
             it.format.box?.owner === owner && it.start == start && it.end == end
         } ?: return null
+        // No border, overlay or clipping radius. The original leaf already
+        // supplies the complete painted action fragments in source coordinates.
+        if (compiled.usesUndecoratedRubySibling(scope)) return fragments
         fun mapped(offset: Int, endAffinity: Boolean): Int {
             if (offset == scope.start) return scope.nativeStart
             if (offset == scope.end) return scope.nativeEnd
@@ -3316,6 +3330,10 @@ private class NativeRubyCompiler(private val original: Spanned, private val pain
                 target.setSpan(NativeRunLineMetrics(primary, scope.format.lineHeight,
                 strut = true, includePrimaryInNormal = true, independentNormalStrut = true),
                 scope.nativeStart, scope.nativeEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            // An undecorated inline group next to a ruby column has no edges
+            // to allocate or paint. Retain its strut, styled children and original
+            // source offsets without asking the edge shaper to redraw a replacement.
+            if (result.usesUndecoratedRubySibling(scope)) return@forEach
             target.setSpan(NativeInlineBoxSpan(scope.format, scope.shift, scope.parentRtl, scope.overlays.map { it.body }, scope.isolatedRtl),
                 scope.nativeStart, scope.nativeEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }

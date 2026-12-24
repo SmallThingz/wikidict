@@ -201,7 +201,6 @@ class TableCellStyleDeviceTest {
             listOf(Section(2, "", listOf(Block("table", 0, emptyList(), table = outer)))), emptyList(),
             media = listOf(Media("Controlled plate.tif", "image", "")))
         val failures = java.util.concurrent.CopyOnWriteArrayList<String>()
-        val geometryField = NativeFloatTextView::class.java.getDeclaredField("geometry").apply { isAccessible = true }
         fun geometry(): NativeFloatContextGeometry {
             val owners = mutableListOf<NativeFloatTextView>()
             fun visit(view: android.view.View) {
@@ -209,7 +208,7 @@ class TableCellStyleDeviceTest {
                 if (view is android.view.ViewGroup) for (i in 0 until view.childCount) visit(view.getChildAt(i))
             }
             compose.activityRule.scenario.onActivity { visit(it.window.decorView) }
-            return geometryField.get(owners.single()) as NativeFloatContextGeometry
+            return checkNotNull(owners.single().currentMeasuredGeometry).measuredFloatContext()
         }
         try {
             compose.activityRule.scenario.onActivity { activity -> activity.setContent {
@@ -266,7 +265,22 @@ class TableCellStyleDeviceTest {
                     assertEquals(original.getGlyphY(j) - original.getGlyphY(i), tracked.getGlyphY(j) - tracked.getGlyphY(i), .001f)
                 }
             }
-            if (text == "\uD80C\uDC00\uD80C\uDC01") assertEquals(original.advance + 6f, tracked.advance, .001f)
+            val lastSign = text.length - 2
+            assertEquals(listOf(0, lastSign), original.clusters.distinct())
+            assertEquals(original.advance + 6f, tracked.advance, .001f)
+            for (i in original.clusters.indices) {
+                val shift = if (original.clusters[i] == lastSign) 6f else 0f
+                assertEquals(original.getGlyphX(i) + shift, tracked.getGlyphX(i), .001f)
+                assertEquals(original.getGlyphY(i), tracked.getGlyphY(i), .001f)
+            }
         }
     }
+}
+
+internal fun FloatTextGeometry.measuredFloatContext(): NativeFloatContextGeometry = when (this) {
+    is NativeSurfaceGeometry -> content.measuredFloatContext()
+    is NoPaintGeometry -> value.measuredFloatContext()
+    is NativeContextPaintInput -> context
+    is NativeFloatContextGeometry -> this
+    else -> error("Unexpected float geometry ${javaClass.name}")
 }

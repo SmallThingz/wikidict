@@ -452,6 +452,20 @@ class ContainerMinimumMarginsTest {
         laterPreparation.checkBodyLeadingFlow(afterBarrier, 0f, exportsFloats = true)
     }
 
+    @Test fun onlyProvenFloatBodyWithoutAdjoiningSiblingCanExportZeroTextAdvance() {
+        val flow = NativeFloatContextPart.Flow(91, { _, _ -> error("No structural measurement") })
+        val label = group(92, 0f, 0f).copy(absolutePosition = NativeAbsolutePosition(93, 200f, 900f))
+        fun checkBody(parts: List<NativeFloatContextPart>) {
+            val preparation = NativeOrdinaryPreparation(parts)
+            preparation.resolveBodyLeading(parts, 100)
+            preparation.checkBodyLeadingFlow(flow, 0f, exportsFloats = true, floatsOnly = true)
+        }
+        val wrapper = group(93, 0f, 0f, listOf(flow, label))
+        checkBody(listOf(wrapper))
+        assertThrows(UnsupportedFloatLayout::class.java) { checkBody(listOf(wrapper, group(94, 0f, 0f))) }
+        assertThrows(UnsupportedFloatLayout::class.java) { checkBody(listOf(group(93, 8f, 0f, listOf(flow, label)))) }
+    }
+
     @Test fun ordinaryBodyRejectsIncompleteRootBoundaryBeforeNativeLayout() {
         fun refused(adjoining: Boolean, collapse: NativeMarginCollapse, contain: Boolean,
             incoming: List<NativeFloatExclusion> = emptyList()) {

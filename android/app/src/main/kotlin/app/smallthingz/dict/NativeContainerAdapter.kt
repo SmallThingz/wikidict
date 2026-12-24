@@ -418,6 +418,7 @@ private fun supportedNativeContainerSpec(id: Int, resolved: ContainerViewportSty
             if (value > TablePixelLimit) androidx.compose.ui.unit.Constraints.Infinity else ceil(value).toInt()
         }, margins = { margins }, padding = { outerPadding },
         floatSide = if (flexItem) null else style.floatSide, clear = if (flexItem) null else style.clear,
+        requiresIntrinsicWidthForLayout = flexItem || style.floatSide != null || style.width == ContainerWidth.FitContent,
         empty = children.isEmpty(), isolatesFloats = resolved.ownsFormattingContext || flexItem || positioned != null,
         preparedParts = renderedChildren.takeIf { positioned == null },
         innerMargins = if (positioned != null) NativeAdjoiningMargins(0f, 0f, false) else null,

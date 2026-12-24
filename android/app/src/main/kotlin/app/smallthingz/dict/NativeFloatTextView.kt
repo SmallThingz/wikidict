@@ -674,6 +674,14 @@ internal class NativeFloatTextView(context: Context, private var scrollClip: Nat
         return nativeSelectionHandleCenter(geometry!!, offset, density, affinity = selectionCaret(offset).affinity)
     }
 
+    internal fun acceptsDelegatedDown(viewX: Float, viewY: Float): Boolean {
+        val current = geometry ?: return false
+        if (needsGeometry || !originalOwnerAvailable() || !pointInScrollport(viewX, viewY)) return false
+        val x = viewX - paddingLeft
+        val y = viewY - paddingTop
+        return current.containsInput(x, y) || handleAt(x, y) != 0
+    }
+
     private fun handleAt(x: Float, y: Float): Int {
         if (!hasSelection) return 0
         fun distance(offset: Int): Float {
@@ -908,7 +916,8 @@ internal class NativeFloatTextView(context: Context, private var scrollClip: Nat
             if (!pointInScrollport(event.x, event.y)) return false
             val x = event.x - paddingLeft
             val y = event.y - paddingTop
-            if (!geometry!!.containsInput(x, y) && handleAt(x, y) == 0) return false
+            if (handleAt(x, y) == 0 && (!geometry!!.containsInput(x, y) ||
+                    delegatedStateOwner?.yieldsBlankDown(this, event.x, event.y) == true)) return false
             ordinaryLinkFocusVisible = false
             // Include ordinary owners: an incoming replacement may acquire a fixed palette.
             // Bounds and paint are deliberately excluded so identical owners survive reflow.

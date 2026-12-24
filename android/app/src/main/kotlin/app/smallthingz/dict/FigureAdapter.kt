@@ -730,7 +730,7 @@ internal fun FigureChildLayout(metrics: FigureBoxMetrics, sink: SelectionGeometr
     }
 }
 
-internal class NoPaintGeometry(private val value: FloatTextGeometry) : FloatTextGeometry by value {
+internal class NoPaintGeometry(internal val value: FloatTextGeometry) : FloatTextGeometry by value {
     override fun paint(canvas: NativeCanvas) = Unit
     override fun paintOrdinary(canvas: NativeCanvas) = Unit
 }

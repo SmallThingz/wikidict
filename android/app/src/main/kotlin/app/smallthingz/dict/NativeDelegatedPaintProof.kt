@@ -28,7 +28,9 @@ internal data class NativeDelegatedInputAncestor(val bounds: NativeFloatBounds, 
  * handles keep that priority; this is measured coverage of that View, not another owner. */
 internal data class NativeDelegatedRootState(val view: Any, val surface: NativeFloatBounds,
     val clip: NativeFloatBounds, val input: List<NativeFloatBounds>,
-    val fallbackInput: List<NativeFloatBounds> = emptyList())
+    val fallbackInput: List<NativeFloatBounds> = emptyList(),
+    // Only the original sole absolute cell can ask the root to defer a blank DOWN.
+    val blankPriorityCell: Any? = null)
 
 /** Ancestor backgrounds are deliberately absent: they already precede this same child.
  * Every other painter and input owner must have a measured envelope, including focus
@@ -122,7 +124,9 @@ internal fun nativeDelegatedPaintDecision(
         // before invoking their detector. Full logical boxes and 24-density handle targets
         // are included; physical focus-only overlap never creates a new hit region.
         if (visible != null && cell.input.any { input -> input.intersection(visible)?.let { hit ->
-                otherInput.any(hit::overlaps) || rootState.fallbackInput.any(hit::overlaps) || cells.take(index).any { previous ->
+                val blankPriority = cell.requiresRootExtent && cells.size == 1 && otherInput.isEmpty() &&
+                    rootState.blankPriorityCell === cell.owner
+                otherInput.any(hit::overlaps) || (!blankPriority && rootState.fallbackInput.any(hit::overlaps)) || cells.take(index).any { previous ->
                     val previousVisible = previous.visibleSurface()
                     previousVisible != null && previous.input.any { prior ->
                         prior.intersection(previousVisible)?.overlaps(hit) == true

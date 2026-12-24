@@ -67,6 +67,7 @@ internal data class NativeAnonymousInlineNode(val node: FloatInteractionNode,
 internal class NativeAnonymousFlowGeometry private constructor(
     val offsets: AnonymousFlowOffsets,
     private val native: NativeFloatGeometry,
+    internal val floatsOnly: Boolean,
     val figures: List<PlacedAnonymousFigure>,
     inlineNodes: (NativeAnonymousFlowGeometry) -> List<FloatInteractionNode>,
     inlineNodeSources: ((NativeAnonymousFlowGeometry) -> List<NativeAnonymousInlineNode>)?,
@@ -77,11 +78,14 @@ internal class NativeAnonymousFlowGeometry private constructor(
     override val text: CharSequence get() = selection.text
     override val width: Int get() = native.width
     override val height: Int get() = native.height
-    override val textBaselines: NativeTextBaselines? get() = native.textBaselines
+    // A float can fill its lane. StaticLayout then places its empty anchor
+    // below the exclusion. Keep the measured Figure and its exclusion, but
+    // the generated marker has no in-flow baseline or block advance.
+    override val textBaselines: NativeTextBaselines? get() = if (floatsOnly) null else native.textBaselines
     override val clippedAbsoluteSemanticLocations get() = native.clippedAbsoluteSemanticLocations + figures.flatMap { placed ->
         placed.measured.geometry.clippedAbsoluteSemanticLocations.map { it.translated(placed.bounds.left, placed.bounds.top) }
     }
-    val textBottom: Float get() = native.textBottom
+    val textBottom: Float get() = if (floatsOnly) 0f else native.textBottom
     val scrollableBounds: NativeFloatBounds by lazy {
         figures.fold(native.scrollableBounds) { bounds, figure ->
             val used = figure.measured.usedBox
@@ -832,7 +836,9 @@ internal class NativeAnonymousFlowGeometry private constructor(
                 }
                 PlacedAnonymousFigure(anchor, box, bounds, inFlow[anchor]?.paintsOutsideLineClip == true)
             }
-            return NativeAnonymousFlowGeometry(offsets, native, placed, inlineNodes, inlineNodeSources)
+            val floatsOnly = floats.isNotEmpty() && inFlow.isEmpty() && outsideMarkerHeight == 0f &&
+                prepared.isEmpty() && offsets.logicalText.isEmpty()
+            return NativeAnonymousFlowGeometry(offsets, native, floatsOnly, placed, inlineNodes, inlineNodeSources)
         }
     }
 }

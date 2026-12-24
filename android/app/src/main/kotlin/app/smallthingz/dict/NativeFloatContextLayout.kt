@@ -129,6 +129,7 @@ internal sealed interface NativeFloatContextSpec {
         val absoluteStatic: NativeAbsoluteStaticPosition? = null,
         val columnClearEvent: Boolean = false,
         val columnContentWidths: (() -> ContainerWidths)? = null,
+        val requiresIntrinsicWidthForLayout: Boolean = true,
         val column: NativeFlexColumnPolicy? = null,
         val content: @Composable () -> Unit,
     ) : NativeFloatContextSpec
@@ -246,6 +247,7 @@ internal fun NativeFloatContextLayout(
     require(sourceKeys.distinct().size == sourceKeys.size) { "Prepared leaves require unique stable source owners" }
     val parentMeasureInput = remember { NativeLayoutInput(Unit) }
     val delegatedCell = LocalNativeDelegatedCell.current
+    val viewDensity = androidx.compose.ui.platform.LocalView.current.resources.displayMetrics.density
     val delegatedTables = linkedMapOf<Int, NativeDelegatedTableOwner>()
     leaves.filterIsInstance<NativeFloatContextSpec.Child>().forEach { part ->
         part.delegatedTable?.let { table -> androidx.compose.runtime.key("delegated-table", part.id) {
@@ -415,7 +417,9 @@ internal fun NativeFloatContextLayout(
                 } }
                 CompositionLocalProvider(LocalNativeCitationGeometryOwners provides inheritedCitationOwners) {
                     NativeFloatAuxiliary(auxiliary, leaves, linkColor, revealIndex, revealToken, onRevealed, interactionOwner,
-                        delegatedCell, delegatedTables.values.singleOrNull(), sourceReveal, revealUnavailable)
+                        delegatedCell, delegatedTables.values.singleOrNull(), sourceReveal, revealUnavailable,
+                        // A style flip must not detach the sharing node mid-gesture.
+                        shareChildInput = leaves.any { it is NativeFloatContextSpec.Child })
                 }
             }, measurePolicy = object : MeasurePolicy {
                 private fun intrinsicWidthOf(measurables: List<IntrinsicMeasurable>, maximum: Boolean,
@@ -655,10 +659,14 @@ internal fun NativeFloatContextLayout(
                                 val measurable = if (nested == null) childMeasurables.getValue(index) else null
                                 val scopeParts = part.scrollport?.takeIf { it.positioned != null }?.parts
                                 val exactColumnWidths = part.columnContentWidths?.invoke()
-                                val minimum = if (exactColumnWidths != null) 0 else if (part.absoluteStatic != null) 0 else if (scopeParts != null) intrinsicWidthOf(measurables, false, scopeParts, structural = true)
+                                // A normal block already has a containing width. Its children can include
+                                // subcomposed tables which only support measurement at a concrete width.
+                                val needsIntrinsic = part.requiresIntrinsicWidthForLayout &&
+                                    exactColumnWidths == null && part.absoluteStatic == null
+                                val minimum = if (!needsIntrinsic) 0 else if (scopeParts != null) intrinsicWidthOf(measurables, false, scopeParts, structural = true)
                                     else if (nested == null) measurable!!.minIntrinsicWidth(Constraints.Infinity)
                                     else intrinsicWidthOf(measurables, false, nested, part.row != null, column = part.column != null)
-                                val maximum = if (exactColumnWidths != null) 0 else if (part.absoluteStatic != null) 0 else if (scopeParts != null) intrinsicWidthOf(measurables, true, scopeParts, structural = true)
+                                val maximum = if (!needsIntrinsic) 0 else if (scopeParts != null) intrinsicWidthOf(measurables, true, scopeParts, structural = true)
                                     else if (nested == null) measurable!!.maxIntrinsicWidth(Constraints.Infinity)
                                     else intrinsicWidthOf(measurables, true, nested, part.row != null, column = part.column != null)
                                 if (minimum > TablePixelLimit || maximum < minimum || maximum > TablePixelLimit)
@@ -1010,7 +1018,13 @@ internal fun NativeFloatContextLayout(
                         val surfaceExtents = delegatedOverflow.fold(inputGeometry.extents) { extents, overflow ->
                             extents.copy(ink = enclosingBounds(extents.ink, overflow.physical))
                         }
-                        val physical = NativeSurfaceGeometry(NoPaintGeometry(inputGeometry), NativeSurfaceBox.from(surfaceExtents))
+                        // The original Android View paints focus and selection at device density.
+                        // Reserve its complete state ink without changing the cell's used size.
+                        val allocation = if (delegatedCell?.table?.ordinaryAbsolute == true) {
+                            val stateInk = nativeCellOpacityPaintBounds(inputGeometry, viewDensity)
+                            surfaceExtents.copy(ink = enclosingBounds(surfaceExtents.ink, stateInk))
+                        } else surfaceExtents
+                        val physical = NativeSurfaceGeometry(NoPaintGeometry(inputGeometry), NativeSurfaceBox.from(allocation))
                         try { Constraints.fixed(physical.width, physical.height) }
                         catch (_: IllegalArgumentException) { throw UnsupportedFloatLayout("Context overflow exceeds the native Compose measurement range") }
                         preparedSurface = physical
@@ -1394,12 +1408,12 @@ private fun NativeFloatAuxiliary(input: NativeLayoutInput<NativeContextPass?>, p
     linkColor: Color, revealIndex: Int?, revealToken: Any?, onRevealed: () -> Unit, interactionOwner: Boolean,
     delegatedCell: NativeDelegatedCellOwner? = null, stateTable: NativeDelegatedTableOwner? = null,
     sourceReveal: (suspend (Float?) -> Unit)? = null,
-    revealUnavailable: (suspend () -> Unit)? = null) {
+    revealUnavailable: (suspend () -> Unit)? = null, shareChildInput: Boolean = false) {
     val scrollClip = LocalNativeScrollClip.current
     val minimumTouch = LocalViewConfiguration.current.minimumTouchTargetSize
     val minimumTouchWidth = with(LocalDensity.current) { minimumTouch.width.toPx() }
     val minimumTouchHeight = with(LocalDensity.current) { minimumTouch.height.toPx() }
-    val sharing = if (stateTable != null) NativeDelegatedPointerSharing else Modifier
+    val sharing = if (stateTable != null || shareChildInput) NativeDelegatedPointerSharing else Modifier
     SubcomposeLayout(input.modifier.fillMaxWidth().then(sharing)) { constraints ->
         val pass = checkNotNull(input.value)
         val geometry = pass.result.getOrNull()

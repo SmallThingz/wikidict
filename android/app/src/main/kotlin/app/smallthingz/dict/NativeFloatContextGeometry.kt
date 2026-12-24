@@ -935,7 +935,8 @@ internal class NativeFloatContextGeometry private constructor(
                         val carried = exclusions.filter { it.outer.bottom > y }.map { it.copy(outer = it.outer.translated(-x, -y)) }
                         val geometry = part.build(available, carried)
                         prepared?.checkBodyLeadingFlow(part, (box?.padding?.top ?: 0f) +
-                            geometry.textBottom + (box?.padding?.bottom ?: 0f), geometry.ownExclusions.isNotEmpty())
+                            geometry.textBottom + (box?.padding?.bottom ?: 0f), geometry.ownExclusions.isNotEmpty(),
+                            floatsOnly = geometry.floatsOnly)
                         paragraphs += Paragraph(prepared?.sourceIndex(part) ?: partIndex, text.length, x, y, geometry, geometry.textBottom, paintHere = false)
                         flowChildren += PlacedFloatContextChild(part.id, text.length,
                             RectF(x, y, x + geometry.width, y + geometry.height))

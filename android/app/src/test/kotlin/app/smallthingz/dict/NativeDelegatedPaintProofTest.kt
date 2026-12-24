@@ -165,6 +165,19 @@ class NativeDelegatedPaintProofTest {
         assertTrue(!permitted(surroundings = complete.copy(otherInput = listOf(box(48f, 80f, 96f, 128f)))))
     }
 
+    @Test fun blankPriorityRequiresTheExactSoleAbsoluteOwnerAndNoOtherInput() {
+        val original = cells().first().copy(requiresRootExtent = true)
+        val priority = surroundings().rootState!!.copy(fallbackInput = original.input, blankPriorityCell = original.owner)
+        fun admits(cell: NativeDelegatedMeasuredCell = original, state: NativeDelegatedRootState = priority,
+            other: List<NativeFloatBounds> = emptyList()) = nativeDelegatedPaintDecision(
+            surroundings(input = other).copy(rootState = state), listOf(cell), listOf(original.owner)) is NativeDelegatedPaintDecision.Permitted
+        assertTrue(admits())
+        assertTrue(!admits(state = priority.copy(blankPriorityCell = Any())))
+        assertTrue(!admits(cell = original.copy(requiresRootExtent = false)))
+        assertTrue(!admits(other = original.input))
+        assertTrue(!permitted(listOf(original, cells().last()), surroundings().copy(rootState = priority)))
+    }
+
     @Test fun rootBlankDomainIncludesAllFourSidesAndMultipleChildHoles() {
         val bounds = box(0f, 0f, 100f, 100f)
         val result = nativeInputOutsideChildren(bounds, listOf(box(20f, 20f, 80f, 80f), box(0f, 0f, 10f, 10f)))

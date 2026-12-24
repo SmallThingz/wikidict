@@ -1207,7 +1207,9 @@ private val LocalCaptionTablePresentation = compositionLocalOf<CaptionTablePrese
 @Composable
 private fun captionTableRowProjection(table: Table, viewport: Double): NativeTableRowProjection {
     val caption = LocalCaptionTablePresentation.current?.takeIf { it.source === table }
-    return caption?.projection ?: remember(rememberNativeTableBorderSourceKey(table), viewport) {
+    // A projection owns its exact source. Equal replacement tables may reuse
+    // the composed cells, but metrics reject a projection of the old instance.
+    return caption?.projection ?: remember(NativeDelegatedTableIdentity(table), viewport) {
         nativeTableRowProjection(table, viewport)
     }
 }
@@ -1402,6 +1404,21 @@ private fun TableMinimumContainingWidth(content: @Composable () -> Unit) {
     }
 }
 
+// Only styled grids need the viewport during composition to project decorations.
+// Plain nested grids obtain their actual width in TableGridView.measure. Avoid
+// stacking two subcompositions per level during a resize.
+private fun Table.needsDecorationViewport(depth: Int = 0): Boolean =
+    depth >= 32 || tableHasOwnStyle(this) || rows.any { row ->
+        row.any { cell -> cell.blocks != null || cell.nestedTable?.needsDecorationViewport(depth + 1) == true }
+    }
+
+@Composable
+private fun TableConstraintBox(modifier: Modifier, readViewport: Boolean,
+                               content: @Composable (Constraints) -> Unit) {
+    if (readViewport) BoxWithConstraints(modifier) { content(constraints) }
+    else Box(modifier) { content(Constraints()) }
+}
+
 @Composable
 private fun TableView(table: Table, onLink: (EntryLink) -> Unit, path: String = "root", nested: Boolean = false, semanticPath: String = "") {
   val captionPolicy = table.captionDisclosure
@@ -1537,7 +1554,8 @@ private fun TableView(table: Table, onLink: (EntryLink) -> Unit, path: String = 
   CompositionLocalProvider(LocalTableLineHeightPixels provides lineHeightPixels?.takeUnless {
       table.style?.minWidth != null && (!it.isFinite() || it <= 0f || it > TablePixelLimit)
   }) {
-  BoxWithConstraints(if (inline) Modifier else Modifier.fillMaxWidth()) {
+  val readViewport = !nested || remember(NativeDelegatedTableIdentity(table)) { table.needsDecorationViewport() }
+  TableConstraintBox(if (inline) Modifier else Modifier.fillMaxWidth(), readViewport) { constraints ->
     val decorationWidth = LocalFloatTableWidthReference.current?.value?.takeUnless { table.style?.minWidth != null && it < 0 }
         ?: listOfNotNull(constraints.maxWidth.takeIf { constraints.hasBoundedWidth }, window.width.takeIf { it > 0 }).minOrNull()
     val decorationHeight = listOfNotNull(constraints.maxHeight.takeIf { constraints.hasBoundedHeight }, window.height.takeIf { it > 0 }).minOrNull()
@@ -1560,7 +1578,7 @@ private fun TableView(table: Table, onLink: (EntryLink) -> Unit, path: String = 
     }
     Column((if (inline) Modifier else Modifier.fillMaxWidth()).then(marginModifier), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (!OrdinaryTableCaption(table, semanticPath, onLink)) return@Column
-        if (nested || LocalNativeContainerScrollport.current) BoxWithConstraints(if (inline) Modifier else Modifier.fillMaxWidth()) {
+        if (nested || LocalNativeContainerScrollport.current) TableConstraintBox(if (inline) Modifier else Modifier.fillMaxWidth(), readViewport) { constraints ->
             TableGridView(table, onLink, path, constraints.maxWidth.takeIf { constraints.hasBoundedWidth }, semanticPath,
                 natural, decorationProjection, { decorationProjection = 0.0 })
         } else BoxWithConstraints(if (inline) Modifier else Modifier.fillMaxWidth()) {
@@ -1875,6 +1893,12 @@ private fun ContentSizedTableView(table: Table, onLink: (EntryLink) -> Unit, pat
         Text("Table line height is too large to display.")
         return
     }
+    // Ordinary absolute cells export their full overflow to the Entry document.
+    // A second horizontalScroll clips even with zero range, including the ink
+    // below the table's normal-flow height. Keep authored scrollports intact.
+    val documentOverflow = LocalNativeDelegatedTable.current?.let {
+        it.table === table && it.ordinaryAbsolute && it.fallbackReason == null
+    } == true
     val margin = natural?.style?.margins.takeUnless { LocalFloatMarginsConsumed.current }
     val marginModifier = if (margin == null) Modifier else with(density) {
         Modifier.absolutePadding(left = margin.left.toDp(), top = margin.top.toDp(),
@@ -1902,7 +1926,7 @@ private fun ContentSizedTableView(table: Table, onLink: (EntryLink) -> Unit, pat
             }
         } else TableContentColumn(marginModifier, 6.dp) {
             if (!OrdinaryTableCaption(table, semanticPath, onLink)) return@TableContentColumn
-            TableContentViewport(scrolling = !nested && !LocalNativeContainerScrollport.current) {
+            TableContentViewport(scrolling = !documentOverflow && !nested && !LocalNativeContainerScrollport.current) {
                 TableGridView(table, onLink, path, null, semanticPath, natural, 1.0, { }, contentWidths = true)
             }
         }

@@ -79,7 +79,7 @@ private fun List<FlowPart>.hasColumnsOrPositionedContainer(): Boolean = any { pa
 
 /** One input owner uses the same paint ranks as the real text and delegated child slots.
  * This projection never sorts the logical text, keyboard nodes or selection ranges. */
-internal class NativeContextPaintInput(private val context: NativeFloatContextGeometry,
+internal class NativeContextPaintInput(internal val context: NativeFloatContextGeometry,
     leafRanks: Map<Int, Int>, childRanks: Map<Int, Int>, boxes: List<NativePaintBox>,
     groupRanks: Map<Int, Int> = emptyMap()) : FloatTextGeometry by context {
     private data class TextTarget(val leaf: NativeContextInputLeaf, val rank: Int)

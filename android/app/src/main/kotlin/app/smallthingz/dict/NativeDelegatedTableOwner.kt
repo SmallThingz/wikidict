@@ -394,11 +394,13 @@ internal class NativeDelegatedTableOwner(val table: Table,
     private var measuredSurroundings: NativeDelegatedSurroundings? = null
     private data class DocumentOverflow(val generation: Any, val bounds: NativeDelegatedDocumentOverflow)
     private var documentOverflow: DocumentOverflow? = null
+    private var measuredOverflow: DocumentOverflow? = null
 
     /** Bounds are retained relative to the original outer table allocation. Rebase onto
      * this measure's allocation so preceding flow and document-origin changes cannot drift. */
     fun documentOverflow(allocation: NativeFloatBounds): NativeDelegatedDocumentOverflow? = documentOverflow
         ?.takeIf { ordinaryAbsolute && fallbackReason == null && !fallbackComposed && it.generation === generation }
+        ?.also { measuredOverflow = it }
         ?.bounds?.let { value -> NativeDelegatedDocumentOverflow(
             value.physical.translated(allocation.left, allocation.top),
             value.scrollable?.translated(allocation.left, allocation.top)) }
@@ -496,6 +498,24 @@ internal class NativeDelegatedTableOwner(val table: Table,
     // provisional native View left over until the following measurement disposes it.
     fun permitsCellContent(): Boolean = fallbackComposed || permitsOriginalOwners()
 
+    // The root View shares hit testing with the Child slot. No events are forwarded.
+    // Ask the live owner at DOWN so inactive handle envelopes leave blank space intact.
+    fun yieldsBlankDown(view: NativeFloatTextView, x: Float, y: Float): Boolean {
+        if (!ordinaryAbsolute || scopeSource != null || view !== rootStateView || cells.size != 1 ||
+            measuredSurroundings?.otherInput?.isEmpty() != true || !permitsOriginalOwners()) return false
+        val root = rootCoordinates ?: return false
+        val state = rootStatePlacement ?: return false
+        val cell = cells.single()
+        val owner = cell.registeredOwner() ?: return false
+        val coordinates = cell.viewCoordinates ?: return false
+        val bounds = measuredBox(root, coordinates) ?: return false
+        val clip = actualInputClip(root, coordinates) ?: return false
+        val rx = x + state.bounds.left
+        val ry = y + state.bounds.top
+        if (rx < clip.left || rx >= clip.right || ry < clip.top || ry >= clip.bottom) return false
+        return owner.acceptsDelegatedDown(rx - bounds.left, ry - bounds.top)
+    }
+
     fun permitsOriginalOwners(): Boolean {
         if (fallbackReason != null || !accepted || fallbackComposed || acceptedGeneration !== generation) return false
         val root = rootCoordinates?.takeIf { it.isAttached } ?: return false
@@ -578,12 +598,17 @@ internal class NativeDelegatedTableOwner(val table: Table,
                 // Until its real placement is checked, no provisional owner is admitted.
                 return null
             }
+            // Multiple placement callbacks may run before the requested remeasure.
+            // The previous root surface cannot prove a newly discovered extent.
+            if (measuredOverflow !== previous) return null
         }
         val expected = cells.map { it.registeredOwner() ?: return unavailable("Original cell owner detached", "owner identity") }
         rootStatePlacement = RootStatePlacement(stateView, stateSurface, stateCoordinates, stateBounds, stateClip)
         val input = surroundings.copy(allocation = tableBounds, rootOwner = root,
             rootState = NativeDelegatedRootState(stateView, stateBounds, stateClip,
-                rootStateInput.map { it.translated(stateBounds.left, stateBounds.top) }, surroundings.rootFallbackInput))
+                rootStateInput.map { it.translated(stateBounds.left, stateBounds.top) }, surroundings.rootFallbackInput,
+                blankPriorityCell = if (ordinaryAbsolute && scopeSource == null && surroundings.otherInput?.isEmpty() == true)
+                    expected.singleOrNull() else null))
         val decision = if (scopeSource == null) nativeDelegatedPaintDecision(input, measured, expected) else
             nativeTableScopePaintDecision(input, measured, expected, scopeSource,
                 cells.map { it.currentScopeRank() ?: -1 }, cells.all { it.scopePublicationCurrent() },

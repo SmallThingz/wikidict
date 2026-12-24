@@ -323,8 +323,22 @@ private class NativeStaticFloatGeometry private constructor(
         if (flow.sourceLinePresent?.none { it } == true) return@lazy NativeFloatBounds(0f, 0f, 0f, 0f)
         var bounds = NativeFloatBounds(0f, 0f, width.toFloat(), textBottom)
         selectableLineBounds.forEachIndexed { line, rect ->
-            if (rect != null) bounds = bounds.enclosing(NativeFloatBounds(rect.left, flow.tops[line],
-                rect.right, flow.bottoms[line]))
+            if (rect != null) {
+                // A soft-wrap separator remains selectable but does not enlarge the
+                // visible line. Preserve the original bidi advances and final line.
+                val start = layout.getLineStart(line)
+                val end = layout.getLineVisibleEnd(line)
+                val visible = if (line + 1 < layout.lineCount && end < layout.getLineEnd(line) &&
+                    layout.text[layout.getLineEnd(line) - 1] != '\n') {
+                    val path = linePainter.selectionPathForRange(line, start, end)
+                    if (path.isEmpty) return@forEachIndexed
+                    RectF().also {
+                        path.computeBounds(it, true)
+                        it.offset(linePainter.horizontalShift(linePaintPositions[line]), 0f)
+                    }
+                } else rect
+                bounds = bounds.enclosing(NativeFloatBounds(visible.left, flow.tops[line], visible.right, flow.bottoms[line]))
+            }
         }
         floats.forEach { placed -> bounds = bounds.enclosing(NativeFloatBounds(placed.outer.left,
             placed.outer.top, placed.outer.right, placed.outer.bottom)) }

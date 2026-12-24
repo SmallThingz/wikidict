@@ -181,7 +181,9 @@ internal class NativeFloatRowGeometry private constructor(
     override val scrollableBounds: NativeFloatBounds by lazy {
         var bounds = NativeFloatBounds(0f, 0f, plan.availableWidth, textBottom)
         plan.rows.indices.filter(::present).forEach { line ->
-            nativeRubyLineAdvanceBounds(line)?.let { bounds = bounds.enclosing(NativeFloatBounds(it.left, tops[line], it.right, bottoms[line])) }
+            // Selection includes trailing soft-wrap separators. Their hanging
+            // advance belongs to the source, outside the visible bidi line.
+            nativeInlineVisibleBounds(line)?.let { bounds = bounds.enclosing(NativeFloatBounds(it.left, tops[line], it.right, bottoms[line])) }
         }
         images.forEach { bounds = bounds.enclosing(checkNotNull(it.placed.imageBounds)) }
         bounds

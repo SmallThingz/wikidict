@@ -43,7 +43,10 @@ class ContainerRelativeAutoDeviceTest {
     private fun body(positioned: Boolean, tableFirst: Boolean): List<Block> {
         val head = group(listOf(Block("paragraph", 0,
             listOf(Span("link", "HEAD", target = "head-target", foreground = "#ff0000")))),
-            ContainerStyle(height = px(32f), ownerFontScale = 2f,
+            // The exposed table interval must lie outside the opaque header box,
+            // including the part of that box beyond the final glyph.
+            ContainerStyle(width = ContainerWidth.Length(StyleWidth(StyleWidthUnit.Px, 160f)),
+                height = px(32f), ownerFontScale = 2f,
                 background = ContainerColor.Rgb("#ffff00"),
                 positioning = if (positioned) ContainerPositioning.RelativeAuto else null))
         // The ordinary outer owner has zero used height. Its real child keeps positive ink.
@@ -83,8 +86,8 @@ class ContainerRelativeAutoDeviceTest {
     private fun evidence(tag: String, label: String): android.graphics.Bitmap {
         val root = compose.onNodeWithTag(tag)
         val image = root.captureToImage()
-        val report = renderedLayoutFailureEvidence(label, null, null, root,
-            "relative-auto native paint and input order", image.asAndroidBitmap())
+        val report = renderedLayoutFailureEvidence("relative-auto native paint and input order", null, null,
+            root, label, image.asAndroidBitmap())
         InstrumentationRegistry.getInstrumentation().sendStatus(0, android.os.Bundle().apply {
             putString(android.app.Instrumentation.REPORT_KEY_STREAMRESULT, "\n$report\n")
         })
@@ -95,10 +98,12 @@ class ContainerRelativeAutoDeviceTest {
     @Test fun actualEntryRelativeHeaderRanksAboveRealTableWithStableTextAndChildOwners() {
         val mode = mutableStateOf(0)
         val opened = mutableListOf<String>()
+        val rejected = mutableListOf<String>()
         var rootWindow = androidx.compose.ui.geometry.Rect.Zero
         try {
             compose.activityRule.scenario.onActivity { activity -> activity.setContent {
-                CompositionLocalProvider(LocalDensity provides Density(1f, if (mode.value == 2) 1.25f else 1f)) {
+                CompositionLocalProvider(LocalDensity provides Density(1f, if (mode.value == 2) 1.25f else 1f),
+                    LocalNativeFloatContextFailureObserver provides { rejected += it }) {
                     DictTheme("light") { MaterialTheme(typography = MaterialTheme.typography.copy(
                         bodyLarge = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp, lineHeight = 20.sp))) {
                         Box(Modifier.width(if (mode.value == 2) 420.dp else 380.dp).height(550.dp).testTag("relative-entry")
@@ -118,8 +123,25 @@ class ContainerRelativeAutoDeviceTest {
             var originalHeadBox: Rect? = null
             for (state in 0..3) {
                 compose.runOnIdle { mode.value = state }; compose.waitForIdle()
-                val text = views().single { it.logicalText.contains("HEAD") }
-                val table = views().single { it.logicalText.contains("TABLE_TARGET_EXPOSED") }
+                // A density change invalidates AndroidView measurements independently
+                // of Compose recomposition. Require both original owners to publish.
+                try {
+                    compose.waitUntil(5000) {
+                        val candidates = views()
+                        compose.runOnIdle {
+                            candidates.any { it.logicalText.contains("HEAD") } &&
+                                candidates.any { it.logicalText.contains("TABLE_TARGET_EXPOSED") }
+                        }
+                    }
+                } catch (error: androidx.compose.ui.test.ComposeTimeoutException) {
+                    val candidates = views()
+                    val owners = compose.runOnIdle { candidates.map { it.logicalText.toString() } }
+                    val tree = compose.onRoot(useUnmergedTree = true).printToString()
+                    throw AssertionError("phase=$state owners=$owners refused=$rejected tree=$tree", error)
+                }
+                val available = views()
+                val text = compose.runOnIdle { available.single { it.logicalText.contains("HEAD") } }
+                val table = compose.runOnIdle { available.single { it.logicalText.contains("TABLE_TARGET_EXPOSED") } }
                 assertNotSame(text, table)
                 if (state == 0) { firstText = text; firstTable = table; originalText = text.logicalText.toString() }
                 if (state in 1..2) { assertSame(firstText, text); assertSame(firstTable, table) }
@@ -206,7 +228,7 @@ class ContainerRelativeAutoDeviceTest {
             compose.runOnIdle { positioned.value = false }; compose.waitForIdle()
             compose.onNodeWithTag("relative-clip").performTouchInput { up() }
             compose.waitForIdle()
-            assertTrue(textEvents.contains(MotionEvent.ACTION_DOWN) && textEvents.contains(MotionEvent.ACTION_UP))
+            assertTrue("head=$textEvents table=$tableEvents", textEvents.contains(MotionEvent.ACTION_DOWN) && textEvents.contains(MotionEvent.ACTION_UP))
             assertFalse(tableEvents.contains(MotionEvent.ACTION_DOWN))
             // The dispatch owner stays latched. Activation is resolved against the current
             // text geometry and may cancel; it must never transfer to the newly higher table.
@@ -381,8 +403,12 @@ class ContainerRelativeAutoDeviceTest {
         fun grid() = compose.onAllNodes(gridMatcher, useUnmergedTree = true).onFirst()
         fun horizontalRange() = compose.onNodeWithTag("entry-document-scroll").fetchSemanticsNode()
             .config[androidx.compose.ui.semantics.SemanticsProperties.HorizontalScrollAxisRange]
+        // The native line owner retains fractional run advances at both zooms.
+        fun android.text.TextPaint.advanceOf(text: String): Float =
+            getRunAdvance(text, 0, text.length, 0, text.length, false, text.length)
         fun expectedText(state: Int) = buildString {
-            append('\ufffc')
+            // A Figure contributes its caption text, here empty. Its image
+            // owns a zero-length semantic node, separate from the block break.
             if (state in 3..6) append('\n').append(referenceLines.joinToString("\n") { it.text })
             ordered[state].forEach { append('\n').append(labels[it].text) }
         }
@@ -458,7 +484,7 @@ class ContainerRelativeAutoDeviceTest {
                 assertEquals(before + 1, opened.size); assertEquals(labels[3].target, opened.last())
             }
             assertTrue(exposed.intersect(viewport.left, viewport.top, viewport.right, viewport.bottom))
-            val outside = compose.onNodeWithTag("absolute-table-root").captureToImage().asAndroidBitmap()
+            val outside = evidence("absolute-table-root", "absolute-overflow-$state.png")
             try {
                 var ink = 0
                 for (y in maxOf(0, kotlin.math.floor(exposed.top - rootWindow.top).toInt()) until
@@ -469,7 +495,7 @@ class ContainerRelativeAutoDeviceTest {
                         if (android.graphics.Color.red(pixel) < 100 && android.graphics.Color.green(pixel) < 100 &&
                             android.graphics.Color.blue(pixel) < 100) ink++
                     }
-                assertTrue("The original outside label is actually painted after real Entry scrolling", ink > 5)
+                assertTrue("The original outside label is actually painted after real Entry scrolling phase=$state exposed=$exposed window=$rootWindow ink=$ink", ink > 5)
             } finally { outside.recycle() }
             val currentPan = horizontalRange().value()
             horizontal.performSemanticsAction(SemanticsActions.ScrollBy) { assertTrue(it(-currentPan, 0f)) }
@@ -515,12 +541,20 @@ class ContainerRelativeAutoDeviceTest {
             } }
             for (state in 0..8) {
                 compose.runOnIdle { phase.value = state }; compose.waitForIdle()
-                compose.waitUntil(5000) {
-                    val candidates = views()
-                    compose.runOnIdle { candidates.any { view -> view.logicalText.toString() == expectedText(state) &&
-                        view.currentMeasuredGeometry?.nodes?.any {
-                            it.kind == FloatInteractionKind.IMAGE && it.stateDescription.isNullOrEmpty()
-                        } == true } }
+                try {
+                    compose.waitUntil(5000) {
+                        val candidates = views()
+                        compose.runOnIdle { candidates.any { view -> view.logicalText.toString() == expectedText(state) &&
+                            view.currentMeasuredGeometry?.nodes?.any {
+                                it.kind == FloatInteractionKind.IMAGE && it.stateDescription.isNullOrEmpty()
+                            } == true } }
+                    }
+                } catch (error: androidx.compose.ui.test.ComposeTimeoutException) {
+                    val all = views()
+                    val report = compose.runOnIdle { all.map { view ->
+                        view.logicalText.toString() to view.currentMeasuredGeometry?.nodes?.map { it.kind to it.stateDescription }
+                    } }
+                    throw AssertionError("State $state got $report, refused $failures", error)
                 }
                 compose.waitForIdle()
                 compose.onAllNodesWithText("Unable to display this layout.", useUnmergedTree = true).assertCountEquals(0)
@@ -534,8 +568,10 @@ class ContainerRelativeAutoDeviceTest {
                 compose.runOnIdle {
                     val geometry = checkNotNull(view.currentMeasuredGeometry)
                     assertEquals(expectedText(state), geometry.text.toString())
-                    assertEquals(1, geometry.text.count { it == '\ufffc' })
+                    assertFalse(geometry.text.contains('\ufffc'))
                     val imageNode = geometry.nodes.single { it.kind == FloatInteractionKind.IMAGE }
+                    assertEquals(0, imageNode.start)
+                    assertEquals(0, imageNode.end)
                     val imageBounds = android.graphics.RectF(imageNode.bounds.single())
                     assertEquals(240f, imageBounds.width(), .02f)
                     assertEquals(144f, imageBounds.height(), .02f)
@@ -566,7 +602,7 @@ class ContainerRelativeAutoDeviceTest {
                     val paint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                         typeface = checkNotNull(face); textSize = 18f * if (state in 6..7) 1.25f else 1f
                     }
-                    assertEquals(paint.measureText(labels[0].text), end.left - start.left, .02f)
+                    assertEquals(paint.advanceOf(labels[0].text), end.left - start.left, .02f)
                     val at = IntArray(2); view.getLocationInWindow(at)
                     fun inGrid(rect: android.graphics.RectF) = android.graphics.RectF(rect).apply {
                         offset(at[0] + view.paddingLeft - frame.left, at[1] + view.paddingTop - frame.top)
@@ -576,17 +612,38 @@ class ContainerRelativeAutoDeviceTest {
                     if (state !in 3..6) {
                         val lineWidth = if (state == 7) 160.5f else 160f
                         val imageLeft = inGrid(imageBounds).left
-                        assertEquals(imageLeft + 7f + (lineWidth - paint.measureText(labels[0].text)) / 2f, anchor.left, .02f)
+                        assertEquals(imageLeft + 7f + (lineWidth - paint.advanceOf(labels[0].text)) / 2f, anchor.left, .02f)
                         val right = links.first { it.label.toString() == labels[1].text }
-                        assertEquals(imageLeft + 20f + lineWidth - paint.measureText(labels[1].text),
+                        assertEquals(imageLeft + 20f + lineWidth - paint.advanceOf(labels[1].text),
                             inGrid(geometry.caretRect(right.start)).left, .02f)
                     }
                     if (state in 3..6) {
                         val firstReference = geometry.text.indexOf(reference.text)
-                        for (line in 1 until referenceLines.size) {
-                            val lineStart = firstReference + line * (reference.text.length + 1)
-                            assertEquals("Real BRs keep generic Container LH20 physical while the CSS font zooms", 20f * line,
-                                geometry.caretRect(lineStart).top - geometry.caretRect(firstReference).top, .02f)
+                        // The preceding anonymous Figure has a native anchor line even
+                        // with empty logical text. Its baseline belongs to the cell, not
+                        // the seven-line reference paragraph. Follow the original owner.
+                        val context = geometry.measuredFloatContext()
+                        val referenceText = referenceLines.joinToString("\n") { it.text }
+                        val referenceLeaf = context.inputLeaves().single {
+                            it.offset == firstReference && it.geometry.text.toString() == referenceText
+                        }
+                        val paragraph = referenceLeaf.geometry as NativeFloatGeometry
+                        assertEquals(referenceLines.size, paragraph.shapedLineCount)
+                        val baselines = checkNotNull(paragraph.textBaselines)
+                        assertEquals("Reference baseline span at phase $state", 20f * referenceLines.lastIndex,
+                            checkNotNull(baselines.last) - checkNotNull(baselines.first), .02f)
+                        val bands = referenceLines.indices.map { line ->
+                            geometry.caretRect(firstReference + line * (reference.text.length + 1))
+                        }
+                        for (line in 1..bands.lastIndex) {
+                            val previous = bands[line - 1]
+                            val current = bands[line]
+                            val message = "Physical LH20 at BR $line, phase $state, bands=$bands"
+                            assertEquals(message, 20f, paragraph.nativeRubyLineBaseline(line) -
+                                paragraph.nativeRubyLineBaseline(line - 1), .02f)
+                            // The outer edges alone include native font padding.
+                            if (line > 1) assertEquals(message, 20f, current.top - previous.top, .02f)
+                            if (line < bands.lastIndex) assertEquals(message, 20f, current.bottom - previous.bottom, .02f)
                         }
                     }
                     val rightNode = links.first { it.label.toString() == labels[1].text }
@@ -672,7 +729,7 @@ class ContainerRelativeAutoDeviceTest {
                             val paint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                                 typeface = checkNotNull(face)
                             }
-                            fun advance(text: String, size: Float): Float { paint.textSize = size; return paint.measureText(text) }
+                            fun advance(text: String, size: Float): Float { paint.textSize = size; return paint.advanceOf(text) }
                             val centerGrowth = advance(labels[0].text, 22.5f) - advance(labels[0].text, 18f)
                             val rightGrowth = advance(labels[1].text, 22.5f) - advance(labels[1].text, 18f)
                             // The extra half pixel belongs to the actual line width, not just the outer box.
@@ -732,13 +789,21 @@ class ContainerRelativeAutoDeviceTest {
             }
             // The same new absolute owner must publish document reach without a Table bridge.
             compose.runOnIdle { phase.value = 9 }; compose.waitForIdle()
-            compose.waitUntil(5000) {
+            try {
+                compose.waitUntil(5000) {
+                    val candidates = views()
+                    compose.runOnIdle { candidates.any { it.logicalText.toString() == expectedText(9) &&
+                        it.currentMeasuredGeometry?.nodes?.count { node -> node.kind == FloatInteractionKind.LINK } == 4 &&
+                        it.currentMeasuredGeometry?.nodes?.any { node ->
+                            node.kind == FloatInteractionKind.IMAGE && node.stateDescription.isNullOrEmpty()
+                        } == true } }
+                }
+            } catch (error: androidx.compose.ui.test.ComposeTimeoutException) {
                 val candidates = views()
-                compose.runOnIdle { candidates.any { it.logicalText.toString() == expectedText(9) &&
-                    it.currentMeasuredGeometry?.nodes?.count { node -> node.kind == FloatInteractionKind.LINK } == 4 &&
-                    it.currentMeasuredGeometry?.nodes?.any { node ->
-                        node.kind == FloatInteractionKind.IMAGE && node.stateDescription.isNullOrEmpty()
-                    } == true } }
+                val report = compose.runOnIdle { candidates.map { view ->
+                    view.logicalText.toString() to view.currentMeasuredGeometry?.nodes?.map { it.kind to it.stateDescription }
+                } }
+                throw AssertionError("Direct owner got $report, refused $failures", error)
             }
             compose.waitForIdle()
             compose.onAllNodes(gridMatcher, useUnmergedTree = true).assertCountEquals(0)
@@ -747,8 +812,11 @@ class ContainerRelativeAutoDeviceTest {
             compose.runOnIdle {
                 val geometry = checkNotNull(direct.currentMeasuredGeometry)
                 assertEquals(expectedText(9), geometry.text.toString())
-                assertEquals(1, geometry.text.count { it == '\ufffc' })
-                val imageBounds = geometry.nodes.single { it.kind == FloatInteractionKind.IMAGE }.bounds.single()
+                assertFalse(geometry.text.contains('\ufffc'))
+                val image = geometry.nodes.single { it.kind == FloatInteractionKind.IMAGE }
+                assertEquals(0, image.start)
+                assertEquals(0, image.end)
+                val imageBounds = image.bounds.single()
                 assertEquals(240f, imageBounds.width(), .02f); assertEquals(144f, imageBounds.height(), .02f)
                 val outside = geometry.nodes.single { it.kind == FloatInteractionKind.LINK && it.label.toString() == labels[3].text }
                 val info = checkNotNull(direct.accessibilityNodeProvider.createAccessibilityNodeInfo(outside.id))
@@ -944,7 +1012,9 @@ class ContainerRelativeAutoDeviceTest {
                 ContainerStaticDirection.Ltr -> false
                 ContainerStaticDirection.Rtl -> true
             }
-            val maximum = child.measureText(value.span.text)
+            // Paint.measureText rounds up. Fit-content uses the actual fractional advance.
+            fun advance(text: String) = child.getRunAdvance(text, 0, text.length, 0, text.length, false, text.length)
+            val maximum = advance(value.span.text)
             val hypothetical = android.text.StaticLayout.Builder.obtain(value.span.text, 0, value.span.text.length,
                 child, content.width.coerceAtLeast(1)).setIncludePad(true)
                 .setTextDirection(if (rtl) android.text.TextDirectionHeuristics.RTL else android.text.TextDirectionHeuristics.LTR)
@@ -958,7 +1028,7 @@ class ContainerRelativeAutoDeviceTest {
             }
             val anchor = if (rtl) visualLeft + firstAdvance else visualLeft
             val available = (if (rtl) anchor else content.width - anchor).coerceAtLeast(0f)
-            val minimum = if (value.nowrap) maximum else value.span.text.split(' ').maxOf(child::measureText)
+            val minimum = if (value.nowrap) maximum else value.span.text.split(' ').maxOf(::advance)
             val usedWidth = minOf(maximum, maxOf(minimum, available))
             val expectedLeft = if (rtl) anchor - usedWidth else anchor
             assertEquals("Actual source edge uses parent progression and Float remaining width", expectedLeft, first.left, .02f)
@@ -1043,7 +1113,7 @@ class ContainerRelativeAutoDeviceTest {
                 compose.waitForIdle()
                 compose.runOnIdle { assertTrue(failures.toString(), failures.isEmpty()); assertSource(cases[index], index) }
                 if (index == 0) assertKeptPaint()
-                if (index < 10) assertEquals(0f, horizontalRange().maxValue(), 1f)
+                if (index < 10) assertEquals("case=$index", 0f, horizontalRange().maxValue(), 1f)
             }
             compose.runOnIdle {
                 assertEquals(seen[0], seen[9])
@@ -1068,7 +1138,7 @@ class ContainerRelativeAutoDeviceTest {
             }
             vertical.performSemanticsAction(SemanticsActions.ScrollBy) { assertTrue(it(0f, distance)) }
             compose.waitForIdle()
-            assertTrue(horizontalRange().maxValue() > 0f)
+            assertTrue("seen=$seen", horizontalRange().maxValue() > 0f)
             val pan = horizontalRange().maxValue()
             compose.onNodeWithTag("entry-document-scroll").performSemanticsAction(SemanticsActions.ScrollBy) {
                 assertTrue(it(pan, 0f))
@@ -1264,7 +1334,8 @@ class ContainerRelativeAutoDeviceTest {
                         var visibleEnd = end
                         if (line != ends.lastIndex) while (visibleEnd > start && source.text[visibleEnd - 1] == ' ') visibleEnd--
                         assertTrue(visibleEnd > start)
-                        val advance = paint.measureText(source.text, start, visibleEnd)
+                        // Paint.measureText rounds up to a whole pixel. Keep the native fractional advance.
+                        val advance = measured.getWidth(start, visibleEnd)
                         val shift = when (cases[index].alignment) {
                             CellTextAlign.Center -> (containing - advance) / 2f
                             CellTextAlign.Right -> containing - advance

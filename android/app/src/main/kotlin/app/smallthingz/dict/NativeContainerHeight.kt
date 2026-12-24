@@ -16,6 +16,9 @@ internal fun ContainerViewportStyle.needsDocumentExtent(): Boolean =
     box.height != null || margins.hasNegativeLength()
 
 private fun ContainerStyle.needsDocumentExtent(): Boolean {
+    // A static-positioned absolute child can overflow both axes without a definite
+    // height. Its root item must publish the measured extents to the document.
+    if (absoluteStatic != null) return true
     if (height != null || marginValues.hasNegativeLength() || margins?.let { listOf(it.top, it.right, it.bottom, it.left).any { edge -> edge.value < 0f } } == true)
         return true
     return screenMaxWidth?.let { rule -> (listOf(rule) + rule.followingRules).any { it.margins.hasNegativeLength() } } == true

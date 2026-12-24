@@ -105,6 +105,23 @@ internal class NativeOrdinaryPreparation(parts: List<NativeFloatContextPart>) {
     private fun profile(part: NativeFloatContextPart) =
         NativeFloatContextGeometry.adjoiningProfile(part, this)
 
+    // When only one anonymous flow can affect the body cursor, there is no
+    // following sibling whose margin or clearance depends on the float. Check
+    // every ancestor and both signed margin sets before using that fact.
+    private fun soleBodyFlow(parts: List<NativeFloatContextPart>): NativeFloatContextPart.Flow? {
+        val only = parts.singleOrNull { part ->
+            part !is NativeFloatContextPart.Container ||
+                part.absolute == null && part.absolutePosition == null && part.absoluteStatic == null
+        } ?: return null
+        val margins = profile(only) ?: return null
+        if (margins.beforeSet != NativeMarginStrut() || margins.afterSet != NativeMarginStrut()) return null
+        return when (only) {
+            is NativeFloatContextPart.Flow -> only.takeIf { it.readerGapAfter == 0f }
+            is NativeFloatContextPart.Container -> only.preparedParts?.let(::soleBodyFlow)
+            else -> null
+        }
+    }
+
     /** The selected ordinary body owns both adjoining edges at its assigned origin. */
     fun resolveBodyLeading(parts: List<NativeFloatContextPart>, width: Int) {
         require(width >= 0)
@@ -112,13 +129,21 @@ internal class NativeOrdinaryPreparation(parts: List<NativeFloatContextPart>) {
             val previous = revision
             bodyLeadingFlows.clear()
             leading(parts, width, emptyList(), bodyLeading = true)
-            if (previous == revision) return
+            if (previous == revision) {
+                if (bodyLeadingFlows.isNotEmpty()) {
+                    val sole = soleBodyFlow(parts)
+                    if (sole != null && bodyLeadingFlows.containsKey(sole)) bodyLeadingFlows[sole] = false
+                }
+                return
+            }
         }
     }
 
     /** A measured zero extent does not prove that an anonymous float owner is through-empty. */
-    fun checkBodyLeadingFlow(part: NativeFloatContextPart.Flow, normalFlowExtent: Float, exportsFloats: Boolean) {
-        if (bodyLeadingFlows.containsKey(part) && normalFlowExtent == 0f && exportsFloats)
+    fun checkBodyLeadingFlow(part: NativeFloatContextPart.Flow, normalFlowExtent: Float, exportsFloats: Boolean,
+        floatsOnly: Boolean = false) {
+        val hasOtherMarginOrFlow = bodyLeadingFlows[part] ?: return
+        if (normalFlowExtent == 0f && exportsFloats && (hasOtherMarginOrFlow || !floatsOnly))
             throw UnsupportedFloatLayout("Ordinary body leading float flow has no structural adjoining profile")
     }
 

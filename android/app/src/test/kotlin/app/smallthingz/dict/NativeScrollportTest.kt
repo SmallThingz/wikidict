@@ -249,6 +249,12 @@ class NativeScrollportTest {
         val absolute = Block("container", 0, emptyList(), container = Container(listOf(body),
             ContainerStyle(width = ContainerWidth.Length(StyleWidth(StyleWidthUnit.Px, 24f)), height = px(20f),
                 absolutePosition = ContainerAbsolutePosition(px(0f), px(0f)))))
+        val static = relative(listOf(Block("container", 0, emptyList(), container = Container(listOf(body),
+            ContainerStyle(width = ContainerWidth.FitContent,
+                absoluteStatic = ContainerAbsoluteStaticPosition(ContainerStaticDirection.Ltr))))))
+        assertTrue(nativeDocumentScrollNeeded(entry(static)))
+        assertTrue("The measured chunk must publish the static child's overflow", static.needsContainerDocumentExtent())
+        assertFalse(relative(listOf(body)).needsContainerDocumentExtent())
         val direct = relative(listOf(absolute))
         assertTrue("The owner exists before any positive overflow is measured", nativeDocumentScrollNeeded(entry(direct)))
         val table = Table(emptyList(), listOf(listOf(Cell(emptyList(), header = false, colspan = 1, rowspan = 1, blocks = listOf(direct)))))
