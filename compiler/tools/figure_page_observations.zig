@@ -1502,8 +1502,11 @@ fn v11MissingWikiTableSourceAttributes(a: A, raw: []const u8) !void {
     // Bare numeric presentation hints can close an opening line without
     // contributing any class, link or element. Do not relax HTML inventories.
     var hints = std.mem.tokenizeAny(u8, attributes, " \t");
-    if (equal(hints.next() orelse "", "border=0") and equal(hints.next() orelse "", "width=100%") and
-        hints.next() == null) return;
+    const first = hints.next() orelse "";
+    const second = hints.next() orelse "";
+    if (hints.next() == null and
+        ((equal(first, "border=0") and equal(second, "width=100%")) or
+        (equal(first, "width=100%") and equal(second, "cellpadding=10")))) return;
     // TABLE is a paired HTML tag, so Tag.self_closing alone does not preserve
     // this raw slash. The census admits neither lexical self-close nor a body.
     if (std.mem.endsWith(u8, attributes, "/")) return invalid;
@@ -20178,6 +20181,9 @@ test "v11 Missing options use only the witnessed note or literal interval" {
     const a = arena.allocator();
     var ns = try namespaces.Registry.init(a, namespaces.english_test_fixture); defer ns.deinit();
     try v11MissingWikiTableSourceAttributes(a, " border=0  width=100%");
+    try v11MissingWikiTableSourceAttributes(a, "width=100% cellpadding=10");
+    try std.testing.expectError(invalid, v11MissingWikiTableSourceAttributes(a, "width=100% cellpadding=10 onclick=run"));
+    try std.testing.expectError(invalid, v11MissingWikiTableSourceAttributes(a, "width=100% cellpadding=10px"));
     try std.testing.expectError(invalid, v11MissingWikiTableSourceAttributes(a, "border=0 width=100% onclick=run"));
     const token = "[[File:Missing.jpg|thumb|Test]]";
     const reference = "<ref>\n" ++ token ++ "\n</ref>\n";

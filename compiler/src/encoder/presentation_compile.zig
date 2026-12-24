@@ -33131,6 +33131,7 @@ pub const Renderer = struct {
         return hash.finalResult();
     }
     const InlineOverlayParagraphOperation = union(enum) {
+        html_list: []const u8,
         table: struct {
             pointer: *const LiteralWikiTableOperation,
             source: MissingText,
@@ -33175,6 +33176,11 @@ pub const Renderer = struct {
                 !std.mem.eql(u8, &value.snapshot, &(NativeArticleHost.snapshot(value.source) orelse return false)) or
                 value.facts.len != value.path.current_first.len) return false;
             switch (value.operation) {
+                .html_list => |list| {
+                    if (value.path.kind != .html_list or renderer.typed_table_depth != 0 or
+                        !inlineOverlaySameSourceSlice(renderer.inline_box_root_list orelse return false, list) or
+                        renderer.wikiCellCurrentBodyRange(value.source, list) == null) return false;
+                },
                 .table => |operation| {
                     if (renderer.literal_wiki_table_operation != operation.pointer or renderer.typed_table_depth != 1 or
                         renderer.figure_implicit_list_context or renderer.table_viewport_cell_source != null) return false;
@@ -33223,6 +33229,7 @@ pub const Renderer = struct {
         if (tags.len != entries.len or entries.len != elements.len) return null;
         const snapshot = NativeArticleHost.snapshot(root.source) orelse return null;
         const operation: InlineOverlayParagraphOperation = switch (kind) {
+            .html_list => .{ .html_list = self.inline_box_root_list orelse return null },
             .wiki_table => table: {
                 const live = self.literal_wiki_table_operation orelse return null;
                 break :table .{ .table = .{ .pointer = live, .source = live.tracked,
@@ -33306,6 +33313,35 @@ pub const Renderer = struct {
     fn inlineBoxOverlayParagraphSource(self: *Renderer, element: *const table_style_profile.TextElement,
         state: NativeInlineMotionState) Error!?OwnedInlineOverlayParagraphSource
     {
+        if (self.typed_table_depth == 0 and self.inline_box_root_list != null) {
+            // Reuse the live list's complete span -> li -> ul/ol proof. Keep
+            // the authored nodes, including their CSS, in the metric query.
+            const inventory = (try self.inlineBoxListAncestorClasses(element, state)) orelse return null;
+            defer self.a.free(inventory);
+            const held = switch (state) { .proved => |value| value, else => return null };
+            var entries: [max_depth + 1]*const NativeInlineMotionDeclaration = undefined;
+            var tags: [max_depth + 1]syntax.Tag = undefined;
+            var elements: [max_depth + 1]*const table_style_profile.TextElement = undefined;
+            var cursor = held.last;
+            var current: ?*const table_style_profile.TextElement = element;
+            var count: usize = 0;
+            while (cursor) |entry| : (cursor = entry.previous) {
+                if (count == entries.len) return null;
+                const node = current orelse return null;
+                const tag = syntax.tagAt(entry.opening, 0) orelse return null;
+                if (htmlOwnAttributePresence(&tag, "id") == .unknown or
+                    !std.mem.eql(u8, node.id, (try self.semanticAttribute(tag, "id")) orelse "")) return null;
+                entries[count] = entry;
+                tags[count] = tag;
+                elements[count] = node;
+                count += 1;
+                current = node.parent;
+            }
+            if (current != null or count < 3) return null;
+            return self.inlineOverlayParagraphSourceOwned(.html_list, self.textPaintProfile() orelse return null,
+                self.native_article_host orelse return null, held.root, held.epoch,
+                tags[0..count], entries[0..count], elements[0..count]);
+        }
         if (self.typed_table_depth == 0) return self.inlineBoxOverlayParagraphBulletSource(element, state);
         return self.inlineBoxOverlayTableSource(element, state, null);
     }
@@ -54126,6 +54162,41 @@ pub const Renderer = struct {
         return sourceBoundPlainListParentIn(selected, item, parent, false, null);
     }
 
+    // A later sibling may contain a complete one-row audio table. Prove
+    // its boundary without treating the table or its cells as inline owners.
+    // Only an earlier plain item can borrow its own original source.
+    fn plainListFollowingTable(source: []const u8) bool {
+        if (std.mem.indexOfAny(u8, source, "\r\n{}") != null) return false;
+        const table = syntax.tagAt(source, 0) orelse return false;
+        if (!plainListTableOpening(table, "table")) return false;
+        const outer = syntax.matchingTag(source, table) orelse return false;
+        if (!tableNestedSourceClose(source, table.name, outer, false)) return false;
+        const row = syntax.tagAt(source, table.end) orelse return false;
+        if (!plainListTableOpening(row, "tr")) return false;
+        const pair = syntax.matchingTag(source, row) orelse return false;
+        if (pair.end != outer.inner_end or !tableNestedSourceClose(source, row.name, pair, false)) return false;
+        var at = row.end;
+        var count: usize = 0;
+        while (at < pair.inner_end) {
+            const cell = syntax.tagAt(source, at) orelse return false;
+            if (!plainListTableOpening(cell, "td")) return false;
+            const content = syntax.matchingTag(source, cell) orelse return false;
+            if (content.end > pair.inner_end or !tableNestedSourceClose(source, cell.name, content, false)) return false;
+            const body = source[cell.end..content.inner_end];
+            if (std.mem.indexOfAny(u8, body, "<>") != null or !containerPositionChildComplete(body)) return false;
+            count += 1;
+            if (count > max_html_normalization_frames) return false;
+            at = content.end;
+        }
+        const tail = source[outer.end..];
+        return count != 0 and std.mem.indexOfAny(u8, tail, "<>") == null and containerPositionChildComplete(tail);
+    }
+
+    fn plainListTableOpening(tag: syntax.Tag, name: []const u8) bool {
+        return tag.is(name) and !tag.closing and !tag.self_closing and !tag.html_pre and
+            formattingAngleAttributesBalanced(tag.attrs) and std.mem.indexOfAny(u8, tag.attrs, "<>{}[]") == null;
+    }
+
     fn sourceBoundPlainListParentIn(selected: []const u8, item: syntax.Tag,
         parent: *const table_style_profile.TextElement, native_plain_li: bool, citations: ?*const CitationPlan) bool
     {
@@ -54150,8 +54221,10 @@ pub const Renderer = struct {
             const pair = syntax.matchingTag(selected, child) orelse return false;
             if (pair.end <= at or pair.end > list_pair.inner_end) return false;
             const close = syntax.tagAt(selected, pair.inner_end) orelse return false;
-            if (!close.closing or !close.is("li") or trim(close.attrs).len != 0 or
-                !containerPositionChildCompleteIn(selected[child.end..pair.inner_end], native_plain_li, citations)) return false;
+            if (!close.closing or !close.is("li") or trim(close.attrs).len != 0) return false;
+            const body = selected[child.end..pair.inner_end];
+            if (!containerPositionChildCompleteIn(body, native_plain_li, citations) and
+                !(native_plain_li and found and plainListFollowingTable(body))) return false;
             if (child.name.ptr == item.name.ptr and child.name.len == item.name.len) found = true;
             count += 1;
             if (count > max_html_normalization_frames) return false;
@@ -142038,6 +142111,23 @@ test "native borrowed LI retains sample code bracket text pitch actions and code
             try std.testing.expectEqualSlices(u8, original, bytes);
         } else original_wire = bytes;
     }
+}
+
+test "native borrowed LI retains pitch before a complete following table" {
+    // yuewiktionary 会う p1697 r30397
+    const full = "<ul><li><span class=\"ib-brac qualifier-brac\">（</span><span class=\"ib-content qualifier-content\">[[:en:w:Tokyo dialect|東京]]</span><span class=\"ib-brac qualifier-brac\">）</span> <span lang=\"ja\" class=\"Jpan\"><span style=\"border-top:1px solid black;position:relative;padding:1px;\">あ<span style=\"position:absolute;top:0;bottom:67%;right:0%;border-right:1px solid black;\">&#8203;</span></span>う</span> <span class=\"Latn\"><samp>[áꜜù]</samp></span> ([[頭高型]] – [1])</li><li>[[Wiktionary:國際音標|國際音標]]&#32;<sup>([[wikipedia:yue:日文音系|解]])</sup>：<span class=\"IPA\">[a̠ɯ̟ᵝ]</span>[[Category:有國際音標讀音嘅日文辭條|あう]]</li><li><table class=\"audiotable\" style=\"vertical-align: top; display:inline-block; list-style:none;line-height: 1em;\"><tr><td class=\"unicode audiolink\">Audio</td><td class=\"audiofile\">[[Image:Ja-au-meet(see) or fit.ogg|noicon|175px]]</td><td class=\"audiometa\" style=\"font-size: 80%;\">([[:Image:Ja-au-meet(see) or fit.ogg|file]])</td></tr></table>[[Category:Japanese terms with audio links|あう]]</li></ul>";
+    const opening = syntax.tagAt(full, 0).?;
+    const item = syntax.tagAt(full, opening.end).?;
+    const node: table_style_profile.TextElement = .{ .tag = opening.name, .source_key = @intFromPtr(opening.name.ptr) };
+    try std.testing.expect(Renderer.sourceBoundPlainListParentIn(full, item, &node, true, null));
+    try std.testing.expect(!Renderer.sourceBoundPlainListParentIn(full, item, &node, false, null));
+    const last = syntax.tagAt(full, std.mem.indexOf(u8, full, "<li><table").?).?;
+    try std.testing.expect(!Renderer.sourceBoundPlainListParentIn(full, last, &node, true, null));
+    for ([_][]const u8{
+        "<table><tr><td>x</tr></table>", "<table><tr><td>x</td></tr>",
+        "<table><tr><td></li></td></tr></table>", "<table><tr><td>x</td></tr></table><li>",
+        "<table><tr><td>[[x</td></tr></table>", "<table><tr></tr></table>",
+    }) |body| try std.testing.expect(!Renderer.plainListFollowingTable(body));
 }
 
 test "native borrowed LI alone recognizes retained Thai list sample and literal bracket boundaries" {

@@ -14595,6 +14595,23 @@ const Builder = struct {
                 necessary = try ancestors.toOwnedSlice(self.a);
             }
         }
+        // :lang() depends on inherited language. A class in the same
+        // compound is still required, even when language is unknown.
+        const subject = trim(text[start..]);
+        if (depth == 0 and quote == 0 and std.ascii.startsWithIgnoreCase(subject, ":lang(")) {
+            if (std.mem.indexOfScalar(u8, subject, ')')) |end| {
+                const language = subject[6..end];
+                const suffix = subject[end + 1 ..];
+                if (language.len != 0 and std.mem.findNone(u8, language, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-") == null and
+                    suffix.len > 1 and suffix[0] == '.' and std.mem.findNone(u8, suffix[1..], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == null)
+                {
+                    if (try self.paintCompound(suffix, true)) |part| return .{
+                        .target = .element, .mask = 0, .own_classes = part.classes, .necessary_classes = necessary,
+                        .specificity = std.math.maxInt(u64), .unsupported = true,
+                    };
+                }
+            }
+        }
         if (try self.paintCompound(trim(text[start..]), false)) |last| {
             return .{ .target = paintTarget(last.tag), .mask = 0, .own_classes = last.classes, .own_ids = last.ids, .own_tag = last.tag, .necessary_classes = necessary, .specificity = std.math.maxInt(u64), .unsupported = true };
         }
@@ -17546,6 +17563,17 @@ test "Serbian pitch own geometry uses only authenticated selector refutations" {
     element.source_direct_parent_classes = "character-sample Jpan";
     try std.testing.expect((try profile.resolveInlineBoxSourceDiagnosedIn(a, &element, own, .{}, false, false, chain, &reason)).unresolved);
     try std.testing.expectEqual(InlineBoxSourceDiagnostic.own_geometry_unresolved, reason);
+}
+
+test "language pseudo-class requires its own table class and never proves language" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var profile = try parseAlloc(a, ":lang(ko).Hani, :lang(vi).Hani {font-family:serif}"); defer profile.deinit();
+    try std.testing.expect(!(try profile.resolveTable(a, 0, "audiotable", null, "")).unresolved);
+    try std.testing.expect((try profile.resolveTable(a, 0, "Hani", null, "")).unresolved);
+    var other = try parseAlloc(a, ":lang(ko):not(.Hani){font-family:serif}"); defer other.deinit();
+    try std.testing.expect((try other.resolveTable(a, 0, "audiotable", null, "")).unresolved);
 }
 
 test "unsupported paint selectors retain necessary ancestor classes only as nonmatch proof" {
@@ -42082,7 +42110,7 @@ pub const InlineOverlayParagraphSourceNode = struct {
     language: ?[]const u8,
 };
 
-pub const InlineOverlayParagraphSourceKind = enum { wiki_table, bullet };
+pub const InlineOverlayParagraphSourceKind = enum { wiki_table, bullet, html_list };
 
 pub const InlineOverlayParagraphSourcePath = struct {
     profile: *const Profile,
@@ -42103,6 +42131,7 @@ fn inlineOverlayParagraphSourceValid(profile: *const Profile, path: InlineOverla
     const html_count = switch (path.kind) {
         .wiki_table => if (path.current_first.len >= 4) path.current_first.len - 3 else return false,
         .bullet => path.current_first.len,
+        .html_list => if (path.current_first.len >= 3) path.current_first.len - 2 else return false,
     };
     for (path.current_first, 0..) |issued, index| {
         const node = issued.element;
@@ -42114,8 +42143,14 @@ fn inlineOverlayParagraphSourceValid(profile: *const Profile, path: InlineOverla
         if (index < html_count) {
             if (!inlineBoxKeyword(node.tag, &.{ "span", "bdi" })) return false;
         } else {
-            const tag = ([_][]const u8{ "td", "tr", "table" })[index - html_count];
-            if (!std.ascii.eqlIgnoreCase(node.tag, tag)) return false;
+            if (path.kind == .html_list) {
+                if (index == html_count) {
+                    if (!std.ascii.eqlIgnoreCase(node.tag, "li")) return false;
+                } else if (!inlineBoxKeyword(node.tag, &.{ "ul", "ol" }) or node.parent != null) return false;
+            } else {
+                const tag = ([_][]const u8{ "td", "tr", "table" })[index - html_count];
+                if (!std.ascii.eqlIgnoreCase(node.tag, tag)) return false;
+            }
         }
         if (node.observed_inline_style) |css| if (!std.mem.eql(u8, css, issued.css)) return false;
         if (index + 1 < path.current_first.len and node.parent != path.current_first[index + 1].element) return false;
@@ -42381,6 +42416,21 @@ test "native overlay paragraph proof keeps source attributes profile scope and b
     // table route. Their actual stylesheet effects remain in the same cascade.
     value.init(&profile);
     value.nodes[3].parent = null;
+    {
+        var list = value.path();
+        list.kind = .html_list;
+        list.current_first = value.issued[0..4];
+        value.nodes[2].tag = "li";
+        value.nodes[3].tag = "ul";
+        value.nodes[3].parent = null;
+        try std.testing.expect(inlineOverlayParagraphSourceValid(&profile, list));
+        value.nodes[2].tag = "div";
+        try std.testing.expect(!inlineOverlayParagraphSourceValid(&profile, list));
+        value.nodes[2].tag = "li";
+        value.nodes[3].parent = &value.nodes[4];
+        try std.testing.expect(!inlineOverlayParagraphSourceValid(&profile, list));
+        value.init(&profile);
+    }
     var bullet = value.path(); bullet.kind = .bullet; bullet.current_first = value.issued[0..4];
     const plain_bullet = (try profile.resolveInlineBoxOverlayTextFromSourceIn(a, .{}, T.font, bullet)) orelse return error.TestUnexpectedResult;
     try std.testing.expect(plain_bullet.line_height == null and plain_bullet.text_align == .start);
