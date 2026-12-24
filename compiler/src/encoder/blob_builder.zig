@@ -8805,8 +8805,11 @@ fn processMain(
             if (language.code.len != 0) break :root &.{};
             const sizing = codes.figure_sizing orelse break :root &.{};
             const selected_table = if (sizing.table_containing_direction) |table|
-                table.root_only and !table.root_language_only and table.source.ptr == source_raw.ptr and
-                    table.source.len == source_raw.len else false;
+                // A direct root-language proof also needs the complete page
+                // projection. It grants no table or language-owner authority.
+                ((table.root_only and !table.root_language_only) or
+                    (table.root_language_only and table.source_root_language != null)) and
+                    table.source.ptr == source_raw.ptr and table.source.len == source_raw.len else false;
             const selected_figure = if (numbered.source_element_projection) |issued|
                 issued.whole_figure_before_language_tail else false;
             if (!selected_table and !selected_figure) break :root &.{};
@@ -23308,6 +23311,47 @@ test "alias Figure context transport preserves absent wrong-file and wrong-names
         var report: presentation_document.Fallbacks = .{};
         try std.testing.expectError(error.UncompiledPresentation, compileAlias(a, codes, F.record, F.tail, null, &report, null, null));
     }
+}
+
+test "unclassified whole page preserves direct root language for linked thumbnail without assigning a language" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const media = @import("presentation_compile.zig");
+    const F = struct {
+        fn observe(_: ?*const anyopaque, _: std.mem.Allocator, _: []const u8, _: usize) std.mem.Allocator.Error!?media.TableContainingDirectionObservation {
+            return null;
+        }
+        fn compile(allocator: std.mem.Allocator, codes: LanguageCodes, source: []const u8) !PreparedPage {
+            var page: PreparedPage = .{ .ns = .{ .id = 0, .kind = .language }, .title = "cosaan" };
+            try processMain(allocator, .{ .prepared = &page }, codes, page.title, source, source, null,
+                &page.stats, &page.fallbacks, null, null, false);
+            return page;
+        }
+    };
+    var ns = try @import("namespace_registry").Registry.init(a, ControlledFigureFixture.namespace_bytes);
+    defer ns.deinit();
+    var styles = try @import("table_style_profile.zig").parseForTargetAlloc(a, "", .screen);
+    defer styles.deinit();
+    const fixture: ControlledFigureFixture = .{ .file = "Octobass-Paris-2016.png", .width = 275 };
+    const source = "== wolof ==\n# cosaan\n\n[[File:Octobass-Paris-2016.png|thumb|[[cosaan contrabaxu]]]]\n";
+    var codes = TestLanguages.codes();
+    codes.namespace_catalog = &ns;
+    codes.table_styles = &styles;
+    codes.figure_sizing = fixture.source(&ns);
+    const expected = try F.compile(a, codes, source);
+    const proof = (try media.SourceRootLanguageProof.bind(a, source, ns.source_sha256, "cosaan", "wo", &styles)).?;
+    codes.figure_sizing.?.table_containing_direction = .{ .source = source, .root_language_only = true,
+        .source_root_language = proof, .context = null, .observe = F.observe };
+    const actual = try F.compile(a, codes, source);
+    try std.testing.expectEqual(@as(usize, 1), actual.records.items.len);
+    const record = actual.records.items[0];
+    try std.testing.expectEqualStrings("Unclassified", record.key);
+    try std.testing.expectEqualStrings("", record.language_code);
+    try std.testing.expectEqualSlices(u8, expected.records.items[0].payload, record.payload);
+    const decoded = try blobs.presentation_codec.decodeAlloc(a, record.payload, actual.title, .language, .{ .heading = record.key, .code = "" });
+    try std.testing.expectEqualSlices(u8, record.payload, try blobs.presentation_codec.encodeAlloc(a, decoded));
+    try std.testing.expectError(error.UncompiledPresentation, F.compile(a, codes, try a.dupe(u8, source)));
 }
 
 test "unpaired unresolved owner whole page transports Figure authority without borrowing a language" {

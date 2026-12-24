@@ -8685,7 +8685,10 @@ fn originalOptions(a: A, ns: *const namespaces.Registry, registry: ?*const sizin
                     at = scan.cursor;
                     continue;
                 }
-                if (token.literal_tail or token.rejected_external_opener) return invalid;
+                // The renderer treats a rejected external opener as a single
+                // literal bracket. Continue counting links after that byte.
+                if (token.literal_tail or (token.rejected_external_opener and
+                    (scan.cursor != at + 1 or !equal(token.text, "[") or std.mem.startsWith(u8, source[at..], "[[")))) return invalid;
             }
         }
         at += 1;
@@ -9884,6 +9887,15 @@ test "supplied Figure Book source occurrence cannot borrow a protected attribute
     const token = try std.fmt.allocPrint(a, "[[{s}|thumb|upright|caption]]", .{occurrence.canonical_file});
     occurrence.start = 0; occurrence.end = token.len;
     try std.testing.expectEqualStrings("thumb|upright|caption", try originalOptions(a, &ns, null, token, occurrence));
+    // An unfinished external link on a previous line is literal. Its
+    // opening bracket must not hide a later, independently observed file.
+    const prefix = "[https://example.test/search? \n";
+    const separated = try std.mem.concat(a, u8, &.{ prefix, token });
+    occurrence.start = prefix.len;
+    occurrence.end = separated.len;
+    try std.testing.expectEqualStrings("thumb|upright|caption", try originalOptions(a, &ns, null, separated, occurrence));
+    const repeated = try std.mem.concat(a, u8, &.{ separated, "\n", token });
+    try std.testing.expectError(error.InvalidFigurePageObservations, originalOptions(a, &ns, null, repeated, occurrence));
     for ([_][2][]const u8{
         .{ "<nowiki>", "</nowiki>" }, .{ "<!--", "-->" }, .{ "<span title=\"", "\"></span>" },
         .{ "[[Article|", "]]" }, .{ "[https://example.test/ ", "]" }, .{ "{{Template|", "}}" },
