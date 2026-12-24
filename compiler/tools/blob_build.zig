@@ -5500,7 +5500,11 @@ const ExpansionPool = struct {
             for (slots) |*slot| slot.arena.deinit();
         }
         for (slots) |*slot| {
-            slot.thread = try std.Thread.spawn(.{}, ExpansionSlot.threadMain, .{slot});
+            // The worker also compiles presentation. On x86_64 ReleaseFast,
+            // nested table bodies retain ~748 KiB per level before inline
+            // rendering. The 16 MiB thread default runs out before the depth
+            // guards. Reserve headroom for both bounded recursion paths.
+            slot.thread = try std.Thread.spawn(.{ .stack_size = 96 * 1024 * 1024 }, ExpansionSlot.threadMain, .{slot});
             spawned += 1;
         }
         return .{ .io = io, .allocator = allocator, .completion = completion, .slots = slots };
