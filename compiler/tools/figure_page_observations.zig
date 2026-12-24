@@ -11297,6 +11297,11 @@ fn observedOuterContextForMissing(a: A, ns: *const namespaces.Registry, page: Ra
         "MediaWiki 1.48.0-wmf.4"
     else if (equal(outer.profile, "mediawiki-vector-2022-1.48.0-wmf.6"))
         "MediaWiki 1.48.0-wmf.6"
+    else if (equal(outer.profile, "mediawiki-vector-2022-1.48.0-wmf.9") and
+        missing_direction == null and outer.selected_body == null and outer.current_identity == null and
+        page.request.len != 0 and page.page_styles != null and
+        page.missing_head_context == null and page.authored_head_context == null)
+        "MediaWiki 1.48.0-wmf.9"
     else if (suppliedScreen(page)) screen: {
         _ = (try verifiedThemePreferenceSeed(a, ns, page, false)) orelse return invalid;
         _ = (try verifiedThemePreferenceSeed(a, ns, page, true)) orelse return invalid;
@@ -36504,6 +36509,31 @@ test "explicit WMF6 outer ancestry preserves the authentic supplied ZH body" {
     try std.testing.expectEqualStrings("ltr", root.get("dir").?);
     // An ancestry census does not grant computed paint or a selector match.
     try std.testing.expect(digestMatches(supplied.html, "ef343073770fcb9dbc7dd04ed6c452adae1e440fccbbe25110f54e24bc46cfbb"));
+}
+
+test "WMF9 outer ancestry requires matching supplied head and oldid without body selection" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, @embedFile("testdata/zh-magal/namespace-registry.tsv"));
+    defer ns.deinit();
+    const doc = try Wmf6OuterTesting.document(a);
+    const original = doc.pages[0];
+    const before = "MediaWiki 1.48.0-wmf.6";
+    const after = "MediaWiki 1.48.0-wmf.9";
+    // Synthetic validator input with both response descriptors recomputed.
+    var page = try ViPageServedTesting.changedResponse(a, original, "headhtml", before, after);
+    var outer = try OuterContextTesting.replaced(a, original.outer_context.?, before, after);
+    outer.profile = "mediawiki-vector-2022-1.48.0-wmf.9";
+    page.outer_context = outer;
+    const supplied = try responseSource(a, &ns, page);
+    const scope = try observedTextClassScope(a, &ns, supplied.html);
+    _ = try observedOuterContext(a, &ns, page, outer, scope);
+    try std.testing.expectError(invalid, observedOuterContext(a, &ns, original, outer, scope));
+    try std.testing.expectError(invalid, observedOuterContextForMissing(a, &ns, page, outer, scope, .ltr));
+    outer.selected_body = .full_get_root;
+    page.outer_context = outer;
+    try std.testing.expectError(invalid, observedOuterContext(a, &ns, page, outer, scope));
 }
 
 test "explicit WMF6 Book retains the complete unchanged authentic ZH snapshot" {

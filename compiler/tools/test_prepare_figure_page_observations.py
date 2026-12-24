@@ -838,6 +838,26 @@ class Wmf6OuterContextContract(unittest.TestCase):
         self.assertEqual(observed.digest(page['response'].encode()),
                          'ec2685fd714adefe8af8090d0b13dcca0cddb078dcc5ccd7af70e59d6c074f05')
 
+    def test_wmf9_requires_matching_supplied_head_and_oldid_without_body_selection(self):
+        doc, namespace, defaults = self.actual()
+        page = doc['pages'][0]
+        outer = page['outer_context']
+        outer['profile'] = 'mediawiki-vector-2022-1.48.0-wmf.9'
+        # Controlled mutations exercise the generator join, not remote evidence.
+        for record in (outer, page):
+            with self.assertRaises(ValueError):
+                self.validate(doc, namespace, defaults)
+            record['response'] = record['response'].replace('MediaWiki 1.48.0-wmf.6', 'MediaWiki 1.48.0-wmf.9')
+            body = record['response'].encode()
+            receipt = observed.decode(record['receipt'])
+            descriptor = receipt['response'] if record is page else receipt['sources'][0]
+            descriptor.update(bytes=len(body), sha256=observed.digest(body))
+            record['receipt'] = observed.encoded(receipt).decode()
+        self.assertEqual(self.validate(doc, namespace, defaults), doc)
+        outer['selected_body'] = 'full_get_root'
+        with self.assertRaises(ValueError):
+            self.validate(doc, namespace, defaults)
+
     def test_wmf6_refuses_unknown_or_mismatched_profiles_and_transport(self):
         doc, namespace, defaults = self.actual()
         for profile in ('mediawiki-vector-2022-1.48.0-wmf.7',

@@ -1028,6 +1028,14 @@ def validate_outer_context(value, page, wiki, parsed, *, literal_region=False):
         _, selected = current_get_literal_view(page, wiki)
         return selected
     generator = OUTER_CONTEXT_GENERATORS.get(value.get('profile')) if isinstance(value, dict) and isinstance(value.get('profile'), str) else None
+    # Only the supplied parse paired with an oldid GET. No selected body,
+    # second head request, or independent current-page identity.
+    if (not literal_region and isinstance(value, dict) and
+            value.get('profile') == 'mediawiki-vector-2022-1.48.0-wmf.9' and
+            set(value) == {'profile', 'receipt', 'response'} and
+            page.get('request') and page.get('page_styles') is not None and
+            page.get('missing_head_context') is None and page.get('authored_head_context') is None):
+        generator = 'MediaWiki 1.48.0-wmf.9'
     sd_ready = not literal_region and isinstance(value, dict) and selected_sd_ready_outer(wiki, page, value)
     if sd_ready:
         generator = 'MediaWiki 1.48.0-wmf.6'
