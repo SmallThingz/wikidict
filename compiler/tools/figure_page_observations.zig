@@ -1583,6 +1583,21 @@ const missing_category_switch = "__NOEDITSECTION__";
 // After the last Missing operation, a category line can carry the explicit
 // edit control. Native behavior matching remains required at page selection.
 fn missingCategorySwitches(a: A, source: []const u8, after: usize, behavior: ?*const namespaces.behavior_switches.Registry) !bool {
+    // A single leading category can also carry the switch at the end
+    // of its line. No sort key, link syntax or subsequent control is hidden.
+    const prefix = "[[Category:";
+    if (std.mem.startsWith(u8, source, prefix)) {
+        const end = std.mem.indexOfScalar(u8, source, '\n') orelse return false;
+        const suffix = "]]" ++ missing_category_switch;
+        if (end > prefix.len + suffix.len and end < after and std.mem.endsWith(u8, source[0..end], suffix)) {
+            const name = source[prefix.len .. end - suffix.len];
+            if (std.mem.trim(u8, name, " ").len != name.len or std.mem.indexOf(u8, source[end..], "__") != null)
+                return false;
+            for (name) |byte| if (!std.ascii.isAlphabetic(byte) and byte != ' ') return false;
+            if (behavior) |registry| if (try registry.matchAt(a, source, end - missing_category_switch.len) != end) return false;
+            return true;
+        }
+    }
     var at: usize = 0;
     var count: usize = 0;
     while (std.mem.indexOfPos(u8, source, at, "__")) |start| {
@@ -1803,7 +1818,20 @@ fn figureStyleFlowSourceProofsWithNative(a: A, ns: *const namespaces.Registry, s
         if (std.mem.startsWith(u8, source[at..], "[[") or std.mem.startsWith(u8, source[at..], "[http://") or std.mem.startsWith(u8, source[at..], "[https://")) {
             var iterator: encoder.document_ir.InlineIterator = .{ .input = source, .cursor = at, .renderer_boundaries = true };
             const node = iterator.next() orelse return invalid;
-            if ((node.kind != .link and node.kind != .external_link) or node.link_label_restored_close or iterator.cursor <= at) return invalid;
+            if ((node.kind != .link and node.kind != .external_link) or iterator.cursor <= at) return invalid;
+            if (node.link_label_restored_close) {
+                // A bracketed phonetic transcription returns one closing byte
+                // to its label. Only a complete later text link can use it.
+                if (!v11_missing_caption or proofs.len != 1 or at <= proofs[0].range.end or
+                    node.kind != .link or !node.link_has_pipe or node.text.len <= 4 or
+                    !std.mem.startsWith(u8, node.text, "[/") or !std.mem.endsWith(u8, node.text, "/]") or
+                    std.mem.indexOfAny(u8, node.text[2 .. node.text.len - 2], "[]<>|&{}'\r\n_") != null or
+                    std.mem.indexOfAny(u8, node.target, "[]<>|&{}'\r\n_") != null or
+                    node.target.ptr != source[at + 2 ..].ptr or node.text.ptr != node.target.ptr + node.target.len + 1 or
+                    node.text.ptr + node.text.len + 2 != source[iterator.cursor..].ptr or
+                    (try compiler.figureObservationFileTargetAlloc(a, node.target, .{ .namespace_catalog = ns })) != null) return invalid;
+                complete_missing_figures = false;
+            }
             // Whole link labels are skipped here, not a behavior-control domain.
             if (ready_native != null and std.mem.indexOf(u8, source[at..iterator.cursor], "__") != null) return invalid;
             if (std.mem.indexOfAny(u8, source[at..iterator.cursor], "\r\n") != null) {
@@ -20129,6 +20157,18 @@ test "v11 Missing census binds table delimiters numeric headers and literal cate
     }) |raw| try std.testing.expectError(invalid, missingStyleSourceAttributesIn(a, syntax.tagAt(raw, 0).?, true));
 }
 
+test "v11 Missing keeps exact standalone switches separate from restored phonetic labels" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, namespaces.english_test_fixture); defer ns.deinit();
+    const token = "[[File:Absent.jpg|200px|thumb|Caption]]";
+    const range = [_]FigureStyleRange{.{ .start = 0, .end = token.len, .media_kind = .missing }};
+    const ok = try figureStyleFlowSourceProofsIn(a, &ns, token ++ "\n[[Wiktionary:IPA|[/ abc /]]]", &range, false, true);
+    try std.testing.expect(!ok[0].complete_missing_figure_source);
+    for ([_][]const u8{ "\n[[File:B.jpg|[/ abc /]]]", "\n[[IPA|[/ <br> /]]]", "\n[[IPA|[abc]]]" }) |bad|
+        try std.testing.expectError(invalid, figureStyleFlowSourceProofsIn(a, &ns, try std.mem.concat(a, u8, &.{ token, bad }), &range, false, true));
+}
+
 test "v11 Missing keeps exact standalone switches pending registry validation" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
     const a = arena.allocator();
@@ -20138,6 +20178,13 @@ test "v11 Missing keeps exact standalone switches pending registry validation" {
     const range = [_]FigureStyleRange{.{ .start = missing_switch_line.len, .end = source.len, .media_kind = .missing }};
     const proofs = try figureStyleFlowSourceProofsIn(a, &ns, source, &range, false, true);
     try std.testing.expect(proofs[0].v11_switch_line and !proofs[0].complete_missing_figure_source);
+    const heading = "[[Category:Local terms]]__NOEDITSECTION__\n";
+    const first_range = [_]FigureStyleRange{.{ .start = heading.len, .end = heading.len + token.len, .media_kind = .missing }};
+    const first = try figureStyleFlowSourceProofsIn(a, &ns, heading ++ token, &first_range, false, true);
+    try std.testing.expect(first[0].v11_category_switches and !first[0].complete_missing_figure_source);
+    for ([_][]const u8{ "[[Category:A|B]]__NOEDITSECTION__\n", "[[Category:A]]__UNKNOWN__\n",
+        "[[Category:A]]__NOEDITSECTION__ text\n", heading ++ "__NOTOC__\n" }) |bad|
+        try std.testing.expect(!try missingCategorySwitches(a, bad, bad.len, null));
     const sized = "[[File:Absent.jpg|thumb|right|300px]]";
     const categories = "\n__NOEDITSECTION__[[Category:Listed]]\n__NOEDITSECTION__[[Category:Second]]";
     const sized_range = [_]FigureStyleRange{.{ .start = 0, .end = sized.len, .media_kind = .missing }};
