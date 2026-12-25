@@ -13280,7 +13280,7 @@ const Builder = struct {
         };
         var result: ContainerSelector = .{ .fallback = fallback, .necessary_chain = necessary, .specificity = std.math.maxInt(u64), .uncertain = true,
             .control_pseudo_host = try self.figureControlPseudo(raw),
-            .terminal_positive_target = necessary.len != 0 and std.ascii.endsWithIgnoreCase(trim(raw), ":target") };
+            .terminal_positive_target = necessary.len != 0 and terminalTargetRequired(trim(raw)) };
         // Parsing this extra factual shape does not alter any global caller.
         const text = trim(raw);
         if (std.ascii.endsWithIgnoreCase(text, ":last-child")) adjacent: {
@@ -13313,6 +13313,13 @@ const Builder = struct {
             }
         }
         return result;
+    }
+    // Generated before/after content requires the originating element itself
+    // to be the fragment target. A target on an ancestor is unrelated.
+    fn terminalTargetRequired(text: []const u8) bool {
+        inline for (.{ ":target", ":target:before", ":target::before", ":target:after", ":target::after" }) |suffix|
+            if (std.ascii.endsWithIgnoreCase(text, suffix)) return true;
+        return false;
     }
     // Keep positive compound facts around an unsupported attribute value or
     // generated-content suffix. This chain can only disprove the old fallback.
@@ -49884,5 +49891,26 @@ test "HSB combined Figure profile refutes button selectors for observed ordinary
             const style = try profile.resolveFigure(a, &anchor, 1, false);
             try std.testing.expectEqual(role != .absent, style.unresolved);
         }
+    }
+}
+
+test "fragment target pseudo content needs its own target even in a child selector" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const own = "font-size:0.95em;color:var(--color-notice,#404244);position:relative";
+    for ([_][]const u8{ "h2 > span:target:before", "h2 > span:target::after", "h2:target > span:before" }, 0..) |selector, index| {
+        const css = try std.mem.concat(a, u8, &.{ selector, "{content:'>';color:darkgray}" });
+        var profile = try parseForTargetAlloc(a, css, .screen);
+        defer profile.deinit();
+        const parent: TextElement = .{ .tag = "h2" };
+        var element: TextElement = .{ .tag = "span", .parent = &parent };
+        const chain = &[_][]const u8{ own, "" };
+        var reason: InlineBoxSourceDiagnostic = .none;
+        const unknown = try profile.resolveInlineBoxSourceDiagnosedIn(a, &element, own, .{}, false, false, chain, &reason);
+        try std.testing.expect(unknown.unresolved);
+        element.source_fragment_target_absent = true;
+        const resolved = try profile.resolveInlineBoxSourceDiagnosedIn(a, &element, own, .{}, false, false, chain, &reason);
+        try std.testing.expectEqual(index == 2, resolved.unresolved);
     }
 }

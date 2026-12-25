@@ -13843,11 +13843,19 @@ pub const Renderer = struct {
         const tracked = self.inline_missing orelse return;
         const opening = localTrackedTagOpening(tracked, tag) orelse return;
         if (!noLiParentSourceRange(tracked, opening)) return;
-        const original_opening = self.wikiCellCurrentBodyRange(root.source, opening) orelse return;
+        const direct = self.wikiCellCurrentBodyRange(root.source, opening);
+        const original_opening = direct orelse self.nativeOriginalCopiedRange(root.source, opening) orelse return;
+        if (direct == null and (!std.mem.eql(u8, opening, original_opening) or !noLiParentSourceRange(root.source, original_opening))) return;
         const source = root.source.bytes;
         const at = @intFromPtr(original_opening.ptr) - @intFromPtr(source.ptr);
         const original = syntax.tagAt(source, at) orelse return;
         if (!original.is("span") or original.closing or original.self_closing or original.end != at + original_opening.len) return;
+        // The copied opening proves its own id absence, never the topology
+        // of the quote-normalized ancestors or neighbouring elements.
+        if (direct == null) {
+            element.source_fragment_target_absent = htmlOwnAttributePresence(&original, "id") == .absent;
+            return;
+        }
         // The tracked original is an HTML SPAN, including inside a link label.
         // Its own selector subject cannot be a hyperlink.
         element.source_nonlink_element = true;
