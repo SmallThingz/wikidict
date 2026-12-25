@@ -238,7 +238,10 @@ SW_1926_SOURCE_PROFILE = 'cldr-71d6-sw-en-core1926-v1'
 SW_1926_NAMESPACE_SHA256 = '4492e2dfe05a13eab3be6b748b951d0e38fe7a776295f95de6f46a4c6cabc5db'
 BLK_1926_SOURCE_PROFILE = 'cldr-71d6-blk-my-en-core1926-v1'
 BLK_1926_NAMESPACE_SHA256 = '997a5fc74c7a99a45e7cdfc7d00c5d568bad35c3a672fdc694c3c3779bbf287b'
+CA_1926_SOURCE_PROFILE = 'cldr-71d6-ca-en-core1926-v1'
+CA_1926_NAMESPACE_SHA256 = '499f0af11287f3b4bd4bae94d171bad22118d45ea069cd43c1743cd5b76b8483'
 CORE_1926_EDITIONS = {BLK_1926_SOURCE_PROFILE: ('blkwiktionary', 'blk', BLK_1926_NAMESPACE_SHA256),
+                      CA_1926_SOURCE_PROFILE: ('cawiktionary', 'ca', CA_1926_NAMESPACE_SHA256),
                       SW_1926_SOURCE_PROFILE: ('swwiktionary', 'sw', SW_1926_NAMESPACE_SHA256),
                       VEC_SOURCE_PROFILE: ('vecwiktionary', 'vec', VEC_NAMESPACE_SHA256),
                       FJ_1926_SOURCE_PROFILE: ('fjwiktionary', 'fj', FJ_1926_NAMESPACE_SHA256)}
@@ -247,12 +250,15 @@ DEPLOYED_EXTENSION_PROFILES = (*GD_CHR_PROFILES, GV_SOURCE_PROFILE, *CORE_1926_E
 
 def explicit_source_profile(profile):
     if profile in CORE_1926_EDITIONS:
-        if profile == SW_1926_SOURCE_PROFILE:
-            return (VEC_CORE, ['sw'], VEC_CLDR_COMMIT, ('en', 'sw'),
-                    {**VEC_SOURCE_PINS, 'cldr-sw.json': '5e2c7b2de1ab35431e62ad32aed5bfef4d7a151f516645cb613d135ed2b3656f'},
+        if profile in (SW_1926_SOURCE_PROFILE, CA_1926_SOURCE_PROFILE):
+            locale = CORE_1926_EDITIONS[profile][1]
+            pins = {'sw': '5e2c7b2de1ab35431e62ad32aed5bfef4d7a151f516645cb613d135ed2b3656f'} if locale == 'sw' else {
+                'ca': '8227a6185dc87f99224fa65e71aee45c729e37c62df5528a0b95c93790ea44f8',
+                'oc': '7133c53f4586fe399d179fe45ab37b4271d0de1143c5a806cb2023f67c3c2916'}
+            return (VEC_CORE, [locale], VEC_CLDR_COMMIT, ('en', *pins),
+                    {**VEC_SOURCE_PINS, **{f'cldr-{code}.json': digest for code, digest in pins.items()}},
                     {**ENGLISH_SOURCE_PATHS, 'cldr-commit.json': None,
-                     'cldr-it.json': 'i18n/LanguageNames/it.json', 'cldr-vec.json': 'i18n/LanguageNames/vec.json',
-                     'cldr-sw.json': 'i18n/LanguageNames/sw.json'})
+                     **{f'cldr-{code}.json': f'i18n/LanguageNames/{code}.json' for code in ('it', 'vec', *pins)}})
         if profile == BLK_1926_SOURCE_PROFILE:
             return (VEC_CORE, ['blk'], VEC_CLDR_COMMIT, ('en', 'my'),
                     {**VEC_SOURCE_PINS, 'cldr-my.json': '862cc549deaa33739cda4e009c1c54838291525ed53064d48d5139a6246ff623'},
