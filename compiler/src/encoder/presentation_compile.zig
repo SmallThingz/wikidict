@@ -14123,10 +14123,13 @@ pub const Renderer = struct {
             element.alternative_ancestry == null and std.ascii.eqlIgnoreCase(element.tag, "span"))
             self.ordinaryBulletBoxClasses(style.native_inline_motion) else null;
         const static_list = profile != null and static_decoration and self.static_list_item != null;
+        const static_example = profile != null and self.static_example_line != null and tag.is("span") and authored_query.source_inline_box_ancestor_classes == null;
         const established_classes = if (bullet_classes) |classes|
             try self.staticInlineAncestorClasses(element, style.native_inline_motion, &authored_query, classes)
         else if (static_list)
             try self.staticInlineAncestorClasses(element, style.native_inline_motion, &authored_query, null)
+        else if (static_example)
+            try self.exampleBoxClasses(&authored_query, tag, style.native_inline_motion)
         else if (profile != null and authored_query.complete_ancestor_classes == null and
             authored_query.source_inline_box_ancestor_classes == null) local: {
             if (self.inline_box_root_list != null) break :local try self.inlineBoxListAncestorClasses(element, style.native_inline_motion);
@@ -14153,7 +14156,7 @@ pub const Renderer = struct {
             // A list item can have proved local ancestry even when an unrelated
             // earlier item contributes classes to the whole-page inventory.
             // Keep both proofs for the same declaring SPAN, as for static frames.
-            else if ((static_list or prior_span_classes != null or authored_query.complete_ancestor_classes == null) and
+            else if ((static_list or static_example or prior_span_classes != null or authored_query.complete_ancestor_classes == null) and
                 authored_query.source_inline_box_ancestor_classes == null)
                 authored_query.source_inline_box_ancestor_classes = classes;
             if (self.inline_box_root_list != null and authored_query.source_direct_parent_classes == null)
@@ -15015,9 +15018,40 @@ pub const Renderer = struct {
         return font;
     }
 
+    fn exampleBoxClasses(self: *Renderer, query: *table_style_profile.TextElement, tag: syntax.Tag, state: NativeInlineMotionState) Error!?[]const u8 {
+        const op = self.static_example_line orelse return null;
+        const held = switch (state) { .proved => |proof| proof, else => return null };
+        const declaration = held.last orelse return null;
+        if (!wikiClassContains(op.body, declaration.opening)) return null;
+        const tail = op.body[@intFromPtr(declaration.opening.ptr) - @intFromPtr(op.body.ptr)..];
+        const opening = syntax.tagAt(tail, 0) orelse return null;
+        const pair = syntax.matchingTag(tail, opening) orelse return null;
+        return self.examplePaintClasses(query, tag, tail[0..pair.end], declaration.source, state);
+    }
+
+    fn authoredExamplePaintPrefix(bytes: []const u8) bool {
+        if (paintExamplePrefix(bytes)) return true;
+        // Encoded spaces can separate adjacent colour samples. Only closed,
+        // text-only siblings can precede the current source declaration.
+        if (bytes.len > 16 * 1024) return false;
+        var rest = bytes;
+        while (starts(rest, "&#32;")) {
+            rest = rest[5..];
+            if (rest.len == 0) return true;
+            const tag = syntax.tagAt(rest, 0) orelse return false;
+            if (!tag.is("span") or tag.closing or tag.self_closing or
+                !htmlNestedAttributes(tag.attrs, &.{ "style", "title", "alt" })) return false;
+            const pair = syntax.matchingTag(rest, tag) orelse return false;
+            if (!tableNestedSourceClose(rest, tag.name, pair, false) or
+                !paintExamplePrefix(rest[tag.end..pair.inner_end])) return false;
+            rest = rest[pair.end..];
+        }
+        return false;
+    }
+
     fn paintExampleCandidate(body: []const u8) bool {
         const at = std.mem.indexOfScalar(u8, body, '<') orelse return false;
-        if (!paintExamplePrefix(body[0..at])) return false;
+        if (!authoredExamplePaintPrefix(body[0..at])) return false;
         const tag = syntax.tagAt(body, at) orelse return false;
         return !tag.closing and !tag.self_closing and tag.is("span") and table_style_profile.staticInlineOwnerCandidate(body);
     }
@@ -15113,7 +15147,7 @@ pub const Renderer = struct {
             self.staticListQuoteOriginal(operation, tracked, token, true) orelse return null;
         const opening = self.wikiCellCurrentBodyRange(root, declaration.opening) orelse
             self.staticListQuoteOriginal(operation, declaration.source, declaration.opening, true) orelse return null;
-        if (!wikiClassContains(operation.body, original) or !paintExamplePrefix(operation.body[0 .. @intFromPtr(original.ptr) - @intFromPtr(operation.body.ptr)]) or opening.ptr != original.ptr or
+        if (!wikiClassContains(operation.body, original) or !authoredExamplePaintPrefix(operation.body[0 .. @intFromPtr(original.ptr) - @intFromPtr(operation.body.ptr)]) or opening.ptr != original.ptr or
             !std.mem.eql(u8, opening, declaration.opening) or !std.mem.eql(u8, token, original)) return null;
         const authored = syntax.tagAt(original, 0) orelse return null;
         const paired = syntax.matchingTag(original, authored) orelse return null;
@@ -15164,7 +15198,7 @@ pub const Renderer = struct {
                         !htmlNestedAttributes(font.attrs, &.{"size"}) or font.attr("size") == null) return null;
                     definition = definition[font.end..];
                 }
-                if (std.mem.indexOfAny(u8, definition, "<>{}'") != null or !staticNumberedClosedSiblings(definition, false)) return null;
+                if (std.mem.indexOfAny(u8, definition, "<>{}") != null or !staticNumberedClosedSiblings(definition, false)) return null;
                 var classes: std.ArrayList(u8) = .empty;
                 defer classes.deinit(self.a);
                 try classes.appendSlice(self.a, native_source_root_class_tokens);
@@ -57854,6 +57888,18 @@ test "dotted inline label retains upright owner italic child help cursor and nei
     defer profile.deinit();
     var positioned: Renderer = .{ .a = a, .context = .{ .table_styles = &profile, .text_paint_styles = &profile } };
     try std.testing.expectError(error.UncompiledPresentation, positioned.renderBody(annotation));
+}
+
+test "example paint binds encoded spaces only after closed literal siblings" {
+    const prefix = Renderer.authoredExamplePaintPrefix;
+    const sample = "&#32;<span style=\"background-color:red\" title=\"red\" alt=\"RGB\">#FF0000</span>";
+    try std.testing.expect(prefix("&#32;"));
+    try std.testing.expect(prefix(sample ++ sample ++ "&#32;"));
+    try std.testing.expect(!prefix(sample ++ "&#10;"));
+    try std.testing.expect(!prefix("&#32;<span>red&#32;"));
+    try std.testing.expect(!prefix("&#32;<span><i>red</i></span>&#32;"));
+    try std.testing.expect(!prefix("&#32;<span>''red</span>&#32;"));
+    try std.testing.expect(!prefix("&#32;<span dir=\"rtl\">red</span>&#32;"));
 }
 
 test "standalone example paint requires a complete authored paragraph" {
