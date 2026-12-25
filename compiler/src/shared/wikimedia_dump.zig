@@ -554,6 +554,10 @@ fn confirmedRevisionText(page: *const PageView, rev: []const u8, tag: []const u8
         .{ .ns = "10", .id = "4201", .revision = "8294", .reported = 89, .length = 95,
             .revision_hash = 0xfd80f77aceeebcf77d27b0a016aeef606a36a981,
             .text_hash = "108e356b53788b287d05774eda5c6cd85c31344dbb29096e79fad9042e66f225" },
+        // lt.wiktionary.org/w/api.php?action=query&prop=revisions&revids=2505
+        .{ .ns = "10", .id = "598", .revision = "2505", .reported = 1697, .length = 1677,
+            .revision_hash = 0x0e484a8aaf6b96853b693b10cb94b1f376c717f8,
+            .text_hash = "4b3c2a1b7a0a191920527b071f91868c7cda49b3f5a289dd62c46f843652739d" },
     };
     for (receipts) |row| {
         if (size != row.reported or decoded != row.length or expected != row.revision_hash or
@@ -565,20 +569,28 @@ fn confirmedRevisionText(page: *const PageView, rev: []const u8, tag: []const u8
         const hex = std.fmt.bytesToHex(normalized.finalResult(), .lower);
         return std.mem.eql(u8, &hex, row.text_hash);
     }
-    if (@max(decoded, size) - @min(decoded, size) != 1) return false;
+    // Turkish user-talk exports can overstate the decoded size by two
+    // bytes. Both hashes must still match the exact decoded revision.
+    const ns = page.ns_raw orelse return false;
+    const talk_overcount = size > decoded and size - decoded == 2 and std.mem.eql(u8, ns, "3");
+    if (!talk_overcount and @max(decoded, size) - @min(decoded, size) != 1) return false;
     var hash = std.crypto.hash.Sha1.init(.{});
     _ = try scanXmlText(stored, &hash);
     const actual = hash.finalResult();
     if (std.mem.readInt(u160, &actual, .big) == expected) return true;
 
-    // Some namespace-initialization redirects (e.g. as revision 3034)
-    // bind both hashes and the nominal length to the line before its LF.
-    // Require exactly that export shape. Never strip the LF from the page.
-    if (page.redirect_raw == null or !std.mem.eql(u8, page.ns_raw orelse return false, "8") or
-        stored.len - 1 != size or !std.mem.startsWith(u8, stored, "#REDIRECT [[Template:") or
-        !std.mem.endsWith(u8, stored, "]]\n")) return false;
+    // Some legacy redirects bind both hashes and the nominal length
+    // to the line before its LF. Preserve the exported newline.
+    const redirect = page.redirect_raw orelse return false;
+    const prefix = "#REDIRECT [[";
+    if (stored.len <= prefix.len + 3 or stored.len - 1 != size or
+        !std.mem.startsWith(u8, stored, prefix) or !std.mem.endsWith(u8, stored, "]]\n")) return false;
     const line = stored[0 .. stored.len - 1];
     if (std.mem.indexOfAny(u8, line, "&\r\n") != null) return false;
+    const target = line[prefix.len .. line.len - 2];
+    if (std.mem.eql(u8, ns, "0")) {
+        if (!std.mem.eql(u8, redirect, target) or std.mem.indexOfAny(u8, target, "[]|#<>") != null) return false;
+    } else if (!std.mem.eql(u8, ns, "8") or !std.mem.startsWith(u8, target, "Template:")) return false;
     var digest: [20]u8 = undefined;
     std.crypto.hash.Sha1.hash(line, &digest, .{});
     return std.mem.readInt(u160, &digest, .big) == expected;
@@ -2342,6 +2354,37 @@ test "Latin oxia receipt preserves exact source without establishing a page size
         var bad: PageIterator = .{ .bytes = xml };
         try std.testing.expectError(error.InvalidPageSizeMetadata, bad.next());
     }
+}
+
+test "user talk overcount requires a matching decoded digest and grants no size" {
+    const T = SizeExportTest;
+    const sha = "rh00g4byy6yikdelpzi42qj6hbjyige";
+    const head = T.root ++ "<page><title>User talk:Example</title><ns>3</ns><id>1</id>" ++
+        "<revision><id>10</id><timestamp>2018-01-01T00:00:00Z</timestamp>" ++ T.content;
+    const tag = "<text bytes='9' xml:space='preserve' sha1='" ++ sha ++ "'>";
+    const body = "é&amp;&#x1F642;";
+    const end = "</text><sha1>" ++ sha ++ "</sha1>" ++ T.end;
+    var input: PageIterator = .{ .bytes = head ++ tag ++ body ++ end };
+    const page = (try input.next()).?;
+    try std.testing.expectEqualStrings(body, page.text_raw.?);
+    try std.testing.expect(page.revision_size == null);
+    var altered: PageIterator = .{ .bytes = head ++ tag ++ "é&amp;&#x1F643;" ++ end };
+    try std.testing.expectError(error.InvalidPageSizeMetadata, altered.next());
+}
+
+test "main-space legacy redirect binds its exact destination and keeps the exported LF" {
+    const T = SizeExportTest;
+    const sha = "kfp6zbxb1xfvb61at2guyvo190bu1wm";
+    const head = T.root ++ "<page><title>Zıt anlamlı</title><ns>0</ns><id>1312</id>";
+    const body = "#REDIRECT [[zıt anlamlı]]\n";
+    const rev = "<revision><id>768614</id><timestamp>2009-12-31T22:41:23Z</timestamp>" ++ T.content ++
+        "<text bytes='27' sha1='" ++ sha ++ "' xml:space='preserve'>" ++ body ++ "</text><sha1>" ++ sha ++ "</sha1>" ++ T.end;
+    var input: PageIterator = .{ .bytes = head ++ "<redirect title='zıt anlamlı' />" ++ rev };
+    const page = (try input.next()).?;
+    try std.testing.expectEqualStrings(body, page.text_raw.?);
+    try std.testing.expect(page.revision_size == null);
+    var wrong: PageIterator = .{ .bytes = head ++ "<redirect title='zıt' />" ++ rev };
+    try std.testing.expectError(error.InvalidPageSizeMetadata, wrong.next());
 }
 
 test "legacy template redirect must match both hashes before its single trailing LF" {
