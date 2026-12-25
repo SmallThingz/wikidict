@@ -7128,10 +7128,55 @@ fn staticEmptyFrameCanOmit(owner: Span, group: *const presentation_types.InlineB
 // Keep the paragraph's direction scan continuous across declaring boundaries.
 // Only neutral-border frames recurse. Bordered children retain the established
 // metric/slice proof and detached overlay content cannot enter this subtree.
-// Build-only source binding for a frame containing one nonbreaking
-// character reference. Recheck the parser node and its exact group
-// when a containing frame or the containing paragraph visits this leaf again.
+// A pair of authored separators encloses one italic conjunction. The
+// ordinary parser owns the surrounding text, category elision and links.
+const FrameSeparators = struct {
+    const Entry = struct { source: []const u8, index: usize };
+    body: []const u8,
+    entries: []Entry,
+    count: usize = 0,
+
+    fn valid(self: @This(), body: []const u8, spans: []const Span) bool {
+        if (self.count == 0 or self.count % 2 != 0 or self.count != self.entries.len or body.ptr != self.body.ptr or body.len != self.body.len or
+            std.mem.count(u8, body, "&nbsp;") != self.count) return false;
+        var k: usize = 0;
+        while (k < self.count) : (k += 2) {
+            const first = self.entries[k];
+            const last = self.entries[k + 1];
+            if (k > 0 and (first.index <= self.entries[k - 1].index + 1 or @intFromPtr(first.source.ptr) <= @intFromPtr(self.entries[k - 1].source.ptr))) return false;
+            if (first.index == 0 or first.index >= spans.len or last.index >= spans.len or
+                last.index != first.index + 2 or last.index + 1 >= spans.len) return false;
+            for (self.entries[k..][0..2]) |item| {
+                const leaf = spans[item.index];
+                if (!Renderer.wikiClassContains(body, item.source) or !std.mem.eql(u8, item.source, "&nbsp;") or
+                    leaf.kind != .text or leaf.target.len != 0 or leaf.provenance != .entity_literal or
+                    !std.mem.eql(u8, leaf.text, "\u{a0}")) return false;
+            }
+            const start = @intFromPtr(first.source.ptr) - @intFromPtr(body.ptr) + first.source.len;
+            const end = @intFromPtr(last.source.ptr) - @intFromPtr(body.ptr);
+            if (end <= start) return false;
+            const middle = body[start..end];
+            const word = spans[first.index + 1];
+            if (word.kind != .text or !word.flags.italic or word.text.len == 0 or
+                std.mem.indexOfAny(u8, word.text, "<>&[]{}\r\n") != null or
+                !std.mem.startsWith(u8, middle, "<i>") or !std.mem.endsWith(u8, middle, "</i>") or
+                middle.len != word.text.len + 7 or !std.mem.eql(u8, middle[3..][0..word.text.len], word.text)) return false;
+        }
+        var next: usize = 0;
+        for (spans, 0..) |span, i| {
+            const separator = next < self.count and i == self.entries[next].index;
+            if (separator) next += 1;
+            if (!staticInlineOrdinarySpan(span) or span.inline_box_group != null or span.generated_diagnostic or
+                span.generated_link != null or span.external_literal_parameter != null or inlineBoxHasAudioControl(span) or
+                presentation_types.spanHasClippedAbsolute(span) or
+                (!separator and span.provenance != .parsed)) return false;
+        }
+        return true;
+    }
+};
+
 const StaticFrameNonbreakingEntity = struct {
+    separators: ?FrameSeparators = null,
     original: []const u8,
     group: *const presentation_types.InlineBoxGroup(Span),
     child: *const Span,
@@ -7160,7 +7205,7 @@ const StaticFrameNonbreakingEntity = struct {
     }
 
     fn matches(self: @This(), frame: *const presentation_types.InlineBoxGroup(Span), leaf: *const Span) bool {
-        if (self.group != frame or self.child != leaf or
+        if (self.group != frame or (self.separators == null and self.child != leaf) or
             leaf.provenance != .entity_literal or leaf.kind != .text or leaf.target.len != 0 or leaf.inline_box_group != null or
             !std.mem.eql(u8, leaf.text, "\u{a0}")) return false;
         const tag = syntax.tagAt(self.original, 0) orelse return false;
@@ -7168,6 +7213,11 @@ const StaticFrameNonbreakingEntity = struct {
         const pair = syntax.matchingTag(self.original, tag) orelse return false;
         if (pair.end != self.original.len or !Renderer.tableNestedSourceClose(self.original, tag.name, pair, false)) return false;
         const token = self.original[tag.end..pair.inner_end];
+        if (self.separators) |proof| {
+            if (!proof.valid(token, frame.spans) or self.child != &frame.spans[proof.entries[0].index]) return false;
+            for (proof.entries) |item| if (leaf == &frame.spans[item.index]) return true;
+            return false;
+        }
         if (frame.spans.len != 1) return self.mixed(token);
         if (leaf != &frame.spans[0] or (frame.padding.left.value == 0 and frame.padding.right.value == 0)) return false;
         if (token.len < 3 or token[0] != '&') return false;
@@ -10815,6 +10865,7 @@ pub const Renderer = struct {
     static_list_item: ?*const OrdinaryBulletLink = null,
     static_list_quotes: ?*const StaticListQuotes = null,
     static_frame_paint: ?[]const u8 = null,
+    frame_separators: ?*FrameSeparators = null,
     inline_box_owner: ?*InlineBoxOwner = null,
     inline_box_quoted_paragraph: ?InlineBoxQuotedParagraph = null,
     static_literal_paragraph: ?struct { root: *const NativeInlineMotionRoot, epoch: u64, body: []const u8, output: []const u8 } = null,
@@ -15519,12 +15570,17 @@ pub const Renderer = struct {
         body_style.text_element = element;
         const body = tracked.bytes[tag.end..pair.inner_end];
         trace_stage = "children_render";
+        const count_nbsp = std.mem.count(u8, body, "&nbsp;");
+        var separators: FrameSeparators = .{ .body = body, .entries = if (count_nbsp >= 2 and count_nbsp % 2 == 0) try self.a.alloc(FrameSeparators.Entry, count_nbsp) else &.{} };
         const previous = self.spans;
         self.spans = .empty;
         const children = blk: {
             defer self.spans = previous;
             errdefer self.spans.deinit(self.a);
             const previous_paint = self.static_frame_paint;
+            const outer_separators = self.frame_separators;
+            self.frame_separators = if (separators.entries.len > 0) &separators else null;
+            defer self.frame_separators = outer_separators;
             self.static_frame_paint = effective.background;
             defer self.static_frame_paint = previous_paint;
             try self.inlineTextWithMissing(try self.borrowedInlineHtmlSlice(tracked, body), body_style, depth + 1);
@@ -15547,7 +15603,13 @@ pub const Renderer = struct {
         trace_stage = "entity_proof";
         const mixed_entity = children.len == 5 and children[2].provenance == .entity_literal and
             ownership.background != null and !tracked.unknown and !source.unknown and noLiParentSourceRange(tracked, token);
-        if (mixed_entity or (children.len == 1 and children[0].provenance == .entity_literal)) {
+        if (separators.valid(body, children)) {
+            // The source-scope gate above authenticates the complete frame,
+            // including quote-normalized list copies. Keep the actual slices.
+            const held = try self.a.create(StaticFrameNonbreakingEntity);
+            held.* = .{ .original = token, .group = interval, .child = &children[separators.entries[0].index], .separators = separators };
+            self.spans.items[before].static_frame_entity = held;
+        } else if (mixed_entity or (children.len == 1 and children[0].provenance == .entity_literal)) {
             const leaf = &children[if (mixed_entity) @as(usize, 2) else 0];
             const original = if (tracked.unknown or source.unknown)
                 self.staticListOriginal(tracked, token, true) orelse return error.UncompiledPresentation
@@ -44394,7 +44456,18 @@ pub const Renderer = struct {
                     continue;
                 }
             }
+            const before_entity = self.spans.items.len;
             if (input[it.cursor] == '&') if (try self.entity(input[it.cursor..], s)) |n| {
+                if (self.frame_separators) |record| {
+                    const raw = input[it.cursor..][0..n];
+                    if (record.count < record.entries.len and s.provenance == .parsed and
+                        wikiClassContains(record.body, input) and
+                        self.spans.items.len == before_entity + 1 and std.mem.eql(u8, raw, "&nbsp;") and
+                        noLiParentSourceRange(prepared_missing, raw)) {
+                        record.entries[record.count] = .{ .source = raw, .index = before_entity };
+                        record.count += 1;
+                    }
+                }
                 it.cursor += n;
                 continue;
             };
@@ -143702,6 +143775,31 @@ test "Tagalog padded color example retains its nonbreaking frame across an uncer
     }
 }
 
+test "static frame binds both authored nonbreaking separators around an italic conjunction" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const source = "<span style='padding-left:15px; font-size:80%'><b>หลัง</b>&nbsp;<i>หรือ</i>&nbsp;<b>บ้าน</b></span>";
+    var r: Renderer = .{ .a = a, .content_root = .parser_output, .context = .{} };
+    const blocks = try r.renderBody(source);
+    const owner = blocks[0].spans[0];
+    const frame = owner.inline_box_group orelse return error.TestUnexpectedResult;
+    const held = owner.static_frame_entity orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(usize, 5), frame.spans.len);
+    try std.testing.expect(held.matches(frame, &frame.spans[1]));
+    try std.testing.expect(held.matches(frame, &frame.spans[3]));
+    try std.testing.expect(!held.matches(frame, &frame.spans[2]));
+    var changed = held.*;
+    changed.separators.?.entries = try a.dupe(FrameSeparators.Entry, held.separators.?.entries);
+    changed.separators.?.entries[1].source = changed.separators.?.entries[0].source;
+    try std.testing.expect(!changed.matches(frame, &frame.spans[3]));
+    changed = held.*;
+    changed.separators.?.entries = try a.dupe(FrameSeparators.Entry, held.separators.?.entries);
+    changed.separators.?.entries[0].index = 2;
+    try std.testing.expect(!changed.matches(frame, &frame.spans[1]));
+    try FigureProducerTest.roundtrip(a, &r, blocks);
+}
+
 test "painted frame binds a nonbreaking entity inside an italic phrase to all surrounding text" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -150756,4 +150854,29 @@ test "PT translations retain collapsed state and local links" {
     try std.testing.expect(control.initially_collapsed and control.content_index == 1);
     try std.testing.expectEqualStrings("Expandir", control.expand_label);
     try std.testing.expect(box.blocks[1].container.?.blocks[0].kind == .table);
+}
+test "static frame binds repeated authored nonbreaking separators around an italic conjunction" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const source = "<span style='padding-left:15px; font-size:80%'><b>หมู่</b>&nbsp;<i>หรือ</i>&nbsp;<b>หลัง</b>&nbsp;<i>หรือ</i>&nbsp;<b>บ้าน</b></span>";
+    var r: Renderer = .{ .a = a, .content_root = .parser_output, .context = .{} };
+    const blocks = try r.renderBody(source);
+    const owner = blocks[0].spans[0];
+    const frame = owner.inline_box_group orelse return error.TestUnexpectedResult;
+    const held = owner.static_frame_entity orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(usize, 9), frame.spans.len);
+    try std.testing.expect(held.matches(frame, &frame.spans[1]));
+    try std.testing.expect(held.matches(frame, &frame.spans[3]));
+    try std.testing.expect(!held.matches(frame, &frame.spans[2]));
+    try std.testing.expect(held.matches(frame, &frame.spans[7]));
+    var changed = held.*;
+    changed.separators.?.entries = try a.dupe(FrameSeparators.Entry, held.separators.?.entries);
+    changed.separators.?.entries[1].source = changed.separators.?.entries[0].source;
+    try std.testing.expect(!changed.matches(frame, &frame.spans[3]));
+    changed = held.*;
+    changed.separators.?.entries = try a.dupe(FrameSeparators.Entry, held.separators.?.entries);
+    changed.separators.?.entries[0].index = 2;
+    try std.testing.expect(!changed.matches(frame, &frame.spans[1]));
+    try FigureProducerTest.roundtrip(a, &r, blocks);
 }
