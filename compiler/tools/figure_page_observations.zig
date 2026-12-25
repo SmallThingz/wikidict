@@ -3179,8 +3179,18 @@ fn figureStyleSourceProofsRootIn(a: A, ns: *const namespaces.Registry, source: [
             if (node.kind != .link or node.link_label_restored_close or iterator.cursor <= at) return invalid;
             const end = iterator.cursor - node.trail.len;
             if (std.mem.indexOf(u8, source[at + 2..end], "[[") != null) {
-                if (!paired) return invalid;
-                for (proofs) |proof| {
+                if (!paired) {
+                    // A different, earlier thumbnail may have one plain local link
+                    // as its whole caption. Continue scanning its interior below.
+                    if (proofs.len != 1 or proofs[0].range.media_kind != .missing or end >= proofs[0].range.start or
+                        tables != 0 or depth != 0 or !line_start or end >= source.len or source[end] != '\n' or
+                        (try compiler.figureObservationFileTargetAlloc(a, node.target, .{ .namespace_catalog = ns })) == null or
+                        !std.mem.endsWith(u8, source[at..end], "]]]]")) return invalid;
+                    const nested = std.mem.indexOfPos(u8, source, at + 2, "[[") orelse return invalid;
+                    if (nested <= at + 2 or source[nested - 1] != '|' or nested + 6 >= end) return invalid;
+                    const label = source[nested + 2 .. end - 4];
+                    if (std.mem.indexOfAny(u8, label, "[]{}<>|:#\r\n") != null or ns.ofTitle(label).id != 0) return invalid;
+                } else for (proofs) |proof| {
                     if (proof.range.start == at and proof.range.end == end and
                         pairedSupersededCaption(node.text, proof.caption_start - proof.options_start)) break;
                 } else return invalid;
@@ -3314,7 +3324,7 @@ fn orderedMissingPair(a: A, ns: *const namespaces.Registry, source: []const u8, 
 }
 
 // A separate ordinary source/observed-owner conjunction for one centered
-// Missing Figure occupying the first complete cell of a closed root WikiTable.
+// Missing Figure occupying a complete cell of a closed root WikiTable.
 // The existing whole-flow issuer deliberately keeps its nested-source refusals.
 // We prove the complete prefix through the table close; later literal/template
 // text cannot be borrowed as emission authority for this earlier closed cell.
@@ -3346,7 +3356,7 @@ fn figureStyleOperationProofsWithObservedOwner(a: A, ns: *const namespaces.Regis
         try figureStyleCandidates(a, ns, html, nodes, proofs);
         return proofs;
     }
-    return centeredMissingFirstCellProofs(a, ns, source, ranges, html, nodes);
+    return centeredMissingCellProofs(a, ns, source, ranges, html, nodes);
 }
 // A complete source prefix and its exact observed root sibling pair prove
 // this one earlier ordinary Missing emission. Later body/unknown producers
@@ -3425,7 +3435,45 @@ fn rootMissingAfterCategoryProofs(a: A, ns: *const namespaces.Registry, source: 
     return proofs;
 }
 
-fn centeredMissingFirstCellProofs(a: A, ns: *const namespaces.Registry, source: []const u8,
+// Walk back from the missing thumbnail. Each earlier cell must contain one
+// ordinary centered File and the matching observed description link.
+fn precedingThumbnailCells(a: A, ns: *const namespaces.Registry, lines: []const u8, html: []const u8,
+    nodes: []const ObservedSiblingNode, target: usize) !usize
+{
+    var current = target;
+    var remaining = lines;
+    while (remaining.len != 0) {
+        if (remaining[remaining.len - 1] != '\n') return invalid;
+        const body = remaining[0 .. remaining.len - 1];
+        const start = if (std.mem.lastIndexOfScalar(u8, body, '\n')) |at| at + 1 else 0;
+        const line = body[start..];
+        if (!std.mem.startsWith(u8, line, "| [[") or !std.mem.endsWith(u8, line, "]]") or line.len <= 6) return invalid;
+        const operation = line[4 .. line.len - 2];
+        if (std.mem.indexOfAny(u8, operation, "[]{}<>") != null or std.mem.indexOf(u8, operation, "|thumb|") == null or
+            std.mem.indexOf(u8, operation, "|centre|") == null) return invalid;
+        const title = operation[0..std.mem.indexOfScalar(u8, operation, '|').?];
+        if (ns.ofTitle(title).id != 6) return invalid;
+        const previous = nodes[current].previous orelse return invalid;
+        const cell = nodes[previous];
+        const frame = nodes[cell.first_child orelse return invalid];
+        const link = nodes[frame.first_child orelse return invalid];
+        const close = syntax.tagAt(html, frame.inner_end orelse return invalid) orelse return invalid;
+        const end = syntax.tagAt(html, cell.inner_end orelse return invalid) orelse return invalid;
+        if (!cell.tag.is("td") or cell.attributes.attributes.len != 0 or !frame.tag.is("figure") or
+            !equal(frame.attributes.get("class") orelse "", "mw-halign-center") or
+            !equal(frame.attributes.get("typeof") orelse "", "mw:File/Thumb") or !link.tag.is("a") or
+            !equal(link.attributes.get("class") orelse "", "mw-file-description") or
+            !equal(try canonicalFile(a, ns, title), (try fileHref(a, ns, link.attributes.get("href") orelse return invalid)) orelse return invalid) or
+            siblingGapEnd(html, cell.tag.end) != frame.start or siblingGapEnd(html, close.end) != cell.inner_end or
+            siblingGapEnd(html, end.end) != nodes[current].start) return invalid;
+        current = previous;
+        remaining = body[0..start];
+    }
+    if (nodes[current].previous != null) return invalid;
+    return current;
+}
+
+fn centeredMissingCellProofs(a: A, ns: *const namespaces.Registry, source: []const u8,
     ranges: []const FigureStyleRange, html: []const u8, nodes: []const ObservedSiblingNode) ![]FigureStyleProof
 {
     if (ranges.len != 1 or ranges[0].media_kind != .missing) return invalid;
@@ -3436,7 +3484,7 @@ fn centeredMissingFirstCellProofs(a: A, ns: *const namespaces.Registry, source: 
         else if (std.mem.startsWith(u8, source, "{|")) @as(usize, 0) else return invalid;
     const table_line_end = std.mem.indexOfScalarPos(u8, source, table_start, '\n') orelse return invalid;
     const row_end = std.mem.indexOfScalarPos(u8, source, table_line_end + 1, '\n') orelse return invalid;
-    if (row_end + 1 != cell_start or !equal(std.mem.trim(u8, source[table_line_end + 1..row_end], " \t\r"), "|-")) return invalid;
+    if (row_end + 1 > cell_start or !equal(std.mem.trim(u8, source[table_line_end + 1..row_end], " \t\r"), "|-")) return invalid;
     const cell_end = std.mem.indexOfScalarPos(u8, source, range.end, '\n') orelse return invalid;
     const next_end = std.mem.indexOfScalarPos(u8, source, cell_end + 1, '\n') orelse source.len;
     const next = std.mem.trim(u8, source[cell_end + 1..next_end], " \t\r");
@@ -3445,7 +3493,7 @@ fn centeredMissingFirstCellProofs(a: A, ns: *const namespaces.Registry, source: 
     const close_end = std.mem.indexOfScalarPos(u8, source, close_start + 1, '\n') orelse source.len;
     if (!equal(std.mem.trim(u8, source[close_start + 1..close_end], " \t\r"), "|}")) return invalid;
     // Reuse the strict ordinary File/table scanner, including unknown-producer,
-    // nested-link, literal-attribute, complete-cell and balanced-prefix checks.
+    // nested-link checks, literal-attribute, complete-cell and balanced-prefix checks.
     const proofs = try figureStyleSourceProofs(a, ns, source[0..close_end], ranges);
     const table_text = try std.fmt.allocPrint(a, "<table {s}>", .{source[table_start + 2..table_line_end]});
     const table_attrs = try sourceInventoryWithRepeatedClass(a, syntax.tagAt(table_text, 0) orelse return invalid, false);
@@ -3462,15 +3510,16 @@ fn centeredMissingFirstCellProofs(a: A, ns: *const namespaces.Registry, source: 
     const tr_index = td.parent orelse return invalid; const tr = nodes[tr_index];
     const tbody_index = tr.parent orelse return invalid; const tbody = nodes[tbody_index];
     const table_index = tbody.parent orelse return invalid; const table = nodes[table_index];
+    const first_cell = try precedingThumbnailCells(a, ns, source[row_end + 1..cell_start], html, nodes, td_index);
     if (!td.tag.is("td") or !tr.tag.is("tr") or !tbody.tag.is("tbody") or !table.tag.is("table") or
         table.parent != 0 or tr.attributes.attributes.len != 0 or tbody.attributes.attributes.len != 0 or
-        td.previous != null or tr.previous != null or tbody.previous != null or
-        table.first_child != tbody_index or tbody.first_child != tr_index or tr.first_child != td_index or td.first_child != candidate.frame or
+        tr.previous != null or tbody.previous != null or
+        table.first_child != tbody_index or tbody.first_child != tr_index or tr.first_child != first_cell or td.first_child != candidate.frame or
         !sameSiblingAttributes(table_attrs, table.attributes) or !sameSiblingAttributes(cell_attrs, td.attributes)) return invalid;
     const frame_close = syntax.tagAt(html, frame.inner_end orelse return invalid) orelse return invalid;
     const td_close = syntax.tagAt(html, td.inner_end orelse return invalid) orelse return invalid;
     if (siblingGapEnd(html, table.tag.end) != tbody.start or siblingGapEnd(html, tbody.tag.end) != tr.start or
-        siblingGapEnd(html, tr.tag.end) != td.start or siblingGapEnd(html, td.tag.end) != frame.start or
+        siblingGapEnd(html, tr.tag.end) != nodes[first_cell].start or siblingGapEnd(html, td.tag.end) != frame.start or
         siblingGapEnd(html, frame_close.end) != td.inner_end or siblingGapEnd(html, td_close.end) != tr.inner_end) return invalid;
     return proofs;
 }
@@ -39216,4 +39265,19 @@ fn tableRootCellPaintAlloc(retained: A, scratch_parent: A, ns: *const namespaces
     return .{ .start = range.start, .end = range.end, .paint = .{ .day = try retained.dupe(u8, daylight),
         .alternatives = .init(if (rootCellColorSame(day, night)) null else night_rgb,
             if (rootCellColorSame(day, printed)) null else print_rgb) } };
+}
+
+test "preceding thumbnail cells require the same files in the same order" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, namespaces.english_test_fixture); defer ns.deinit();
+    const html = "<div class=\"mw-content-ltr mw-parser-output\" lang=\"en\" dir=\"ltr\"><table><tbody><tr>" ++
+        "<td><figure class=\"mw-halign-center\" typeof=\"mw:File/Thumb\"><a class=\"mw-file-description\" href=\"/wiki/File:A.jpg\">A</a></figure></td>" ++
+        "<td>B</td></tr></tbody></table></div>";
+    const nodes = try CenteredMissingCellTesting.nodes(a, &ns, html);
+    const last = nodes.len - 1;
+    const line = "| [[File:A.jpg|thumb|centre|A]]\n";
+    try std.testing.expectEqual(nodes[last].previous.?, try precedingThumbnailCells(a, &ns, line, html, nodes, last));
+    for ([_][]const u8{ "", line ++ line, "| [[File:B.jpg|thumb|centre|A]]\n", "| text\n" }) |bad|
+        try std.testing.expectError(invalid, precedingThumbnailCells(a, &ns, bad, html, nodes, last));
 }
