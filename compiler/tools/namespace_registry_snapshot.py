@@ -69,13 +69,20 @@ def render(wiki,date,api,inventory):
         ns=record['id']
         if type(ns) is not int or ns in dated:raise ValueError('Invalid or duplicate dated namespace ID')
         dated[ns]=record
-    if not dated or set(dated)!=set(byid):raise ValueError('Dated XML and API namespace ID sets disagree')
+    # Supplement only namespaces present in the dated XML. A new custom
+    # subject/talk pair must not turn old main-space titles into namespace links.
+    extra=set(byid)-set(dated)
+    if (not {0,10,14}.issubset(dated) or not set(dated).issubset(byid) or
+            any(ns<100 or (ns^1) not in extra for ns in extra)):
+        raise ValueError('Dated XML and API namespace ID sets disagree')
     alias_by_id={ns:[] for ns in byid}
     for row in aliases:
         if not isinstance(row,dict) or type(row.get('id')) is not int or row['id'] not in byid:raise ValueError('Invalid namespace alias target')
         name=field(row.get('alias',row.get('*')))
         if not name:raise ValueError('Empty namespace alias')
         alias_by_id[row['id']].append(name)
+    for ns in extra:
+        del byid[ns],alias_by_id[ns]
     # Preserve dated project names only if both are still exact aliases of
     # their original IDs. Keep the new project spellings as input aliases.
     renamed={4:('Wikikamus',"Wikioca'",'Project'),5:("Pakanḍhâ'ânna Wikikamus","Pakanḍhâ'ânna Wikioca'",'Project talk')}
@@ -132,8 +139,9 @@ def build(capture):
     if provenance.exists():
         prior=json.loads(provenance.read_text())
         # Preserve the recorded generator only for complete, byte-identical
-        # projections made before or during the project name migration.
+        # projections made before namespace projection updates.
         if target.exists() and isinstance(prior,dict) and prior.get('generator_sha256') in (
+                'fc4be878bf7b6caa1715ff5edb0cebd5b04e4dcad14c2a196771f1c3928da2af',
                 '31986aee35996a443f9d56c1b618d878030f832638aabb51bfd3cdc41addd5ef',
                 'dfe12658788172d56f094bb79b984465ce23799f024ca50f34e4b8c656a13fec'):
             manifest['generator_sha256']=prior['generator_sha256']

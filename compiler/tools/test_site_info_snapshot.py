@@ -163,6 +163,29 @@ class SiteInfoSnapshotTests(unittest.TestCase):
         self.assertIn('--site-info-snapshot', b.auxiliary_snapshot_args(pinned))
         self.assertEqual(manifests['site-info'], digest(before[s.MANIFEST_NAME]))
 
+    def test_namespace_projection_ignores_only_complete_new_custom_pairs(self):
+        dated = [dict(id=i, name=name, case='case-sensitive') for i, name in
+                 ((0, ''), (10, 'Template'), (14, 'Category'), (102, 'Existing'))]
+        live = {str(row['id']): row.copy() for row in dated}
+        query = dict(general=dict(wikiid='testwiktionary', lang='en'),
+                     namespaces=live, namespacealiases=[])
+        def project():
+            return n.render('testwiktionary', '20261001', query, dated)
+        baseline = project()
+        live['100'] = dict(id=100, name='Appendix', case='case-sensitive')
+        with self.assertRaises(ValueError):
+            project()
+        live['101'] = dict(id=101, name='Appendix talk', case='case-sensitive')
+        query['namespacealiases'].append(dict(id=100, alias='Supplement'))
+        self.assertEqual(project(), baseline)
+        live['10']['name'] = 'Changed'
+        with self.assertRaises(ValueError):
+            project()
+        live['10']['name'] = 'Template'
+        del live['102']
+        with self.assertRaises(ValueError):
+            project()
+
     def test_current_namespace_pair_mismatch_and_changed_provenance_rejected(self):
         root = self.fixture()
         other = self.fixture('other', lang='fr')
