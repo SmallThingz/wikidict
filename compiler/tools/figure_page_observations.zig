@@ -1778,6 +1778,26 @@ const LaterGalleryPair = struct {
 };
 
 const missing_switch_line = "__NOEDITSECTION__ __NOTOC__\n";
+// A blank definition written as "# ____" contains no switch name.
+// Keep every other double underscore subject to the behavior registry.
+fn hasPossibleFigureSwitch(source: []const u8) bool {
+    var cursor: usize = 0;
+    while (std.mem.indexOfPos(u8, source, cursor, "__")) |at| {
+        if (at < 2 or !equal(source[at - 2 .. at], "# ") or (at > 2 and source[at - 3] != '\n')) return true;
+        cursor = at + 2;
+        while (cursor < source.len and source[cursor] == '_') cursor += 1;
+        if (cursor < source.len and source[cursor] != '\n') return true;
+    }
+    return false;
+}
+
+test "blank definition rules do not hide figure behavior switches" {
+    try std.testing.expect(!hasPossibleFigureSwitch("word\n# ____________________\n\n====Translation===="));
+    try std.testing.expect(!hasPossibleFigureSwitch("# ____\n# _____"));
+    for ([_][]const u8{ "__NOTOC__", "# __TOC__", "# ___x", "text # ____", "# ____\n__NOTOC__", "# ___ __" }) |source| {
+        try std.testing.expect(hasPossibleFigureSwitch(source));
+    }
+}
 
 fn figureStyleFlowSourceProofsWithNative(a: A, ns: *const namespaces.Registry, source: []const u8,
     ranges: []const FigureStyleRange, ready_caption: bool, v11_missing_caption: bool,
@@ -1802,7 +1822,7 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
     const switched = v11_missing_caption and selected_get == null and std.mem.startsWith(u8, source, missing_switch_line);
     const after_switches: usize = if (switched) missing_switch_line.len else 0;
     if (ranges.len == 0 or ranges.len > 64) return invalid;
-    const category_switches = ready_native == null and std.mem.indexOf(u8, source[after_switches..], "__") != null;
+    const category_switches = ready_native == null and hasPossibleFigureSwitch(source[after_switches..]);
     if (category_switches and (!v11_missing_caption or switched or selected_get != null or ranges.len != 1 or
         !try missingCategorySwitches(a, source, ranges[0].end, null))) return invalid;
     const proofs = try a.alloc(FigureStyleProof, ranges.len);
