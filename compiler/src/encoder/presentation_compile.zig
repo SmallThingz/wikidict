@@ -33004,6 +33004,44 @@ pub const Renderer = struct {
         return if (presentation_types.validContainerHeader(result)) result else error.UncompiledPresentation;
     }
 
+    fn esTranslationDisclosure(self: *Renderer, source: []const u8, tag: syntax.Tag) Error!?Container {
+        const opener = "<div class='trad-arriba mw-collapsible mw-collapsed' style='display:grid'>\n" ++
+            "<div class='trad-arriba mw-collapsible-toggle'>'''";
+        const body = "&nbsp;[<span class='fakelinks down'>▲</span><span class='fakelinks up'>▼</span>]'''</div>\n" ++
+            "<div class='trad-arriba mw-collapsible-content'>\n<div class='caja-responsiva' width='100%'>\n";
+        const end = "\n</div>\n</div>\n</div>";
+        if (!tag.is("div") or !starts(source, opener) or !std.mem.endsWith(u8, source, end)) return null;
+        const ns = self.context.namespace_catalog orelse return null;
+        if (!std.mem.eql(u8, ns.wiki, "eswiktionary") or !std.mem.eql(u8, ns.content_language, "es") or
+            !std.mem.eql(u8, ns.dump_date, "20261001") or self.in_reference or self.pre_block or self.parsed_pre or
+            self.poem_depth != 0 or self.in_template_literal_scope or self.body_link_target.len != 0 or
+            self.explicit_wiki_label != null or self.navigation_target_probe != null or self.context.container_disclosures != null) return null;
+        const pos = std.mem.indexOfPos(u8, source, opener.len, body) orelse return null;
+        const label = source[opener.len..pos];
+        if (label.len == 0 or !KsTranslation.plain(label) or std.mem.indexOfScalar(u8, label, '\'') != null or
+            pos + body.len >= source.len - end.len) return null;
+        const list = source[pos + body.len .. source.len - end.len];
+        if (!starts(trim(list), "*") or std.ascii.findIgnoreCase(list, "<div") != null or
+            std.ascii.findIgnoreCase(list, "</div") != null) return null;
+        const tracked = self.body_missing orelse return null;
+        if (!noLiParentSourceRange(tracked, source[0 .. pos + body.len]) or
+            !noLiParentSourceRange(tracked, source[source.len - end.len ..])) return null;
+        const children = try self.renderBodySlice(list, false, false, null, null);
+        const pad: presentation_types.StyleLength = .{ .unit = .px, .value = 5 };
+        const blocks = try self.a.alloc(Block, 1);
+        blocks[0] = .{ .kind = .container, .container = .{ .style = .{
+            .padding = .{ .top = pad, .right = pad, .bottom = pad, .left = pad },
+            .background = .{ .rgb = "#f8f9fa" },
+            .border = .{ .solid = .{ .width = .{ .unit = .px, .value = 1 }, .color = .{ .rgb = "#000000" } } },
+        }, .blocks = children } };
+        // Plantilla:trad-arriba/estilo.css revision 6373833 hides .down when collapsed.
+        const result: Container = .{ .style = .{ .background = .{ .rgb = "#eaecf0" } }, .blocks = blocks,
+            .disclosure = .{ .content_index = 0, .initially_collapsed = true,
+                .expand_label = try std.mem.concat(self.a, u8, &.{ label, "\u{a0}[▼]" }),
+                .collapse_label = try std.mem.concat(self.a, u8, &.{ label, "\u{a0}[▲]" }) } };
+        return if (presentation_types.validContainerHeader(result)) result else error.UncompiledPresentation;
+    }
+
     fn ksTranslationDisclosure(self: *Renderer, source: []const u8, tag: syntax.Tag) Error!?Container {
         const K = KsTranslation;
         if (!tag.is("div") or source.len > 65536 or !std.mem.startsWith(u8, source, K.owner)) return null;
@@ -50004,6 +50042,8 @@ pub const Renderer = struct {
                     try self.appendBlockBudgeted(&blocks, .{ .kind = .container, .container = summary.box });
                 } else if (try self.localizedDivDisclosure(wrapper_source[0..pair.end], tag, pair)) |zgh_box| {
                     try self.appendBlockBudgeted(&blocks, .{ .kind = .container, .container = zgh_box });
+                } else if (try self.esTranslationDisclosure(wrapper_source[0..pair.end], tag)) |es_translations| {
+                    try self.appendBlockBudgeted(&blocks, .{ .kind = .container, .container = es_translations });
                 } else if (try self.ksTranslationDisclosure(wrapper_source[0..pair.end], tag)) |translations| {
                     try self.appendBlockBudgeted(&blocks, .{ .kind = .container, .container = translations });
                 } else if (try self.translatedCardSource(wrapper_source[0..pair.end], tag, pair)) |card| {
@@ -146195,6 +146235,44 @@ test "ZGH translation and related disclosures preserve captions and localized co
         try std.testing.expect(policy.content_index > 0 and box.blocks[policy.content_index].container != null);
         try FigureProducerTest.roundtrip(a, &renderer, blocks);
     }
+}
+
+test "ES translation disclosure keeps the authored caption, arrow state and linked list" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try FigureProducerTest.namespaces(a, true);
+    ns.wiki = "eswiktionary";
+    ns.content_language = "es";
+    ns.dump_date = "20261001";
+    const sheet = "<templatestyles src=\"Plantilla:trad-arriba/estilo.css\" />\n";
+    const head = "<div class='trad-arriba mw-collapsible mw-collapsed' style='display:grid'>\n" ++
+        "<div class='trad-arriba mw-collapsible-toggle'>'''";
+    const body = "&nbsp;[<span class='fakelinks down'>▲</span><span class='fakelinks up'>▼</span>]'''</div>\n" ++
+        "<div class='trad-arriba mw-collapsible-content'>\n<div class='caja-responsiva' width='100%'>\n" ++
+        "* Alemán: [[Japan#Alemán|Japan]]\n</div>\n</div>\n</div>";
+    var renderer: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns, .title = "Japón" } };
+    const blocks = try renderer.renderBody(sheet ++ head ++ "Traducciones" ++ body);
+    try std.testing.expectEqual(@as(usize, 1), blocks.len);
+    const box = blocks[0].container orelse return error.TestUnexpectedResult;
+    const policy = box.disclosure orelse return error.TestUnexpectedResult;
+    try std.testing.expect(policy.initially_collapsed);
+    try std.testing.expectEqualStrings("Traducciones\u{a0}[▼]", policy.expand_label);
+    try std.testing.expectEqualStrings("Traducciones\u{a0}[▲]", policy.collapse_label);
+    const entries = box.blocks[0].container.?.blocks;
+    try std.testing.expectEqual(@as(usize, 1), entries.len);
+    var found = false;
+    for (entries[0].spans) |span| if (span.kind == .link) {
+        try std.testing.expectEqualStrings("Japan#Alemán", span.target);
+        found = true;
+    };
+    try std.testing.expect(found);
+    try FigureProducerTest.roundtrip(a, &renderer, blocks);
+    const malformed = head ++ "[[link]]" ++ body;
+    try std.testing.expect(try renderer.esTranslationDisclosure(malformed, syntax.tagAt(malformed, 0).?) == null);
+    ns.wiki = "otherwiktionary";
+    const foreign = head ++ "Traducciones" ++ body;
+    try std.testing.expect(try renderer.esTranslationDisclosure(foreign, syntax.tagAt(foreign, 0).?) == null);
 }
 
 test "KS translation custom toggle binds only its own list and preserves links" {
