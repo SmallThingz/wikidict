@@ -648,6 +648,14 @@ fn bindRevisionSize(page: *PageView, schema: SizeExportSchema) !void {
         // direction. Keep only the independently corroborated source. Neither
         // the nominal nor decoded length proves MediaWiki PAGESIZE here.
         if (size != 0 and try confirmedRevisionText(page, rev, tag, text_end, stored, size, decoded)) return;
+        // Report only bounded numeric fields, never dump text. This lets
+        // the operator fetch the failing revision without rescanning XML.
+        if (!@import("builtin").is_test) {
+            const id: ?u64 = canonicalSize(page.page_id_raw orelse "") catch null;
+            const revision_id: ?u64 = canonicalSize(page.revision_id_raw orelse "") catch null;
+            const ns: ?u64 = canonicalSize(page.ns_raw orelse "") catch null;
+            std.debug.print("revision size mismatch page={?d} revision={?d} ns={?d} reported={d} decoded={d}\n", .{ id, revision_id, ns, size, decoded });
+        }
         return error.InvalidPageSizeMetadata;
     }
     page.revision_size = size;
