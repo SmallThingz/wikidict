@@ -32914,20 +32914,52 @@ pub const Renderer = struct {
         if (!tag.is("div") or source.len > 65536) return null;
         const declension = std.mem.eql(u8, source[0..tag.end], KkDeclension.owner);
         const pronunciation = std.mem.eql(u8, source[0..tag.end], ChinesePronunciation.owner);
-        if (!pronunciation and !declension and !std.mem.startsWith(u8, source, "<div class=\"mw-collapsible ")) return null;
+        const hu = std.mem.eql(u8, source[0..tag.end], "<div class=\"NavFrame mw-collapsible translations-outer\">");
+        if (!hu and !pronunciation and !declension and !std.mem.startsWith(u8, source, "<div class=\"mw-collapsible ")) return null;
         const ns = self.context.namespace_catalog orelse return null;
+        if (hu and (!std.mem.eql(u8, ns.wiki, "huwiktionary") or !std.mem.eql(u8, ns.content_language, "hu"))) return null;
         const ks = std.mem.eql(u8, ns.wiki, "kswiktionary") and std.mem.eql(u8, ns.content_language, "ks");
         const zgh = std.mem.eql(u8, ns.wiki, "zghwiktionary") and std.mem.eql(u8, ns.content_language, "zgh");
         const kk = std.mem.eql(u8, ns.wiki, "kkwiktionary") and std.mem.eql(u8, ns.content_language, "kk");
         const min_nan = std.mem.eql(u8, ns.wiki, "zh_min_nanwiktionary") and std.mem.eql(u8, ns.content_language, "nan");
         const yue = std.mem.eql(u8, ns.wiki, "yuewiktionary") and std.mem.eql(u8, ns.content_language, "yue");
-        if (pronunciation != (min_nan or yue) or (declension and !kk) or (!ks and !zgh and !kk and !pronunciation) or
+        if (pronunciation != (min_nan or yue) or (declension and !kk) or (!hu and !ks and !zgh and !kk and !pronunciation) or
             !std.mem.eql(u8, ns.dump_date, "20261001") or self.context.container_disclosures != null or
             self.in_reference or self.pre_block or self.parsed_pre or self.poem_depth != 0 or self.in_template_literal_scope or
             self.body_link_target.len != 0 or self.explicit_wiki_label != null or self.navigation_target_probe != null) return null;
         const Z = ZghDisclosure;
         const labels = ns.table_caption_disclosure_labels orelse return null;
         if (!genericDisclosureLabel(labels.expand_label) or !genericDisclosureLabel(labels.collapse_label)) return null;
+        if (hu) {
+            // Sablon:NavFrame/style.css 3450892 and trans-top/style.css 3450893.
+            const header = "<div class=\"NavFrame mw-collapsible translations-outer\">\n" ++
+                "<templatestyles src=\"NavFrame/style.css\" /><templatestyles src=\"trans-top/style.css\" />\n" ++
+                "<div class=\"NavHead\">";
+            const body = "</div>\n<div class=\"NavFrame mw-collapsible-content\">\n";
+            const suffix = "</div></div>";
+            if (!starts(source, header) or !std.mem.endsWith(u8, source, suffix)) return null;
+            const split = std.mem.indexOfPos(u8, source, header.len, body) orelse return null;
+            const end = source.len - suffix.len;
+            if (split + body.len >= end) return null;
+            const label = source[header.len..split];
+            const table = source[split + body.len .. end];
+            if (!KsTranslation.plain(label) or !starts(table, "{| class=\"translations\"\n|-\n") or
+                !std.mem.endsWith(u8, table, "\n|}") or std.ascii.findIgnoreCase(table, "</div") != null) return null;
+            const tracked = self.body_missing orelse return null;
+            if (!noLiParentSourceRange(tracked, source[0..header.len]) or
+                !noLiParentSourceRange(tracked, source[split..][0..body.len]) or !noLiParentSourceRange(tracked, source[end..])) return null;
+            const caption = if (label.len == 0) &.{} else try self.renderBodySlice(label, false, false, null, null);
+            const rows = try self.renderBodySlice(table, false, false, null, null);
+            if (rows.len != 1 or rows[0].kind != .table) return error.UncompiledPresentation;
+            const blocks = try self.a.alloc(Block, caption.len + 1);
+            @memcpy(blocks[0..caption.len], caption);
+            blocks[caption.len] = .{ .kind = .container, .container = .{ .style = .{ .overflow = .auto }, .blocks = rows } };
+            const box: Container = .{ .style = .{ .padding = presentation_types.StyleEdges.all(.{ .unit = .px, .value = 2 }),
+                .owner_font_scale = 0.95, .text_align = .left }, .blocks = blocks,
+                .disclosure = .{ .content_index = @intCast(caption.len), .initially_collapsed = false,
+                    .expand_label = labels.expand_label, .collapse_label = labels.collapse_label, .placement = .float_right } };
+            return if (presentation_types.validContainerHeader(box)) box else error.UncompiledPresentation;
+        }
         if (pronunciation) {
             const P = ChinesePronunciation;
             if (!std.mem.eql(u8, labels.expand_label, if (yue) "打開" else "Hiàn") or
@@ -150378,4 +150410,28 @@ test "bare default thumbnail bullet requires a unique complete list item" {
         try std.testing.expect(!Renderer.bulletDescriptionLink(page, token));
     const custom = "[[File:Test.jpg|link=Example|thumb]]";
     try std.testing.expect(!Renderer.bulletDescriptionLink("* " ++ custom, custom));
+}
+
+test "HU translation disclosure binds the caption and table to localized controls" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try FigureProducerTest.namespaces(a, false);
+    ns.wiki = "huwiktionary";
+    ns.content_language = "hu";
+    ns.dump_date = "20261001";
+    const source = "<div class=\"NavFrame mw-collapsible translations-outer\">\n" ++
+        "<templatestyles src=\"NavFrame/style.css\" /><templatestyles src=\"trans-top/style.css\" />\n" ++
+        "<div class=\"NavHead\">Tartalom</div>\n<div class=\"NavFrame mw-collapsible-content\">\n" ++
+        "{| class=\"translations\"\n|-\n| |\n\n* angol: [[boot#Angol|boot]]\n|}</div></div>";
+    var absent: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+    try std.testing.expectError(error.UncompiledPresentation, absent.renderBody(source));
+    ns.table_caption_disclosure_labels = .{ .expand_label = "kinyit", .collapse_label = "becsuk" };
+    var renderer: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+    const blocks = try renderer.renderBody(source);
+    const box = blocks[0].container orelse return error.TestUnexpectedResult;
+    const control = box.disclosure orelse return error.TestUnexpectedResult;
+    try std.testing.expect(!control.initially_collapsed and control.content_index == 1);
+    try std.testing.expectEqualStrings("becsuk", control.collapse_label);
+    try std.testing.expect(box.blocks[1].container.?.blocks[0].kind == .table);
 }
