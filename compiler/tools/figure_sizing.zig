@@ -3332,7 +3332,7 @@ pub const Registry = struct {
         // Language selects raster content, not logical axes. Never reuse an
         // unqualified observed upfit for another language; ordinary bounds,
         // including the redundant-height restriction, still apply below.
-        return resolveScoped(raw, a, file, format_value, width, height, false);
+        return resolveScoped(raw, a, file, format_value, width, height, false, false);
     }
 
     pub fn resolveHeightOccurrence(raw: ?*const anyopaque, a: A, wiki: []const u8, title: []const u8, file: []const u8, format_value: types.FigureFormat, options: []const u8, height: u32) A.Error!?u32 {
@@ -3722,7 +3722,7 @@ pub const Registry = struct {
     }
 
     pub fn resolveWriter(raw: ?*const anyopaque, a: A, file: []const u8, format_value: types.FigureFormat, width: ?u32, height: ?u32) A.Error!?types.FigureSizingPolicy {
-        if (try resolve(raw, a, file, format_value, width, height)) |policy| return policy;
+        if (try resolveScoped(raw, a, file, format_value, width, height, false, true)) |policy| return policy;
         const self: *const Registry = @ptrCast(@alignCast(raw orelse return null));
         if (format_value != .thumbnail or height != null or width == null or width.? == 0) return null;
         const fact = (try self.supplementalWidthRecord(a, file)) orelse return null;
@@ -3743,7 +3743,7 @@ pub const Registry = struct {
         };
     }
     pub fn resolve(raw: ?*const anyopaque, a: A, file: []const u8, format_value: types.FigureFormat, width: ?u32, height: ?u32) A.Error!?types.FigureSizingPolicy {
-        return resolveScoped(raw, a, file, format_value, width, height, false);
+        return resolveScoped(raw, a, file, format_value, width, height, false, false);
     }
     // Separate authored two-axis source capability. The ordinary resolver and
     // observed height-only callbacks retain their original refusal domains.
@@ -3769,9 +3769,9 @@ pub const Registry = struct {
         if (height != null or width == null or width.? == 0 or width.? > 65535) return null;
         const self: *const Registry = @ptrCast(@alignCast(raw orelse return null));
         if (!self.file_authority) return null;
-        return resolveScoped(raw, a, file, format_value, width, height, true);
+        return resolveScoped(raw, a, file, format_value, width, height, true, false);
     }
-    fn resolveScoped(raw: ?*const anyopaque, a: A, file: []const u8, format_value: types.FigureFormat, width: ?u32, height: ?u32, default_page: bool) A.Error!?types.FigureSizingPolicy {
+    fn resolveScoped(raw: ?*const anyopaque, a: A, file: []const u8, format_value: types.FigureFormat, width: ?u32, height: ?u32, default_page: bool, writer: bool) A.Error!?types.FigureSizingPolicy {
         const self: *const Registry = @ptrCast(@alignCast(raw orelse return null));
         if (self.it_inventory) return null;
         // Linker uses File.getUnscaledThumb for a bare frame. Keep this
@@ -3779,7 +3779,7 @@ pub const Registry = struct {
         // bounds. The parallel classification is derived only by full file
         // fact replay; legacy measured-point records cannot supply it.
         if (format_value == .framed) {
-            if (!self.file_authority or width != null or height != null) return null;
+            if (!self.file_authority or (width != null and !writer) or height != null) return null;
             const canonical = canonicalFile(a, self.namespace_catalog, file) catch |err| switch (err) { error.OutOfMemory => return error.OutOfMemory, else => return null };
             defer a.free(canonical);
             var lo: usize = 0; var hi = self.records.len;
@@ -3789,6 +3789,11 @@ pub const Registry = struct {
             }
             if (lo >= self.records.len or lo >= self.height_bound_records.len or
                 !equal(self.records[lo].canonical_file, canonical)) return null;
+            // An explicit SVG width equal to its native width has the same
+            // logical axes as the bare frame (Malayalam revision 552734).
+            if (width) |requested| {
+                if (self.height_bound_records[lo] != .svg_redundant_height or requested != self.records[lo].original_width) return null;
+            }
             return switch (self.height_bound_records[lo]) {
                 .png, .gif, .jpeg_unrotated => .intrinsic,
                 // File.getUnscaledThumb selects the original logical width.
@@ -8811,6 +8816,10 @@ test "bare SVG frame refuses unauthenticated records foreign files and authored 
     const fixture = try FileTestSource.make(arena.allocator(), &ns, false);
     var registry = try Registry.init(a, fixture.projection, fixture.raw, TestSource.site, &ns, accepted_core, generator_sha256); defer registry.deinit();
     try std.testing.expectEqual(@as(?types.FigureSizingPolicy, .intrinsic), try Registry.resolve(&registry, a, TestSource.file, .framed, null, null));
+    const native_width = registry.records[0].original_width;
+    try std.testing.expectEqual(@as(?types.FigureSizingPolicy, .intrinsic), try Registry.resolveWriter(&registry, a, TestSource.file, .framed, native_width, null));
+    try std.testing.expectEqual(@as(?types.FigureSizingPolicy, null), try Registry.resolveWriter(&registry, a, TestSource.file, .framed, native_width - 1, null));
+    try std.testing.expectEqual(@as(?types.FigureSizingPolicy, null), try Registry.resolveWriter(&registry, a, TestSource.file, .framed, native_width, 200));
     for ([_]struct { width: ?u32, height: ?u32 }{ .{ .width = 150, .height = null }, .{ .width = null, .height = 200 }, .{ .width = 150, .height = 200 } }) |axes|
         try std.testing.expectEqual(@as(?types.FigureSizingPolicy, null), try Registry.resolve(&registry, a, TestSource.file, .framed, axes.width, axes.height));
     try std.testing.expectEqual(@as(?types.FigureSizingPolicy, null), try Registry.resolve(&registry, a, "Foreign.svg", .framed, null, null));
