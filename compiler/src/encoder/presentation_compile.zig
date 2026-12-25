@@ -20085,7 +20085,7 @@ pub const Renderer = struct {
             break :valid start > 0 and page[start - 1] == '\n' and (end == page.len or page[end] == '\n') and
                 std.mem.indexOfPos(u8, page, start + 1, authored) == null;
         } else false;
-        if (!panel and !uniqueStandaloneThumbnail(page, authored) and !(hsb and centeredCellThumbnail(page, authored))) return null;
+        if (!panel and !standaloneDescriptionLink(page, authored) and !(hsb and centeredCellThumbnail(page, authored))) return null;
         if (!try file(provider.ctx, self.a, choice.file)) return null;
         if (hsb) return .{ .ctx = null, .get = languageCaptionThumbnailAttribute };
         return .{ .ctx = null, .get = defaultThumbnailAttribute };
@@ -20172,10 +20172,22 @@ pub const Renderer = struct {
         return close != 0 and std.mem.indexOfAny(u8, body[0..close], "=<>") == null and
             std.mem.indexOfAny(u8, body[close + 4 ..], "=<>") == null;
     }
+    // A caption may end with LF immediately before the closing brackets.
+    // This proves only the default description link, never page ancestry.
+    fn standaloneDescriptionLink(page: []const u8, token: []const u8) bool {
+        if (!std.mem.endsWith(u8, token, "\n]]")) return uniqueStandaloneThumbnail(page, token);
+        const head = token[0 .. token.len - 3];
+        if (!starts(head, "[[") or std.mem.indexOfAny(u8, head, "=&<>{}\r\n") != null or
+            std.mem.indexOf(u8, head, "]]") != null or std.mem.indexOf(u8, head, "|thumb|") == null) return false;
+        return isolatedThumbnailRange(page, token);
+    }
     fn uniqueStandaloneThumbnail(page: []const u8, token: []const u8) bool {
         if ((std.mem.indexOfAny(u8, token, "=&<>{}") != null and !defaultThumbnailLanguageCaption(token)) or
             !std.mem.startsWith(u8, token, "[[") or !std.mem.endsWith(u8, token, "]]") or
             std.mem.indexOfScalar(u8, token, '\n') != null) return false;
+        return isolatedThumbnailRange(page, token);
+    }
+    fn isolatedThumbnailRange(page: []const u8, token: []const u8) bool {
         const start = std.mem.indexOf(u8, page, token) orelse return false;
         const end = start + token.len;
         return (start == 0 or page[start - 1] == '\n') and (end == page.len or page[end] == '\n') and
@@ -100976,6 +100988,13 @@ test "dated default thumbnail recognizes a unique centered WikiTable description
 }
 
 test "dated default thumbnail refutes only its own rel on an unambiguous standalone file" {
+    const wrapped = "[[File:Grapes.jpg|thumb|Grapes\n]]";
+    try std.testing.expect(Renderer.standaloneDescriptionLink("heading\n" ++ wrapped ++ "\n", wrapped));
+    try std.testing.expect(!Renderer.uniqueStandaloneThumbnail(wrapped, wrapped));
+    for ([_][]const u8{ wrapped ++ wrapped, "prefix " ++ wrapped, wrapped ++ " tail", wrapped ++ "\n" ++ wrapped }) |page|
+        try std.testing.expect(!Renderer.standaloneDescriptionLink(page, wrapped));
+    for ([_][]const u8{ "[[File:X|thumb|a\nb\n]]", "[[File:X|thumb|link=Y\n]]", "[[File:X|thumb|a]]\n]]" }) |bad|
+        try std.testing.expect(!Renderer.standaloneDescriptionLink(bad, bad));
     const token = "[[Hình:Latin dictionary.jpg|thumb|từ điển]]";
     try std.testing.expect(Renderer.uniqueStandaloneThumbnail("first\n" ++ token ++ "\nlast", token));
     for ([_][]const u8{ "text " ++ token, token ++ " suffix", token ++ "\n" ++ token, "[[Hình:other.jpg|thumb]]" }) |page|
