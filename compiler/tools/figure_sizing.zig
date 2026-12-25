@@ -3296,6 +3296,8 @@ pub const Registry = struct {
             .reviewed_thumbnail_site = equal(ns.dump_date, "20261001") and
                 ((equal(doc.core_revision, current_core) and equal(ns.wiki, "viwiktionary") and
                 digestMatches(site, "57cd978150654f7298d9343d8cf6c69d3c1f03b160cbb042589774b17c02b83c")) or
+                (equal(doc.core_revision, wmf9_core) and equal(ns.wiki, "thwiktionary") and
+                digestMatches(site, "58bf6d924f40fbdee627df562b1f9da69b17e62e01a95184698c50ac0a7f44be")) or
                 (equal(doc.core_revision, wmf9_core) and equal(ns.wiki, "ckbwiktionary") and
                 digestMatches(site, "8873ba247fcc951ab30227c35190226e3ed9a057f57d2c5b9a10ea4fa852f62b")) or
                 (equal(doc.core_revision, wmf9_core) and equal(ns.wiki, "gdwiktionary") and
@@ -3378,6 +3380,11 @@ pub const Registry = struct {
         if (equal(self.namespace_catalog.wiki, "shnwiktionary"))
             return equal(&std.fmt.bytesToHex(defaults, .lower), "01d5ecf5fc1dae1c6851b15c6ac54ead72baf79bc9c0fff2d27c296926d080df") and
                 digestMatches(page_index, "b8ad1bd9f0446a730a82fb9b7f0097d579157376758477dd3054e2c6a5953ba6");
+        // Thai Gadget-Site.css r5760257 selects Cite rel and button role.
+        // Bind the default raster description link to this exact source.
+        if (equal(self.namespace_catalog.wiki, "thwiktionary"))
+            return equal(&std.fmt.bytesToHex(defaults, .lower), "0b0a2cbad130729410e8cfbc2a267c6c4c26a3d83e7f62ba49b3275bfcf80600") and
+                digestMatches(page_index, "148324bfbcfe569c0dce452c7eb70ab180b76b0a7a5373fc100df8156aad01d6");
         // CKB Common.css tests a[rel="mw:referencedBy"]::before. At core
         // 1926376d, ThumbnailImage::toHtml and getDescLinkAttribs omit rel
         // on ordinary description links. Confirmed on Anemone r39105,
@@ -4366,6 +4373,37 @@ test "figure sizing compound profile refuses legacy unknown and changed handler 
         }
         try std.testing.expectError(error.InvalidFigureSizingSource, profile(value, JpegTestSource.raw, accepted_core, "", null));
     }
+}
+
+test "Thai thumbnail anchor requires the dated index and eligible raster" {
+    const a = std.testing.allocator;
+    var ns = try namespaces.Registry.init(a,
+        "# wikidict-namespace-registry-v1\n" ++
+        "# wiki\tthwiktionary\n" ++
+        "# dump-date\t20261001\n" ++
+        "# content-language\tth\n" ++
+        "0\t\t\tcase-sensitive\t0\t1\t0\t\tmain\tdictionary_entries\n" ++
+        "6\tไฟล์\tFile\tcase-sensitive\t0\t0\t0\t\tcompile_only\tstandard_build_input\tImage\tภาพ\n" ++
+        "10\tแม่แบบ\tTemplate\tcase-sensitive\t1\t0\t0\t\tcompile_only\tstandard_build_input\n" ++
+        "14\tหมวดหมู่\tCategory\tcase-sensitive\t0\t0\t0\t\tcompile_only\tstandard_build_input\n");
+    defer ns.deinit();
+    const file = "ไฟล์:Maisons au bord du Khlong Bangkok Noi 2.jpg";
+    const record: Record = .{ .canonical_file = file, .file_sha1 = "88ae44094797b702362e5f48aa4e18f3c7540f30",
+        .file_timestamp = "2023-07-17T11:53:30Z", .original_width = 3580, .original_height = 1568,
+        .format = .thumbnail, .width_px = 250, .height_px = null, .sizing = .requested_fit,
+        .proof_kind = "thumbnail-width-not-above-original" };
+    var registry: Registry = .{ .arena = std.heap.ArenaAllocator.init(a), .namespace_catalog = &ns,
+        .records = &.{record}, .file_authority = true, .height_bound_records = &.{.bitmap} };
+    defer registry.deinit();
+    try std.testing.expect(!try Registry.defaultThumbnailFile(&registry, a, file));
+    registry.reviewed_thumbnail_site = true;
+    try std.testing.expect(try Registry.defaultThumbnailFile(&registry, a, file));
+    try std.testing.expect(!registry.defaultThumbnailPageIndex("other index", null));
+    var defaults: [32]u8 = undefined;
+    _ = try std.fmt.hexToBytes(&defaults, "0b0a2cbad130729410e8cfbc2a267c6c4c26a3d83e7f62ba49b3275bfcf80600");
+    try std.testing.expect(!registry.defaultThumbnailPageIndex("other index", defaults));
+    registry.height_bound_records = &.{.none};
+    try std.testing.expect(!try Registry.defaultThumbnailFile(&registry, a, file));
 }
 
 test "CKB thumbnail anchor evidence admits an inventoried SVG only after site and file review" {

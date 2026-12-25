@@ -20214,7 +20214,10 @@ pub const Renderer = struct {
         if (!panel and !standaloneDescriptionLink(page, authored) and !bulletDescriptionLink(page, authored) and
             !(hsb and centeredCellThumbnail(page, authored)) and !(ckb and definitionDescriptionLink(page, authored))) return null;
         if (!try file(provider.ctx, self.a, choice.file)) return null;
-        if (hsb) return .{ .ctx = null, .get = languageCaptionThumbnailAttribute };
+        // Thai Gadget-Site.css also tests a[role="button"]. At 1926376d
+        // the default image description anchor sets neither role nor rel.
+        const thai = if (self.context.namespace_catalog) |ns| std.mem.eql(u8, ns.wiki, "thwiktionary") else false;
+        if (hsb or thai) return .{ .ctx = null, .get = languageCaptionThumbnailAttribute };
         return .{ .ctx = null, .get = defaultThumbnailAttribute };
     }
     // A complete File on the first physical line has no authored ancestor.
@@ -101233,6 +101236,38 @@ test "dated default thumbnail Gaelic panel requires a unique default file and el
     renderer.context.figure_sizing.?.default_thumbnail_page = page ++ token;
     try std.testing.expect(try renderer.observedFigureAnchorAttributes(choice) == null);
     renderer.context.figure_sizing.?.default_thumbnail_page = "prefix " ++ token;
+    try std.testing.expect(try renderer.observedFigureAnchorAttributes(choice) == null);
+}
+
+test "Thai thumbnail anchor excludes custom links and ambiguous occurrences" {
+    const a = std.testing.allocator;
+    var ns = try @import("namespace_registry").Registry.init(a,
+        "# wikidict-namespace-registry-v1\n" ++
+        "# wiki\tthwiktionary\n" ++
+        "# dump-date\t20261001\n" ++
+        "# content-language\tth\n" ++
+        "0\t\t\tcase-sensitive\t0\t1\t0\t\tmain\tdictionary_entries\n" ++
+        "6\tไฟล์\tFile\tcase-sensitive\t0\t0\t0\t\tcompile_only\tstandard_build_input\tImage\tภาพ\n" ++
+        "10\tแม่แบบ\tTemplate\tcase-sensitive\t1\t0\t0\t\tcompile_only\tstandard_build_input\n" ++
+        "14\tหมวดหมู่\tCategory\tcase-sensitive\t0\t0\t0\t\tcompile_only\tstandard_build_input\n");
+    defer ns.deinit();
+    const token = "[[ไฟล์:Chinon CP 9 AF BW 1.JPG|thumb]]";
+    const Control = struct {
+        fn sizing(_: ?*const anyopaque, _: A, _: []const u8, _: presentation_types.FigureFormat, _: ?u32, _: ?u32) A.Error!?presentation_types.FigureSizingPolicy { return null; }
+        fn file(_: ?*const anyopaque, _: A, name: []const u8) A.Error!bool { return std.mem.eql(u8, name, "Chinon CP 9 AF BW 1.JPG"); }
+    };
+    const name = "Chinon CP 9 AF BW 1.JPG";
+    var renderer: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns,
+        .figure_sizing = .{ .resolve_fn = Control.sizing, .default_thumbnail_file_fn = Control.file, .default_thumbnail_page = token } } };
+    var choice: Renderer.FigureChoice = .{ .file = name, .content = .{ .image = .{ .file = name } },
+        .format = .thumbnail, .horizontal = null, .caption = "", .default_anchor_token = token };
+    const attributes = (try renderer.observedFigureAnchorAttributes(choice)) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(attributes.get(attributes.ctx, "rel") == .absent and attributes.get(attributes.ctx, "role") == .absent);
+    try std.testing.expect(attributes.get(attributes.ctx, "title") == .unknown);
+    choice.default_anchor_token = null;
+    try std.testing.expect(try renderer.observedFigureAnchorAttributes(choice) == null);
+    choice.default_anchor_token = token;
+    renderer.context.figure_sizing.?.default_thumbnail_page = token ++ "\n" ++ token;
     try std.testing.expect(try renderer.observedFigureAnchorAttributes(choice) == null);
 }
 
