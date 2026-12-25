@@ -7165,11 +7165,11 @@ pub const Book = struct {
             // Outer ancestry alone does not authorize embedded-style paint.
             const observed_images: []const ObservedImage = if (missing_direction != null)
                 try normalMissingImages(a, ns, source_and_html.html, page.occurrences, page_styles orelse return invalid)
-            else if (page.occurrences.len == 0 and has_image_map_error) &.{} else try observedImagesWithServedPaintFailureMode(a, ns, source_and_html.html, page.occurrences,
+            else if (page.occurrences.len == 0 and has_image_map_error) &.{} else try observedImagesWithRegistry(a, ns, source_and_html.html, page.occurrences,
                 if (selected_served != null) paint_outer else null,
                 if (served_profile) |*styles| styles else null, selected_served != null, null,
                 if (ordered_pair or relation_style_contract or missing_direction != null) (if (page_styles) |styles| styles.figure_styles else &.{}) else &.{},
-                currentGetLiteral(page), measured_anchor and !yi_missing, yi_missing);
+                currentGetLiteral(page), measured_anchor and !yi_missing, yi_missing, registry);
             const occurrences = try a.alloc(Occurrence, page.occurrences.len);
             for (page.occurrences, occurrences, 0..) |occurrence, *selected, occurrence_index| {
                 if (occurrence.start >= occurrence.end or occurrence.end > source_and_html.source.len) return invalid;
@@ -9415,7 +9415,12 @@ fn originalOptionsWithProofs(a: A, ns: *const namespaces.Registry, registry: ?*c
                     if (token.kind == .link) {
                         if (try compiler.figureObservationFileTargetAlloc(a, token.target, .{ .namespace_catalog = ns })) |target| {
                             const file = try observedCanonicalFile(a, ns, registry, target);
-                            if (equal(file, occurrence.canonical_file)) {
+                            // An inline icon with only a literal article link cannot
+                            // produce the observed thumbnail's File description anchor.
+                            const icon = at != occurrence.start and occurrence.width and !occurrence.missing_content and
+                                std.mem.startsWith(u8, token.text, "link=") and token.text.len > 5 and
+                                std.mem.indexOfAny(u8, token.text[5..], ":|#[]{}<>\r\n") == null;
+                            if (!icon and equal(file, occurrence.canonical_file)) {
                                 count += 1;
                                 selected_range = selected_range or (at == occurrence.start and scan.cursor - token.trail.len == occurrence.end);
                             }
@@ -10240,6 +10245,19 @@ test "observed inline MathML arrows cannot contain foreign image or action bytes
 
 fn observedImagesWithServedPaintFailureMode(a: A, ns: *const namespaces.Registry, html: []const u8, occurrences: []const RawOccurrence,
     paint_outer: ?ObservedOuterContext, served_profile: ?*const profile.Profile, require_served_proof: bool, failure: ?*?MissingPaintFailure, missing_operations: []const FigureStyleProof, current_literal: bool, measured_anchor: bool, captured_yi_missing: bool) ![]const ObservedImage {
+    return observedImagesWithRegistry(a, ns, html, occurrences, paint_outer, served_profile, require_served_proof, failure, missing_operations, current_literal, measured_anchor, captured_yi_missing, null);
+}
+
+fn observedHrefMatches(a: A, ns: *const namespaces.Registry, registry: ?*const sizing.Registry, file: []const u8, occurrence: RawOccurrence) !bool {
+    if (equal(file, occurrence.canonical_file)) return true;
+    if (registry == null or occurrence.missing_content) return false;
+    // A description link can retain the requested spelling even when
+    // imageinfo and the thumbnail URL use the resolved Commons title.
+    return equal(try observedCanonicalFile(a, ns, registry, file), occurrence.canonical_file);
+}
+
+fn observedImagesWithRegistry(a: A, ns: *const namespaces.Registry, html: []const u8, occurrences: []const RawOccurrence,
+    paint_outer: ?ObservedOuterContext, served_profile: ?*const profile.Profile, require_served_proof: bool, failure: ?*?MissingPaintFailure, missing_operations: []const FigureStyleProof, current_literal: bool, measured_anchor: bool, captured_yi_missing: bool, registry: ?*const sizing.Registry) ![]const ObservedImage {
     var stack: [128]ObservedOpenNode = undefined;
     var depth: usize = 0;
     var at: usize = 0;
@@ -10367,7 +10385,7 @@ fn observedImagesWithServedPaintFailureMode(a: A, ns: *const namespaces.Registry
                 const identity = if (occurrence.svg_language != null or occurrence.resolved_svg_language != null)
                     try svgLanguageFileIdentity(a, ns, href)
                 else try fileHref(a, ns, href);
-                if (identity) |file| if (equal(file, occurrence.canonical_file)) { anchors[index] += 1; };
+                if (identity) |file| if (try observedHrefMatches(a, ns, registry, file, occurrence)) { anchors[index] += 1; };
             };
             if (try missingAnchorFile(a, ns, inv)) |file| {
                 for (occurrences, 0..) |occurrence, index| if (occurrence.missing_content and equal(file, occurrence.canonical_file)) {
@@ -10471,7 +10489,7 @@ fn observedImagesWithServedPaintFailureMode(a: A, ns: *const namespaces.Registry
             const anchor = stack[depth - 1].attributes;
             if (anchor.get("href")) |href| for (occurrences, 0..) |occurrence, index| {
                 const file = (try svgLanguageFileHref(a, ns, href, occurrence.svg_language)) orelse continue;
-                if (!equal(file, occurrence.canonical_file)) continue;
+                if (!(try observedHrefMatches(a, ns, registry, file, occurrence))) continue;
                 if (occurrence.missing_content) return invalid;
                 const explicit_svg_width = occurrence.width and occurrence.svg_language != null and occurrence.resolved_svg_language == null;
                 const class_value = stack[depth - 2].attributes.get("class");
@@ -16934,6 +16952,15 @@ test "captured FR cauannos alias preserves complete Book intake and rejects unpr
     const direct = try std.fmt.allocPrint(a, "[[{s}|vignette|redresse|Un chat-huant.]]", .{canonical});
     const duplicate = try std.fmt.allocPrint(a, "{s}\n{s}", .{ source, direct });
     try std.testing.expectError(invalid, originalOptions(a, &ns, &files, duplicate, occurrence));
+    try std.testing.expect(try observedHrefMatches(a, &ns, &files, requested, occurrence));
+    try std.testing.expect(!try observedHrefMatches(a, &ns, null, requested, occurrence));
+    try std.testing.expect(!try observedHrefMatches(a, &ns, &files, "Fichier:Invented.jpg", occurrence));
+    const icon = try std.fmt.allocPrint(a, "{s}\\n[[{s}|link=☉]]", .{ source, canonical });
+    try std.testing.expectEqualStrings("vignette|redresse|Un chat-huant.", try originalOptions(a, &ns, &files, icon, occurrence));
+    for ([_][]const u8{ "link=", "link=☉|thumb", "link=Fichier:Test.jpg", "link={{x}}" }) |options| {
+        const ambiguous = try std.fmt.allocPrint(a, "{s}\\n[[{s}|{s}]]", .{ source, canonical, options });
+        try std.testing.expectError(invalid, originalOptions(a, &ns, &files, ambiguous, occurrence));
+    }
     const invented = try std.mem.replaceOwned(u8, a, source, requested, "Fichier:Invented.jpg");
     var unbound = occurrence;
     unbound.end += "Fichier:Invented.jpg".len;
