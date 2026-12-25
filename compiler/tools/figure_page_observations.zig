@@ -1299,6 +1299,10 @@ fn sourceDivFinalQuote(tag: syntax.Tag) bool {
     return equal(tag.attr("class") orelse return false, value);
 }
 
+fn sourceNavHead(tag: syntax.Tag) bool {
+    return tag.is("div") and !tag.closing and !tag.self_closing and equal(tag.attrs, " class=\"NavHead\" align=left");
+}
+
 fn missingStyleSourceAttributesIn(a: A, tag: syntax.Tag, v11_source: bool) !void {
     if (std.mem.indexOfAny(u8, tag.attrs, "{}<>\x00") != null or
         (std.mem.indexOfAny(u8, tag.attrs, "[]") != null and !(v11_source and v11LiteralFontCategory(tag))) or
@@ -1309,6 +1313,8 @@ fn missingStyleSourceAttributesIn(a: A, tag: syntax.Tag, v11_source: bool) !void
     if (v11_source and tag.is("span") and !tag.closing and !tag.self_closing and
         tag.attrs.len == 8 and std.mem.startsWith(u8, tag.attrs, " lang=") and
         std.ascii.isLower(tag.attrs[6]) and std.ascii.isLower(tag.attrs[7])) return;
+    // The alignment is a source-only hint. Observed attributes stay quoted.
+    if (v11_source and sourceNavHead(tag)) return;
     // In a source DIV with one quoted class list, a single stray
     // trailing quote introduces no further name, element or file.
     // As above, this supplies no class metadata to the style resolver.
@@ -1586,18 +1592,30 @@ fn v11MissingLiteralLines(ns: *const namespaces.Registry, source: []const u8, st
 }
 
 const literalEmptyTableBullet = "*[[]] :";
+fn incompleteTableBullet(line: []const u8) bool {
+    if (line.len <= 5 or line.len > 260 or !std.mem.startsWith(u8, line, "* [[") or line[line.len - 1] != ']') return false;
+    const target = line[4 .. line.len - 1];
+    return std.unicode.utf8ValidateSlice(target) and
+        std.mem.indexOfAny(u8, target, "[]{}<>|&'#:_%= \r\n\t\x00") == null;
+}
+
+test "incomplete table bullet excludes real links and namespaces" {
+    try std.testing.expect(incompleteTableBullet("* [[గోమహిష్యాదిన్యాయము]"));
+    for ([_][]const u8{ "* [[x]]", "* [[File:x]", "* [[x|y]", "* [[x<]", "* [[x]tail" }) |bad|
+        try std.testing.expect(!incompleteTableBullet(bad));
+}
 
 fn v11ObservedLiteralLines(a: A, html: []const u8, nodes: []const ObservedSiblingNode, lines: []const u8) !void {
     var matches: usize = 0;
-    if (equal(lines, literalEmptyTableBullet)) {
-        // The empty target renders as plain punctuation, including the
-        // parser's nonbreaking space. Require one childless LI in a cell.
-        if (std.mem.count(u8, html, "[[]]") != 1) return invalid;
+    if (equal(lines, literalEmptyTableBullet) or incompleteTableBullet(lines)) {
+        const empty = equal(lines, literalEmptyTableBullet);
+        const literal = if (empty) "[[]]" else lines[2..];
+        if (std.mem.count(u8, html, literal) != 1) return invalid;
         for (nodes) |node| {
             if (!node.tag.is("li") or node.first_child != null or node.attributes.attributes.len != 0) continue;
             const end = node.inner_end orelse return invalid;
             if (end > html.len or node.tag.end > end) return invalid;
-            if (!equal(html[node.tag.end..end], "[[]]&#160;:")) continue;
+            if (!equal(html[node.tag.end..end], if (empty) "[[]]&#160;:" else literal)) continue;
             var parent = node.parent;
             for ([_][]const u8{ "ul", "td", "tr", "tbody", "table" }) |name| {
                 const index = parent orelse return invalid;
@@ -1684,6 +1702,15 @@ fn missingCategorySwitches(a: A, source: []const u8, after: usize, behavior: ?*c
     // thumbnail's ownership. Recheck the dated behavior on page selection.
     const toc = "__NOTOC__";
     if (std.mem.indexOf(u8, source, "__")) |at| {
+        // A switch between a closed link and a new list is also isolated.
+        // Require both block boundaries and reject any second control.
+        if (at >= 3 and at - 3 >= after and equal(source[at - 3 .. at], "]]\n") and
+            std.mem.startsWith(u8, source[at..], toc ++ "\n*[[") and
+            std.mem.indexOf(u8, source[at + toc.len ..], "__") == null)
+        {
+            if (behavior) |registry| if (try registry.matchAt(a, source, at) != at + toc.len) return false;
+            return true;
+        }
         if (at >= 2 and at - 2 >= after and equal(source[at - 2 .. at], "\n\n") and
             std.mem.startsWith(u8, source[at..], toc ++ "\n\n") and
             std.mem.indexOf(u8, source[at + toc.len ..], "__") == null)
@@ -2087,6 +2114,17 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
         {
             complete_missing_figures = false;
             at += 1; continue;
+        }
+        if (v11_missing_caption and proofs.len == 1 and line_start and wiki_tables == 1 and
+            at > proofs[0].range.end and proofs[0].v11_literal_lines == null and std.mem.startsWith(u8, source[at..], "* [["))
+        {
+            const end = std.mem.indexOfScalarPos(u8, source, at, '\n') orelse return invalid;
+            if (incompleteTableBullet(source[at..end]) and syntax.balanced(source, at + 2) == null) {
+                proofs[0].v11_literal_lines = source[at..end];
+                complete_missing_figures = false;
+                at = end;
+                continue;
+            }
         }
         if (v11_missing_caption and proofs.len == 1 and line_start and wiki_tables == 1 and
             at > proofs[0].range.end and proofs[0].v11_literal_lines == null and
@@ -3147,7 +3185,7 @@ fn figureStyleSourceProofsRootIn(a: A, ns: *const namespaces.Registry, source: [
         }
         if (source[at] == '<') {
             const tag = syntax.tagAt(source, at) orelse return invalid;
-            try figureStyleLiteralAttributes(a, tag);
+            if (!(paired and sourceNavHead(tag))) try figureStyleLiteralAttributes(a, tag);
             if (tag.is("nowiki")) {
                 if (tag.closing or tag.attrs.len != 0) return invalid;
                 if (tag.self_closing) { at = tag.end; continue; }
@@ -3216,6 +3254,14 @@ fn figureStyleSourceProofsRootIn(a: A, ns: *const namespaces.Registry, source: [
         }
         if (source[at] == '{' or source[at] == '}') return invalid;
         if (std.mem.startsWith(u8, source[at..], "[[")) {
+            if (paired and tables == 1 and at >= 3 and equal(source[at - 3 .. at], "\n* ")) {
+                if (std.mem.indexOfScalarPos(u8, source, at, '\n')) |line_end| {
+                    if (incompleteTableBullet(source[at - 2 .. line_end]) and syntax.balanced(source, at) == null) {
+                        at = line_end;
+                        continue;
+                    }
+                }
+            }
             var iterator: encoder.document_ir.InlineIterator = .{ .input = source, .cursor = at, .renderer_boundaries = true };
             const node = iterator.next() orelse return invalid;
             if (node.kind != .link or node.link_label_restored_close or iterator.cursor <= at) return invalid;
@@ -9530,6 +9576,18 @@ fn originalOptionsWithProofs(a: A, ns: *const namespaces.Registry, registry: ?*c
         {
             reference_body = proof.v11_reference_body;
             literal_lines = proof.v11_literal_lines;
+        }
+    }
+    if (proofs.len == 2 and occurrence.missing_content) {
+        const missing = proofs[0];
+        if (missing.v11_missing_left and missing.range.media_kind == .missing and missing.candidates.len == 1 and
+            missing.range.start == occurrence.start and missing.range.end == occurrence.end and
+            equal(missing.canonical_file, occurrence.canonical_file) and proofs[1].range.media_kind == .image and
+            proofs[1].candidates.len == 1 and proofs[1].range.start >= occurrence.end)
+        {
+            if (missing.v11_literal_lines) |lines| {
+                if (incompleteTableBullet(lines)) literal_lines = lines;
+            }
         }
     }
     const raw = source[occurrence.start..occurrence.end];
@@ -20392,9 +20450,15 @@ test "v11 Missing source permits empty reference lists and independently witness
     try std.testing.expectError(invalid, selectedGetBareLinkEnd(a, url, 0, .{ .html = html, .nodes = &.{} }));
 }
 
-test "isolated TOC switch after a missing figure requires its own paragraph" {
-    const a = std.testing.allocator;
+test "isolated TOC switch after a missing figure requires unambiguous boundaries" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
     try std.testing.expect(try missingCategorySwitches(a, "item\n\n__NOTOC__\n\nnext", 4, null));
+    try missingStyleSourceAttributesIn(a, syntax.tagAt("<div class=\"NavHead\" align=left>", 0).?, true);
+    try std.testing.expectError(invalid, missingStyleSourceAttributesIn(a, syntax.tagAt("<div class=\"NavHead\" align=left onclick=run>", 0).?, true));
+    try std.testing.expect(try missingCategorySwitches(a, "item\n[[File:x]]\n__NOTOC__\n*[[entry]]", 4, null));
+    try std.testing.expect(!try missingCategorySwitches(a, "item\n[[File:x]]\n__NOTOC__\ntext", 4, null));
     for ([_][]const u8{ "item\n__NOTOC__\n\nnext", "item\n\n__NOTOC__ text\n\nnext",
         "item\n\n__NOTOC__\n\n__NOTOC__", "__NOTOC__\n\nitem" }) |bad|
         try std.testing.expect(!try missingCategorySwitches(a, bad, 4, null));

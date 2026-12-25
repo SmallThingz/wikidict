@@ -4214,8 +4214,9 @@ fn observedFigureDeclarationsPrepared(a: std.mem.Allocator, operation: *Observed
     }
     const candidates: ?std.DynamicBitSetUnmanaged = if (operation.retain_rule_candidates)
         (try operation.candidates(subject, pseudo, evaluation)) orelse return null else null;
+    // Each observed graph supplies its own HTML ancestry and language overrides.
     var result = (try observedStyleNodeDeclarationsSelected(a, context.styles, context.nodes, subject,
-        context.media, pseudo, try operation.sectionFocusEvaluation(evaluation), false,
+        context.media, pseudo, try operation.sectionFocusEvaluation(evaluation), true,
         candidates, operation.candidate_counts)) orelse return null;
     errdefer result.deinit(a);
     if (pseudo == null and subject == context.media) if (evaluation.missing_width) |width| {
