@@ -20148,7 +20148,7 @@ pub const Renderer = struct {
             break :valid start > 0 and page[start - 1] == '\n' and (end == page.len or page[end] == '\n') and
                 std.mem.indexOfPos(u8, page, start + 1, authored) == null;
         } else false;
-        if (!panel and !standaloneDescriptionLink(page, authored) and !(hsb and centeredCellThumbnail(page, authored))) return null;
+        if (!panel and !standaloneDescriptionLink(page, authored) and !bulletDescriptionLink(page, authored) and !(hsb and centeredCellThumbnail(page, authored))) return null;
         if (!try file(provider.ctx, self.a, choice.file)) return null;
         if (hsb) return .{ .ctx = null, .get = languageCaptionThumbnailAttribute };
         return .{ .ctx = null, .get = defaultThumbnailAttribute };
@@ -20237,6 +20237,15 @@ pub const Renderer = struct {
     }
     // A caption may end with LF immediately before the closing brackets.
     // This proves only the default description link, never page ancestry.
+    // A list marker changes the ancestor, but the default description link
+    // inside the verified thumbnail still has the same attributes.
+    fn bulletDescriptionLink(page: []const u8, token: []const u8) bool {
+        if (token.len <= 2 + "|thumb]]".len or !std.mem.endsWith(u8, token, "|thumb]]") or !starts(token, "[[") or
+            std.mem.indexOfAny(u8, token[2 .. token.len - "|thumb]]".len], "[]=&<>{}|\r\n") != null) return false;
+        const start = std.mem.indexOf(u8, page, token) orelse return false;
+        return start >= 2 and std.mem.eql(u8, page[start - 2 .. start], "* ") and
+            std.mem.lastIndexOf(u8, page, token).? == start and isolatedThumbnailRange(page, page[start - 2 .. start + token.len]);
+    }
     fn standaloneDescriptionLink(page: []const u8, token: []const u8) bool {
         if (!std.mem.endsWith(u8, token, "\n]]")) return uniqueStandaloneThumbnail(page, token);
         const head = token[0 .. token.len - 3];
@@ -150330,4 +150339,13 @@ test "observed Missing italic self-link requires the exact page and a class-only
     try std.testing.expect(!Renderer.captionSourceMatchesPage(shape, context, "other"));
     nodes[8].attributes = &attrs;
     try std.testing.expect(!Renderer.captionSourceMatchesPage(shape, context, "pensare"));
+}
+
+test "bare default thumbnail bullet requires a unique complete list item" {
+    const token = "[[File:Test.jpg|thumb]]";
+    try std.testing.expect(Renderer.bulletDescriptionLink("intro\n* " ++ token ++ "\n", token));
+    for ([_][]const u8{ "* " ++ token ++ " text", "** " ++ token, "* " ++ token ++ "\n" ++ token }) |page|
+        try std.testing.expect(!Renderer.bulletDescriptionLink(page, token));
+    const custom = "[[File:Test.jpg|link=Example|thumb]]";
+    try std.testing.expect(!Renderer.bulletDescriptionLink("* " ++ custom, custom));
 }

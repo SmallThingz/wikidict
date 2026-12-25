@@ -3294,6 +3294,8 @@ pub const Registry = struct {
                 digestMatches(site, "8d1b3d078bf7794bcdef807dace9f67b3f7ad163af7a417d87e5fcc877692ccc")) or
                 (equal(doc.core_revision, wmf9_core) and equal(ns.wiki, "tlwiktionary") and
                 digestMatches(site, "af534660d40b828fdbd8d40407477f7be3baf93643f675b90973bf981c50230b")) or
+                (equal(doc.core_revision, wmf9_core) and equal(ns.wiki, "shnwiktionary") and
+                digestMatches(site, "c68f439890bf5695a8e8796820adff6ad6b90213e7e0a445d38b568166d389a1")) or
                 (equal(doc.core_revision, wmf9_core) and equal(ns.wiki, "hsbwiktionary") and
                 digestMatches(site, "985ea9335c0ee8a9264ec3db783dbf46e3e8e6e21a22e369e7bd82ab38ed86d8"))),
             .image_map_no_link_policy = image_map_no_link_policy };
@@ -3364,6 +3366,10 @@ pub const Registry = struct {
         if (equal(self.namespace_catalog.wiki, "hsbwiktionary"))
             return equal(&std.fmt.bytesToHex(defaults, .lower), "0386c91998e8eb9fb45e39ac3ae2f3e65ecae66a27bb292a3affb07320b45b21") and
                 digestMatches(page_index, "043b8e8eda895156e8ee28689948751f73dfc9d947f6f43a199e2b6ccb3eacd7");
+        // Shan uses the same core description-link path and Cite selector.
+        if (equal(self.namespace_catalog.wiki, "shnwiktionary"))
+            return equal(&std.fmt.bytesToHex(defaults, .lower), "01d5ecf5fc1dae1c6851b15c6ac54ead72baf79bc9c0fff2d27c296926d080df") and
+                digestMatches(page_index, "b8ad1bd9f0446a730a82fb9b7f0097d579157376758477dd3054e2c6a5953ba6");
         // CKB Common.css tests a[rel="mw:referencedBy"]::before. At core
         // 1926376d, ThumbnailImage::toHtml and getDescLinkAttribs omit rel
         // on ordinary description links. Confirmed on Anemone r39105,
