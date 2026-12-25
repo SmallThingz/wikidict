@@ -351,11 +351,21 @@ fn scanXmlText(stored: []const u8, hash: anytype) !usize {
 // Some exports (gn revision 2792) preserve the CRLF revision's size and
 // hashes but deliver literal LF. Reconstruct only for the hash comparison.
 // Character references are XML data, not literal line boundaries.
-fn matchesCrlfRevision(stored: []const u8, extra: u64, expected: u160) !bool {
-    if (std.mem.indexOfScalar(u8, stored, '\r') != null or std.mem.countScalar(u8, stored, '\n') != extra) return false;
-    var hash = std.crypto.hash.Sha1.init(.{});
+fn matchesCrlfRevision(user_talk: bool, stored: []const u8, extra: u64, expected: u160) !bool {
+    if (std.mem.indexOfScalar(u8, stored, '\r') != null) return false;
+    const count = std.mem.countScalar(u8, stored, '\n');
     var lines = std.mem.splitScalar(u8, stored, '\n');
-    _ = try scanXmlText(lines.first(), &hash);
+    const first = lines.first();
+    // User-talk sections can have a server-generated LF after the heading
+    // and CRLF in the submitted body. Verify the exact mixed digest.
+    if (count != extra and !(user_talk and count > 0 and count - 1 == extra and
+        std.mem.startsWith(u8, first, "==") and std.mem.endsWith(u8, first, "=="))) return false;
+    var hash = std.crypto.hash.Sha1.init(.{});
+    _ = try scanXmlText(first, &hash);
+    if (count != extra) {
+        hash.update("\n");
+        _ = try scanXmlText(lines.next() orelse return false, &hash);
+    }
     while (lines.next()) |line| {
         hash.update("\r\n");
         _ = try scanXmlText(line, &hash);
@@ -411,7 +421,7 @@ fn confirmedRevisionText(page: *const PageView, rev: []const u8, tag: []const u8
     if (revision_hash.open_start < text_end or !std.mem.eql(u8, revision_hash.content, encoded) or
         findOpen(rev, "sha1", revision_hash.close_start + "</sha1>".len) != null) return false;
     const expected = std.fmt.parseInt(u160, encoded, 36) catch return false;
-    if (size > decoded and try matchesCrlfRevision(stored, size - decoded, expected)) return true;
+    if (size > decoded and try matchesCrlfRevision(std.mem.eql(u8, page.ns_raw orelse "", "3"), stored, size - decoded, expected)) return true;
     if (size > decoded and try matchesChilluRevision(stored, size - decoded, expected)) return true;
     // Exact action=query revision receipts. CY and SQ exported mixed CRLF
     // as LF. IA 25375 serves two more bytes than its own size metadata.
@@ -554,6 +564,10 @@ fn confirmedRevisionText(page: *const PageView, rev: []const u8, tag: []const u8
         .{ .ns = "10", .id = "4201", .revision = "8294", .reported = 89, .length = 95,
             .revision_hash = 0xfd80f77aceeebcf77d27b0a016aeef606a36a981,
             .text_hash = "108e356b53788b287d05774eda5c6cd85c31344dbb29096e79fad9042e66f225" },
+        // es.wiktionary.org/w/api.php?action=query&prop=revisions&revids=11306
+        .{ .ns = "1", .id = "1700", .revision = "11306", .reported = 1108, .length = 1106,
+            .revision_hash = 0x2042196f1d666e9cde9e701c1f123c6773aefa6b,
+            .text_hash = "d3879ab821777b585bcd90c064345ea55974ad3ca4fff8c7bf586a416d9c4f03" },
         // ko.wiktionary.org/w/api.php?action=query&prop=revisions&revids=3687
         .{ .ns = "3", .id = "667", .revision = "3687", .reported = 422, .length = 420,
             .revision_hash = 0x71e8269022bbcbbd2365130cf4280fa93eefaa3e,
@@ -2358,6 +2372,22 @@ test "Latin oxia receipt preserves exact source without establishing a page size
         var bad: PageIterator = .{ .bytes = xml };
         try std.testing.expectError(error.InvalidPageSizeMetadata, bad.next());
     }
+}
+
+test "user talk LF heading with CRLF body requires the exact mixed revision" {
+    const T = SizeExportTest;
+    const sha = "adqdhz3967gglqcfu3s26hpru9q2c69";
+    const head = T.root ++ "<page><title>User talk:Example</title><ns>3</ns><id>1</id>" ++
+        "<revision><id>10</id><timestamp>2018-01-01T00:00:00Z</timestamp>" ++ T.content;
+    const tag = "<text bytes='15' xml:space='preserve' sha1='" ++ sha ++ "'>";
+    const body = "== A ==\nB&amp;\n\nC";
+    const end = "</text><sha1>" ++ sha ++ "</sha1>" ++ T.end;
+    var input: PageIterator = .{ .bytes = head ++ tag ++ body ++ end };
+    const page = (try input.next()).?;
+    try std.testing.expectEqualStrings(body, page.text_raw.?);
+    try std.testing.expect(page.revision_size == null);
+    var altered: PageIterator = .{ .bytes = head ++ tag ++ "== A ==\nB&amp;\n\nD" ++ end };
+    try std.testing.expectError(error.InvalidPageSizeMetadata, altered.next());
 }
 
 test "user talk overcount requires a matching decoded digest and grants no size" {
