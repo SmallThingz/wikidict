@@ -15446,6 +15446,11 @@ pub const Renderer = struct {
         trace_stage = "source_scope";
         const copied_empty = tag.end == pair.inner_end and htmlNestedAttributes(tag.attrs, &.{"style"}) and
             self.copiedEmptyDefinitionPrefix(tracked, token);
+        // A single literal word has no whitespace for a preformatted parent
+        // to preserve. Keep nested markup, entities and line breaks out.
+        const literal_word = tracked.bytes[tag.end..pair.inner_end];
+        const pre_word = effective.preserve_whitespace and tag.is("span") and literal_word.len != 0 and
+            std.mem.indexOfAny(u8, literal_word, " \t\r\n\x0b\x0c<>[]{}&'") == null;
         if (((tracked.unknown or source.unknown) and !copied_empty and example == null and self.staticListOriginal(tracked, token, false) == null and
             !self.standaloneExamplePaint(token)) or
             source.bytes.ptr != frame.source.ptr or source.bytes.len != frame.source.len or
@@ -15453,7 +15458,7 @@ pub const Renderer = struct {
             effective.font_size_unknown or effective.ruby_script_ambiguous or effective.image != null or effective.self_link_target != null or
             effective.ruby_unitless_line_height != null or effective.direction.len != 0 or effective.captured_direction != null or
             effective.subscript or effective.superscript or effective.underline or effective.strike or
-            effective.preserve_whitespace or effective.missing_nonaction or
+            (effective.preserve_whitespace and !pre_word) or effective.missing_nonaction or
             try self.compiledBidiScope(tag) != null or try self.htmlDisplayNoneIn(tag, inherited.text_element)) return error.UncompiledPresentation;
         trace_stage = "paint_consistency";
         if (ownership.background) |own_ink| {
@@ -143515,6 +143520,22 @@ test "painted frame binds a nonbreaking entity inside an italic phrase to all su
     try std.testing.expect(!changed.matches(frame, &frame.spans[2]));
     try std.testing.expect(!held.matches(frame, &frame.spans[1]));
     try FigureProducerTest.roundtrip(a, &r, blocks);
+}
+
+test "preformatted background span preserves its literal word and surrounding spaces" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var renderer: Renderer = .{ .a = arena.allocator(), .content_root = .parser_output, .context = .{} };
+    const blocks = try renderer.renderBody(" before  <span style=\"background-color:#EDF0FF\">aytar</span>  after");
+    try std.testing.expectEqual(@as(usize, 1), blocks.len);
+    try std.testing.expect(blocks[0].kind == .preformatted);
+    const spans = blocks[0].spans;
+    try std.testing.expectEqual(@as(usize, 3), spans.len);
+    try std.testing.expectEqualStrings("before  ", spans[0].text);
+    try std.testing.expectEqualStrings("  after", spans[2].text);
+    try std.testing.expect(spans[1].background != null);
+    const group = spans[1].inline_box_group orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("aytar", group.spans[0].text);
 }
 
 test "ordinary inline frame owns classifier paint, separate padding, nested labels and four destination ranges" {
