@@ -32915,27 +32915,53 @@ pub const Renderer = struct {
         const declension = std.mem.eql(u8, source[0..tag.end], KkDeclension.owner);
         const pronunciation = std.mem.eql(u8, source[0..tag.end], ChinesePronunciation.owner);
         const hu = std.mem.eql(u8, source[0..tag.end], "<div class=\"NavFrame mw-collapsible translations-outer\">");
-        if (!hu and !pronunciation and !declension and !std.mem.startsWith(u8, source, "<div class=\"mw-collapsible ")) return null;
+        const fi = std.mem.eql(u8, source[0..tag.end], "<div id=\"collapse-pre-one\" class=\"mw-collapsible mw-collapsed\">");
+        const pt = std.mem.eql(u8, source[0..tag.end], "<div class=\"TFrame mw-collapsible mw-collapsed\">");
+        if (!pt and !fi and !hu and !pronunciation and !declension and !std.mem.startsWith(u8, source, "<div class=\"mw-collapsible ")) return null;
         const ns = self.context.namespace_catalog orelse return null;
+        if (pt and (!std.mem.eql(u8, ns.wiki, "ptwiktionary") or !std.mem.eql(u8, ns.content_language, "pt"))) return null;
         if (hu and (!std.mem.eql(u8, ns.wiki, "huwiktionary") or !std.mem.eql(u8, ns.content_language, "hu"))) return null;
+        if (fi and (!std.mem.eql(u8, ns.wiki, "fiwiktionary") or !std.mem.eql(u8, ns.content_language, "fi"))) return null;
         const ks = std.mem.eql(u8, ns.wiki, "kswiktionary") and std.mem.eql(u8, ns.content_language, "ks");
         const zgh = std.mem.eql(u8, ns.wiki, "zghwiktionary") and std.mem.eql(u8, ns.content_language, "zgh");
         const kk = std.mem.eql(u8, ns.wiki, "kkwiktionary") and std.mem.eql(u8, ns.content_language, "kk");
         const min_nan = std.mem.eql(u8, ns.wiki, "zh_min_nanwiktionary") and std.mem.eql(u8, ns.content_language, "nan");
         const yue = std.mem.eql(u8, ns.wiki, "yuewiktionary") and std.mem.eql(u8, ns.content_language, "yue");
-        if (pronunciation != (min_nan or yue) or (declension and !kk) or (!hu and !ks and !zgh and !kk and !pronunciation) or
+        if (pronunciation != (min_nan or yue) or (declension and !kk) or (!pt and !fi and !hu and !ks and !zgh and !kk and !pronunciation) or
             !std.mem.eql(u8, ns.dump_date, "20261001") or self.context.container_disclosures != null or
             self.in_reference or self.pre_block or self.parsed_pre or self.poem_depth != 0 or self.in_template_literal_scope or
             self.body_link_target.len != 0 or self.explicit_wiki_label != null or self.navigation_target_probe != null) return null;
+        if (fi) {
+            // The source provides a single, permanent toggle caption for both states.
+            const title = "Näytä/piilota taivutustaulukko";
+            const header = "<div id=\"collapse-pre-one\" class=\"mw-collapsible mw-collapsed\">" ++
+                "<div class=\"mw-collapsible-toggle toccolours\" style=\"float: none;\">&nbsp;&nbsp;" ++ title ++
+                "</div>\n<div class=\"mw-collapsible-content\">\n";
+            const suffix = "</div></div>";
+            if (!starts(source, header) or !std.mem.endsWith(u8, source, suffix) or source.len <= header.len + suffix.len) return null;
+            const end = source.len - suffix.len;
+            const table = source[header.len..end];
+            if (!starts(table, "{| class=\"wikitable\"") or !std.mem.endsWith(u8, table, "\n|}") or
+                std.ascii.findIgnoreCase(table, "</div") != null) return null;
+            const tracked = self.body_missing orelse return null;
+            if (!noLiParentSourceRange(tracked, source[0..header.len]) or !noLiParentSourceRange(tracked, source[end..])) return null;
+            const rows = try self.renderBodySlice(table, false, false, null, null);
+            if (rows.len != 1 or rows[0].kind != .table) return error.UncompiledPresentation;
+            const blocks = try self.a.alloc(Block, 1);
+            blocks[0] = .{ .kind = .container, .container = .{ .style = .{ .overflow = .auto }, .blocks = rows } };
+            const box: Container = .{ .blocks = blocks, .disclosure = .{ .content_index = 0, .initially_collapsed = true,
+                .expand_label = title, .collapse_label = title } };
+            return if (presentation_types.validContainerHeader(box)) box else error.UncompiledPresentation;
+        }
         const Z = ZghDisclosure;
         const labels = ns.table_caption_disclosure_labels orelse return null;
         if (!genericDisclosureLabel(labels.expand_label) or !genericDisclosureLabel(labels.collapse_label)) return null;
-        if (hu) {
+        if (hu or pt) {
             // Sablon:NavFrame/style.css 3450892 and trans-top/style.css 3450893.
-            const header = "<div class=\"NavFrame mw-collapsible translations-outer\">\n" ++
+            const header: []const u8 = if (pt) "<div class=\"TFrame mw-collapsible mw-collapsed\"><div class=\"THead\" style=\"text-align:left;\">" else "<div class=\"NavFrame mw-collapsible translations-outer\">\n" ++
                 "<templatestyles src=\"NavFrame/style.css\" /><templatestyles src=\"trans-top/style.css\" />\n" ++
                 "<div class=\"NavHead\">";
-            const body = "</div>\n<div class=\"NavFrame mw-collapsible-content\">\n";
+            const body: []const u8 = if (pt) "</div><div class=\"TContent mw-collapsible-content\">\n" else "</div>\n<div class=\"NavFrame mw-collapsible-content\">\n";
             const suffix = "</div></div>";
             if (!starts(source, header) or !std.mem.endsWith(u8, source, suffix)) return null;
             const split = std.mem.indexOfPos(u8, source, header.len, body) orelse return null;
@@ -32943,7 +32969,7 @@ pub const Renderer = struct {
             if (split + body.len >= end) return null;
             const label = source[header.len..split];
             const table = source[split + body.len .. end];
-            if (!KsTranslation.plain(label) or !starts(table, "{| class=\"translations\"\n|-\n") or
+            if (!KsTranslation.plain(label) or !starts(table, if (pt) "{| class=\"ttbl\" width=\"100%\"\n|-\n" else "{| class=\"translations\"\n|-\n") or
                 !std.mem.endsWith(u8, table, "\n|}") or std.ascii.findIgnoreCase(table, "</div") != null) return null;
             const tracked = self.body_missing orelse return null;
             if (!noLiParentSourceRange(tracked, source[0..header.len]) or
@@ -32954,9 +32980,9 @@ pub const Renderer = struct {
             const blocks = try self.a.alloc(Block, caption.len + 1);
             @memcpy(blocks[0..caption.len], caption);
             blocks[caption.len] = .{ .kind = .container, .container = .{ .style = .{ .overflow = .auto }, .blocks = rows } };
-            const box: Container = .{ .style = .{ .padding = presentation_types.StyleEdges.all(.{ .unit = .px, .value = 2 }),
+            const box: Container = .{ .style = if (pt) .{ .text_align = .left } else .{ .padding = presentation_types.StyleEdges.all(.{ .unit = .px, .value = 2 }),
                 .owner_font_scale = 0.95, .text_align = .left }, .blocks = blocks,
-                .disclosure = .{ .content_index = @intCast(caption.len), .initially_collapsed = false,
+                .disclosure = .{ .content_index = @intCast(caption.len), .initially_collapsed = pt,
                     .expand_label = labels.expand_label, .collapse_label = labels.collapse_label, .placement = .float_right } };
             return if (presentation_types.validContainerHeader(box)) box else error.UncompiledPresentation;
         }
@@ -150433,5 +150459,52 @@ test "HU translation disclosure binds the caption and table to localized control
     const control = box.disclosure orelse return error.TestUnexpectedResult;
     try std.testing.expect(!control.initially_collapsed and control.content_index == 1);
     try std.testing.expectEqualStrings("becsuk", control.collapse_label);
+    try std.testing.expect(box.blocks[1].container.?.blocks[0].kind == .table);
+}
+
+test "FI authored inflection toggle keeps its label and original table" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try FigureProducerTest.namespaces(a, false);
+    ns.wiki = "fiwiktionary";
+    ns.content_language = "fi";
+    ns.dump_date = "20261001";
+    const source = "<div id=\"collapse-pre-one\" class=\"mw-collapsible mw-collapsed\">" ++
+        "<div class=\"mw-collapsible-toggle toccolours\" style=\"float: none;\">&nbsp;&nbsp;Näytä/piilota taivutustaulukko</div>\n" ++
+        "<div class=\"mw-collapsible-content\">\n{| class=\"wikitable\" style=\"background: #ffffff; text-align:center; font-size:97%\"\n" ++
+        "|-\n| abessiivi || avatuta || avatuteta\n|}</div></div>";
+    var renderer: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+    const blocks = try renderer.renderBody(source);
+    const box = blocks[0].container orelse return error.TestUnexpectedResult;
+    const control = box.disclosure orelse return error.TestUnexpectedResult;
+    try std.testing.expect(control.initially_collapsed and control.content_index == 0);
+    try std.testing.expectEqualStrings("Näytä/piilota taivutustaulukko", control.expand_label);
+    try std.testing.expectEqualStrings(control.expand_label, control.collapse_label);
+    try std.testing.expect(box.blocks[0].container.?.blocks[0].kind == .table);
+    ns.wiki = "svwiktionary";
+    var foreign: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+    try std.testing.expectError(error.UncompiledPresentation, foreign.renderBody(source));
+}
+
+test "PT translations retain collapsed state and local links" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try FigureProducerTest.namespaces(a, false);
+    ns.wiki = "ptwiktionary";
+    ns.content_language = "pt";
+    ns.dump_date = "20261001";
+    ns.table_caption_disclosure_labels = .{ .expand_label = "Expandir", .collapse_label = "Ocultar" };
+    const source = "<templatestyles src=\"Template:tradini/styles.css\" /><div class=\"TFrame mw-collapsible mw-collapsed\">" ++
+        "<div class=\"THead\" style=\"text-align:left;\">Traduções</div><div class=\"TContent mw-collapsible-content\">\n" ++
+        "{| class=\"ttbl\" width=\"100%\"\n|-\n| valign=\"top\" width=\"30%\" align=left |\n\n" ++
+        "* [[inglês#Português|Inglês]]: [[Lake Superior#Inglês|Lake Superior]]\n| width=1% |\n|valign=top align=left width=30%|\n\n|}</div></div>";
+    var renderer: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+    const blocks = try renderer.renderBody(source);
+    const box = blocks[0].container orelse return error.TestUnexpectedResult;
+    const control = box.disclosure orelse return error.TestUnexpectedResult;
+    try std.testing.expect(control.initially_collapsed and control.content_index == 1);
+    try std.testing.expectEqualStrings("Expandir", control.expand_label);
     try std.testing.expect(box.blocks[1].container.?.blocks[0].kind == .table);
 }
