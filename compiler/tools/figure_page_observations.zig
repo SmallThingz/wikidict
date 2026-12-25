@@ -7275,7 +7275,10 @@ pub const Book = struct {
                     const authored_width: ?u32 = if (occurrence.width) svgLanguageAuthoredWidth(options) orelse return invalid else null;
                     if (!equal(image.svg_language orelse return invalid, language) or image.width != (authored_width orelse default_width) or
                         !observedWidthDownfit(image.width, image.height, occurrence.original_width, occurrence.original_height)) return invalid;
-                    const policy = (try sizing.Registry.resolveSvgLanguageModel(registry, a, canonical, language, .thumbnail, image.width, null)) orelse return invalid;
+                    const policy = (if (image.default_raster)
+                        try sizing.Registry.resolve(registry, a, canonical, .thumbnail, image.width, null)
+                    else
+                        try sizing.Registry.resolveSvgLanguageModel(registry, a, canonical, language, .thumbnail, image.width, null)) orelse return invalid;
                     break :proof .{ .authored = occurrence.svg_language != null, .authored_width = authored_width,
                         .language = try a.dupe(u8, language), .width = image.width, .height = image.height, .policy = policy };
                 } else null;
@@ -9793,7 +9796,7 @@ const ObservedMissing = struct {
     left: bool = false,
 };
 const UprightSide = enum { left, right };
-const ObservedImage = struct { width: u32, height: u32 = 0, svg_language: ?[]const u8 = null, element: ?Inventory = null, anchor: Inventory, centered: bool = false, centered_default_size: bool = false, right_anchor: bool = false, measured_left_anchor: bool = false, upright_side: ?UprightSide = null, missing_content: ?ObservedMissing = null, poster_label: ?[]const u8 = null };
+const ObservedImage = struct { width: u32, height: u32 = 0, svg_language: ?[]const u8 = null, default_raster: bool = false, element: ?Inventory = null, anchor: Inventory, centered: bool = false, centered_default_size: bool = false, right_anchor: bool = false, measured_left_anchor: bool = false, upright_side: ?UprightSide = null, missing_content: ?ObservedMissing = null, poster_label: ?[]const u8 = null };
 // Returned markup supplies occurrence facts, not computed CSS or image pixels.
 fn missingAnchorFile(a: A, ns: *const namespaces.Registry, anchor: Inventory) !?[]const u8 {
     if (!equal(anchor.get("class") orelse return null, "new")) return null;
@@ -10544,11 +10547,22 @@ fn observedImagesWithRegistry(a: A, ns: *const namespaces.Registry, html: []cons
                 for (anchor.attributes) |attr| if (!equal(attr.name, "href") and !equal(attr.name, "class") and !equal(attr.name, "rel") and !equal(attr.name, "title")) return invalid;
                 for (stack[depth - 2].attributes.attributes) |attr| if (!equal(attr.name, "class") and !equal(attr.name, "typeof")) return invalid;
                 try imageSource(a, ns, inv.get("src") orelse return invalid, occurrence.canonical_file);
+                var default_raster = false;
                 if (occurrence.svg_language orelse occurrence.resolved_svg_language) |language| {
                     if ((if (explicit_svg_width) class_value != null else !equal(figure_classes, "mw-default-size")) or
                         !equal(inv.get("class") orelse "", "mw-file-element") or inv.get("style") != null) return invalid;
-                    try svgLanguageRasterSource(a, ns, inv.get("src") orelse return invalid, occurrence.canonical_file, language);
-                    if (inv.get("srcset")) |srcset| try svgLanguageRasterSourceSet(a, ns, srcset, occurrence.canonical_file, language);
+                    // Simple English "stone fruit" r548567 retains lang=en
+                    // on the description link but uses the default raster.
+                    // Bind that exception to the complete observed HTML and
+                    // file revision, including every responsive candidate.
+                    default_raster = occurrence.svg_language != null and equal(language, "en") and
+                        equal(ns.wiki, "simplewiktionary") and equal(ns.dump_date, "20261001") and
+                        equal(occurrence.canonical_file, "File:Drupe fruit diagram.svg") and
+                        equal(occurrence.file_sha1, "f28ae97fb223d8f5a498fb919ef5922cf79d3cbc") and
+                        digestMatches(html, "4d2d02dc44ebe183815d90fe56533809668f8e27001a95486ca6b845242cf8fa");
+                    const transform = if (default_raster) null else language;
+                    try svgRasterSource(a, ns, inv.get("src") orelse return invalid, occurrence.canonical_file, transform);
+                    if (inv.get("srcset")) |srcset| try svgRasterSourceSet(a, ns, srcset, occurrence.canonical_file, transform);
                 }
                 const image_classes = inv.get("class") orelse return invalid;
                 if (!equal(image_classes, "mw-file-element") and !equal(image_classes, "mw-file-element mw-file-upright")) return invalid;
@@ -10574,7 +10588,7 @@ fn observedImagesWithRegistry(a: A, ns: *const namespaces.Registry, html: []cons
                 const height = try positiveAttribute(inv, "height");
                 if ((right_anchor or measured_left_anchor) and !observedWidthDownfit(width, height, occurrence.original_width, occurrence.original_height)) return invalid;
                 if (occurrence.height and !observedHeightFit(width, height, occurrence.original_width, occurrence.original_height)) return invalid;
-                selected[index] = .{ .width = width, .height = height, .svg_language = occurrence.svg_language orelse occurrence.resolved_svg_language, .element = inv, .anchor = anchor, .centered = centered, .centered_default_size = centered_default_size, .right_anchor = right_anchor, .measured_left_anchor = measured_left_anchor, .upright_side = upright_side };
+                selected[index] = .{ .width = width, .height = height, .svg_language = occurrence.svg_language orelse occurrence.resolved_svg_language, .default_raster = default_raster, .element = inv, .anchor = anchor, .centered = centered, .centered_default_size = centered_default_size, .right_anchor = right_anchor, .measured_left_anchor = measured_left_anchor, .upright_side = upright_side };
             };
         }
         if (!is_void) {
