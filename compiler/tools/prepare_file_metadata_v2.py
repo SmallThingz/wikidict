@@ -126,6 +126,23 @@ def query_url(wiki, titles, *, figure_axes=False, figure_metadata_light=False):
     return wiktionary_api(wiki) + '?' + urllib.parse.urlencode(query_for(wiki, titles, figure_axes=figure_axes, figure_metadata_light=figure_metadata_light))
 
 def title_batches(wiki, titles, limit, *, figure_axes=False, figure_metadata_light=False):
+    # Full ImageInfo includes per-page metadata for PDF and DjVu books.
+    # Subdivide only heavy batches, preserving title order and URL limits.
+    for batch in _url_batches(wiki, titles, limit, figure_axes=figure_axes, figure_metadata_light=figure_metadata_light):
+        if not figure_axes or figure_metadata_light:
+            yield batch
+            continue
+        start = books = 0
+        for index, title in enumerate(batch):
+            if title.lower().endswith(('.pdf', '.djvu', '.djv')):
+                if books == 4:
+                    yield batch[start:index]
+                    start, books = index, 0
+                books += 1
+        yield batch[start:]
+
+
+def _url_batches(wiki, titles, limit, *, figure_axes=False, figure_metadata_light=False):
     if type(figure_axes) is not bool or type(figure_metadata_light) is not bool or (figure_metadata_light and not figure_axes):
         raise ValueError('Invalid file metadata query profile')
     batch = []

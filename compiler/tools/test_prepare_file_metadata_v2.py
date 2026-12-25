@@ -806,6 +806,13 @@ class InterruptedResumeTests(unittest.TestCase):
 
 class FigureMetadataLightTransportTests(unittest.TestCase):
 
+    def test_full_figure_batches_bound_book_metadata_without_reordering(self):
+        titles = ['File:Start.png'] + [f'File:{i}.PDF' for i in range(4)] + ['File:End.wav', 'File:Book.djvu']
+        self.assertEqual(list(v2.title_batches(WIKI, iter(titles), 50, figure_axes=True)), [titles[:-1], titles[-1:]])
+        self.assertEqual(list(v2.title_batches(WIKI, titles, 50)), [titles])
+        self.assertEqual(list(v2.title_batches(WIKI, titles, 50, figure_axes=True, figure_metadata_light=True)), [titles])
+        self.assertEqual(list(v2.title_batches(WIKI, titles, 4, figure_axes=True)), [titles[:4], titles[4:]])
+
     def test_batches_use_exact_encoded_size_at_profile_url_boundary(self):
         titles = ['File:Space + percent% / slash.ogg', 'File:നാമം.ogg']
         for axes, light in ((False, False), (True, False), (True, True)):
