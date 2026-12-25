@@ -137,6 +137,7 @@ pub const Worker = struct {
     ready_received: bool = false,
     child: ?std.process.Child = null,
     last_failure: ?Failure = null,
+    diagnostic_audit: bool = false,
     generation: u64 = 0,
     oom_retry_attempts: u64 = 0,
     oom_retry_recovered: u64 = 0,
@@ -184,6 +185,10 @@ pub const Worker = struct {
             child.kill(self.io);
         }
         self.child = null;
+    }
+
+    fn canContinueAudit(self: *const Worker, err: anyerror) bool {
+        return self.diagnostic_audit and isMissingInput(err);
     }
 
     fn reset(self: *Worker) void {
@@ -447,6 +452,9 @@ pub const Worker = struct {
                         // Persistent promotion may have failed partway through.
                         // Never reuse that process after an operational failure.
                         remote_oom.* = err == error.OutOfMemory;
+                        // The worker continues after a fully decoded missing-input reply.
+                        // Only a nonpublishing audit can continue this generation.
+                        if (self.canContinueAudit(err)) return err;
                         self.reset();
                         return err;
                     }
@@ -673,4 +681,13 @@ test "idle poll clock race preserves newly queued reply with one bounded repoll"
         try std.testing.expectError(case.failure, afterIdlePoll(&budget, SampleClock{ .stamp = case.stamp }, Pipe{ .readable = true, .checks = &checks }));
         try std.testing.expectEqual(@as(usize, 0), checks);
     }
+}
+
+test "only diagnostic scans reuse workers after missing inputs" {
+    var worker = Worker.init(std.testing.io, "", "", "");
+    inline for (missing_input_errors) |err| try std.testing.expect(!worker.canContinueAudit(err));
+    worker.diagnostic_audit = true;
+    inline for (missing_input_errors) |err| try std.testing.expect(worker.canContinueAudit(err));
+    inline for (.{ error.OutOfMemory, error.Timeout, error.BundleInfrastructureFailed, error.InvalidResponse }) |err|
+        try std.testing.expect(!worker.canContinueAudit(err));
 }

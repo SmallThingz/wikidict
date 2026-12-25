@@ -7361,6 +7361,9 @@ fn runBlobBuild(io: std.Io, a: std.mem.Allocator, args: []const []const u8, opti
     pool.profile_enabled = profile_enabled;
     for (pool.slots) |*slot| slot.profile_enabled = profile_enabled;
     pool.audit = audit;
+    if (audit != null) for (pool.slots) |*slot| {
+        slot.worker.diagnostic_audit = true;
+    };
     pool.figure_inputs = figure_inputs;
     pool.page_index_bytes = page_index.bytes;
     pool.page_title_index = title_index;
