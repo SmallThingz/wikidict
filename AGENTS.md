@@ -2,6 +2,7 @@
 
 ## Repository rules
 
+- Agents may modify [SmallThingz/kotlin-ui](https://github.com/SmallThingz/kotlin-ui) as needed for WikiDict’s Android UI.
 - The active completion goal is all original 198 editions compiled and verified for faithful content and working rendering across the supported clients. Do not stop at environment setup, partial generations or scoped tests. Use RD/DC's `review-council` skill and keep working until the user pauses/stops the task or the complete evidence earns unanimous whole-task STOP votes. Use GPT-6.2 Astra/Sol only, with Daybreak off; current council seats and evidence are in `.tmp/completion-council/`.
 - Run compilation, translation and qualification in the current connected Cloud environment. The user's 2026-11-26 instruction restricts RD/DC to absolute emergencies, requested cleanup and safely closing existing owned work. Storage exhaustion is not an emergency exception: reduce the local working set instead. Do not launch routine RD/DC builds, tests, staging or source-preparation jobs.
 - Diagnose all 198 editions in parallel using delegated language workers; council agents may create their own subagents. Use only GPT-6.2 Astra/Sol, with Daybreak off. Share existing local inputs without duplicating checkouts or payloads, and bound aggregate build/browser memory and disk usage separately from lightweight parallel diagnosis.
