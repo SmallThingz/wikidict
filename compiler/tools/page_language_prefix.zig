@@ -89,11 +89,13 @@ fn configuration(a: A, text: []const u8, page_id: u64, revision_id: u64) !bool {
 pub const SelectedGetGenerator = enum {
     wmf5,
     wmf6,
+    wmf9,
 
     fn text(self: SelectedGetGenerator) []const u8 {
         return switch (self) {
             .wmf5 => "MediaWiki 1.48.0-wmf.5",
             .wmf6 => "MediaWiki 1.48.0-wmf.6",
+            .wmf9 => "MediaWiki 1.48.0-wmf.9",
         };
     }
 };
@@ -317,6 +319,11 @@ pub fn parseStylesheetOldidAlloc(a: A, bytes: []const u8, page_id: u64, revision
 pub fn observeStylesheetOldidAlloc(a: A, bytes: []const u8, page_id: u64, revision_id: u64,
     title: []const u8, wiki: []const u8, generator: []const u8, path: ?[]const usize) !Observation
 {
+    // Bind the reviewed Vector program to the actual site cookie, root
+    // classes and generator instead of enumerating site-specific hashes.
+    if (std.mem.eql(u8, generator, SelectedGetGenerator.wmf9.text()))
+        return parseForSelectedPage(a, bytes, page_id, revision_id, null, .{ .namespace_id = 0, .title = title,
+            .stylesheet_path = path, .selected_get_wiki = wiki, .selected_get_generator = .wmf9 });
     return parseForSelectedPage(a, bytes, page_id, revision_id, null, .{ .namespace_id = 0, .title = title,
         .stylesheet_path = path,
         .is_screen_prelude = std.mem.eql(u8, wiki, "iswiktionary") and std.mem.eql(u8, generator, "MediaWiki 1.48.0-wmf.5") });
@@ -947,4 +954,17 @@ test "selected GET observed HU WMF6 binds explicit generator without widening WM
     const cropped = try std.mem.concat(a, u8, &.{bytes[0..207], bytes[642..]});
     try std.testing.expectError(invalid, parseSelectedGetOldidWithGeneratorAlloc(a, cropped, 609, 3518053, 0, "víz", "huwiktionary", .wmf6));
     try std.testing.expectError(invalid, parseSelectedGetOldidWithGeneratorAlloc(a, bytes[0..bytes.len - 1], 609, 3518053, 0, "víz", "huwiktionary", .wmf6));
+}
+
+test "article stylesheet prelude binds the selected wiki generator and revision" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const original = @embedFile("testdata/normal-text-polvoroso01/response.prefix.html");
+    const generator = SelectedGetGenerator.wmf9.text();
+    const bytes = try std.mem.replaceOwned(u8, a, original, SelectedGetGenerator.wmf5.text(), generator);
+    _ = try observeStylesheetOldidAlloc(a, bytes, 1513544, 6045117, "polvoroso", "zhwiktionary", generator, null);
+    try std.testing.expectError(invalid, observeStylesheetOldidAlloc(a, original, 1513544, 6045117, "polvoroso", "zhwiktionary", generator, null));
+    try std.testing.expectError(invalid, observeStylesheetOldidAlloc(a, bytes, 1513544, 6045117, "polvoroso", "thwiktionary", generator, null));
+    try std.testing.expectError(invalid, observeStylesheetOldidAlloc(a, bytes, 1513544, 6045116, "polvoroso", "zhwiktionary", generator, null));
 }
