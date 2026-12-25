@@ -11701,6 +11701,8 @@ pub const Profile = struct {
         if (image_relative and !try observedInlineBoxPropertiesComplete(a, declarations.items, environment)) {
             inlineBoxSourceRejected(diagnostic, .own_geometry_unresolved); return .{ .unresolved = true };
         }
+        if (static_decoration and !rounded_decoration and !solid_padded and self.page_style_parent == null and self.custom_properties != null)
+            try resolveInlineDottedColor(a, declarations.items, environment);
         const result = try inlineBoxDeclarationsPhonosModeIn(a, declarations.items, environment, rtl, within_box, image_relative, static_decoration, rounded_decoration, false, phonos, shadow, solid_padded);
         if (result.unresolved) {
             inlineBoxSourceRejected(diagnostic, .own_geometry_unresolved); return result;
@@ -40204,6 +40206,32 @@ fn inlineBoxBorderValue(a: std.mem.Allocator, environment: CustomEnvironment, na
     return .{ .known = try std.fmt.allocPrint(a, "{s} {s} {s}", .{ width.?, expected_line, color.? }) };
 }
 
+// Resolve the color token only after the original SPAN declaration chain
+// has been authenticated. Keep unknown themes, CSS-wide values, extra tokens,
+// competing border declarations and uncertain properties on the strict path.
+fn resolveInlineDottedColor(a: std.mem.Allocator, declarations: []ObservedFigureDeclaration, environment: CustomEnvironment) !void {
+    if (!environment.complete) return;
+    var border: ?*ObservedFigureDeclaration = null;
+    for (declarations) |*declaration| {
+        if (declaration.syntax_unknown or std.ascii.eqlIgnoreCase(declaration.name, "all")) return;
+        if (std.ascii.eqlIgnoreCase(declaration.name, "border")) {
+            if (border != null or !declaration.priority.inline_style or declaration.uncertain or declaration.rank_unknown) return;
+            border = declaration;
+        } else if (std.ascii.startsWithIgnoreCase(declaration.name, "border-") and
+            !std.ascii.eqlIgnoreCase(declaration.name, "border-radius")) return;
+    }
+    const selected = border orelse return;
+    const prefix = "1px dotted ";
+    if (!std.ascii.startsWithIgnoreCase(selected.raw, prefix)) return;
+    const token = trim(selected.raw[prefix.len..]);
+    if (customCall(token) == null) return;
+    const value = try customColorValue(a, environment, token);
+    if (value != .known) return;
+    const color = (try inlineBoxColor(a, trim(value.known))) orelse return;
+    if (color != .rgb) return;
+    selected.raw = try std.fmt.allocPrint(a, prefix ++ "{s}", .{color.rgb});
+}
+
 fn inlineBoxBorders(a: std.mem.Allocator, declarations: []const ObservedFigureDeclaration, environment: CustomEnvironment,
     allow_dashed: bool, observed_help: bool) !?types.InlineBoxBorderEdges
 {
@@ -41032,6 +41060,7 @@ fn resolveStaticInlineDecorationWithAncestorsModeAlloc(a: std.mem.Allocator, css
     try appendObservedFigureDeclarations(a, &declarations, css,
         .{ .inline_style = true, .order = max_rules * 1024 }, false, false, null, 0);
     if (rtl or !try staticInlineDirectionDefaultsAlloc(a, null, current_first_css)) return .{ .unresolved = true };
+    if (!rounded_decoration and !solid_padded) try resolveInlineDottedColor(a, declarations.items, environment);
     const result = try inlineBoxDeclarationsPhonosModeIn(a, declarations.items, environment, rtl, false, false, true, rounded_decoration, false, false, null, solid_padded);
     if (result.unresolved or !try inlineBoxAncestorDefaultsAlloc(a, css, environment, current_first_css, false))
         return .{ .unresolved = true };
@@ -43497,6 +43526,25 @@ test "static dashed bottom links resolve CSS variable colors and refuse other sh
         const refused = try resolveStaticInlineDecorationWithAncestorsAlloc(a, bad, environment, false, &.{bad});
         try std.testing.expect(refused.unresolved);
     }
+}
+
+test "static dotted circle resolves only a complete computed RGB token" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const css = "border:1px dotted var(--edge,gray);border-radius:50%;cursor:help";
+    const chosen: CustomEnvironment = .{ .complete = true, .values = &.{.{ .name = "--edge", .value = .{ .known = "#777777" } }} };
+    const actual = try resolveStaticInlineDecorationWithAncestorsAlloc(a, css, chosen, false, &.{css});
+    try std.testing.expect(!actual.unresolved and actual.cursor == .help);
+    try std.testing.expectEqualStrings("#777777", dottedHelpBorderColor(actual.border).?);
+    const fallback = try resolveStaticInlineDecorationWithAncestorsAlloc(a, css, .{ .complete = true }, false, &.{css});
+    try std.testing.expectEqualStrings("#808080", dottedHelpBorderColor(fallback.border).?);
+    for ([_]CustomEnvironment{
+        .{},
+        .{ .complete = true, .values = &.{.{ .name = "--edge", .value = .unknown }} },
+        .{ .complete = true, .values = &.{.{ .name = "--edge", .value = .{ .known = "currentcolor" } }} },
+        .{ .complete = true, .values = &.{.{ .name = "--edge", .value = .{ .known = "red solid" } }} },
+    }) |bad| try std.testing.expect((try resolveStaticInlineDecorationWithAncestorsAlloc(a, css, bad, false, &.{css})).unresolved);
 }
 
 test "static frame absent descendant type needs parser path and a complete exterior" {
