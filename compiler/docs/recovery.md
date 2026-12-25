@@ -44,3 +44,20 @@ Each output directory must be new. Check the exit status before using any output
 | unresolved-names.txt | Inspect unexpected language arguments before capture |
 
 Keep capture limits and validation in force. For example, a WMF9 supplemental file request supports at most 50 additional titles. Treat missing API results as negative evidence only after the provider has authenticated them. Keep per-page errors that have no trusted key visible in the audit.
+
+## Reuse captured parser aliases
+
+A missing parser alias can produce an expression error inside an otherwise
+successful expansion. For example, Hungarian headings use `PAGESIZE` with
+the raw suffix `R`. When behavior switches have already been captured, derive
+the full alias profile offline before building the expander.
+
+```sh
+rtk bash compiler/tools/derive_magic_aliases.sh huwiktionary 20261001 .tmp/hu-options .tmp/hu-aliases
+```
+
+Pass `--magic-words-snapshot .tmp/hu-aliases/magic-words.tsv` to the edition
+build. The helper uses the existing metadata validators, checks edition and
+date, and keeps only the final authenticated chain. Use a fresh output path
+and a behavior capture on the checkout filesystem so the original response
+can be hardlinked without copying it.
