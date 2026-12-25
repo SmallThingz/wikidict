@@ -354,6 +354,9 @@ fn defaultGadgetInputs(
     for (modules) |module| for (module.pages) |page| {
         if (sources.items.len == 1024) return error.InvalidTableStylesSource;
         const page_title = try std.fmt.allocPrint(a, "{s}:Gadget-{s}", .{namespace_name, page});
+        // A ResourceLoader file key uses underscores for spaces in the
+        // MediaWiki page title. Preserve the original module identity.
+        std.mem.replaceScalar(u8, page_title[namespace_name.len + ":Gadget-".len ..], '_', ' ');
         if (page_title.len > 4096) return error.InvalidTableStylesSource;
         const sheet = (try readIndexedStyleSource(a, source, page_index, title_index, page_title, "css", 8)) orelse {
             if ((kaa and kaaAbsentGadget(page)) or (mr and mrAbsentGadget(page)) or (shn and shnAbsentGadget(page))) continue;
@@ -1180,4 +1183,25 @@ test "explicit ID root font ordinary hook refuses missing or non screen root aut
         observeWithImportsForTargetWithIdRootFont(a, &ns, &source, index, titles, "{}", .screen, observation));
     const legacy = try observeWithImportsForTarget(a, &ns, &source, index, titles, null, .screen);
     try std.testing.expect(legacy.authority == null and legacy.absence != null);
+}
+
+test "default gadget resolves CSS database keys to indexed titles without changing module names" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const pages = [_]DefaultGadgetTesting.Page{
+        .{ .title = "MediaWiki:Common.css", .model = "css", .body = ".other{text-align:right}", .id = 1, .revision = 10 },
+        .{ .title = "MediaWiki:Gadgets-definition", .model = "wikitext", .body = "* frwiki_infobox_v3[default|hidden]|frwiki_infobox_v3.css", .id = 2, .revision = 20 },
+        .{ .title = "MediaWiki:Gadget-frwiki infobox v3.css", .model = "css", .body = ".probe{text-align:left}", .id = 3, .revision = 30 },
+    };
+    const observed = try DefaultGadgetTesting.observe(a, &pages);
+    var authority = observed.authority.?;
+    defer authority.deinit();
+    const sheets = authority.provenance.default_gadgets.?.sheets;
+    try std.testing.expectEqual(@as(usize, 1), sheets.len);
+    try std.testing.expectEqualStrings("frwiki_infobox_v3", sheets[0].module);
+    try std.testing.expectEqual(@as(u64, 30), sheets[0].indexed.revision_id);
+    const alignment = try authority.profile.resolveAlignment(a, "div", "probe", "", null, "");
+    try std.testing.expect(!alignment.unresolved and alignment.value.? == .left);
+    try std.testing.expectError(error.MissingDefaultGadgetStylesheet, DefaultGadgetTesting.observe(a, pages[0..2]));
 }
