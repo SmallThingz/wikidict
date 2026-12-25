@@ -1436,6 +1436,28 @@ fn missingStyleImplicitExternalLabel(source: []const u8, start: usize, end: usiz
     return std.mem.startsWith(u8, node.target, "http://") or std.mem.startsWith(u8, node.target, "https://");
 }
 
+fn missingCenteredEmptySup(options: []const u8) ?[]const u8 {
+    const prefix = "thumb|";
+    if (!std.mem.startsWith(u8, options, prefix)) return null;
+    const boundary = std.mem.indexOfScalarPos(u8, options, prefix.len, '|') orelse return null;
+    const size = options[prefix.len..boundary];
+    if (size.len < 3 or size.len > 10 or size[0] == '0' or !std.mem.endsWith(u8, size, "px")) return null;
+    for (size[0..size.len - 2]) |byte| if (!std.ascii.isDigit(byte)) return null;
+    const caption = options[boundary + 1 ..];
+    _ = compiler.figureObservationCenteredEmptySup(caption) orelse return null;
+    return caption;
+}
+
+test "missing centered empty sup caption binds only complete plain words" {
+    const body = "<center>The house of a Crimean Tatar farmer<sup></sup></center>";
+    try std.testing.expectEqualStrings(body, missingCenteredEmptySup("thumb|200px|" ++ body) orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqualStrings(body, missingCenteredEmptySup("thumb|201px|" ++ body) orelse return error.TestUnexpectedResult);
+    inline for (.{ "", "0px", "00px", "0200px", "123456789px", "201", "21px|left", "1x1px" }) |width|
+        try std.testing.expect(missingCenteredEmptySup("thumb|" ++ width ++ "|" ++ body) == null);
+    inline for (.{ "", " a", "a ", "a  b", "a|b", "a\nb", "a&amp;b", "[[a]]", "<sup>x</sup>", "</center>" }) |bad|
+        try std.testing.expect(missingCenteredEmptySup("thumb|200px|<center>" ++ bad ++ "<sup></sup></center>") == null);
+}
+
 fn figureStyleMissingSourceProofs(a: A, ns: *const namespaces.Registry, source: []const u8, ranges: []const FigureStyleRange) ![]FigureStyleProof {
     return figureStyleFlowSourceProofs(a, ns, source, ranges, false);
 }
@@ -1900,8 +1922,10 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
         if (@intFromPtr(node.text.ptr) < @intFromPtr(token.ptr)) return invalid;
         const options_start = @intFromPtr(node.text.ptr) - @intFromPtr(token.ptr) + range.start;
         const caption_break = v11_missing_caption and std.mem.startsWith(u8, node.text, "thumb|\n") and softThumbnailWrap(node.text);
+        const centered_sup = if (!ready_caption and !v11_missing_caption and selected_get == null and ranges.len == 1 and
+            std.mem.indexOfAny(u8, node.target, "[]{}<>|\r\n") == null) missingCenteredEmptySup(node.text) else null;
         if (options_start < range.start or options_start + node.text.len > range.end or
-            (!caption_break and std.mem.indexOfAny(u8, node.text, if (ready_caption or v11_missing_caption) "{}\r\n" else "{}<>\r\n") != null)) return invalid;
+            (centered_sup == null and !caption_break and std.mem.indexOfAny(u8, node.text, if (ready_caption or v11_missing_caption) "{}\r\n" else "{}<>\r\n") != null)) return invalid;
         var caption_at: usize = 0;
         while (syntax.delimiter(node.text, "|", caption_at)) |separator| caption_at = separator + 1;
         if (caption_break) caption_at += 1;
@@ -1922,10 +1946,12 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
                 .{ .namespace_catalog = ns })) orelse return invalid;
             for (caption_shape.nodes) |caption_node| if (caption_node.kind == .span or caption_node.kind == .line_break or
                 caption_node.kind == .link) { mixed_caption = true; };
+        } else if (centered_sup) |literal| {
+            if (!equal(node.text[caption_at..], literal)) return invalid;
         } else if (!empty_caption) try styleSourceLabelIn(a, ns, if (trailing_width) |item| item.caption else node.text[caption_at..], true, 0, false, v11_missing_caption);
         const observed_file = if (ready_native) |native| try readyFigureCanonicalFile(a, ns, native.files, canonical) else null;
         if (!ordered_pair) for (proofs[0..index]) |old| { if (equal(old.observed_canonical_file orelse old.canonical_file, observed_file orelse canonical)) return invalid; };
-        proof.* = .{ .range = range, .canonical_file = canonical, .observed_canonical_file = observed_file, .options_start = options_start,
+        proof.* = .{ .range = range, .centered_empty_sup = centered_sup, .canonical_file = canonical, .observed_canonical_file = observed_file, .options_start = options_start,
             .options_end = options_start + node.text.len, .caption_start = options_start + caption_at,
             .leading_caption_end = if (trailing_width) |item| options_start + caption_at + item.caption.len else null, .empty_caption = empty_caption, .alt_label = alt_label, .v11_missing_left = v11_missing_caption };
     }
@@ -2225,7 +2251,7 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
                 // outer source stack or hide a second File producer.
             } else if (!missingStyleImplicitExternalLabel(source, at, iterator.cursor, node)) {
                 if (v11_missing_caption) try styleSourceLabelSourceMode(a, ns, node.text, false, 0, false, false, false, true)
-                else try missingStyleLabel(a, ns, node.text, false, 0);
+                else if (!(selected_figure and proofs.len == 1 and proofs[0].centered_empty_sup != null)) try missingStyleLabel(a, ns, node.text, false, 0);
             }
             at = iterator.cursor; continue;
         }
@@ -2324,6 +2350,11 @@ fn figureStyleMissingCandidatesIn(a: A, ns: *const namespaces.Registry, html: []
             _ = try currentLiteralMissingId(caption.attributes);
         }
         if (proof.empty_caption and (caption.first_child != null or caption.inner_end != caption.tag.end)) return invalid;
+        if (proof.centered_empty_sup) |literal| {
+            const end = caption.inner_end orelse return invalid;
+            if (caption.attributes.attributes.len != 0 or caption.tag.end > end or end > html.len or
+                !equal(html[caption.tag.end..end], literal)) return invalid;
+        }
         const caption_close = syntax.tagAt(html, caption.inner_end orelse return invalid) orelse return invalid;
         if (caption_close.end != (frame.inner_end orelse return invalid)) return invalid;
         if (proof.v11_reference_body) {
@@ -3048,6 +3079,7 @@ fn figureStyleAssets(a: A, ns: *const namespaces.Registry, value: RawFigureStyle
 const FigureStyleRange = struct { start: usize, end: usize, media_kind: profile.FigureObservedMediaKind = .image };
 const FigureStyleCandidate = struct { frame: u32, anchor: u32, media: u32, caption: u32 };
 const FigureStyleProof = struct {
+    centered_empty_sup: ?[]const u8 = null,
     sister_parent: bool = false,
     ordered_frame_start: ?usize = null,
     later_gallery: ?LaterGalleryPair = null,

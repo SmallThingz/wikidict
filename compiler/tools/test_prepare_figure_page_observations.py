@@ -117,6 +117,20 @@ class SourceLinkBoundaryTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate(token)
 
+    def test_missing_center_empty_sup_caption(self):
+        validate = observed.validate_missing_figure_style_token
+        token = b'[[Image:uy.jpg|thumb|200px|<center>The house of a Crimean Tatar farmer<sup></sup></center>]]'
+        validate(token)
+        validate(token.replace(b'200px', b'201px'))
+        with self.assertRaises(ValueError):
+            validate(token, caption_bare_br=True)
+        for old, new in ((b'200px', b'0201px'), (b'Image:', b'Image:|'),
+                         (b'<center>', b'<center class=x>'), (b'<sup>', b'<sup>x'),
+                         (b'</center>', b''), (b'house', b'[[house]]'),
+                         (b'house', b'|'), (b'house', b'<br>'), (b'house', b'&amp;')):
+            with self.subTest(new=new), self.assertRaises(ValueError):
+                validate(token.replace(old, new))
+
     def test_v11_small_caption_suffix(self):
         validate = observed.validate_missing_figure_style_token
         prefix = b'[[File:x.jpg|thumb|caption '

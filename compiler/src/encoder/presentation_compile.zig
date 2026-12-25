@@ -988,6 +988,23 @@ pub fn leadingThumbnailCaption(options: []const u8) ?[]const u8 {
     return text;
 }
 
+// This is the entire caption, not a search within arbitrary HTML. The
+// importer also compares these bytes with every observed figcaption.
+pub fn figureObservationCenteredEmptySup(caption: []const u8) ?[]const u8 {
+    const open = "<center>";
+    const close = "<sup></sup></center>";
+    if (caption.len <= open.len + close.len or !std.mem.startsWith(u8, caption, open) or
+        !std.mem.endsWith(u8, caption, close)) return null;
+    const text = caption[open.len .. caption.len - close.len];
+    var space = true;
+    for (text) |byte| {
+        if (!std.ascii.isAlphabetic(byte) and (byte != ' ' or space)) return null;
+        space = byte == ' ';
+    }
+    if (space) return null;
+    return text;
+}
+
 pub fn figureObservationPlainFontCaption(caption: []const u8) ?PlainFontCaption {
     const tag = syntax.tagAt(caption, 0) orelse return null;
     if (!tag.is("font") or tag.closing or tag.self_closing or tag.html_pre or tag.end >= caption.len) return null;
@@ -7895,8 +7912,16 @@ pub const Renderer = struct {
         const font_node = if (font) |authored| [_]FigureCaptionSourceNode{
             .{ .kind = .font, .parent = null, .opening = authored.opening, .has_text = true },
         } else undefined;
+        const centered = figureObservationCenteredEmptySup(operation.caption);
+        if (centered) |words| {
+            if (!std.mem.eql(u8, operation.caption, choice.caption) or !observedReadyCaptionPlainText(words))
+                return self.figureUnavailableAt("observed_missing.center_source", tracked.bytes, 0, 0);
+        }
         const legacy_links = try self.observedFigureCaptionLinks(operation.caption);
-        const source_shape: ?FigureCaptionSourceShape = if (font != null)
+        // The centered block has no inline decoration runs. Its empty script
+        // is a separate metric owner, proven by the Missing cascade below.
+        const source_shape: ?FigureCaptionSourceShape = if (centered != null)
+            .{ .nodes = &.{}, .has_text = false } else if (font != null)
             .{ .nodes = &font_node, .has_text = false } else if (operation.caption.len == 0)
             .{ .nodes = &.{}, .has_text = false } else if (legacy_links != null) null else
             (try self.observedFigureCaptionSource(operation.caption, false, true)) orelse return self.figureUnavailableAt("observed_missing.caption_shape", tracked.bytes, 0, 0);
@@ -7918,8 +7943,13 @@ pub const Renderer = struct {
             };
         for (observed.contexts, 0..) |context, context_index| {
             if (!self.observedFigureNativeParent(operation, context, parent_candidate)) return self.figureUnavailableAt("observed_missing.native_parent", tracked.bytes, 0, @intCast(context_index));
-            if (source_shape) |shape| if (!captionSourceMatchesPage(shape, context, self.context.title))
-                return self.figureUnavailableAt("observed_missing.caption_emission", tracked.bytes, 0, @intCast(context_index));
+            if (centered != null) {
+                if (context.normal_missing_font_size != null or !centeredEmptySupNodes(context))
+                    return self.figureUnavailableAt("observed_missing.center_nodes", tracked.bytes, 0, @intCast(context_index));
+            } else if (source_shape) |shape| {
+                if (!captionSourceMatchesPage(shape, context, self.context.title))
+                    return self.figureUnavailableAt("observed_missing.caption_emission", tracked.bytes, 0, @intCast(context_index));
+            }
         }
         const language = self.observedFigureParentLanguage(operation, observed, parent_candidate) orelse
             return self.figureUnavailableAt("observed_missing.language", tracked.bytes, 0, 0);
@@ -7933,6 +7963,13 @@ pub const Renderer = struct {
             orelse return self.figureUnavailableAt(cascade_witness.stage, tracked.bytes, 0,
                 (@as(u64, @intCast(cascade_witness.context_index)) << 32) | @as(u64, cascade_witness.subject orelse 0));
         const geometry = computed.geometry; const frame = geometry.frame;
+        if ((centered != null) != (geometry.centered_empty_sup != null))
+            return self.figureUnavailableAt("observed_missing.center_proof", tracked.bytes, 0, 0);
+        if (geometry.centered_empty_sup) |factor| {
+            if (!std.math.isFinite(factor) or factor <= 0 or frame.caption_text_align != .center or
+                geometry.caption_paint != null or geometry.caption_link_font != null)
+                return self.figureUnavailableAt("observed_missing.center_geometry", tracked.bytes, 0, 0);
+        }
         var session: ObservedFigureCaptionSession = .{ .operation = operation };
         if (source_shape) |shape| {
             if (shape.nodes.len != geometry.caption_inline.nodes.len) return self.figureUnavailableAt("observed_missing.caption_count", tracked.bytes, 0, 0);
@@ -8001,7 +8038,29 @@ pub const Renderer = struct {
         return .{ .value = value, .caption_style = caption_style, .missing_style = label_style,
             .observed_plain_caption = if (source_shape) |shape| shape.has_text and shape.nodes.len == 0 else false,
             .normal_font_caption = if (font) |authored| .{ .value = authored.text, .style = session.nodes[0].style } else null,
+            .centered_empty_sup = if (centered) |words| .{ .words = words, .factor = geometry.centered_empty_sup.? } else null,
             .observed_caption = session };
+    }
+
+    fn centeredEmptySupNodes(context: table_style_profile.FigureObservedContext) bool {
+        if (context.media_kind != .missing or !table_style_profile.figureObservedContextValid(context)) return false;
+        const caption = context.nodes[context.caption];
+        if (caption.has_text != false or caption.empty != false or caption.attributes.len != 0) return false;
+        var center: ?u32 = null;
+        var script: ?u32 = null;
+        for (context.nodes[context.caption + 1..], context.caption + 1..) |node, index| {
+            const parent = node.parent orelse continue;
+            if (parent == context.caption) {
+                if (center != null or !std.mem.eql(u8, node.tag, "center") or node.attributes.len != 0 or
+                    node.empty != false or node.has_text != true) return false;
+                center = @intCast(index);
+            } else if (parent == center) {
+                if (script != null or !std.mem.eql(u8, node.tag, "sup") or node.attributes.len != 0 or
+                    node.empty != true or node.has_text != false) return false;
+                script = @intCast(index);
+            } else if (parent == script) return false;
+        }
+        return script != null;
     }
     const LiteralHtmlTableOperation = struct {
         tracked: MissingText,
@@ -19607,7 +19666,7 @@ pub const Renderer = struct {
         return action.title;
     }
 
-    fn phonosBoxLineHeight(span: Span, factor: f32) presentation_types.InlineLineHeight {
+    fn inlineOwnerLineHeight(span: Span, factor: f32) presentation_types.InlineLineHeight {
         return .{ .font_relative = .{ .factor = factor, .font = .{
             .font_scale = span.font_scale, .font_scale_basis = span.font_scale_basis,
             .superscript = span.flags.superscript, .subscript = span.flags.subscript, .small = span.flags.small,
@@ -19654,7 +19713,7 @@ pub const Renderer = struct {
         if (self.spans.items.len != before + 1 or self.spans.items[before].inline_box_group != group or
             self.spans.items[before].inline_style != null) return error.UncompiledPresentation;
         const wrapper = &self.spans.items[before];
-        wrapper.inline_style = .{ .line_height = phonosBoxLineHeight(wrapper.*, 1.625) };
+        wrapper.inline_style = .{ .line_height = inlineOwnerLineHeight(wrapper.*, 1.625) };
         presentation_types.validateInlineBoxGroupTree(wrapper.*, 0, 0) catch return error.UncompiledPresentation;
     }
 
@@ -19702,7 +19761,7 @@ pub const Renderer = struct {
             spans[0].audio_control.?.focus = .{ .mode = .ua_auto };
             spans[0].foreground = "#3366cc";
             spans[0].foreground_set = true;
-            spans[0].inline_style = .{ .line_height = phonosBoxLineHeight(spans[0], 1.625), .dark_foreground = "#88a3e8" };
+            spans[0].inline_style = .{ .line_height = inlineOwnerLineHeight(spans[0], 1.625), .dark_foreground = "#88a3e8" };
             const credit = &spans[1];
             credit.kind = .external_link;
             credit.target = box.credit_href;
@@ -19710,7 +19769,7 @@ pub const Renderer = struct {
             credit.font_scale = label.font_scale;
             credit.font_scale_basis = label.font_scale_basis;
             credit.font_family = label.font_family;
-            credit.inline_style = .{ .line_height = phonosBoxLineHeight(credit.*, 1) };
+            credit.inline_style = .{ .line_height = inlineOwnerLineHeight(credit.*, 1) };
         }
         if (!presentation_types.validSpanAudioControl(spans[0])) return error.UncompiledPresentation;
         return spans;
@@ -20791,7 +20850,32 @@ pub const Renderer = struct {
             .caption_source = caption_source, .root_rtl = root_rtl, .scope = scope, .source = source,
             .ancestors = try ancestors.toOwnedSlice(self.a) };
     }
-    const PreparedFigureGeometry = struct { observed_plain_caption: bool = false, normal_font_caption: ?struct { value: []const u8, style: Style } = null, value: Figure, caption_style: Style, missing_style: ?Style = null, caption_parent: ?PreparedCaptionParent = null, resolutions: ?[4]table_style_profile.FigureStyle = null, fonts: ?[3]f32 = null, image_style: ?Style = null, observed_caption: ?ObservedFigureCaptionSession = null };
+    const CenteredEmptySup = struct { words: []const u8, factor: f32 };
+
+    fn appendCaptionScriptMetric(self: *Renderer, parsed: []const Span, proof: CenteredEmptySup) Error![]const Span {
+        if (parsed.len != 1 or !std.math.isFinite(proof.factor) or proof.factor <= 0) return self.figureUnavailable();
+        const text_run = parsed[0];
+        if (text_run.kind != .text or text_run.target.len != 0 or text_run.provenance != .parsed or
+            !std.mem.eql(u8, text_run.text, proof.words) or text_run.text.len == 0 or
+            text_run.font_size_unknown or text_run.flags.superscript or text_run.flags.subscript or
+            text_run.inline_style != null or text_run.font_scale_basis != .normal_body or text_run.font_scale == null)
+            return self.figureUnavailable();
+        // Keep the raised, smaller line box at the end of the last line.
+        // It has no glyph and owns a separate font-relative line height.
+        var script: Span = .{
+            .text = "", .language = text_run.language, .direction = text_run.direction,
+            .classes = text_run.classes, .role = text_run.role,
+            .font_scale = text_run.font_scale, .font_scale_basis = text_run.font_scale_basis,
+            .font_scale_set = text_run.font_scale_set, .font_features = text_run.font_features,
+            .font_family = text_run.font_family, .flags = text_run.flags,
+        };
+        script.flags.superscript = true;
+        script.inline_style = .{ .line_height = inlineOwnerLineHeight(script, proof.factor) };
+        if (!presentation_types.validSpanInlineStyle(script)) return self.figureUnavailable();
+        if (!self.spend()) return error.RenderLimit;
+        return self.a.dupe(Span, &.{ text_run, script });
+    }
+    const PreparedFigureGeometry = struct { centered_empty_sup: ?CenteredEmptySup = null, observed_plain_caption: bool = false, normal_font_caption: ?struct { value: []const u8, style: Style } = null, value: Figure, caption_style: Style, missing_style: ?Style = null, caption_parent: ?PreparedCaptionParent = null, resolutions: ?[4]table_style_profile.FigureStyle = null, fonts: ?[3]f32 = null, image_style: ?Style = null, observed_caption: ?ObservedFigureCaptionSession = null };
     // Compare the complete pure preparation, including byte-valued colors.
     // Non-string borrowed slices/pointers retain identity; neither arm parses
     // captions or creates references/media/actions.
@@ -22057,7 +22141,12 @@ pub const Renderer = struct {
         // Repeated files still parse their own occurrence once after the catalog
         // lookup returns early; nested media keep the existing catalog ordering.
         const authored_metadata_caption = trim(choice.caption);
-        const metadata_caption = if (prepared.normal_font_caption) |font| available: {
+        const metadata_caption = if (prepared.centered_empty_sup) |proof| centered: {
+            const words = figureObservationCenteredEmptySup(choice.caption) orelse return self.figureUnavailable();
+            if (!std.mem.eql(u8, words, proof.words) or !QuoteSourceMap.cleanLocal(caption_missing) or
+                !observedReadyCaptionPlainText(words)) return self.figureUnavailable();
+            break :centered words;
+        } else if (prepared.normal_font_caption) |font| available: {
             const actual = figureObservationPlainFontCaption(authored_metadata_caption) orelse return self.figureUnavailable();
             if (!std.mem.eql(u8, font.value, actual.text) or !QuoteSourceMap.cleanLocal(caption_missing)) return self.figureUnavailable();
             caption_style = font.style;
@@ -22071,7 +22160,7 @@ pub const Renderer = struct {
             .no_li_parent = no_list_nodes,
             .style = caption_style,
             .tracked = if (filename_caption) null else try missingSlice(self.a, caption_missing, metadata_caption),
-            .observed_literal_text = !filename_caption and (prepared.observed_plain_caption or prepared.normal_font_caption != null) and
+            .observed_literal_text = !filename_caption and (prepared.observed_plain_caption or prepared.normal_font_caption != null or prepared.centered_empty_sup != null) and
                 QuoteSourceMap.cleanLocal(caption_missing) and observedReadyCaptionPlainText(metadata_caption),
         };
         const previous_observed_caption = self.observed_figure_caption;
@@ -22106,7 +22195,10 @@ pub const Renderer = struct {
         }
         // Catalog labels trim only exterior source whitespace. Keep those
         // original bytes in the visible caption without parsing its effects again.
-        if (prepared.normal_font_caption == null and choice.caption.len != metadata_caption.len) {
+        if (prepared.centered_empty_sup) |proof| {
+            if (caption_blocks != null or filename_caption or result.caption_text_align != .center) return self.figureUnavailable();
+            result.caption = try self.appendCaptionScriptMetric(result.caption, proof);
+        } else if (prepared.normal_font_caption == null and choice.caption.len != metadata_caption.len) {
             const begin = @intFromPtr(metadata_caption.ptr) - @intFromPtr(choice.caption.ptr);
             const parent_spans = self.spans;
             self.spans = .empty;
@@ -119289,10 +119381,25 @@ test "observed Missing local red links preserve encoded title order and refuse s
     try std.testing.expect(!Renderer.observedReadyCaptionSourceMatches(shape, context));
 }
 
+test "centered Missing caption retains only a complete terminal empty superscript" {
+    const input = "<center>The house of a Crimean Tatar farmer<sup></sup></center>";
+    const words = figureObservationCenteredEmptySup(input) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("The house of a Crimean Tatar farmer", words);
+    try std.testing.expect(words.ptr == input["<center>".len..].ptr);
+    for ([_][]const u8{
+        "<center><sup></sup></center>", "<center> house<sup></sup></center>",
+        "<center>house <sup></sup></center>", "<center>A  house<sup></sup></center>",
+        "<center>[[house]]<sup></sup></center>", "<center>house<sup>x</sup></center>",
+        "<center>house<sup></sup>x</center>", "<center>house<sup/></center>",
+        "<center>house<sup style='display:none'></sup></center>",
+        "<center class=x>house<sup></sup></center>", "<center>house<sup></sup></center> ",
+    }) |bad| try std.testing.expect(figureObservationCenteredEmptySup(bad) == null);
+}
+
 test "observed Missing plain quote and remote captions preserve whole caption actions styles and codec" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
     var ns = try ObservedMixedReadyCaptionTest.registry(a); defer ns.deinit();
-    const css = "html{font-family:sans-serif;color:#202122}" ++
+    const css = "sub,sup{line-height:1}html{font-family:sans-serif;color:#202122}" ++
         "figure{display:table;text-align:center;border-collapse:collapse;line-height:0;margin:0 auto 0.5em;border:1px solid #c8ccd1;border-bottom:0;background:#f8f9fa}" ++
         "figcaption{display:table-caption;caption-side:bottom;background-color:inherit;line-height:1.4em;word-break:break-word;text-align:start;padding:0 6px 6px;border:1px solid #c8ccd1;border-top:0;font-size:88.4%}" ++
         "a{color:#3366cc;text-decoration:none}a.new{color:#bf3c2c}" ++
@@ -119305,7 +119412,8 @@ test "observed Missing plain quote and remote captions preserve whole caption ac
         .subtree_classes = "new mw-broken-media mw-file-element extiw", .complete_ancestor_class_superset = "mw-parser-output new mw-broken-media mw-file-element extiw",
         .page_styles = &styles, .page_style_root = &root };
     for ([_][]const u8{ "un peluche", "Il ''Deutsche Meisterschale'' o semplicemente \"'''Meisterschale'''\"",
-        "una bella mora [[Wikispecies:Demi Moore|Demi Moore]]", "[[elektrownia]] [[jądrowa]] w Czarnobylu." }, 0..) |label, ordinal| {
+        "una bella mora [[Wikispecies:Demi Moore|Demi Moore]]", "[[elektrownia]] [[jądrowa]] w Czarnobylu.",
+        "<center>The house of a Crimean Tatar farmer<sup></sup></center>" }, 0..) |label, ordinal| {
         const source = try std.mem.concat(a, u8, &.{ "[[File:Missing.png|thumb|", label, "]]" });
         const caption = source["[[File:Missing.png|thumb|".len..source.len - 2];
         var nodes: std.ArrayList(table_style_profile.FigureObservedNode) = .empty;
@@ -119318,6 +119426,14 @@ test "observed Missing plain quote and remote captions preserve whole caption ac
             .{ .tag = "span", .parent = 4, .attributes = &.{.{ .name = "class", .value = "mw-file-element mw-broken-media" }, .{ .name = "data-width", .value = "100" }}, .has_text = true },
             .{ .tag = "figcaption", .parent = 3, .attributes = &.{}, .has_text = true },
         });
+        if (ordinal == 4) {
+            nodes.items[6].has_text = false;
+            nodes.items[6].empty = false;
+            try nodes.appendSlice(a, &.{
+                .{ .tag = "center", .parent = 6, .attributes = &.{}, .has_text = true, .empty = false },
+                .{ .tag = "sup", .parent = 7, .attributes = &.{}, .has_text = false, .empty = true },
+            });
+        }
         if (ordinal == 1) try nodes.appendSlice(a, &.{
             .{ .tag = "i", .parent = 6, .attributes = &.{}, .has_text = true },
             .{ .tag = "b", .parent = 6, .attributes = &.{}, .has_text = true },
@@ -119350,6 +119466,38 @@ test "observed Missing plain quote and remote captions preserve whole caption ac
         try std.testing.expectEqualStrings(MissingFigureProducerTest.href, prepared.value.content.missing.label.target);
         try std.testing.expectEqual(@as(f32, 100), prepared.value.content.missing.width.value);
         actual.observed_figure_caption = prepared.observed_caption; actual.figure_caption_depth = 1;
+        if (ordinal == 4) {
+            const proof = prepared.centered_empty_sup orelse return error.TestUnexpectedResult;
+            var figure = prepared.value;
+            try std.testing.expect(figure.caption_text_align == .center);
+            const text_run = try actual.captureMediaCaption(proof.words, .{ .mode = .literal, .style = prepared.caption_style });
+            figure.caption = try actual.appendCaptionScriptMetric(text_run, proof);
+            try std.testing.expectEqual(@as(usize, 2), figure.caption.len);
+            try std.testing.expectEqualStrings(proof.words, figure.caption[0].text);
+            try std.testing.expect(!figure.caption[0].flags.superscript);
+            const metric = figure.caption[1];
+            try std.testing.expect(metric.flags.superscript and metric.text.len == 0 and metric.target.len == 0);
+            const height = metric.inline_style.?.line_height.?.font_relative;
+            try std.testing.expect(height.factor == 1 and height.font.superscript and !height.font.font_normalized);
+            try std.testing.expectEqual(figure.caption[0].font_scale, height.font.font_scale);
+            const blocks = &[_]Block{.{ .kind = .paragraph, .figure = figure }};
+            try FigureProducerTest.roundtrip(a, &actual, blocks);
+            const codec = @import("blob_encoder").presentation_codec;
+            const stored = try codec.decodeAlloc(a, try CenteredImageTest.encoded(a, &actual, blocks), "figure", .language, .{ .code = "en", .heading = "English" });
+            const decoded = stored.entry.sections[0].blocks[0].figure.?;
+            try std.testing.expect(decoded.caption_text_align == .center and decoded.caption.len == 2);
+            try std.testing.expect(decoded.caption[1].superscript and decoded.caption[1].text.len == 0);
+            try std.testing.expectEqualDeep(height, decoded.caption[1].inline_style.?.line_height.?.font_relative);
+            var changed = proof;
+            changed.words = "Other";
+            try std.testing.expectError(error.UncompiledPresentation, actual.appendCaptionScriptMetric(text_run, changed));
+            nodes.items[8].empty = false;
+            try std.testing.expect(!Renderer.centeredEmptySupNodes(context));
+            nodes.items[8].empty = true;
+            nodes.items[8].parent = 6;
+            try std.testing.expect(!Renderer.centeredEmptySupNodes(context));
+            continue;
+        }
         if (ordinal == 3) {
             const captured = prepared.observed_caption.?.preflight.?.captured_input orelse return error.TestUnexpectedResult;
             try std.testing.expect(captured.ptr == caption.ptr and captured.len == caption.len);

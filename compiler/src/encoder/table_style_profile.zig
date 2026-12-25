@@ -5523,7 +5523,8 @@ fn observedFigureFrameCaptionGeometryWithWitness(a: std.mem.Allocator, context: 
 {
     observedReadySubject(witness, context.frame);
     if (!figureObservedContextValid(context) or (context.nodes[context.caption].has_text != true and
-        !observedMissingCaptionFontLeaf(context) and !observedMissingCaptionLinkLeaf(context) and !observedMissingCaptionEmpty(context)))
+        !observedMissingCaptionFontLeaf(context) and !observedMissingCaptionLinkLeaf(context) and !observedMissingCaptionEmpty(context) and
+        missingCenteredScript(context) == null))
         return observedReadyNull(ObservedFigureFrameCaptionGeometry, witness, "observed_ready.observedFigureFrameCaptionGeometry.1");
     const frame = observedFigureComputedNode(computed, context.frame) orelse return observedReadyNull(ObservedFigureFrameCaptionGeometry, witness, "observed_ready.observedFigureFrameCaptionGeometry.2");
     const caption = observedFigureComputedNode(computed, context.caption) orelse return observedReadyNull(ObservedFigureFrameCaptionGeometry, witness, "observed_ready.observedFigureFrameCaptionGeometry.3");
@@ -6762,7 +6763,14 @@ fn observedStyleComputedFonts(a: std.mem.Allocator, nodes: []const ObservedStyle
             const context = figure orelse return null;
             if (context.media_kind != .missing or observed.parent != context.caption or observed.attributes.len != 0) return null;
         }
-        for ([_][]const u8{ "big", "sup", "sub", "code", "kbd", "samp", "tt", "pre",
+        // The empty script has no text or children. Keep its inherited
+        // font as the UA script basis, never as a measured smaller font.
+        // Only its unitless line height may cross into the script carrier.
+        if (std.ascii.eqlIgnoreCase(observed.tag, "sup")) {
+            const script = missingCenteredScript(figure orelse return null) orelse return null;
+            if (node.index != script.sup or (try emptyScriptLineFactor(a, node)) == null) return null;
+        }
+        for ([_][]const u8{ "big", "sub", "code", "kbd", "samp", "tt", "pre",
             "h1", "h2", "h3", "h4", "h5", "h6", "th", "input", "button", "select", "textarea", "rt", "rp" }) |tag|
             if (std.ascii.eqlIgnoreCase(observed.tag, tag)) return observedReadyNull(ObservedFigureFonts, witness, "observed_ready.observedFigureComputedFonts.3");
         var parent = initial;
@@ -11944,6 +11952,7 @@ const ObservedFigureMissingState = struct {
     caption_paint: ?types.FigureLinkPaint,
     caption_link_font: ?types.FigureMediaStrut,
     caption_link_count: usize,
+    centered_empty_sup: ?f32 = null,
     caption_inline: ObservedFigureCaptionInlineStyles,
     parent_font: types.FigureMediaStrut,
     root_family: []const u8,
@@ -12271,6 +12280,75 @@ fn observedMissingCaptionFontLeaf(context: FigureObservedContext) bool {
     return font != null;
 }
 
+const MissingCenteredScript = struct { center: u32, sup: u32 };
+
+fn missingCenteredScript(context: FigureObservedContext) ?MissingCenteredScript {
+    if (context.media_kind != .missing or context.normal_missing_font_size != null or context.caption >= context.nodes.len) return null;
+    const caption = context.nodes[context.caption];
+    if (caption.has_text != false or caption.empty != false) return null;
+    var center: ?u32 = null;
+    var sup: ?u32 = null;
+    for (context.nodes, 0..) |node, index| {
+        if (node.parent == context.caption) {
+            if (center != null or !std.ascii.eqlIgnoreCase(node.tag, "center") or node.attributes.len != 0 or
+                node.has_text != true or node.empty != false) return null;
+            center = @intCast(index);
+        } else if (center != null and node.parent == center) {
+            if (sup != null or !std.ascii.eqlIgnoreCase(node.tag, "sup") or node.attributes.len != 0 or
+                node.has_text != false or node.empty != true) return null;
+            sup = @intCast(index);
+        } else if (sup != null and node.parent == sup) return null;
+    }
+    return .{ .center = center orelse return null, .sup = sup orelse return null };
+}
+
+// The attr-free CENTER and empty SUP have no UA outline. A possible
+// :focus outline-color cannot paint without an outline style. Account for
+// color alone; shorthand, style, width, offset, all and malformed names
+// remain unconsumed and fail complete(), even with uncertain selectors.
+fn centeredCaptionProperties(a: std.mem.Allocator, node: ObservedFigureComputedNode, script: bool) !bool {
+    var use = try ObservedFigurePropertyUse.init(a, node.declarations);
+    defer use.deinit(a);
+    use.customEnvironment();
+    if (!try use.staticMotion(a, node.environment)) return false;
+    use.property("outline-color", &.{});
+    if (script) use.property("line-height", &.{});
+    return use.complete();
+}
+
+fn emptyScriptLineFactor(a: std.mem.Allocator, node: ObservedFigureComputedNode) !?f32 {
+    if (!try centeredCaptionProperties(a, node, true)) return null;
+    // Unknown inherited line height forces a definite own unitless winner.
+    const line = try observedFigureLineHeight(a, node, .unknown, 1);
+    if (line != .factor or line.factor <= 0 or line.factor > std.math.floatMax(f32)) return null;
+    const factor: f32 = @floatCast(line.factor);
+    return if (factor > 0) factor else null;
+}
+
+fn missingCenteredScriptGeometry(a: std.mem.Allocator, context: FigureObservedContext, script: MissingCenteredScript,
+    computed: []const ObservedFigureComputedNode, fonts: ObservedFigureFonts, colors: []const ObservedFigureComputedColor,
+    backgrounds: []const ObservedFigureComputedColor, frame: ObservedFigureFrameCaptionGeometry) !?f32
+{
+    const center = observedFigureComputedNode(computed, script.center) orelse return null;
+    const sup = observedFigureComputedNode(computed, script.sup) orelse return null;
+    // Only an unstyled CENTER has the native centered block and inherited
+    // caption typography. Unconsumed layout, paint and decoration refuse.
+    if (!try centeredCaptionProperties(a, center, false)) return null;
+    const color = observedFigureColorAt(colors, context.caption) orelse return null;
+    if (color.kind != .rgb) return null;
+    for ([_]u32{ script.center, script.sup }) |index| {
+        const font = observedFigureFontAt(fonts, index) orelse return null;
+        const foreground = observedFigureColorAt(colors, index) orelse return null;
+        const background = observedFigureColorAt(backgrounds, index) orelse return null;
+        if (!observedFigureDataEqual(types.FigureMediaStrut, font, frame.caption_font, 0) or
+            !observedFigureDataEqual(types.FigureColor, color, foreground, 0) or background.kind != .transparent) return null;
+    }
+    const line = observedFigureUsedLineHeight(try observedFigureLineHeightAt(a, context, computed, fonts, script.center),
+        frame.caption_font.font_scale) orelse return null;
+    if (!observedFigureDataEqual(types.StyleLength, line, frame.caption_line_height, 0)) return null;
+    return emptyScriptLineFactor(a, sup);
+}
+
 fn observedMissingCaptionKindValid(context: FigureObservedContext, index: u32) bool {
     if (normalMissingFontKeyword(context, index) != null) return true;
     if (!observedReadyCaptionKindValid(context, index)) return false;
@@ -12439,12 +12517,16 @@ fn observedFigureMissingStatePrepared(a: std.mem.Allocator, operation: *Observed
         context.nodes[context.frame].has_text != false or context.nodes[context.anchor].has_text != false) return observedMissingFigureRefusal(ObservedFigureMissingState, witness, "observed_missing.observedFigureMissingState.1");
     const width_effect = observedMissingWidthEffect(context, width) orelse
         return observedMissingFigureRefusal(ObservedFigureMissingState, witness, "observed_missing.width_effect");
+    const centered = missingCenteredScript(context);
     var subjects: [17]u32 = undefined; subjects[0] = context.anchor;
     var subject_count: usize = 1;
     var self_link: ?u32 = null;
     for (context.nodes, 0..) |node, index| {
         if (node.parent == context.media) return observedMissingFigureRefusal(ObservedFigureMissingState, witness, "observed_missing.observedFigureMissingState.2");
         if (!observedReadyCaptionAncestor(context, @intCast(index), context.caption)) continue;
+        if (centered) |script| {
+            if (index == script.center or index == script.sup) continue;
+        }
         if (!observedMissingCaptionKindValid(context, @intCast(index))) return observedMissingFigureRefusal(ObservedFigureMissingState, witness, "observed_missing.caption_shape");
         if (!std.ascii.eqlIgnoreCase(node.tag, "a")) continue;
         if (missingCaptionSelfLink(context, @intCast(index))) {
@@ -12505,7 +12587,7 @@ fn observedFigureMissingStatePrepared(a: std.mem.Allocator, operation: *Observed
             }
             const colors = (try observedFigureComputedColors(query_allocator, context, computed, null)) orelse return observedMissingFigureRefusal(ObservedFigureMissingState, witness, "observed_missing.observedFigureMissingState.10");
             const backgrounds = (try observedFigureComputedBackgrounds(query_allocator, context, computed, colors)) orelse return observedMissingFigureRefusal(ObservedFigureMissingState, witness, "observed_missing.observedFigureMissingState.11");
-            const frame = (try observedFigureFrameCaptionGeometry(query_allocator, context, computed, fonts, colors, backgrounds)) orelse return observedMissingFigureRefusal(ObservedFigureMissingState, witness, "observed_missing.observedFigureMissingState.12");
+            var frame = (try observedFigureFrameCaptionGeometry(query_allocator, context, computed, fonts, colors, backgrounds)) orelse return observedMissingFigureRefusal(ObservedFigureMissingState, witness, "observed_missing.observedFigureMissingState.12");
             const label = (try observedFigureMissingLabelGeometry(query_allocator, context, computed, fonts, colors, backgrounds,
                 width, .{ .kind = .rgb, .value = missing_paint.normal.foreground })) orelse return observedMissingFigureRefusal(ObservedFigureMissingState, witness, "observed_missing.observedFigureMissingState.13");
             const anchor = (try observedFigureAnchorGeometry(query_allocator, context, computed, fonts, backgrounds, false)) orelse return observedMissingFigureRefusal(ObservedFigureMissingState, witness, "observed_missing.observedFigureMissingState.14");
@@ -12520,7 +12602,15 @@ fn observedFigureMissingStatePrepared(a: std.mem.Allocator, operation: *Observed
                     if (!observedFigureDataEqual(types.FigureMediaStrut, prior, font, 0)) uniform_link_font = false;
                 } else link_font = font;
             }
-            const caption_inline = (try observedFigureCaptionInlineStylesForMedia(query_allocator, context, computed, fonts, colors, backgrounds,
+            var script_factor: ?f32 = null;
+            if (centered) |script| {
+                if (subject_count != 1) return null;
+                script_factor = (try missingCenteredScriptGeometry(query_allocator, context, script, computed, fonts, colors, backgrounds, frame)) orelse
+                    return observedMissingFigureRefusal(ObservedFigureMissingState, witness, "observed_missing.centered_script");
+                frame.caption_text_align = .center;
+            }
+            const caption_inline: ObservedFigureCaptionInlineStyles = if (centered != null) .{} else
+                (try observedFigureCaptionInlineStylesForMedia(query_allocator, context, computed, fonts, colors, backgrounds,
                 frame.caption_line_height, null, caption_paint, true)) orelse return observedMissingFigureRefusal(ObservedFigureMissingState, witness, "observed_missing.caption_inline");
             const owned = (try operation.owned()) orelse return observedMissingFigureRefusal(ObservedFigureMissingState, witness, "observed_missing.observedFigureMissingState.18");
             if (observedFigureOtherPseudoEffects(context, owned, evaluation)) return observedMissingFigureRefusal(ObservedFigureMissingState, witness, "observed_missing.observedFigureMissingState.19");
@@ -12535,7 +12625,7 @@ fn observedFigureMissingStatePrepared(a: std.mem.Allocator, operation: *Observed
             const current: ObservedFigureMissingState = .{ .frame = frame, .label = label, .before = before.value,
                 .media = .{ .strut = anchor.strut, .vertical_align = .baseline }, .missing_paint = missing_paint,
                 .caption_paint = caption_paint, .caption_link_font = if (uniform_link_font) link_font else null, .caption_link_count = subject_count - 1,
-                .caption_inline = caption_inline,
+                .caption_inline = caption_inline, .centered_empty_sup = script_factor,
                 .parent_font = observedFigureFontAt(fonts, context.nodes[context.frame].parent orelse return observedMissingFigureRefusal(ObservedFigureMissingState, witness, "observed_missing.observedFigureMissingState.21")) orelse return observedMissingFigureRefusal(ObservedFigureMissingState, witness, "observed_missing.observedFigureMissingState.22"),
                 .root_family = fonts.root_family, .source_root_scale = fonts.source_root_scale, .anchor_radius = anchor.radius };
             if (result) |prior| {
@@ -24186,6 +24276,50 @@ test "retained EL Missing nested bold local anchor and BR consume complete obser
     }
 }
 
+
+test "Missing centered empty script retains the unitless strut and refuses extra effects" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var nodes = ElMissingCaptionGraphTest.empty_nodes ++ [_]FigureObservedNode{
+        .{ .tag = "center", .parent = 6, .attributes = &.{}, .has_text = true, .empty = false },
+        .{ .tag = "sup", .parent = 7, .attributes = &.{}, .has_text = false, .empty = true },
+    };
+    nodes[6].empty = false;
+    const css = ElMissingCaptionGraphTest.css ++ "sub,sup{line-height:1}" ++
+        ":focus{outline-color:var(--outline-color-progressive--focus,#36c)}";
+    var styles = try parseForTargetAlloc(a, css, .screen);
+    defer styles.deinit();
+    var context: FigureObservedContext = .{ .styles = &styles, .nodes = &nodes,
+        .root = 2, .frame = 3, .anchor = 4, .media = 5, .caption = 6, .media_kind = .missing };
+    const state = (try observedFigureMissingState(a, context, null, 180, null)) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(?f32, 1), state.centered_empty_sup);
+    try std.testing.expect(state.frame.caption_text_align == .center and state.caption_inline.nodes.len == 0 and
+        state.caption_link_count == 0 and state.before == null);
+    // The outer caption still owns its generated marker at wide viewports.
+    var marked = try parseForTargetAlloc(a, css ++
+        "figure>figcaption::before{content:'';width:15px;height:11px;margin:0;margin-left:3px;margin-right:0;margin-inline-start:3px;margin-inline-end:0;float:right}", .screen);
+    defer marked.deinit();
+    context.styles = &marked;
+    const decorated = (try observedFigureMissingState(a, context, null, 180, null)) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(decorated.before != null and decorated.before.?.float_side == .right);
+    try std.testing.expect(decorated.frame.caption_text_align == .center and decorated.centered_empty_sup == 1);
+    context.styles = &styles;
+    nodes[8].has_text = true;
+    try std.testing.expect(missingCenteredScript(context) == null);
+    nodes[8].has_text = false;
+    nodes[8].parent = 6;
+    try std.testing.expect(missingCenteredScript(context) == null);
+    nodes[8].parent = 7;
+    for ([_][]const u8{ "sup{line-height:1px}", "sup{vertical-align:baseline}", "sup{font-size:90%}",
+        "center{outline-style:solid}", "sup:focus{outline:1px solid red}", "sup{outline-width:1px}",
+        "center{padding:1px}", "center{text-align:left}", "center{color:red}", "sup::before{content:'x'}" }) |extra| {
+        var bad = try parseForTargetAlloc(a, try std.mem.concat(a, u8, &.{ css, extra }), .screen);
+        defer bad.deinit();
+        context.styles = &bad;
+        try std.testing.expect(try observedFigureMissingState(a, context, null, 180, null) == null);
+    }
+}
 
 test "retained EL empty Missing caption preserves its box and refuses unknown or contradicted emptiness" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
