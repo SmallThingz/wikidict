@@ -3304,11 +3304,14 @@ fn figureCaptionInlineDescendant(nodes: []const ObservedStyleNode, caption: u32,
 fn figureObservedCaptionInlineSiblingsValid(context: FigureObservedContext) bool {
     const nodes = context.nodes;
     if (!nodes[context.caption].known_caption_inline_siblings) return true;
-    if (context.media_kind != .image) return false;
+    if (context.media_kind == .missing) {
+        const child = context.caption + 1;
+        if (child >= nodes.len or nodes[child].parent != context.caption or !std.ascii.eqlIgnoreCase(nodes[child].tag, "small")) return false;
+    } else if (context.media_kind != .image) return false;
     var selected: [64]u32 = undefined; var count: usize = 0;
     for (nodes, 0..) |node, index| if (figureCaptionInlineDescendant(nodes, context.caption, @intCast(index))) {
         if (count == selected.len or node.has_text == null or node.empty == null) return false;
-        if (!std.ascii.eqlIgnoreCase(node.tag, "b") and !std.ascii.eqlIgnoreCase(node.tag, "i") and
+        if (!(context.media_kind == .missing and std.ascii.eqlIgnoreCase(node.tag, "small")) and !std.ascii.eqlIgnoreCase(node.tag, "b") and !std.ascii.eqlIgnoreCase(node.tag, "i") and
             !std.ascii.eqlIgnoreCase(node.tag, "br") and !std.ascii.eqlIgnoreCase(node.tag, "span") and
             !std.ascii.eqlIgnoreCase(node.tag, "a")) return false;
         if (std.ascii.eqlIgnoreCase(node.tag, "br") and (node.empty != true or node.has_text != false)) return false;
@@ -5109,7 +5112,12 @@ fn observedFigureOwnFontInWithWitness(a: std.mem.Allocator, observed: FigureObse
     parent: types.FigureMediaStrut, initial_scale: ?f32, root_scale: ?f32, family_checked: bool, witness: ?*ObservedReadyFigureWitness) !?types.FigureMediaStrut
 {
     observedReadyNode(witness, node);
-    const font_scale = (try observedFigureRelativeFontSizeInWithWitness(a, node.declarations, node.environment, parent.font_scale, initial_scale, root_scale, witness)) orelse return observedReadyNull(types.FigureMediaStrut, witness, "observed_ready.observedFigureOwnFontIn.1");
+    const font_scale = if (std.ascii.eqlIgnoreCase(observed.tag, "small")) small: {
+        const options = try observedFigurePropertyCandidates(a, node.declarations, "font-size", &.{"font"});
+        defer a.free(options);
+        if (options.len != 0) return null;
+        break :small @import("font_scale.zig").resolveKeyword(parent.font_scale, .smaller) catch return null;
+    } else (try observedFigureRelativeFontSizeInWithWitness(a, node.declarations, node.environment, parent.font_scale, initial_scale, root_scale, witness)) orelse return observedReadyNull(types.FigureMediaStrut, witness, "observed_ready.observedFigureOwnFontIn.1");
     const bold_element = std.ascii.eqlIgnoreCase(observed.tag, "b") or std.ascii.eqlIgnoreCase(observed.tag, "strong");
     const italic_element = std.ascii.eqlIgnoreCase(observed.tag, "i") or std.ascii.eqlIgnoreCase(observed.tag, "em");
     // The closed weight domain is normal400/bold700. An inherited-bold B's
@@ -6080,7 +6088,7 @@ fn observedReadyCaptionKindValid(context: FigureObservedContext, index: u32) boo
     const span = std.ascii.eqlIgnoreCase(node.tag, "span");
     const line_break = std.ascii.eqlIgnoreCase(node.tag, "br");
     if (!link and !span and !line_break and !std.ascii.eqlIgnoreCase(node.tag, "i") and
-        !std.ascii.eqlIgnoreCase(node.tag, "b")) return false;
+        !std.ascii.eqlIgnoreCase(node.tag, "b") and !(context.media_kind == .missing and std.ascii.eqlIgnoreCase(node.tag, "small"))) return false;
     if (node.has_text == null or (line_break and node.has_text != false)) return false;
     if (line_break) for (context.nodes) |child| if (child.parent == index) return false;
     for (node.attributes) |attribute| {
@@ -6748,7 +6756,11 @@ fn observedStyleComputedFonts(a: std.mem.Allocator, nodes: []const ObservedStyle
         // such source without independently resolving those defaults.
         if (std.ascii.eqlIgnoreCase(observed.tag, "font") and (if (figure) |context| normalMissingFontKeyword(context, node.index) == null else true))
             return observedReadyNull(ObservedFigureFonts, witness, "observed_ready.observedFigureComputedFonts.font_hint");
-        for ([_][]const u8{ "big", "small", "sup", "sub", "code", "kbd", "samp", "tt", "pre",
+        if (std.ascii.eqlIgnoreCase(observed.tag, "small")) {
+            const context = figure orelse return null;
+            if (context.media_kind != .missing or observed.parent != context.caption or observed.attributes.len != 0) return null;
+        }
+        for ([_][]const u8{ "big", "sup", "sub", "code", "kbd", "samp", "tt", "pre",
             "h1", "h2", "h3", "h4", "h5", "h6", "th", "input", "button", "select", "textarea", "rt", "rp" }) |tag|
             if (std.ascii.eqlIgnoreCase(observed.tag, tag)) return observedReadyNull(ObservedFigureFonts, witness, "observed_ready.observedFigureComputedFonts.3");
         var parent = initial;
@@ -12249,11 +12261,11 @@ fn observedMissingCaptionKindValid(context: FigureObservedContext, index: u32) b
     const parent = node.parent orelse return false;
     if (parent != context.caption) {
         if (!std.ascii.eqlIgnoreCase(node.tag, "a") or
-            (!std.ascii.eqlIgnoreCase(context.nodes[parent].tag, "b") and !std.ascii.eqlIgnoreCase(context.nodes[parent].tag, "i")) or
+            (!std.ascii.eqlIgnoreCase(context.nodes[parent].tag, "b") and !std.ascii.eqlIgnoreCase(context.nodes[parent].tag, "i") and !std.ascii.eqlIgnoreCase(context.nodes[parent].tag, "small")) or
             context.nodes[parent].parent != context.caption) return false;
     }
     return std.ascii.eqlIgnoreCase(node.tag, "a") or std.ascii.eqlIgnoreCase(node.tag, "b") or
-        std.ascii.eqlIgnoreCase(node.tag, "i") or line_break;
+        std.ascii.eqlIgnoreCase(node.tag, "i") or std.ascii.eqlIgnoreCase(node.tag, "small") or line_break;
 }
 
 fn observedMissingWidthEffect(context: FigureObservedContext, width: u32) ?struct { generated: ?u32 } {

@@ -3828,7 +3828,7 @@ fn figureCaptionInlineSiblingBranch(html: []const u8, source: []const ObservedSi
         if (opening.closing or opening.end != node.tag.end or opening.name.ptr != node.tag.name.ptr
             or !equal(opening.name, node.tag.name) or opening.attrs.ptr != node.tag.attrs.ptr or !equal(opening.attrs, node.tag.attrs)) return false;
         const is_break = opening.is("br"); const is_link = opening.is("a");
-        if ((!is_break and !is_link and !opening.is("span") and !opening.is("b") and !opening.is("i")) or
+        if ((!is_break and !is_link and !opening.is("span") and !opening.is("b") and !opening.is("i") and !opening.is("small")) or
             (is_link and inside_link) or (!is_break and opening.self_closing)) return false;
         const out = nodes[mapped];
         if (out.parent != @as(u32, @intCast(parent + shift)) or out.tag.ptr != node.tag.name.ptr or !equal(out.tag, node.tag.name)
@@ -4172,7 +4172,13 @@ fn selectFigureStylesIn(a: A, parent: *const profile.Profile, stored: *const Pag
                     // anchor and frame opening immediately before anchor.
                     nodes[anchor].known_no_previous_element_sibling = true;
                     if (proof.range.media_kind == .missing) {
-                        _ = figureCaptionLinkSiblings(caption_html orelse return invalid, stored.observed_nodes, nodes, shift, candidate.caption);
+                        const html = caption_html orelse return invalid;
+                        if (!figureCaptionLinkSiblings(html, stored.observed_nodes, nodes, shift, candidate.caption)) {
+                            if (stored.observed_nodes[candidate.caption].first_child) |first| {
+                                if (stored.observed_nodes[first].tag.is("small"))
+                                    _ = figureCaptionInlineSiblings(html, stored.observed_nodes, nodes, shift, candidate.caption);
+                            }
+                        }
                     } else if (proof.layout_kind == .table_caption) {
                         _ = figureCaptionInlineSiblings(stored.observed_html, stored.observed_nodes, nodes, shift, candidate.caption);
                     }

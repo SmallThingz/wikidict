@@ -971,7 +971,7 @@ pub fn figureObservationBlockOptionsAlloc(a: A, raw: []const u8, file: []const u
 }
 
 
-pub const FigureCaptionSourceKind = enum { italic, bold, span, line_break, link, font };
+pub const FigureCaptionSourceKind = enum { italic, bold, span, line_break, link, small, font };
 pub const PlainFontCaption = struct { opening: []const u8, size: []const u8, text: []const u8 };
 
 // The native File parser still has to select this same caption, and the
@@ -7853,10 +7853,10 @@ pub const Renderer = struct {
         if (source_shape) |shape| for (shape.nodes) |node| {
             if (node.parent) |parent_index| {
                 if (parent_index >= shape.nodes.len or node.kind != .link or
-                    (shape.nodes[parent_index].kind != .bold and shape.nodes[parent_index].kind != .italic) or shape.nodes[parent_index].parent != null)
+                    (shape.nodes[parent_index].kind != .bold and shape.nodes[parent_index].kind != .italic and shape.nodes[parent_index].kind != .small) or shape.nodes[parent_index].parent != null)
                     return self.figureUnavailableAt("observed_missing.caption_shape", tracked.bytes, 0, 0);
             }
-            if (node.kind != .italic and node.kind != .bold and node.kind != .link and node.kind != .line_break and node.kind != .font)
+            if (node.kind != .italic and node.kind != .bold and node.kind != .link and node.kind != .line_break and node.kind != .font and node.kind != .small)
                 return self.figureUnavailableAt("observed_missing.caption_shape", tracked.bytes, 0, 0);
         };
         // The captured pre-table origin is only a candidate: the complete
@@ -8819,6 +8819,14 @@ pub const Renderer = struct {
         return true;
     }
 
+    fn observedCaptionLiteral(value: []const u8, allow_apostrophe: bool) bool {
+        if (!allow_apostrophe or std.mem.indexOfScalar(u8, value, '\'') == null) return observedReadyCaptionPlainText(value);
+        if (std.mem.indexOf(u8, value, "''") != null) return false;
+        var parts = std.mem.splitScalar(u8, value, '\'');
+        while (parts.next()) |part| if (part.len != 0 and !observedReadyCaptionPlainText(part)) return false;
+        return true;
+    }
+
     fn observedReadyCaptionSource(self: *Renderer, caption: []const u8) Error!?FigureCaptionSourceShape {
         return self.observedFigureCaptionSource(caption, true, false);
     }
@@ -8848,7 +8856,7 @@ pub const Renderer = struct {
                 const tag = syntax.tagAt(body, at) orelse return false;
                 if (tag.closing or tag.html_pre) return false;
                 kind = if (tag.is("i")) .italic else if (tag.is("b")) .bold else
-                    if (tag.is("span")) .span else if (tag.is("br")) .line_break else return false;
+                    if (allow_local_links and tag.is("small")) .small else if (tag.is("span")) .span else if (tag.is("br")) .line_break else return false;
                 opening = body[at..tag.end];
                 if (kind == .span and trim(tag.attrs).len != 0) {
                     var attrs: FigureCaptionAuthoredInventory = .{};
@@ -8881,7 +8889,8 @@ pub const Renderer = struct {
                 const node = iterator.next() orelse return false;
                 if (node.kind != .link or node.link_empty_label or node.link_label_restored_close or node.trail.len != 0 or
                     iterator.cursor <= at or node.target.len == 0 or trim(node.target).len != node.target.len or
-                    !safeInternalTarget(node.target) or std.mem.indexOfAny(u8, node.target, "[]{}<>|&'\r\n") != null) return false;
+                    !safeInternalTarget(node.target) or std.mem.indexOfAny(u8, node.target, "[]{}<>|&\r\n") != null) return false;
+                if (std.mem.indexOfScalar(u8, node.target, 39) != null and (!allow_local_links or !observedCaptionLiteral(node.target, true))) return false;
                 end = iterator.cursor;
                 if (node.target[0] != ':' and self.namespaceOfTarget(node.target) == 14) {
                     if (!allow_categories) return false;
@@ -8891,7 +8900,7 @@ pub const Renderer = struct {
                     at = end; continue;
                 }
                 if (node.text.len == 0 or trim(node.text).len != node.text.len) return false;
-                if (!observedReadyCaptionPlainText(node.text) and !figureCaptionBoldLocalLabel(node.text) and
+                if (!observedCaptionLiteral(node.text, allow_local_links) and !figureCaptionBoldLocalLabel(node.text) and
                     !figureCaptionItalicLocalLabel(node.text)) return false;
                 const destination = try self.interwikiDestination(node.target, 0);
                 if (destination.external or destination.interwiki) {
@@ -8913,7 +8922,7 @@ pub const Renderer = struct {
                 at += 1;
                 while (at < body.len and std.mem.indexOfScalar(u8, "<['", body[at]) == null) : (at += 1) {}
                 const text_value = body[start..at];
-                if (!observedReadyCaptionPlainText(text_value)) return false;
+                if (!observedCaptionLiteral(text_value, allow_local_links)) return false;
                 if (parent) |index| nodes.items[index].has_text = true else root_text.* = true;
                 continue;
             }
@@ -8990,7 +8999,7 @@ pub const Renderer = struct {
                 break :blk mapped[parent];
             } else context.caption;
             const expected_tag: []const u8 = switch (source_node.kind) {
-                .italic => "i", .bold => "b", .span => "span", .line_break => "br", .link => "a", .font => "font",
+                .small => "small", .italic => "i", .bold => "b", .span => "span", .line_break => "br", .link => "a", .font => "font",
             };
             if (node.parent != expected_parent or !std.ascii.eqlIgnoreCase(node.tag, expected_tag) or
                 node.has_text != source_node.has_text) return false;
@@ -9013,7 +9022,7 @@ pub const Renderer = struct {
                     count += 1;
                     continue;
                 }
-                if (context.media_kind == .missing and source_node.parent == null and
+                if (context.media_kind == .missing and (source_node.parent == null or shape.nodes[source_node.parent.?].kind == .small) and
                     std.mem.indexOfScalar(u8, source_node.opening, '|') == null and
                     observedMissingRedLink(source_node.href, node.attributes))
                 {
@@ -10002,7 +10011,7 @@ pub const Renderer = struct {
                 const original = (if (binding.source.quote) quoted else authored_opening) orelse continue;
                 if (original.ptr != binding.source.opening.ptr or original.len != binding.source.opening.len) continue;
                 const name: []const u8 = switch (binding.source.kind) {
-                    .italic => "i", .bold => "b", .span => "span", .line_break => "br", .font => "font", .link => continue,
+                    .small => "small", .italic => "i", .bold => "b", .span => "span", .line_break => "br", .font => "font", .link => continue,
                 };
                 if (!tag.is(name)) return null;
                 break :blk binding.style;
@@ -21072,7 +21081,7 @@ pub const Renderer = struct {
                 var name_end = name_at;
                 while (name_end < caption.len and std.ascii.isAlphabetic(caption[name_end])) : (name_end += 1) {}
                 const name = caption[name_at..name_end];
-                const kind: u8 = if (std.mem.eql(u8, name, "b")) 'b' else if (std.mem.eql(u8, name, "i")) 'i' else if (std.mem.eql(u8, name, "span")) 's' else if (std.mem.eql(u8, name, "small")) 'm' else if (std.mem.eql(u8, name, "sup")) 'u' else if (std.mem.eql(u8, name, "br")) 'r' else return false;
+                const kind: u8 = if (std.mem.eql(u8, name, "b")) 'b' else if (std.mem.eql(u8, name, "i")) 'i' else if (std.mem.eql(u8, name, "span")) 's' else if (std.ascii.eqlIgnoreCase(name, "small")) 'm' else if (std.mem.eql(u8, name, "sup")) 'u' else if (std.mem.eql(u8, name, "br")) 'r' else return false;
                 var end = name_end;
                 while (end < caption.len and std.mem.indexOfScalar(u8, " \t\r\n\x0c", caption[end]) != null) : (end += 1) {}
                 // Bare BR is void. Only its optional closing slash is accepted;
