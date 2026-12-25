@@ -1872,6 +1872,8 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
     var complete_missing_figures = !ready_caption and !switched and !category_switches;
     const seen = try a.alloc(usize, ranges.len); @memset(seen, 0);
     var tags: [missing_style_body_tags.len]usize = @splat(0);
+    var sister_open = false;
+    var sister_at_figure = false;
     var wiki_tables: usize = 0;
     var newline_links: std.ArrayList(V11SourceNewlineLink) = .empty;
     var at: usize = 0;
@@ -2038,8 +2040,14 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
                 if (tag.closing) {
                     if (tags[index] == 0) return invalid;
                     tags[index] -= 1;
+                    if (tag.is("div") and tags[index] == 0) {
+                        if (sister_at_figure) return invalid;
+                        sister_open = false;
+                    }
                 } else {
                     if (tags[index] == 128) return invalid;
+                    if (tag.is("div") and tags[index] == 0 and observed_links != null)
+                        sister_open = equal(source[at..tag.end], "<div class=\"sister-wikipedia\">");
                     tags[index] += 1;
                 }
             }
@@ -2104,10 +2112,12 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
                 for (proofs, seen) |*proof, *count| if (equal(proof.observed_canonical_file orelse proof.canonical_file, canonical)) {
                     if (ordered_pair and at != proof.range.start) continue;
                     if (at != proof.range.start or end != proof.range.end or wiki_tables != 0) return invalid;
-                    // An ordinary unclosed UL does not suppress File expansion.
-                    // It issues no ancestry: every other active markup scope and
-                    // every table/attribute/list-marker source form stays closed.
-                    for (tags, missing_style_body_tags) |active, name| if (active != 0 and (ready_caption or !equal(name, "ul"))) return invalid;
+                    for (tags, missing_style_body_tags) |active, name| {
+                        if (active == 0 or (!ready_caption and equal(name, "ul"))) continue;
+                        if (!equal(name, "div") or active != 1 or !sister_open or ranges.len != 1) return invalid;
+                        sister_at_figure = true;
+                        complete_missing_figures = false;
+                    }
                     const line_start_at = if (std.mem.lastIndexOfScalar(u8, source[0..at], '\n')) |line| line + 1 else 0;
                     if (line_start_at != at) return invalid;
                     if (v11_missing_caption) proof.v11_trailing_clear = try v11MissingTrailingClear(a, source, proof.range)
@@ -2147,10 +2157,14 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
         at += 1;
     }
     if (wiki_tables != 0) return invalid;
-    for (tags, missing_style_body_tags) |active, name| if (active != 0 and !equal(name, "ul")) return invalid;
+    for (tags, missing_style_body_tags) |active, name| {
+        if (active == 0 or equal(name, "ul")) continue;
+        if (!(sister_at_figure and sister_open and equal(name, "div") and active == 1)) return invalid;
+    }
     for (seen) |count| if (count != 1) return invalid;
     const retained_newlines = try newline_links.toOwnedSlice(a);
     for (proofs) |*proof| {
+        proof.sister_parent = sister_at_figure;
         proof.v11_switch_line = switched;
         proof.v11_category_switches = category_switches;
         proof.complete_missing_figure_source = complete_missing_figures;
@@ -2951,6 +2965,7 @@ fn figureStyleAssets(a: A, ns: *const namespaces.Registry, value: RawFigureStyle
 const FigureStyleRange = struct { start: usize, end: usize, media_kind: profile.FigureObservedMediaKind = .image };
 const FigureStyleCandidate = struct { frame: u32, anchor: u32, media: u32, caption: u32 };
 const FigureStyleProof = struct {
+    sister_parent: bool = false,
     ordered_frame_start: ?usize = null,
     later_gallery: ?LaterGalleryPair = null,
     range: FigureStyleRange,
@@ -3354,6 +3369,17 @@ fn figureStyleOperationProofsWithObservedOwner(a: A, ns: *const namespaces.Regis
         else
             try figureStyleOperationProofs(a, ns, source, ranges);
         try figureStyleCandidates(a, ns, html, nodes, proofs);
+        if (proofs.len == 1 and proofs[0].sister_parent) {
+            // Only this specific auto-closed wrapper may extend to the end
+            // of the page. The observed thumbnail must still be its direct child.
+            if (proofs[0].candidates.len != 1) return invalid;
+            const frame = nodes[proofs[0].candidates[0].frame];
+            const owner = nodes[frame.parent orelse return invalid];
+            if (owner.parent != 0 or !owner.tag.is("div") or owner.attributes.attributes.len != 1 or
+                !equal(owner.attributes.get("class") orelse "", "sister-wikipedia")) return invalid;
+            const close = syntax.tagAt(html, owner.inner_end orelse return invalid) orelse return invalid;
+            if (siblingGapEnd(html, close.end) != nodes[0].inner_end) return invalid;
+        }
         return proofs;
     }
     return centeredMissingCellProofs(a, ns, source, ranges, html, nodes);
@@ -4187,6 +4213,17 @@ fn selectFigureStylesIn(a: A, parent: *const profile.Profile, stored: *const Pag
                     .frame = candidate.frame + shift, .anchor = candidate.anchor + shift,
                     .media = candidate.media + shift, .caption = candidate.caption + shift, .media_kind = proof.range.media_kind, .layout_kind = proof.layout_kind,
                     .normal_missing_font_size = proof.normal_missing_font_size };
+                // The source proof and the selected HTML candidate agree on the sole
+                // auto-closed wrapper. Require the same neutrality checks as a generated section.
+                if (proof.sister_parent) {
+                    const native = source_root orelse return invalid;
+                    if (proof.range.end > native.source.len) return invalid;
+                    contexts[index * 2 + arm].generated_section_source = .{
+                        .source = native.source, .token = native.source[proof.range.start..proof.range.end],
+                        .root = native.root, .auto_closed_sister = true };
+                    if (!profile.figureGeneratedSectionPath(contexts[index * 2 + arm])) return invalid;
+                    continue;
+                }
                 if (source_root) |native| if ((currentGetLiteral(stored.page) or stored.page.normal_missing_expanded != null) and
                     proof.range.media_kind == .missing and nodes[candidate.frame + shift].parent != shift) {
                     const expanded = if (stored.page.current_get_literal) |literal| literal.expanded_source else
@@ -39287,4 +39324,22 @@ test "preceding thumbnail cells require the same files in the same order" {
     try std.testing.expectEqual(nodes[last].previous.?, try precedingThumbnailCells(a, &ns, line, html, nodes, last));
     for ([_][]const u8{ "", line ++ line, "| [[File:B.jpg|thumb|centre|A]]\n", "| text\n" }) |bad|
         try std.testing.expectError(invalid, precedingThumbnailCells(a, &ns, bad, html, nodes, last));
+}
+
+test "unclosed sister box needs a matching observed parent at the end of the page" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, namespaces.english_test_fixture); defer ns.deinit();
+    const box = "<div class=\"sister-wikipedia\">";
+    const token = "[[File:Absent.png|thumb|Name]]";
+    const source = box ++ "\n" ++ token;
+    const ranges = [_]FigureStyleRange{.{ .start = box.len + 1, .end = source.len, .media_kind = .missing }};
+    const frame = "<figure class=\"mw-default-size\" typeof=\"mw:Error mw:File/Thumb\"><a href=\"//commons.wikimedia.org/wiki/Special:UploadWizard?wpDestFile=Absent.png&amp;uselang=en\" class=\"new\" title=\"File:Absent.png\"><span class=\"mw-file-element mw-broken-media\" data-width=\"180\">File:Absent.png</span></a><figcaption>Name</figcaption></figure>";
+    const root = "<div class=\"mw-content-ltr mw-parser-output\" lang=\"en\" dir=\"ltr\">";
+    const html = root ++ box ++ frame ++ "</div></div>";
+    const nodes = try CenteredMissingCellTesting.nodes(a, &ns, html);
+    const proof = (try figureStyleOperationProofsWithObservedOwner(a, &ns, source, &ranges, html, nodes))[0];
+    try std.testing.expect(proof.sister_parent and !proof.complete_missing_figure_source);
+    for ([_][]const u8{ root ++ frame ++ "</div>", root ++ box ++ frame ++ "</div><p>extra</p></div>" }) |bad|
+        try std.testing.expectError(invalid, figureStyleOperationProofsWithObservedOwner(a, &ns, source, &ranges, bad, try CenteredMissingCellTesting.nodes(a, &ns, bad)));
 }

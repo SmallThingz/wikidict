@@ -2591,6 +2591,7 @@ pub const FigureObservedMediaKind = enum { image, missing };
 pub const FigureGeneratedSectionSource = struct {
     source: []const u8,
     token: []const u8,
+    auto_closed_sister: bool = false,
     root: *const TextElement,
 };
 pub const FigureObservedLayoutKind = enum { table_caption, block_media };
@@ -12285,6 +12286,13 @@ pub fn figureGeneratedSectionPath(context: FigureObservedContext) bool {
     if (context.generated_section_source == null or context.media_kind != .missing or
         !figureObservedContextValid(context)) return false;
     var cursor = context.nodes[context.frame].parent orelse return false;
+    if (context.generated_section_source.?.auto_closed_sister) {
+        if (cursor >= context.nodes.len or cursor == context.root) return false;
+        const owner = context.nodes[cursor];
+        return owner.parent == context.root and std.mem.eql(u8, owner.tag, "div") and
+            owner.attributes.len == 1 and std.mem.eql(u8, owner.attributes[0].name, "class") and
+            std.mem.eql(u8, owner.attributes[0].value, "sister-wikipedia");
+    }
     var count: usize = 0;
     while (cursor != context.root) {
         if (count == 32 or cursor >= context.nodes.len) return false;
