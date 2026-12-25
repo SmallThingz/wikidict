@@ -6063,6 +6063,15 @@ fn normalMissingFontKeyword(context: FigureObservedContext, index: u32) ?[]const
     return @import("font_scale.zig").htmlAbsoluteSizeKeyword(authored[0]);
 }
 
+// A MediaWiki self-link has no destination or interactive paint. Only
+// accept its exact generated markup in a missing-file caption.
+pub fn missingCaptionSelfLink(context: FigureObservedContext, index: u32) bool {
+    if (context.media_kind != .missing or index >= context.nodes.len) return false;
+    const node = context.nodes[index];
+    return std.ascii.eqlIgnoreCase(node.tag, "a") and node.attributes.len == 1 and
+        std.mem.eql(u8, observedFigureAttribute(node, "class") orelse return false, "mw-selflink selflink");
+}
+
 fn observedReadyCaptionKindValid(context: FigureObservedContext, index: u32) bool {
     if (normalMissingFontKeyword(context, index) != null) return true;
     if (!observedReadyCaptionAncestor(context, index, context.caption)) return false;
@@ -6081,7 +6090,7 @@ fn observedReadyCaptionKindValid(context: FigureObservedContext, index: u32) boo
         return false;
     }
     if (link) {
-        if (observedFigureAttribute(node, "href") == null) return false;
+        if (observedFigureAttribute(node, "href") == null and !missingCaptionSelfLink(context, index)) return false;
         const parent = node.parent orelse return false;
         if (observedReadyCaptionLink(context, parent) != null) return false;
     }
@@ -11984,8 +11993,9 @@ fn observedFigureCaptionInlineStylesForMedia(a: std.mem.Allocator, context: Figu
         observedReadyNode(witness, node);
         const observed = context.nodes[node.index];
         if (!observedReadyCaptionKindValid(context, node.index)) return observedReadyNull(ObservedFigureCaptionInlineStyles, witness, "observed_ready.caption_inline_shape");
-        const link_owner = observedReadyCaptionLink(context, node.index);
-        const is_link = std.ascii.eqlIgnoreCase(observed.tag, "a");
+        const self_link = missingCaptionSelfLink(context, node.index);
+        const link_owner = if (self_link) null else observedReadyCaptionLink(context, node.index);
+        const is_link = !self_link and std.ascii.eqlIgnoreCase(observed.tag, "a");
         if (is_link) {
             const paint = caption_paint orelse return null;
             const link_font = (try observedFigureCaptionLinkGeometryIn(a, context, computed, fonts, backgrounds,
@@ -12034,6 +12044,26 @@ fn observedFigureCaptionInlineStylesForMedia(a: std.mem.Allocator, context: Figu
                 if (value.unresolved or !std.mem.eql(u8, value.value.?, expected)) return observedReadyNull(ObservedFigureCaptionInlineStyles, witness, "observed_ready.observedFigureCaptionInlineStyles.10");
                 use.property(property, if (std.mem.eql(u8, property, "text-decoration-line")) &.{"text-decoration"} else &.{});
             }
+        }
+        if (self_link) {
+            // A non-interactive leaf uses ordinary text paint. No radius can
+            // paint through transparent ink backing without borders or art.
+            if ((try observedFigureGraphic(a, context, node.declarations, node.environment, .unknown,
+                &[_]struct { url: []const u8, graphic: types.FigureMediaGraphic }{})) != .none) return null;
+            const borders = (try observedFigureBorders(a, node.declarations, node.environment, font.font_scale)) orelse return null;
+            if (borders.top != .none or borders.right != .none or borders.bottom != .none or borders.left != .none) return null;
+            if ((try observedFigureUniformRadius(a, node.declarations, node.environment, font.font_scale)) != .known) return null;
+            use.property("border-radius", &.{});
+            for (node.declarations) |decl| {
+                if (std.ascii.eqlIgnoreCase(decl.name, "cursor") and
+                    !std.mem.eql(u8, decl.raw, "inherit") and !std.mem.eql(u8, decl.raw, "pointer")) return null;
+            }
+            use.property("cursor", &.{});
+            const wrapping = try observedFigureInheritedKeywordAt(a, context, computed, node.index, "word-break", &.{}, &.{"break-word"}, "normal");
+            if (wrapping.unresolved or !std.mem.eql(u8, wrapping.value.?, "break-word")) return null;
+            use.property("word-break", &.{});
+            use.property("word-wrap", &.{});
+            use.property("overflow-wrap", &.{});
         }
         // Quote spans have no outline payload. A colour alone is harmless only
         // when the complete cascade proves that no outline is painted.
@@ -12219,7 +12249,7 @@ fn observedMissingCaptionKindValid(context: FigureObservedContext, index: u32) b
     const parent = node.parent orelse return false;
     if (parent != context.caption) {
         if (!std.ascii.eqlIgnoreCase(node.tag, "a") or
-            !std.ascii.eqlIgnoreCase(context.nodes[parent].tag, "b") or
+            (!std.ascii.eqlIgnoreCase(context.nodes[parent].tag, "b") and !std.ascii.eqlIgnoreCase(context.nodes[parent].tag, "i")) or
             context.nodes[parent].parent != context.caption) return false;
     }
     return std.ascii.eqlIgnoreCase(node.tag, "a") or std.ascii.eqlIgnoreCase(node.tag, "b") or
@@ -12373,11 +12403,25 @@ fn observedFigureMissingStatePrepared(a: std.mem.Allocator, operation: *Observed
         return observedMissingFigureRefusal(ObservedFigureMissingState, witness, "observed_missing.width_effect");
     var subjects: [17]u32 = undefined; subjects[0] = context.anchor;
     var subject_count: usize = 1;
+    var self_link: ?u32 = null;
     for (context.nodes, 0..) |node, index| {
         if (node.parent == context.media) return observedMissingFigureRefusal(ObservedFigureMissingState, witness, "observed_missing.observedFigureMissingState.2");
         if (!observedReadyCaptionAncestor(context, @intCast(index), context.caption)) continue;
         if (!observedMissingCaptionKindValid(context, @intCast(index))) return observedMissingFigureRefusal(ObservedFigureMissingState, witness, "observed_missing.caption_shape");
         if (!std.ascii.eqlIgnoreCase(node.tag, "a")) continue;
+        if (missingCaptionSelfLink(context, @intCast(index))) {
+            // A class-only anchor has neither href nor tabindex. Prove the
+            // leaf has no focusable descendants or editable ancestors.
+            if (self_link != null or node.has_text != true) return null;
+            for (context.nodes) |child| if (child.parent == @as(u32, @intCast(index))) return null;
+            var cursor = node.parent;
+            while (cursor) |parent| {
+                if (observedFigureAttribute(context.nodes[parent], "contenteditable") != null) return null;
+                cursor = context.nodes[parent].parent;
+            }
+            self_link = @intCast(index);
+            continue;
+        }
         if (subject_count == subjects.len or node.has_text != true) return observedMissingFigureRefusal(ObservedFigureMissingState, witness, "observed_missing.observedFigureMissingState.3");
         subjects[subject_count] = @intCast(index); subject_count += 1;
     }
@@ -12403,6 +12447,7 @@ fn observedFigureMissingStatePrepared(a: std.mem.Allocator, operation: *Observed
             _ = scratch.reset(.retain_capacity); const query_allocator = scratch.allocator();
             const evaluation: ObservedFigureEvaluation = .{ .viewport_width = viewport_width, .missing_width = width_effect.generated,
                 .reduced_motion = reduced_motion, .link_subject = subject, .focus_visible_supported = true,
+                .source_leaf_focus_absent = if (self_link) |leaf| .{ .nodes = context.nodes, .subject = leaf } else null,
                 .link_state = .{ .visited = visited, .hover = hover, .active = active,
                     .focus = focus != .unfocused, .focus_visible = focus == .focus_visible, .focus_within = focus != .unfocused } };
             const computed = (try observedFigureComputedNodesPrepared(query_allocator, operation, evaluation)) orelse return observedMissingFigureRefusal(ObservedFigureMissingState, witness, "observed_missing.observedFigureMissingState.8");

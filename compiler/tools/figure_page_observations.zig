@@ -1778,6 +1778,7 @@ const LaterGalleryPair = struct {
 };
 
 const missing_switch_line = "__NOEDITSECTION__ __NOTOC__\n";
+const missing_edit_line = "__NOEDITSECTION__\n";
 // A blank definition written as "# ____" contains no switch name.
 // Keep every other double underscore subject to the behavior registry.
 fn hasPossibleFigureSwitch(source: []const u8) bool {
@@ -1819,8 +1820,9 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
     }
     // Defer this standalone switch line to the selected namespace-bound
     // behavior registry. No other controls may occur in the Missing source.
-    const switched = v11_missing_caption and selected_get == null and std.mem.startsWith(u8, source, missing_switch_line);
-    const after_switches: usize = if (switched) missing_switch_line.len else 0;
+    const switch_line: []const u8 = if (std.mem.startsWith(u8, source, missing_edit_line)) missing_edit_line else missing_switch_line;
+    const switched = v11_missing_caption and selected_get == null and std.mem.startsWith(u8, source, switch_line);
+    const after_switches: usize = if (switched) switch_line.len else 0;
     if (ranges.len == 0 or ranges.len > 64) return invalid;
     const category_switches = ready_native == null and hasPossibleFigureSwitch(source[after_switches..]);
     if (category_switches and (!v11_missing_caption or switched or selected_get != null or ranges.len != 1 or
@@ -4017,9 +4019,10 @@ fn selectedReadyFigureOperations(a: A, ns: *const namespaces.Registry, registry:
         const behavior = native.behavior_switches orelse return invalid;
         if (native.namespace_catalog != ns or !equal(native.title, stored.page.title) or
             !std.mem.eql(u8, &behavior.namespace_sha256, &ns.source_sha256) or
-            !std.mem.startsWith(u8, source, missing_switch_line) or
-            (try behavior.matchAt(a, source, 0)) != "__NOEDITSECTION__".len or
-            (try behavior.matchAt(a, source, "__NOEDITSECTION__ ".len)) != missing_switch_line.len - 1) return invalid;
+            (try behavior.matchAt(a, source, 0)) != "__NOEDITSECTION__".len) return invalid;
+        if (!std.mem.startsWith(u8, source, missing_edit_line) and
+            (!std.mem.startsWith(u8, source, missing_switch_line) or
+            (try behavior.matchAt(a, source, "__NOEDITSECTION__ ".len)) != missing_switch_line.len - 1)) return invalid;
         break;
     };
     if (!stored.deferred_ready_styles) return stored;
@@ -20825,6 +20828,10 @@ test "v11 Missing keeps exact standalone switches pending registry validation" {
     const range = [_]FigureStyleRange{.{ .start = missing_switch_line.len, .end = source.len, .media_kind = .missing }};
     const proofs = try figureStyleFlowSourceProofsIn(a, &ns, source, &range, false, true);
     try std.testing.expect(proofs[0].v11_switch_line and !proofs[0].complete_missing_figure_source);
+    const single = [_]FigureStyleRange{.{ .start = missing_edit_line.len, .end = missing_edit_line.len + token.len, .media_kind = .missing }};
+    const edited = try figureStyleFlowSourceProofsIn(a, &ns, missing_edit_line ++ token, &single, false, true);
+    try std.testing.expect(edited[0].v11_switch_line and !edited[0].complete_missing_figure_source);
+    try std.testing.expectError(invalid, figureStyleFlowSourceProofsIn(a, &ns, missing_edit_line ++ token ++ "\n__UNKNOWN__", &single, false, true));
     const heading = "[[Category:Local terms]]__NOEDITSECTION__\n";
     const first_range = [_]FigureStyleRange{.{ .start = heading.len, .end = heading.len + token.len, .media_kind = .missing }};
     const first = try figureStyleFlowSourceProofsIn(a, &ns, heading ++ token, &first_range, false, true);

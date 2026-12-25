@@ -7853,7 +7853,7 @@ pub const Renderer = struct {
         if (source_shape) |shape| for (shape.nodes) |node| {
             if (node.parent) |parent_index| {
                 if (parent_index >= shape.nodes.len or node.kind != .link or
-                    shape.nodes[parent_index].kind != .bold or shape.nodes[parent_index].parent != null)
+                    (shape.nodes[parent_index].kind != .bold and shape.nodes[parent_index].kind != .italic) or shape.nodes[parent_index].parent != null)
                     return self.figureUnavailableAt("observed_missing.caption_shape", tracked.bytes, 0, 0);
             }
             if (node.kind != .italic and node.kind != .bold and node.kind != .link and node.kind != .line_break and node.kind != .font)
@@ -7868,7 +7868,7 @@ pub const Renderer = struct {
             };
         for (observed.contexts, 0..) |context, context_index| {
             if (!self.observedFigureNativeParent(operation, context, parent_candidate)) return self.figureUnavailableAt("observed_missing.native_parent", tracked.bytes, 0, @intCast(context_index));
-            if (source_shape) |shape| if (!observedReadyCaptionSourceMatches(shape, context))
+            if (source_shape) |shape| if (!captionSourceMatchesPage(shape, context, self.context.title))
                 return self.figureUnavailableAt("observed_missing.caption_emission", tracked.bytes, 0, @intCast(context_index));
         }
         const language = self.observedFigureParentLanguage(operation, observed, parent_candidate) orelse
@@ -7888,20 +7888,26 @@ pub const Renderer = struct {
             if (shape.nodes.len != geometry.caption_inline.nodes.len) return self.figureUnavailableAt("observed_missing.caption_count", tracked.bytes, 0, 0);
             const bound = try self.a.alloc(ObservedFigureCaptionNode, shape.nodes.len);
             var caption_links: std.ArrayList(ObservedFigureCaptionLink) = .empty;
+            var active_links: usize = 0;
             defer caption_links.deinit(self.a);
             for (shape.nodes, geometry.caption_inline.nodes, bound) |source_node, computed_style, *out| {
                 const style = observedFigureTextStyle(computed_style.font, computed_style.foreground) orelse return self.figureUnavailableAt("observed_missing.caption_style", tracked.bytes, 0, 0);
                 if ((self.block_formatting.bold and !style.bold) or (self.block_formatting.italic and !style.italic)) return self.figureUnavailable();
                 out.* = .{ .source = source_node, .style = style };
-                if (source_node.kind == .link) try caption_links.append(self.a, .{ .source = source_node.opening, .style = style });
+                if (source_node.kind == .link) {
+                    const self_link = literalCaptionSelfLink(source_node.opening, self.context.title);
+                    if (!self_link) active_links += 1;
+                    try caption_links.append(self.a, .{ .source = source_node.opening, .style = style, .self_link = self_link });
+                }
             }
+            if (geometry.caption_link_count != active_links) return self.figureUnavailableAt("observed_missing.caption_count", tracked.bytes, 0, 0);
             session.nodes = bound; session.links = try caption_links.toOwnedSlice(self.a);
         } else {
             session.links = legacy_links.?;
             session.link_style = observedFigureTextStyle(geometry.caption_link_font orelse return self.figureUnavailable(),
                 .{ .kind = .rgb, .value = (geometry.caption_paint orelse return self.figureUnavailable()).normal.foreground }) orelse return self.figureUnavailableAt("observed_missing.link_font", tracked.bytes, 0, 0);
         }
-        if (geometry.caption_link_count != session.links.len) return self.figureUnavailableAt("observed_missing.caption_count", tracked.bytes, 0, 0);
+        if (source_shape == null and geometry.caption_link_count != session.links.len) return self.figureUnavailableAt("observed_missing.caption_count", tracked.bytes, 0, 0);
         if (!safeUrl(missing.href)) return self.figureUnavailableAt("observed_missing.href", tracked.bytes, 0, 0);
         const caption_style = observedFigureTextStyle(frame.caption_font, frame.caption_foreground) orelse return self.figureUnavailableAt("observed_missing.caption_font", tracked.bytes, 0, 0);
         var label_style = observedFigureTextStyle(geometry.label.font, geometry.label.foreground) orelse return self.figureUnavailableAt("observed_missing.label_font", tracked.bytes, 0, 0);
@@ -7940,7 +7946,7 @@ pub const Renderer = struct {
             // nested caption input. Each link still requires its original
             // source interval and exact destination before taking paint.
             .quoted_input = if (!std.mem.eql(u8, choice.caption, operation.caption) and session.nodes.len != 0 and
-                session.links.len == 0 and self.figure_caption_quote_source != null) trim(choice.caption) else null,
+                self.figure_caption_quote_source != null) trim(choice.caption) else null,
             .captured_input = if (missing.yi_missing_style or (session.nodes.len != 0 and session.links.len != 0)) choice.caption else null };
         return .{ .value = value, .caption_style = caption_style, .missing_style = label_style,
             .observed_plain_caption = if (source_shape) |shape| shape.has_text and shape.nodes.len == 0 else false,
@@ -8737,7 +8743,7 @@ pub const Renderer = struct {
 
     const ObservedFigureCaptionNode = struct { source: FigureCaptionSourceNode, style: Style };
 
-    const ObservedFigureCaptionLink = struct { source: []const u8, seen: bool = false, style: ?Style = null };
+    const ObservedFigureCaptionLink = struct { source: []const u8, self_link: bool = false, seen: bool = false, style: ?Style = null };
 
     const ObservedReadyCaptionShape = struct { italic: usize = 0, bold: usize = 0 };
 
@@ -8951,6 +8957,16 @@ pub const Renderer = struct {
     fn observedReadyCaptionSourceMatches(shape: FigureCaptionSourceShape,
         context: table_style_profile.FigureObservedContext) bool
     {
+        return captionSourceMatchesPage(shape, context, "");
+    }
+
+    fn literalCaptionSelfLink(opening: []const u8, title: []const u8) bool {
+        return title.len != 0 and opening.len == title.len + 4 and
+            std.mem.startsWith(u8, opening, "[[") and std.mem.endsWith(u8, opening, "]]") and
+            std.mem.eql(u8, opening[2 .. opening.len - 2], title);
+    }
+
+    fn captionSourceMatchesPage(shape: FigureCaptionSourceShape, context: table_style_profile.FigureObservedContext, title: []const u8) bool {
         if (!table_style_profile.figureObservedContextValid(context) or
             context.nodes[context.caption].has_text != shape.has_text) return false;
         var mapped: [64]u32 = undefined;
@@ -8991,6 +9007,12 @@ pub const Renderer = struct {
                 }
                 if (!matched_size) return false;
             } else if (source_node.kind == .link) {
+                if (literalCaptionSelfLink(source_node.opening, title)) {
+                    if (!table_style_profile.missingCaptionSelfLink(context, @intCast(index))) return false;
+                    mapped[count] = @intCast(index);
+                    count += 1;
+                    continue;
+                }
                 if (context.media_kind == .missing and source_node.parent == null and
                     std.mem.indexOfScalar(u8, source_node.opening, '|') == null and
                     observedMissingRedLink(source_node.href, node.attributes))
@@ -9450,9 +9472,16 @@ pub const Renderer = struct {
     fn observedFigureMediaStyle(original: Style, font: presentation_types.FigureMediaStrut,
         foreground: presentation_types.FigureColor) ?Style
     {
+        if (original.self_link_target != null) return null;
+        return observedFigureActionStyle(original, font, foreground);
+    }
+
+    fn observedFigureActionStyle(original: Style, font: presentation_types.FigureMediaStrut,
+        foreground: presentation_types.FigureColor) ?Style
+    {
         const known = observedFigureTextStyle(font, foreground) orelse return null;
         if ((original.kind != .link and original.kind != .external_link) or original.target.len == 0 or
-            original.self_link_target != null or original.provenance != .parsed) return null;
+            original.provenance != .parsed) return null;
         var result = original;
         result.font_scale = known.font_scale; result.font_scale_basis = known.font_scale_basis; result.font_features = known.font_features;
         result.font_scale_set = true; result.font_size_unknown = false;
@@ -9998,7 +10027,7 @@ pub const Renderer = struct {
     {
         const session = self.observed_figure_caption orelse return null;
         if (session.links.len == 0) return null;
-        if (self.figure_caption_depth == 0 or original.self_link_target != null) return self.figureUnavailable();
+        if (self.figure_caption_depth == 0) return self.figureUnavailable();
         const token = source orelse return self.figureUnavailable();
         const selected = self.observedFigureCanonicalOperation(session.operation) orelse return self.figureUnavailable();
         var tracked_current = false;
@@ -10030,7 +10059,7 @@ pub const Renderer = struct {
         if (!wikiClassContains(session.operation.caption, actual)) return self.figureUnavailable();
         for (session.links) |*caption_link| {
             if (actual.ptr != caption_link.source.ptr or actual.len != caption_link.source.len) continue;
-            if (caption_link.seen) return self.figureUnavailable();
+            if (caption_link.seen or caption_link.self_link != (original.self_link_target != null)) return self.figureUnavailable();
             var iterator: ir.InlineIterator = .{ .input = actual, .renderer_boundaries = true, .link_trail = self.context.link_trail };
             const node = iterator.next() orelse return self.figureUnavailable();
             if (node.kind != .link or iterator.cursor != actual.len or node.trail.len != 0) return self.figureUnavailable();
@@ -10038,7 +10067,7 @@ pub const Renderer = struct {
             if (expected.external != destination.external or expected.interwiki != destination.interwiki or
                 !std.mem.eql(u8, expected.target, destination.target)) return self.figureUnavailable();
             const known = caption_link.style orelse session.link_style orelse return self.figureUnavailable();
-            const result = observedFigureMediaStyle(original, .{
+            const result = observedFigureActionStyle(original, .{
                 .font_scale = known.font_scale orelse return self.figureUnavailable(),
                 .bold = known.bold, .italic = known.italic, .code = known.code, .language = known.language, .font_features = known.font_features,
                 .direction = if (std.mem.eql(u8, known.direction, "ltr")) .ltr else if (std.mem.eql(u8, known.direction, "rtl")) .rtl else return self.figureUnavailable(),
@@ -150145,4 +150174,32 @@ test "source FJ blank-run custody refuses taint and retains disjoint missing occ
     try std.testing.expectEqual(@as(usize, 1), renderer.body_missing.?.ranges.len);
     try std.testing.expectEqualDeep(ranges[0], renderer.body_missing.?.ranges[0]);
     try std.testing.expectEqualStrings(source, renderer.body_missing.?.bytes);
+}
+
+test "observed Missing italic self-link requires the exact page and a class-only anchor" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try ObservedMixedReadyCaptionTest.registry(a);
+    defer ns.deinit();
+    var styles = try table_style_profile.parseForTargetAlloc(a, "", .screen);
+    defer styles.deinit();
+    var renderer: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns, .title = "pensare" } };
+    const caption = " ''Essere, [[pensare]], agire''. ";
+    const shape = (try renderer.observedFigureCaptionSource(caption, false, true)) orelse return error.TestUnexpectedResult;
+    const attrs = [_]table_style_profile.FigureObservedAttribute{
+        .{ .name = "class", .value = "mw-selflink selflink" },
+        .{ .name = "href", .value = "/wiki/other" },
+    };
+    var nodes: [9]table_style_profile.FigureObservedNode = undefined;
+    @memcpy(nodes[0..7], ElMissingCaptionTest.mixed_nodes[0..7]);
+    nodes[6].has_text = shape.has_text;
+    nodes[7] = .{ .tag = "i", .parent = 6, .attributes = &.{}, .has_text = true };
+    nodes[8] = .{ .tag = "a", .parent = 7, .attributes = attrs[0..1], .has_text = true };
+    const context: table_style_profile.FigureObservedContext = .{ .styles = &styles, .nodes = &nodes,
+        .root = 2, .frame = 3, .anchor = 4, .media = 5, .caption = 6, .media_kind = .missing };
+    try std.testing.expect(Renderer.captionSourceMatchesPage(shape, context, "pensare"));
+    try std.testing.expect(!Renderer.captionSourceMatchesPage(shape, context, "other"));
+    nodes[8].attributes = &attrs;
+    try std.testing.expect(!Renderer.captionSourceMatchesPage(shape, context, "pensare"));
 }
