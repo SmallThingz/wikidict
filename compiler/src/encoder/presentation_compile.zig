@@ -21563,7 +21563,8 @@ pub const Renderer = struct {
         if (occurrence.occurrence == 0 or occurrence.start != caption_at or occurrence.end != caption_at + caption.len) return false;
         if (!starts(caption, "[[:") or !std.mem.endsWith(u8, caption, "]]")) return false;
         const caption_target = caption[3 .. caption.len - 2];
-        if (caption_target.len == 0 or std.mem.indexOfAny(u8, caption_target, "[]|{}<>&#/'\"\\\r\n\x00") != null or
+        if (caption_target.len == 0 or std.mem.indexOfAny(u8, caption_target, "[]|{}<>&#/\"\\\r\n\x00") != null or
+            std.mem.indexOf(u8, caption_target, "''") != null or
             !std.unicode.utf8ValidateSlice(caption_target) or !safeInternalTarget(caption_target)) return false;
         for (caption_target) |byte| if (byte < 0x20 or byte == 0x7f) return false;
         if (self.namespaceOfTarget(caption_target) != 10) return false;
@@ -138652,7 +138653,10 @@ test "template caption provenance proof rejects partial foreign protected genera
         bad = tracked; bad.ranges = &.{range};
         try std.testing.expect(!renderer.figureCaptionMissingTemplateLink(bad, caption));
     }
-    for ([_][]const u8{ "[[:Target]]", "[[:File:Image.jpg]]", "[[:Category:Name]]", "[[:Endrika:m-self|label]]", "[[:Endrika:m-self#fragment]]", "[[:Endrika:{{call}}]]", "[[:Endrika:m-self]]trail" }) |candidate| {
+    const apostrophe = "[[:Endrika:Arc'hantina]]";
+    const full = [_]missing_dependency.Range{.{ .start = 0, .end = apostrophe.len, .occurrence = 1 }};
+    try std.testing.expect(renderer.figureCaptionMissingTemplateLink(.{ .bytes = apostrophe, .ranges = &full }, apostrophe));
+    for ([_][]const u8{ "[[:Target]]", "[[:File:Image.jpg]]", "[[:Category:Name]]", "[[:Endrika:m-self|label]]", "[[:Endrika:m-self#fragment]]", "[[:Endrika:Arc''hantina]]", "[[:Endrika:{{call}}]]", "[[:Endrika:m-self]]trail" }) |candidate| {
         const range = [_]missing_dependency.Range{.{ .start = 0, .end = @intCast(candidate.len), .occurrence = 1 }};
         try std.testing.expect(!renderer.figureCaptionMissingTemplateLink(.{ .bytes = candidate, .ranges = &range }, candidate));
     }
