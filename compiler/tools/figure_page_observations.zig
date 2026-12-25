@@ -10608,15 +10608,16 @@ fn observedImagesWithRegistry(a: A, ns: *const namespaces.Registry, html: []cons
                 if (occurrence.svg_language orelse occurrence.resolved_svg_language) |language| {
                     if ((if (explicit_svg_width) class_value != null else !equal(figure_classes, "mw-default-size")) or
                         !equal(inv.get("class") orelse "", "mw-file-element") or inv.get("style") != null) return invalid;
-                    // Simple English "stone fruit" r548567 retains lang=en
-                    // on the description link but uses the default raster.
+                    // Simple English r548567 and r548569 retain lang=en
+                    // on the description link but use the default raster.
                     // Bind that exception to the complete observed HTML and
                     // file revision, including every responsive candidate.
                     default_raster = occurrence.svg_language != null and equal(language, "en") and
                         equal(ns.wiki, "simplewiktionary") and equal(ns.dump_date, "20261001") and
                         equal(occurrence.canonical_file, "File:Drupe fruit diagram.svg") and
                         equal(occurrence.file_sha1, "f28ae97fb223d8f5a498fb919ef5922cf79d3cbc") and
-                        digestMatches(html, "4d2d02dc44ebe183815d90fe56533809668f8e27001a95486ca6b845242cf8fa");
+                        (digestMatches(html, "4d2d02dc44ebe183815d90fe56533809668f8e27001a95486ca6b845242cf8fa") or
+                        digestMatches(html, "7a8fc2b9bf8d1a0f3db7241c246059b349835ffb2570283a1ce18bc071c58df1"));
                     const transform = if (default_raster) null else language;
                     try svgRasterSource(a, ns, inv.get("src") orelse return invalid, occurrence.canonical_file, transform);
                     if (inv.get("srcset")) |srcset| try svgRasterSourceSet(a, ns, srcset, occurrence.canonical_file, transform);
