@@ -8,6 +8,8 @@ rtk "$tool" idwiktionary 20261001 "$dir/requests" <<'LOG'
 pid=1 warning: file metadata missing: title=Berkas:Air panas.ogg
 pid=2 warning: file metadata snapshot unavailable: title=Berkas:Air panas.ogg
 pid=2 warning: Commons data snapshot missing: title=Data:City.tab
+pid=4 warning: Commons data snapshot missing: title=Unicode_data/emoji_images/000.tab
+pid=5 warning: Commons data snapshot missing: title=Unicode data/emoji images/000.tab
 pid=3 Wikibase sitelink snapshot missing entity=Q11 site=idwiki
 pid=4 Wikibase entity snapshot missing entity=Q11
 pid=4 Wikibase entity-term snapshot missing entity=L12-F3
@@ -18,7 +20,7 @@ pid=4 warning: language direction snapshot unavailable: language=roa-oca
 page expansion failed title=pid=5 warning: file metadata missing: title=bogus
 LOG
 rtk diff -u <(rtk echo 'Berkas:Air panas.ogg') "$dir/requests/files.txt"
-rtk grep -Fxq 'Data:City.tab' "$dir/requests/commons.txt"
+rtk diff -u <(rtk printf "%s\n" "City.tab" "Unicode data/emoji images/000.tab") "$dir/requests/commons.txt"
 rtk grep -Fq '"wiki":"idwiktionary","date":"20261001","ids":["L12-F3","Q11"]' "$dir/requests/entities.json"
 rtk grep -Fxq 'phonos-player-aria-description' "$dir/requests/messages.txt"
 rtk grep -Fxq 'id' "$dir/requests/message-languages.txt"

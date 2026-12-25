@@ -88,6 +88,14 @@ struct Plan {
                 if (!key(v.substr(0,p))) group = "unresolved-names";
             }
             if (group == "directions" && !key(v)) { ++invalid; return; }
+            if (group == "commons") {
+                // Commons uses spaces in canonical .tab keys.
+                if (v.starts_with("Data:")) v.remove_prefix(5);
+                string title(v);
+                std::replace(title.begin(), title.end(), '_', ' ');
+                add(group, title);
+                return;
+            }
             add(group,v);
             return;
         }
