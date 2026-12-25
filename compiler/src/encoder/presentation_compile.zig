@@ -48694,6 +48694,33 @@ pub const Renderer = struct {
         return null;
     }
 
+    // The physical list closes its empty NavFrame at the line boundary.
+    // The observed NavHead and NavContent are siblings outside the list.
+    // Bind the unmatched close to this exact pair, never to an arbitrary DIV.
+    const BulletNav = struct { label_len: usize, extra_close: usize };
+    fn labeledBulletNav(self: *Renderer, line: []const u8, source: []const u8) ?BulletNav {
+        const frame = "<div class=\"NavFrame\">";
+        const head = "<div class=\"NavHead\" style=\"height:2em\">";
+        const content = "<div class=\"NavContent\">";
+        if (!starts(source, line) or !std.mem.endsWith(u8, line, frame) or !starts(source[line.len..], "\n")) return null;
+        const label = line[0 .. line.len - frame.len];
+        if (label.len < 2 or label[label.len - 1] != ':' or trim(label[0 .. label.len - 1]).len == 0 or
+            std.mem.indexOfAny(u8, label[0 .. label.len - 1], "[]{}<>&'|:=\n\r") != null) return null;
+        const siblings = source[line.len + 1 ..];
+        if (!starts(siblings, head)) return null;
+        const heading = syntax.matchingTag(siblings, syntax.tagAt(siblings, 0) orelse return null) orelse return null;
+        if (std.mem.indexOfScalar(u8, siblings[0..heading.end], '\n') != null or
+            !starts(siblings[heading.end..], "\n" ++ content ++ "\n{|")) return null;
+        const grid = siblings[heading.end + 1 ..];
+        const tag = syntax.tagAt(grid, 0) orelse return null;
+        const pair = blockWrapperPair(grid, tag, self.behaviorControlMatcher()) orelse return null;
+        if (!std.mem.endsWith(u8, trim(grid[tag.end..pair.inner_end]), "|}") or
+            !starts(grid[pair.end..], "</div>")) return null;
+        const after = grid[pair.end + "</div>".len ..];
+        if (after.len != 0 and after[0] != '\n') return null;
+        return .{ .label_len = label.len, .extra_close = source.len - grid.len + pair.end };
+    }
+
     // A complete trailing grid is a structural continuation of this physical
     // item. Its preceding inline source keeps its existing interpretation;
     // a table inside a link, protected body or formatting owner is not a tail.
@@ -49405,6 +49432,7 @@ pub const Renderer = struct {
         // This raw domain is immutable and every local continuation resumes
         // after a complete construct. Keep its original logical boundary while
         // consuming roots on that line; recursive bodies have their own cache.
+        var bullet_nav_close: ?usize = null;
         var logical_line_end: ?usize = null;
         const control_matcher = self.behaviorControlMatcher();
         while (pos < input.len) {
@@ -50406,6 +50434,11 @@ pub const Renderer = struct {
                     if (tag.is("blockquote")) self.html_blockquote_flow = false;
                 }
                 pos = @intFromPtr(wrapper_source.ptr) - @intFromPtr(input.ptr) + pair.end;
+                if (bullet_nav_close == pos) {
+                    pos += "</div>".len;
+                    bullet_nav_close = null;
+                    logical_line_end = null;
+                }
                 if (tag.is("p")) logical_line_end = null;
                 if (pos < input.len and input[pos] == '\n') {
                     pos += 1;
@@ -50752,6 +50785,19 @@ pub const Renderer = struct {
                 // the resulting tables as blocks under the admitted list path.
                 const wrapper_offset = @intFromPtr(body.ptr) - @intFromPtr(input.ptr);
                 const wrapper_source = input[wrapper_offset..];
+                if (std.mem.eql(u8, path, "*") and !anchored_inline and !link_label_scope and
+                    !self.html_list_item_flow and !self.html_blockquote_flow and !previous_list_context and
+                    self.interruptedBodyTargetDomain() and standalone_list_opening == null and labeled_list_opening == null and
+                    wrapper_offset < physical_end and physical_end - wrapper_offset <= body.len)
+                {
+                    if (self.labeledBulletNav(input[wrapper_offset..physical_end], wrapper_source)) |nav| {
+                        try self.bodyRawBlock(&blocks, input, body[0..nav.label_len], &body_quotes, kind, path, number, 0);
+                        bullet_nav_close = wrapper_offset + nav.extra_close;
+                        pos = physical_end + 1;
+                        logical_line_end = null;
+                        continue;
+                    }
+                }
                 if (try self.semanticTagAt(wrapper_source, 0)) |tag| {
                     if (std.mem.eql(u8, path, "*") and !tag.closing and tag.is("div")) {
                         if (blockWrapperPair(wrapper_source, tag, self.behaviorControlMatcher())) |pair| {
@@ -110375,6 +110421,43 @@ test "container adjoining margin refusal preserves complete content and actions"
     try std.testing.expectEqual(@as(f32, 2), container.style.margins.?.top.value);
     try std.testing.expectEqual(@as(usize, 1), Scan.actions(blocks));
     _ = try FormattingScopeTest.encode(a, &floated, blocks);
+}
+
+test "labeled bullet leaves NavHead and NavContent as independent siblings" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var profile = try table_style_profile.parseAlloc(a, ".NavFrame{width:fit-content}.NavFrame .NavHead{font-weight:bold}");
+    defer profile.deinit();
+    const heading = "<div class=\"NavHead\" style=\"height:2em\">heading</div>\n";
+    const content = "<div class=\"NavContent\">\n{|\n| [[A|alpha]] || [[B|beta]]\n|} \n</div>";
+    const source = "*활용:<div class=\"NavFrame\">\n" ++ heading ++ content ++ "</div>\n# next";
+    const reference = "*활용:\n" ++ heading ++ content ++ "\n# next";
+    var renderer: Renderer = .{ .a = a, .context = .{ .table_styles = &profile } };
+    var expected: Renderer = .{ .a = a, .context = .{ .table_styles = &profile } };
+    const blocks = try renderer.renderBody(source);
+    const plain = try expected.renderBody(reference);
+    try std.testing.expectEqual(plain.len, blocks.len);
+    try std.testing.expectEqualStrings("*", blocks[0].list_path);
+    try std.testing.expectEqualStrings("활용:", try FormattingScopeTest.text(a, blocks[0].spans));
+    try std.testing.expectEqualStrings("1", blocks[blocks.len - 1].number);
+    const stored = try FormattingScopeTest.encode(a, &renderer, blocks);
+    const control = try FormattingScopeTest.encode(a, &expected, plain);
+    try std.testing.expectEqualDeep(control.entry.sections[0].blocks, stored.entry.sections[0].blocks);
+}
+
+test "labeled bullet NavFrame requires exact physical boundaries" {
+    var renderer: Renderer = .{ .a = std.testing.allocator, .context = .{} };
+    const line = "활용:<div class=\"NavFrame\">";
+    const siblings = "\n<div class=\"NavHead\" style=\"height:2em\">heading</div>\n<div class=\"NavContent\">\n{|\n| cell\n|}\n</div>";
+    const source = line ++ siblings ++ "</div>";
+    const result = renderer.labeledBulletNav(line, source) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("</div>", source[result.extra_close..]);
+    for ([_][]const u8{ source ++ "tail", line ++ siblings, line ++ "text" ++ siblings ++ "</div>",
+        line ++ "\n<div>heading</div>\n</div>" }) |bad|
+        try std.testing.expect(renderer.labeledBulletNav(line, bad) == null);
+    const linked = "[[word]]:<div class=\"NavFrame\">";
+    try std.testing.expect(renderer.labeledBulletNav(linked, linked ++ siblings ++ "</div>") == null);
 }
 
 test "container list ownership remains explicit instead of flattening or invalid list path wrappers" {
