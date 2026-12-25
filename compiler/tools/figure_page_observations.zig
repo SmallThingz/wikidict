@@ -1804,12 +1804,12 @@ fn figureStyleFlowSourceProofsWithNative(a: A, ns: *const namespaces.Registry, s
     ranges: []const FigureStyleRange, ready_caption: bool, v11_missing_caption: bool,
     selected_get: ?SelectedGetFlow, ready_native: ?ReadyFigureNativeContext) ![]FigureStyleProof
 {
-    return figureStyleFlowSourceProofsMode(a, ns, source, ranges, ready_caption, v11_missing_caption, selected_get, ready_native, false);
+    return figureStyleFlowSourceProofsMode(a, ns, source, ranges, ready_caption, v11_missing_caption, selected_get, ready_native, false, null);
 }
 
 fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source: []const u8,
     ranges: []const FigureStyleRange, ready_caption: bool, v11_missing_caption: bool,
-    selected_get: ?SelectedGetFlow, ready_native: ?ReadyFigureNativeContext, ordered_pair: bool) ![]FigureStyleProof
+    selected_get: ?SelectedGetFlow, ready_native: ?ReadyFigureNativeContext, ordered_pair: bool, observed_links: ?SelectedGetFlow) ![]FigureStyleProof
 {
     if (ready_caption and v11_missing_caption) return invalid;
     if (ready_native != null and (!ready_caption or v11_missing_caption or selected_get != null)) return invalid;
@@ -2137,7 +2137,7 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
             at = iterator.cursor; continue;
         }
         if (std.mem.startsWith(u8, source[at..], "http://") or std.mem.startsWith(u8, source[at..], "https://")) {
-            const observed = selected_get orelse return invalid;
+            const observed = selected_get orelse observed_links orelse return invalid;
             at = try selectedGetBareLinkEnd(a, source, at, observed);
             // This correspondence does not promote the older whole-page
             // Missing closure or grant the free link any style/action policy.
@@ -3283,7 +3283,7 @@ fn orderedMissingPair(a: A, ns: *const namespaces.Registry, source: []const u8, 
     }
     const token = source[ranges[0].start..ranges[0].end];
     if (!equal(token, source[ranges[1].start..ranges[1].end]) or std.mem.count(u8, source, token) != 2) return invalid;
-    const proofs = try figureStyleFlowSourceProofsMode(a, ns, source, ranges, false, false, null, null, true);
+    const proofs = try figureStyleFlowSourceProofsMode(a, ns, source, ranges, false, false, null, null, true, null);
     const file = occurrences[0].canonical_file;
     const prefix = "|thumb|";
     if (token.len <= file.len + prefix.len + 4 or !equal(token[2..][0..file.len], file) or
@@ -3337,7 +3337,12 @@ fn figureStyleOperationProofsWithObservedOwner(a: A, ns: *const namespaces.Regis
                 return rootMissingAfterCategoryProofs(a, ns, source, ranges, html, nodes);
             return rootMissingAfterClosedTableProofs(a, ns, source, ranges, html, nodes);
         }
-        const proofs = try figureStyleOperationProofs(a, ns, source, ranges);
+        // Only the bare URL check may borrow the observed HTML. The ordinary
+        // source proof retains its own table and magic-word restrictions.
+        const proofs = if (ranges.len == 1 and ranges[0].media_kind == .missing)
+            try figureStyleFlowSourceProofsMode(a, ns, source, ranges, false, false, null, null, false, .{ .html = html, .nodes = nodes })
+        else
+            try figureStyleOperationProofs(a, ns, source, ranges);
         try figureStyleCandidates(a, ns, html, nodes, proofs);
         return proofs;
     }
@@ -11164,7 +11169,7 @@ test "ordered missing pair requires exact initial WikiTable alignment and quoted
             .{ .start = 0, .end = token.len, .media_kind = .missing },
             .{ .start = source.len - token.len, .end = source.len, .media_kind = .missing },
         };
-        const checked = figureStyleFlowSourceProofsMode(a, &ns, source, &ranges, false, false, null, null, true);
+        const checked = figureStyleFlowSourceProofsMode(a, &ns, source, &ranges, false, false, null, null, true, null);
         if (index == 0) {
             _ = try checked;
         } else try std.testing.expectError(invalid, checked);
@@ -20260,6 +20265,10 @@ test "v11 Missing source permits empty reference lists and independently witness
     var nodes: std.ArrayList(ObservedSiblingNode) = .empty;
     _ = try observedTextClassScopeWithElements(a, &ns, html, &nodes);
     try std.testing.expectEqual(url.len, try selectedGetBareLinkEnd(a, url, 0, .{ .html = html, .nodes = nodes.items }));
+    const ordinary = token ++ "\n#reference " ++ url;
+    const proofs = try figureStyleFlowSourceProofsMode(a, &ns, ordinary, &ranges, false, false, null, null, false, .{ .html = html, .nodes = nodes.items });
+    try std.testing.expect(!proofs[0].complete_missing_figure_source);
+    try std.testing.expectError(invalid, figureStyleFlowSourceProofsMode(a, &ns, ordinary, &ranges, false, false, null, null, false, .{ .html = html, .nodes = &.{} }));
     try std.testing.expectError(invalid, selectedGetBareLinkEnd(a, url, 0, .{ .html = html, .nodes = &.{} }));
 }
 
