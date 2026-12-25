@@ -15831,6 +15831,7 @@ pub const Renderer = struct {
     const min_list_icon = min_icon_prefix ++ "listBullet" ++ icon_suffix;
     const min_book_icon = min_icon_prefix ++ "book" ++ icon_suffix;
     const book_icon = icon_prefix ++ "Berkas:OOjs UI icon book" ++ icon_suffix;
+    const id_list_icon = icon_prefix ++ "Berkas:OOjs UI icon listBullet" ++ icon_suffix;
 
     // Unknown dependency locations elsewhere do not identify an image.
     // Bind this entire literal occurrence to the active source without
@@ -15843,22 +15844,25 @@ pub const Renderer = struct {
             list_icon
         else if (std.mem.eql(u8, ns.wiki, "minwiktionary") and std.mem.eql(u8, ns.content_language, "min"))
             (if (std.mem.eql(u8, token, min_book_icon)) min_book_icon else min_list_icon)
+        else if (std.mem.eql(u8, ns.wiki, "idwiktionary") and std.mem.eql(u8, ns.content_language, "id"))
+            (if (std.mem.eql(u8, token, id_list_icon)) id_list_icon else book_icon)
         else if (std.mem.eql(u8, ns.wiki, "bjnwiktionary") and std.mem.eql(u8, ns.content_language, "bjn"))
             book_icon
         else return false;
         if (!std.mem.eql(u8, token, expected)) return false;
-        const original = self.nativeOriginalCopiedRange(root.source, token) orelse return false;
+        const authored = if (self.selected_thumbnail_quote_source) |map| map.copiedOriginal(token) orelse token else token;
+        const original = self.nativeOriginalCopiedRange(root.source, authored) orelse return false;
         return noLiParentSourceRange(root.source, original) and std.mem.eql(u8, original, token);
     }
 
-    // The list heading has a closed HTML chain. Retain all actual node
+    // The heading icon has a closed HTML chain. Retain all actual node
     // classes, including alternative ancestors, only for this one query.
-    fn listIconClasses(self: *Renderer, state: NativeInlineMotionState,
-        element: *const table_style_profile.TextElement) Error!?[]const u8
+    fn headerIconClasses(self: *Renderer, state: NativeInlineMotionState,
+        element: *const table_style_profile.TextElement, translation: bool) Error!?[]const u8
     {
         var next = switch (state) { .proved => |value| value.last, else => return null };
-        const names = [_][]const u8{ "span", "span", "div", "div", "div" };
-        const classes = [_][]const u8{ "", "list-box-title", "list-box-header", "list-box", "" };
+        const names: []const []const u8 = if (translation) &.{ "span", "div", "div", "div" } else &.{ "span", "span", "div", "div", "div" };
+        const classes: []const []const u8 = if (translation) &.{ "", "trans-header", "trans-top", "" } else &.{ "", "list-box-title", "list-box-header", "list-box", "" };
         for (names, classes) |name, class| {
             const current = next orelse return null;
             if (current.origin != .html) return null;
@@ -15868,6 +15872,7 @@ pub const Renderer = struct {
             next = current.previous;
         }
         if (next != null) return null;
+        if (translation) return self.negativePaintQueryTokens(native_source_root_class_tokens ++ " trans-top trans-header", element, false);
         return self.negativePaintQueryTokens(native_source_root_class_tokens ++
             " list-box list-box-header list-box-title", element, false);
     }
@@ -15922,14 +15927,18 @@ pub const Renderer = struct {
         const refined = if (current != null) try self.positionedImageLocalClasses(self.native_source_class_range.?, tracked.bytes[at..pair.end], prefix) else null;
         defer if (refined) |owned| self.a.free(owned);
         const peers = if (refined) |owned| owned else prefix;
+        const translation_icon = std.mem.eql(u8, tracked.bytes[at..pair.end], book_icon) and
+            self.context.namespace_catalog != null and std.mem.eql(u8, self.context.namespace_catalog.?.wiki, "idwiktionary");
         const list_classes = if (current == null and tracked.unknown and no_script and
-            (std.mem.eql(u8, tracked.bytes[at..pair.end], list_icon) or std.mem.eql(u8, tracked.bytes[at..pair.end], min_list_icon)) and profile.page_style_parent == null and
-            !profile.globally_unresolved) try self.listIconClasses(effective.native_inline_motion, element) else null;
+            (translation_icon or std.mem.eql(u8, tracked.bytes[at..pair.end], id_list_icon) or std.mem.eql(u8, tracked.bytes[at..pair.end], list_icon) or std.mem.eql(u8, tracked.bytes[at..pair.end], min_list_icon)) and profile.page_style_parent == null and
+            !profile.globally_unresolved) try self.headerIconClasses(effective.native_inline_motion, element, translation_icon) else null;
         defer if (list_classes) |owned| self.a.free(owned);
+        const header_ids = if (list_classes != null and (translation_icon or std.mem.eql(u8, tracked.bytes[at..pair.end], id_list_icon))) try self.negativePaintQueryTokens("", element, true) else null;
+        defer if (header_ids) |owned| self.a.free(owned);
         const absence: ?table_style_profile.InlineImageSourceAbsence = if (current) |node| .{
             .classes = node.complete_ancestor_classes.?, .ids = node.complete_ancestor_ids,
             .no_sup_sub = no_script, .local_ancestor_classes = peers,
-        } else if (list_classes) |classes| .{ .classes = classes, .no_sup_sub = true } else null;
+        } else if (list_classes) |classes| .{ .classes = classes, .ids = header_ids, .no_sup_sub = true } else null;
         var reason: table_style_profile.InlineBoxSourceDiagnostic = .none;
         var layout = (profile.relativeImageLayoutIn(self.a, &query, css, self.customParent(effective), chain, absence, &reason) catch |failure| switch (failure) {
             error.OutOfMemory => return error.OutOfMemory, else => return error.UncompiledPresentation,
@@ -45559,6 +45568,9 @@ pub const Renderer = struct {
                 if (self.selected_thumbnail_binding) |binding| {
                     thumbnail_quote_input = self.registeredOriginalInterval(prepared.source.bytes, binding.owner.bytes) != null;
                 }
+                if (!thumbnail_quote_input and prepared.source.unknown and self.context.namespace_catalog != null and std.mem.eql(u8, self.context.namespace_catalog.?.wiki, "idwiktionary") and
+                    (std.mem.indexOf(u8, prepared.source.bytes, book_icon) != null or std.mem.indexOf(u8, prepared.source.bytes, id_list_icon) != null))
+                    thumbnail_quote_input = true;
                 if (!thumbnail_quote_input) if (self.figure_script_range) |range| {
                     thumbnail_quote_input = std.mem.indexOf(u8, prepared.source.bytes, "[[Faidhle:") != null and
                         self.registeredOriginalInterval(prepared.source.bytes, range.prepared.bytes) != null;
@@ -140649,6 +140661,14 @@ test "literal header icon requires complete source and disjoint missing ranges" 
     root.source.ranges = &.{.{ .start = book_token.len - 1, .end = book_input.len, .occurrence = 1 }};
     try std.testing.expect(!renderer.literalHeaderIcon(book_token));
     root.source = .{ .bytes = Renderer.book_icon, .unknown = true };
+    try std.testing.expect(!renderer.literalHeaderIcon(root.source.bytes));
+    ns.wiki = "idwiktionary";
+    ns.content_language = "id";
+    try std.testing.expect(renderer.literalHeaderIcon(root.source.bytes));
+    root.source = .{ .bytes = Renderer.id_list_icon, .unknown = true };
+    try std.testing.expect(renderer.literalHeaderIcon(root.source.bytes));
+    try std.testing.expect(!renderer.literalHeaderIcon(try a.dupe(u8, root.source.bytes)));
+    root.source.lost_missing_range = true;
     try std.testing.expect(!renderer.literalHeaderIcon(root.source.bytes));
     root.source = .{ .bytes = Renderer.book_icon, .unknown = true };
     ns.wiki = "bjnwiktionary";
