@@ -1492,6 +1492,31 @@ fn selectedGetBareLinkEnd(a: A, source: []const u8, start: usize, observed: Sele
 // Bounded whole-source and parent censuses use the ordinary quoted WikiTable
 // adjacency accepted by Tag.attr. No parsed value becomes style/parent proof.
 
+// Only the source census sees these bare WikiTable hints. The observed DOM
+// supplies the actual attributes used for selector and layout checks.
+fn missingTableHints(a: A, raw: []const u8) !bool {
+    const attrs = std.mem.trim(u8, raw, " \t\r");
+    if (equal(attrs, "align=right")) return true;
+    const prefix = "width=100% align=center ";
+    if (!std.mem.startsWith(u8, attrs, prefix)) return false;
+    const text = try std.fmt.allocPrint(a, "<table {s}>", .{attrs[prefix.len..]});
+    const tag = syntax.tagAt(text, 0) orelse return invalid;
+    if (tag.end != text.len or tag.self_closing) return invalid;
+    const parsed = try inventorySourceMode(a, tag, true, true, false, false);
+    if (parsed.attributes.len != 1 or !equal(parsed.attributes[0].name, "style")) return invalid;
+    return true;
+}
+
+test "missing table hints require a single closed style" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expect(try missingTableHints(a, " align=right"));
+    try std.testing.expect(try missingTableHints(a, " width=100% align=center style=\"margin-top:1em;\""));
+    try std.testing.expectError(invalid, missingTableHints(a, "width=100% align=center style=\"\" onclick=\"x\""));
+    try std.testing.expectError(invalid, missingTableHints(a, "width=100% align=center style=\"\">tail"));
+}
+
 fn v11MissingWikiTableSourceAttributes(a: A, raw: []const u8) !void {
     if (std.mem.indexOfScalar(u8, raw, '\n') != null) return invalid;
     const trimmed = std.mem.trim(u8, raw, " \t\r");
@@ -1896,7 +1921,9 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
             if (wiki_tables == 64) return invalid;
             const end = std.mem.indexOfScalarPos(u8, source, at, '\n') orelse return invalid;
             if (ready_native != null and std.mem.indexOf(u8, source[at..end], "__") != null) return invalid;
-            if (ordered_pair and std.mem.startsWith(u8, source[at + 2 .. end], " align=right ")) {
+            if (!ready_caption and !v11_missing_caption and observed_links != null and try missingTableHints(a, source[at + 2..end])) {
+                // No additional source selectors.
+            } else if (ordered_pair and std.mem.startsWith(u8, source[at + 2 .. end], " align=right ")) {
                 // A bare leading alignment is a presentational hint on the
                 // intervening WikiTable. Validate the remaining quoted attributes
                 // together with it, including the ordinary duplicate-name check.
