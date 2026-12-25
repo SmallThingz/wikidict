@@ -20210,7 +20210,9 @@ pub const Renderer = struct {
             break :valid start > 0 and page[start - 1] == '\n' and (end == page.len or page[end] == '\n') and
                 std.mem.indexOfPos(u8, page, start + 1, authored) == null;
         } else false;
-        if (!panel and !standaloneDescriptionLink(page, authored) and !bulletDescriptionLink(page, authored) and !(hsb and centeredCellThumbnail(page, authored))) return null;
+        const ckb = if (self.context.namespace_catalog) |ns| std.mem.eql(u8, ns.wiki, "ckbwiktionary") else false;
+        if (!panel and !standaloneDescriptionLink(page, authored) and !bulletDescriptionLink(page, authored) and
+            !(hsb and centeredCellThumbnail(page, authored)) and !(ckb and definitionDescriptionLink(page, authored))) return null;
         if (!try file(provider.ctx, self.a, choice.file)) return null;
         if (hsb) return .{ .ctx = null, .get = languageCaptionThumbnailAttribute };
         return .{ .ctx = null, .get = defaultThumbnailAttribute };
@@ -20301,6 +20303,30 @@ pub const Renderer = struct {
     // This proves only the default description link, never page ancestry.
     // A list marker changes the ancestor, but the default description link
     // inside the verified thumbnail still has the same attributes.
+    fn definitionDescriptionLink(page: []const u8, token: []const u8) bool {
+        // A plain thumbnail after a definition uses the same default link.
+        // This proves no ancestry or sizing facts about the list item.
+        const prefix = "[[پەڕگە:";
+        const option = "|وێنۆک|";
+        if (!starts(token, prefix) or !std.mem.endsWith(u8, token, "]]")) return false;
+        const body = token[prefix.len .. token.len - 2];
+        const split = std.mem.indexOf(u8, body, option) orelse return false;
+        const caption = body[split + option.len ..];
+        if (split == 0 or caption.len == 0 or std.mem.indexOfAny(u8, body, "[]=&<>{}\r\n") != null or
+            std.mem.indexOfScalar(u8, body[0..split], '|') != null or std.mem.indexOfScalar(u8, caption, '|') != null) return false;
+        const start = std.mem.indexOf(u8, page, token) orelse return false;
+        const end = start + token.len;
+        if (start == 0 or page[start - 1] != ' ' or (end != page.len and page[end] != '\n') or
+            std.mem.indexOfPos(u8, page, start + 1, token) != null) return false;
+        const line = if (std.mem.lastIndexOfScalar(u8, page[0..start], '\n')) |lf| lf + 1 else 0;
+        const definition = page[line..start];
+        return starts(definition, "# ") and definition.len > 3 and std.mem.indexOfAny(u8, definition, "<>{}\r") == null;
+    }
+
+    fn thumbnailQuoteOption(source: []const u8) bool {
+        return std.mem.indexOf(u8, source, "|thumb|") != null or std.mem.indexOf(u8, source, "|thumb]]") != null;
+    }
+
     fn bulletDescriptionLink(page: []const u8, token: []const u8) bool {
         if (token.len <= 2 + "|thumb]]".len or !std.mem.endsWith(u8, token, "|thumb]]") or !starts(token, "[[") or
             std.mem.indexOfAny(u8, token[2 .. token.len - "|thumb]]".len], "[]=&<>{}|\r\n") != null) return false;
@@ -45613,7 +45639,7 @@ pub const Renderer = struct {
                 };
                 if (!thumbnail_quote_input) if (self.context.figure_sizing) |provider| {
                     thumbnail_quote_input = provider.default_thumbnail_page != null and provider.default_thumbnail_file_fn != null and
-                        std.mem.indexOf(u8, prepared.source.bytes, "|thumb|") != null and
+                        thumbnailQuoteOption(prepared.source.bytes) and
                         (std.mem.indexOf(u8, prepared.source.bytes, "''") != null or
                             (starts(prepared.source.bytes, "[[Faidhle:") and starts(provider.default_thumbnail_page.?, prepared.source.bytes)));
                 };
@@ -101164,11 +101190,36 @@ test "dated default thumbnail Gaelic panel requires a unique default file and el
     try std.testing.expect(try renderer.observedFigureAnchorAttributes(choice) == null);
 }
 
+test "CKB thumbnail anchor requires a unique plain definition suffix" {
+    const token = "[[پەڕگە:Chiayi Old Prison, a prison cell, Chiayi City (Taiwan).jpg|وێنۆک|گرتووخانە]]";
+    try std.testing.expect(Renderer.definitionDescriptionLink("line\n# [[word]]. " ++ token ++ "\nnext", token));
+    for ([_][]const u8{ "# word " ++ token ++ " tail", "# word " ++ token ++ "\n# other " ++ token,
+        "* word " ++ token, "# <span> " ++ token, "# word" ++ token }) |page|
+        try std.testing.expect(!Renderer.definitionDescriptionLink(page, token));
+    for ([_][]const u8{ "[[پەڕگە:A.jpg|وێنۆک|link=x]]", "[[پەڕگە:A.jpg|وێنۆک|a|b]]",
+        "[[پەڕگە:A.jpg|وێنۆک|[[word]]]]" }) |bad| {
+        const page = try std.mem.concat(std.testing.allocator, u8, &.{ "# word ", bad });
+        defer std.testing.allocator.free(page);
+        try std.testing.expect(!Renderer.definitionDescriptionLink(page, bad));
+    }
+}
+
 test "dated default thumbnail uses only the live quoted File when a language caption owns equals signs" {
+    const source = "[[Dataja:Example.jpg|thumb|[[word|Word]] '''name''' (''<i class=\"Latn mention\" lang=\"az\">[[:ana dili#az|ana dili]]</i>'')]]";
+    try expectLiveQuotedThumbnailAnchor(source);
+}
+
+test "CKB thumbnail anchor restores the live quoted caption before terminal thumb" {
+    const source = "[[پەڕگە:Example.jpg|A '''house'''|thumb]]";
+    try std.testing.expect(Renderer.thumbnailQuoteOption(source));
+    try std.testing.expect(!Renderer.thumbnailQuoteOption("[[پەڕگە:Example.jpg|thumbx]]"));
+    try expectLiveQuotedThumbnailAnchor(source);
+}
+
+fn expectLiveQuotedThumbnailAnchor(source: []const u8) !void {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const source = "[[Dataja:Example.jpg|thumb|[[word|Word]] '''name''' (''<i class=\"Latn mention\" lang=\"az\">[[:ana dili#az|ana dili]]</i>'')]]";
     var map: QuoteSourceMap = .{};
     defer map.deinit(a);
     const quoted = try normalizeWikiQuotesPreparedMappedWithMissing(a, MissingText.untracked(source), 0, false, .{}, null, &map);

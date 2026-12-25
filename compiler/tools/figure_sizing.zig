@@ -2466,6 +2466,9 @@ pub const Registry = struct {
     // Build-only parallel proof, derived from validated file facts. It is not
     // accepted from either legacy or streamed serialized records.
     height_bound_records: []const HeightBound = &.{},
+    // Sorted inventory indices with default-link evidence only. A TIFF
+    // thumbnail does not thereby acquire a height or intrinsic-size proof.
+    thumbnail_tiff_indices: []const usize = &.{},
     intrinsic_only_jpeg_index: ?usize = null,
     // Exact f458 SVG logical model only, NOT evidence of rasterization.
     // A selected language-qualified transform observation is required separately.
@@ -3251,6 +3254,7 @@ pub const Registry = struct {
         }.less);
         const resolved_files = try a.alloc([]const u8, records.items.len);
         const height_bounds = try a.alloc(HeightBound, records.items.len);
+        var thumbnail_tiffs: std.ArrayList(usize) = .empty;
         const svg_languages = try a.alloc(bool, records.items.len);
         const nah_exact_original = jpeg_files != null and equal(ns.wiki, "nahwiktionary") and
             digestMatches(site, "4b6c093bbc67754eef25200429e394ffceda7abcc2a222fd936799f9e25eb448");
@@ -3264,6 +3268,9 @@ pub const Registry = struct {
             if (nah_exact_original and equal(record.canonical_file, fact.canonical_file) and
                 equal(fact.file_sha1, "66a41324e5716562516050505ce4b279e335380a")) intrinsic_only_jpeg_index = index;
             svg_language.* = svg_language_model_proofs.get(fact.canonical_file) orelse false;
+            if (equal(ns.wiki, "ckbwiktionary") and fact.state == .eligible and
+                equal(fact.mime, "image/tiff") and equal(fact.mediatype, "BITMAP"))
+                try thumbnail_tiffs.append(a, index);
             // GIFHandler inherits bitmap dimensions. Animation frame selection
             // does not change this box; no animation or pixel authority is stored.
             // The ordinary SVG resolver retains its redundant-height rule.
@@ -3285,6 +3292,7 @@ pub const Registry = struct {
             .file_authority = true, .it_inventory = it_current, .resolved_files = resolved_files, .missing_files = missing_files, .height_bound_records = height_bounds, .height_occurrences = height_occurrences,
             .static_poster_files = static_poster_files, .svg_language_file_models = svg_languages,
             .intrinsic_only_jpeg_index = intrinsic_only_jpeg_index,
+            .thumbnail_tiff_indices = thumbnail_tiffs.items,
             .reviewed_thumbnail_site = equal(ns.dump_date, "20261001") and
                 ((equal(doc.core_revision, current_core) and equal(ns.wiki, "viwiktionary") and
                 digestMatches(site, "57cd978150654f7298d9343d8cf6c69d3c1f03b160cbb042589774b17c02b83c")) or
@@ -3397,6 +3405,8 @@ pub const Registry = struct {
                 .gt => hi = mid,
                 .eq => return switch (self.height_bound_records[mid]) {
                     .svg_redundant_height => equal(self.namespace_catalog.wiki, "ckbwiktionary"),
+                    .none => equal(self.namespace_catalog.wiki, "ckbwiktionary") and
+                        std.mem.indexOfScalar(usize, self.thumbnail_tiff_indices, mid) != null,
                     .bitmap, .jpeg_unrotated, .png, .gif => true,
                     else => false,
                 },
@@ -4381,6 +4391,32 @@ test "CKB thumbnail anchor evidence admits an inventoried SVG only after site an
     try std.testing.expect(!try Registry.defaultThumbnailFile(&registry, a, "Other.svg"));
     try std.testing.expect(!registry.defaultThumbnailPageIndex("other index", @as([32]u8, @splat(0))));
     registry.file_authority = false;
+    try std.testing.expect(!try Registry.defaultThumbnailFile(&registry, a, file));
+}
+
+test "CKB thumbnail anchor evidence for TIFF grants no sizing authority" {
+    const a = std.testing.allocator;
+    var ns = try namespaces.Registry.init(a,
+        "# wikidict-namespace-registry-v1\n# wiki\tckbwiktionary\n# dump-date\t20261001\n# content-language\tckb\n" ++
+        "0\t\t\tcase-sensitive\t0\t1\t0\t\tmain\tdictionary_entries\n" ++
+        "6\tپەڕگە\tFile\tcase-sensitive\t0\t0\t0\t\tcompile_only\tstandard_build_input\tImage\n" ++
+        "10\tداڕێژە\tTemplate\tcase-sensitive\t1\t0\t0\t\tcompile_only\tstandard_build_input\tقاڵب\n" ++
+        "14\tپۆل\tCategory\tcase-sensitive\t0\t0\t0\t\tcompile_only\tstandard_build_input\n");
+    defer ns.deinit();
+    const file = "پەڕگە:Yamaha Horn YHR-667V.tif";
+    const record: Record = .{ .canonical_file = file, .file_sha1 = "65c5c7bcb59e18b4999e2b7312bb01a462d3dbb6",
+        .file_timestamp = "2017-02-20T19:43:51Z", .original_width = 1589, .original_height = 1019,
+        .format = .thumbnail, .width_px = 1589, .height_px = null, .sizing = .requested_fit,
+        .proof_kind = "file-logical-axes-width-bound" };
+    var registry: Registry = .{ .arena = std.heap.ArenaAllocator.init(a), .namespace_catalog = &ns,
+        .records = &.{record}, .file_authority = true, .height_bound_records = &.{.none}, .reviewed_thumbnail_site = true };
+    defer registry.deinit();
+    try std.testing.expect(!try Registry.defaultThumbnailFile(&registry, a, file));
+    registry.thumbnail_tiff_indices = &.{0};
+    try std.testing.expect(try Registry.defaultThumbnailFile(&registry, a, file));
+    try std.testing.expect(try Registry.resolveHeightOnlyWidth(&registry, a, file, .thumbnail, 100) == null);
+    try std.testing.expect(!try Registry.defaultThumbnailFile(&registry, a, "Other.tif"));
+    registry.reviewed_thumbnail_site = false;
     try std.testing.expect(!try Registry.defaultThumbnailFile(&registry, a, file));
 }
 

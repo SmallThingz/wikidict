@@ -2303,7 +2303,7 @@ fn figureStyleMissingCandidatesIn(a: A, ns: *const namespaces.Registry, html: []
             frame.first_child != anchor_index or frame.tag.end != anchor.start or anchor.tag.end != media.start) return invalid;
         const missing = if (current_literal or normal_missing)
             try observedParsoidMissingContent(a, ns, proof.canonical_file, html, media.start, media.tag, media.attributes, anchor.tag, anchor.attributes, frame.attributes, proof.v11_missing_left, normal_missing)
-        else try observedMissingContentChecked(a, html, media.start, media.tag, media.attributes, anchor.tag, anchor.attributes,
+        else try observedMissingContentChecked(a, ns, html, media.start, media.tag, media.attributes, anchor.tag, anchor.attributes,
             frame.attributes, proof.v11_missing_left, false, false, proof.alt_label);
         if (missing.left) {
             // This exact observed opening is local occurrence custody only.
@@ -10100,7 +10100,7 @@ fn observedMissingContent(a: A, html: []const u8, tag_at: usize, tag: syntax.Tag
 }
 
 fn observedMissingContentIn(a: A, html: []const u8, tag_at: usize, tag: syntax.Tag, element: Inventory, anchor_tag: syntax.Tag, anchor: Inventory, figure: Inventory, allow_left: bool) !ObservedMissing {
-    return observedMissingContentChecked(a, html, tag_at, tag, element, anchor_tag, anchor, figure, allow_left, false, false, null);
+    return observedMissingContentChecked(a, null, html, tag_at, tag, element, anchor_tag, anchor, figure, allow_left, false, false, null);
 }
 
 fn currentLiteralMissingId(attributes: Inventory) ![]const u8 {
@@ -10151,10 +10151,25 @@ fn observedParsoidMissingContent(a: A, ns: *const namespaces.Registry, file: []c
     const href = try std.mem.concat(a, u8, &.{ "/wiki/", resource[2..] });
     if (!equal((try fileHref(a, ns, href)) orelse return invalid, file) or
         !equal((try missingAnchorFile(a, ns, anchor)) orelse return invalid, file)) return invalid;
-    return observedMissingContentChecked(a, html, tag_at, tag, element, anchor_tag, anchor, figure, allow_left, true, normal_missing, null);
+    return observedMissingContentChecked(a, null, html, tag_at, tag, element, anchor_tag, anchor, figure, allow_left, true, normal_missing, null);
 }
 
-fn observedMissingContentChecked(a: A, html: []const u8, tag_at: usize, tag: syntax.Tag, element: Inventory,
+fn missingUploadHref(a: A, ns: ?*const namespaces.Registry, href: []const u8, title: []const u8) ![]const u8 {
+    if (!std.mem.startsWith(u8, href, "/w/index.php?title=")) return href;
+    const registry = ns orelse return invalid;
+    const query = href["/w/index.php?title=".len..];
+    const split = std.mem.indexOf(u8, query, "&wpDestFile=") orelse return invalid;
+    if (split == 0 or std.mem.indexOfAny(u8, query[0..split], "&?#\\") != null or
+        std.mem.indexOfAny(u8, query[split + 1..], "&?#\\") != null) return invalid;
+    const target = try formDecode(a, query[0..split]);
+    if (registry.ofTitle(target).id != -1) return invalid;
+    const file = (try missingStyleUploadDestination(a, registry, href)) orelse return invalid;
+    if (!equal(file, try canonicalFile(a, registry, title))) return invalid;
+    // Leave the captured DOM attribute untouched for CSS selector matching.
+    return std.mem.concat(a, u8, &.{ (try missingStyleOrigin(a, registry.wiki)).origin, href });
+}
+
+fn observedMissingContentChecked(a: A, ns: ?*const namespaces.Registry, html: []const u8, tag_at: usize, tag: syntax.Tag, element: Inventory,
     anchor_tag: syntax.Tag, anchor: Inventory, figure: Inventory, allow_left: bool, current_literal: bool, normal_missing: bool, alt_label: ?[]const u8) !ObservedMissing
 {
     const figure_class = figure.get("class") orelse "";
@@ -10180,7 +10195,7 @@ fn observedMissingContentChecked(a: A, html: []const u8, tag_at: usize, tag: syn
     const title = anchor.get("title") orelse return invalid;
     if (label.len == 0 or !equal(label, alt_label orelse title)) return invalid;
     for (label) |byte| if (byte < 0x20 or byte == 0x7f) return invalid;
-    const href = anchor.get("href") orelse return invalid;
+    const href = try missingUploadHref(a, ns, anchor.get("href") orelse return invalid, title);
     const host_at: usize = if (std.mem.startsWith(u8, href, "https://")) 8 else if (std.mem.startsWith(u8, href, "//")) 2 else return invalid;
     const host_end = std.mem.indexOfScalarPos(u8, href, host_at, '/') orelse return invalid;
     if (host_end == host_at or std.mem.indexOfAny(u8, href[host_at..host_end], "@:#?%\\") != null) return invalid;
@@ -10649,7 +10664,7 @@ fn observedImagesWithRegistry(a: A, ns: *const namespaces.Registry, html: []cons
                     };
                     var observed = if (current_literal)
                         try observedCurrentLiteralMissingContent(a, ns, occurrence.canonical_file, html, at, tag, inv, stack[depth - 1].tag, anchor, stack[depth - 2].attributes, left_proofs == 1)
-                    else try observedMissingContentChecked(a, html, at, tag, inv, stack[depth - 1].tag, anchor, stack[depth - 2].attributes,
+                    else try observedMissingContentChecked(a, ns, html, at, tag, inv, stack[depth - 1].tag, anchor, stack[depth - 2].attributes,
                             left_proofs == 1 or captured_yi_missing, false, false, alt_label);
                     // Only the complete observed ParserOutput root directly
                     // owns this Figure. A wrapper can reset inherited theme
@@ -39475,4 +39490,20 @@ test "missing thumbnail after a plain list label preserves one caption break and
         prefix ++ token ++ "\n<ref>[https://example.org/ Title] [[File:Extra.png]]</ref>",
         prefix ++ "[[File:Absent.png|thumb|\nNa\ne]]",
     }) |bad| try std.testing.expectError(invalid, figureStyleFlowSourceProofsIn(a, &ns, bad, &ranges, false, true));
+}
+
+test "local missing upload actions require the observed edition special namespace and file" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, namespaces.english_test_fixture);
+    defer ns.deinit();
+    const path = "/w/index.php?title=Special:Upload&wpDestFile=Horse_photo.jpg";
+    try std.testing.expectEqualStrings("https://en.wiktionary.org" ++ path,
+        try missingUploadHref(a, &ns, path, "File:Horse photo.jpg"));
+    try std.testing.expectError(invalid, missingUploadHref(a, null, path, "File:Horse photo.jpg"));
+    try std.testing.expectError(invalid, missingUploadHref(a, &ns, path, "File:Other.jpg"));
+    try std.testing.expectError(invalid, missingUploadHref(a, &ns, path ++ "&next=bad", "File:Horse photo.jpg"));
+    try std.testing.expectError(invalid, missingUploadHref(a, &ns,
+        "/w/index.php?title=Help:Upload&wpDestFile=Horse_photo.jpg", "File:Horse photo.jpg"));
 }
