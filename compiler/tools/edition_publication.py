@@ -698,6 +698,7 @@ def published_fallback_report(metadata):
 MISSING_EXPANSION_INPUT_ERRORS = (
     'FileMetadataSnapshotMissing', 'FileMetadataMediaTypeMissing', 'FileMetadataCanonicalTitleMissing',
     'InterfaceMessageSnapshotMissing', 'LanguageNameSnapshotMissing', 'CommonsDataSnapshotMissing',
+    'CategoryStatisticsFormatSnapshotMissing',
 )
 
 

@@ -80,6 +80,7 @@ pub const missing_input_errors = .{
     error.InterfaceMessageSnapshotMissing, error.FileMetadataSnapshotMissing,
     error.FileMetadataMediaTypeMissing, error.FileMetadataCanonicalTitleMissing,
     error.LanguageNameSnapshotMissing, error.CommonsDataSnapshotMissing,
+    error.CategoryStatisticsFormatSnapshotMissing,
 };
 
 pub fn isMissingInput(err: anyerror) bool {
@@ -468,6 +469,8 @@ test "remote operational failures retain their error identity" {
 
     try std.testing.expectEqual(error.InterfaceMessageSnapshotMissing, operationalFailure(.{ .stage = "expand", .error_name = "InterfaceMessageSnapshotMissing", .detail = "" }).?);
     try std.testing.expectEqual(error.FileMetadataSnapshotMissing, operationalFailure(.{ .stage = "expand", .error_name = "FileMetadataSnapshotMissing", .detail = "File:Uncaptured.ogg" }).?);
+    try std.testing.expectEqual(error.CategoryStatisticsFormatSnapshotMissing, operationalFailure(.{ .stage = "expand", .error_name = "CategoryStatisticsFormatSnapshotMissing", .detail = "PAGESINCATEGORY" }).?);
+    try std.testing.expect(operationalFailure(.{ .stage = "expand", .error_name = "LuaRaised", .detail = "CategoryStatisticsFormatSnapshotMissing" }) == null);
     try std.testing.expectEqual(error.CommonsDataSnapshotMissing, operationalFailure(.{ .stage = "expand", .error_name = "CommonsDataSnapshotMissing", .detail = "Unicode data/images/000.tab" }).?);
     try std.testing.expect(operationalFailure(.{ .stage = "expand", .error_name = "LuaRaised", .detail = "CommonsDataSnapshotMissing" }) == null);
     try std.testing.expectEqual(error.LanguageNameSnapshotMissing, operationalFailure(.{ .stage = "expand", .error_name = "LanguageNameSnapshotMissing", .detail = "autonym" }).?);
