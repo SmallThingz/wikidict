@@ -33023,6 +33023,15 @@ pub const Renderer = struct {
         return if (presentation_types.validContainerHeader(result)) result else error.UncompiledPresentation;
     }
 
+    fn esTranslationLabel(label: []const u8) bool {
+        if (label.len == 0 or label.len > 512 or std.mem.indexOfScalar(u8, label, '\'') != null) return false;
+        if (label[0] != '[') return KsTranslation.plain(label);
+        const end = std.mem.indexOf(u8, label, "] ") orelse return false;
+        if (end < 2 or end > 4 or end + 2 == label.len) return false;
+        for (label[1..end]) |digit| if (!std.ascii.isDigit(digit)) return false;
+        return KsTranslation.plain(label[end + 2 ..]);
+    }
+
     fn esTranslationDisclosure(self: *Renderer, source: []const u8, tag: syntax.Tag) Error!?Container {
         const opener = "<div class='trad-arriba mw-collapsible mw-collapsed' style='display:grid'>\n" ++
             "<div class='trad-arriba mw-collapsible-toggle'>'''";
@@ -33037,15 +33046,16 @@ pub const Renderer = struct {
             self.explicit_wiki_label != null or self.navigation_target_probe != null or self.context.container_disclosures != null) return null;
         const pos = std.mem.indexOfPos(u8, source, opener.len, body) orelse return null;
         const label = source[opener.len..pos];
-        if (label.len == 0 or !KsTranslation.plain(label) or std.mem.indexOfScalar(u8, label, '\'') != null or
-            pos + body.len >= source.len - end.len) return null;
-        const list = source[pos + body.len .. source.len - end.len];
-        if (!starts(trim(list), "*") or std.ascii.findIgnoreCase(list, "<div") != null or
+        if (!esTranslationLabel(label) or
+            pos + body.len > source.len - end.len + 1) return null;
+        // Empty panels share the newline after the opener with the closing tags.
+        const list = source[pos + body.len .. @max(pos + body.len, source.len - end.len)];
+        if ((list.len != 0 and !starts(trim(list), "*")) or std.ascii.findIgnoreCase(list, "<div") != null or
             std.ascii.findIgnoreCase(list, "</div") != null) return null;
         const tracked = self.body_missing orelse return null;
         if (!noLiParentSourceRange(tracked, source[0 .. pos + body.len]) or
             !noLiParentSourceRange(tracked, source[source.len - end.len ..])) return null;
-        const children = try self.renderBodySlice(list, false, false, null, null);
+        const children: []const Block = if (list.len == 0) &.{} else try self.renderBodySlice(list, false, false, null, null);
         const pad: presentation_types.StyleLength = .{ .unit = .px, .value = 5 };
         const blocks = try self.a.alloc(Block, 1);
         blocks[0] = .{ .kind = .container, .container = .{ .style = .{
@@ -146290,6 +146300,17 @@ test "ES translation disclosure keeps the authored caption, arrow state and link
     };
     try std.testing.expect(found);
     try FigureProducerTest.roundtrip(a, &renderer, blocks);
+    var empty_renderer: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns, .title = "guacal" } };
+    const empty = try empty_renderer.renderBody(sheet ++ head ++ "Traducciones" ++
+        body[0..comptime std.mem.indexOfScalar(u8, body, '*').?] ++ "</div>\n</div>\n</div>");
+    try std.testing.expectEqual(@as(usize, 1), empty.len);
+    const panel = empty[0].container orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("Traducciones\u{a0}[▼]", panel.disclosure.?.expand_label);
+    try std.testing.expectEqual(@as(usize, 0), panel.blocks[0].container.?.blocks.len);
+    try FigureProducerTest.roundtrip(a, &empty_renderer, empty);
+    try std.testing.expect(Renderer.esTranslationLabel("[1] originario de Cataluña"));
+    for ([_][]const u8{ "[[link]]", "[1] [[link]]", "[x] text", "[1] ", "[1] <b>text</b>" }) |bad|
+        try std.testing.expect(!Renderer.esTranslationLabel(bad));
     const malformed = head ++ "[[link]]" ++ body;
     try std.testing.expect(try renderer.esTranslationDisclosure(malformed, syntax.tagAt(malformed, 0).?) == null);
     ns.wiki = "otherwiktionary";
