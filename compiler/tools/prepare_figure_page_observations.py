@@ -1268,7 +1268,7 @@ def validate_missing_figure_style_token(block, *, caption_bare_br=False):
     # ordinary-emission domain, canonical collisions and every DOM candidate.
     # Only the complete isolated explicit-width form. Preserve the original
     # range and bytes for native comparison with the observed figcaption.
-    if not caption_bare_br and re.fullmatch(
+    if re.fullmatch(
             rb'\[\[[^\[\]{}<>|\r\n]+\|thumb\|[1-9][0-9]{0,7}px\|<center>[A-Za-z]+(?: [A-Za-z]+)*<sup></sup></center>\]\]', block):
         return
     # Independently close both sides of one attribute-free SMALL suffix.

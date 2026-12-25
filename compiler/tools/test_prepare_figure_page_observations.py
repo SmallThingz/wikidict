@@ -122,8 +122,7 @@ class SourceLinkBoundaryTest(unittest.TestCase):
         token = b'[[Image:uy.jpg|thumb|200px|<center>The house of a Crimean Tatar farmer<sup></sup></center>]]'
         validate(token)
         validate(token.replace(b'200px', b'201px'))
-        with self.assertRaises(ValueError):
-            validate(token, caption_bare_br=True)
+        validate(token, caption_bare_br=True)
         for old, new in ((b'200px', b'0201px'), (b'Image:', b'Image:|'),
                          (b'<center>', b'<center class=x>'), (b'<sup>', b'<sup>x'),
                          (b'</center>', b''), (b'house', b'[[house]]'),

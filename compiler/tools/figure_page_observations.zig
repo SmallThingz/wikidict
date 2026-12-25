@@ -1922,7 +1922,7 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
         if (@intFromPtr(node.text.ptr) < @intFromPtr(token.ptr)) return invalid;
         const options_start = @intFromPtr(node.text.ptr) - @intFromPtr(token.ptr) + range.start;
         const caption_break = v11_missing_caption and std.mem.startsWith(u8, node.text, "thumb|\n") and softThumbnailWrap(node.text);
-        const centered_sup = if (!ready_caption and !v11_missing_caption and selected_get == null and ranges.len == 1 and
+        const centered_sup = if (!ready_caption and selected_get == null and ranges.len == 1 and
             std.mem.indexOfAny(u8, node.target, "[]{}<>|\r\n") == null) missingCenteredEmptySup(node.text) else null;
         if (options_start < range.start or options_start + node.text.len > range.end or
             (centered_sup == null and !caption_break and std.mem.indexOfAny(u8, node.text, if (ready_caption or v11_missing_caption) "{}\r\n" else "{}<>\r\n") != null)) return invalid;
@@ -2249,9 +2249,9 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
                 // The selected caption was parsed by the shared complete
                 // emission grammar. Its target/label bytes cannot alter the
                 // outer source stack or hide a second File producer.
-            } else if (!missingStyleImplicitExternalLabel(source, at, iterator.cursor, node)) {
+            } else if (!(selected_figure and proofs.len == 1 and proofs[0].centered_empty_sup != null) and !missingStyleImplicitExternalLabel(source, at, iterator.cursor, node)) {
                 if (v11_missing_caption) try styleSourceLabelSourceMode(a, ns, node.text, false, 0, false, false, false, true)
-                else if (!(selected_figure and proofs.len == 1 and proofs[0].centered_empty_sup != null)) try missingStyleLabel(a, ns, node.text, false, 0);
+                else try missingStyleLabel(a, ns, node.text, false, 0);
             }
             at = iterator.cursor; continue;
         }
@@ -3321,10 +3321,10 @@ fn figureStyleSourceProofsRootIn(a: A, ns: *const namespaces.Registry, source: [
             if (node.kind != .link or node.link_label_restored_close or iterator.cursor <= at) return invalid;
             const end = iterator.cursor - node.trail.len;
             if (std.mem.indexOf(u8, source[at + 2..end], "[[") != null) {
-                if (!paired) {
+                if (!paired or (proofs.len != 0 and end < proofs[0].range.start)) {
                     // A different, earlier thumbnail may have one plain local link
                     // as its whole caption. Continue scanning its interior below.
-                    if (proofs.len != 1 or proofs[0].range.media_kind != .missing or end >= proofs[0].range.start or
+                    if ((!paired and (proofs.len != 1 or proofs[0].range.media_kind != .missing)) or end >= proofs[0].range.start or
                         tables != 0 or depth != 0 or !line_start or end >= source.len or source[end] != '\n' or
                         (try compiler.figureObservationFileTargetAlloc(a, node.target, .{ .namespace_catalog = ns })) == null or
                         !std.mem.endsWith(u8, source[at..end], "]]]]")) return invalid;
@@ -7355,6 +7355,24 @@ pub const Book = struct {
                                 images[ready_count] = range;
                                 ready_count += 1;
                             }
+                        }
+                        const text = source_and_html.source;
+                        const start = ranges[missing_index].start;
+                        const line = if (std.mem.lastIndexOfScalar(u8, text[0..start], '\n')) |nl| nl + 1 else 0;
+                        if (equal(std.mem.trim(u8, text[line..start], " \t"), "|")) {
+                            // Keep the original complete row, cell and sibling proof.
+                            // Ready images must also bind their own source and DOM.
+                            if (missing_index != images.len) return invalid;
+                            const missing_cell = try centeredMissingCellProofs(a, ns, text, ranges[missing_index..], source_and_html.html, observed_nodes.items);
+                            const cells = try figureStyleSourceProofsRootIn(a, ns, text, images, false, null, false, true);
+                            try figureStyleCandidates(a, ns, source_and_html.html, observed_nodes.items, cells);
+                            const joined = try a.alloc(FigureStyleProof, ranges.len);
+                            for (cells, 0..) |cell, i| {
+                                if (cell.candidates.len != 1) return invalid;
+                                joined[i] = cell;
+                            }
+                            joined[missing_index] = missing_cell[0];
+                            break :paired joined;
                         }
                         const missing = try figureStyleFlowSourceProofsIn(a, ns, source_and_html.source, ranges[missing_index..][0..1], false, true);
                         const ready = try figureStyleSourceProofsRootIn(a, ns, source_and_html.source, images, false, null, false, true);
