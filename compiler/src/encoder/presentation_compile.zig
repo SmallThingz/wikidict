@@ -9621,6 +9621,16 @@ pub const Renderer = struct {
             .caption_text_align = frame.caption_text_align,
         };
         if (!presentation_types.validFigureGeometry(value)) return self.figureUnavailableAt("observed_ready.final_model", tracked.bytes, 0, 0);
+        // The full Ready caption and its emphasis have already passed the
+        // observed cascade. Bind only the normalized input from this File.
+        if (session.nodes.len == 0 and (session.bold != null or session.italic != null) and
+            self.figure_caption_quote_source != null and !std.mem.eql(u8, choice.caption, operation.caption))
+        {
+            if (self.observedFigureCanonicalOperation(operation)) |domain| if (domain.scope.page_style_root) |root| {
+                session.preflight = .{ .profile = observed.profile, .scope = domain.scope, .root = root,
+                    .style = caption_style, .quoted_input = trim(choice.caption) };
+            };
+        }
         return .{ .value = value, .caption_style = caption_style, .image_style = image_style, .observed_caption = session };
     }
 
@@ -9784,11 +9794,11 @@ pub const Renderer = struct {
     }
 
     fn figureStyleOperationDomain(self: *const Renderer, token: []const u8, selected_phase: bool) bool {
-        if (self.inline_source_domain == null) return self.wikiClassOrdinaryDomain();
+        if (self.inline_source_domain == null) return self.wikiClassOrdinaryDomain() or (selected_phase and self.ordinaryBulletLinkState(token));
         if (self.content_root != .parser_output or self.in_reference or self.in_template_literal_scope or
             self.pre_block or self.parsed_pre or self.block_formatting.code or self.poem_depth != 0 or
             self.explicit_wiki_label != null or self.body_link_target.len != 0 or self.html_list_item_flow or
-            self.html_blockquote_flow or self.figure_implicit_list_context) return false;
+            self.html_blockquote_flow or (self.figure_implicit_list_context and !(selected_phase and self.ordinaryBulletLinkState(token)))) return false;
         if (self.body_language_direction) |style| if (style.code or style.provenance != .parsed or
             style.kind != .text or style.target.len != 0 or style.self_link_target != null) return false;
         const domain = self.inline_source_domain.?;
@@ -10018,7 +10028,8 @@ pub const Renderer = struct {
             }
             return null;
         } else blk: {
-            if (self.observedFigureCaptionQuoteOriginal(session.operation, tag) == null) return null;
+            if (self.observedFigureCaptionQuoteOriginal(session.operation, tag) == null and
+                self.observedFigureCaptionCurrentQuoteOriginal(session.operation, tag) == null) return null;
             break :blk (if (tag.is("i")) session.italic else if (tag.is("b")) session.bold else null) orelse return null;
         };
         const scale = known.font_scale orelse return null;
@@ -10628,6 +10639,26 @@ pub const Renderer = struct {
             return true;
         }
         const observed = context.nodes[observed_parent];
+        if (self.figure_implicit_list_context) {
+            // Only a live, single-marker list item can own this Missing File.
+            // Both observed trees must retain classless LI/UL ancestry.
+            if (context.media_kind != .missing or generated != null or !self.ordinaryBulletLinkState(operation.token) or
+                !starts(prefix, "* ") or !std.mem.endsWith(u8, prefix, ": ")) return false;
+            const bullet = self.ordinary_bullet_link orelse return false;
+            const body = self.figureStyleOriginalSlice(domain, bullet.body) orelse return false;
+            if (!wikiClassContains(body, operation.token) or body.len != prefix.len - 2 + operation.token.len) return false;
+            if (!std.mem.eql(u8, observed.tag, "li") or observed.attributes.len != 0) return false;
+            const list = context.nodes[observed.parent orelse return false];
+            if (!std.mem.eql(u8, list.tag, "ul") or list.attributes.len != 0 or list.parent != context.root) return false;
+            var native = parent.text_element;
+            for ([_][]const u8{ "li", "ul" }) |name| {
+                const element = native orelse break;
+                if (domain.scope.page_style_root == element or domain.scope.page_style_complete_root == element) break;
+                if (!std.mem.eql(u8, element.tag, name) or element.classes.len != 0 or element.id.len != 0) return false;
+                native = element.parent;
+            }
+            return native == null or domain.scope.page_style_root == native or domain.scope.page_style_complete_root == native;
+        }
         if (!std.ascii.eqlIgnoreCase(observed.tag, "td") and !std.ascii.eqlIgnoreCase(observed.tag, "th")) return false;
         if (prefix.len == 0 or prefix[0] != (if (std.ascii.eqlIgnoreCase(observed.tag, "th")) @as(u8, '!') else '|')) return false;
         const cell_prefix = prefix[1..];

@@ -1683,6 +1683,12 @@ fn v11MissingReferenceSourceEnd(a: A, ns: *const namespaces.Registry, source: []
     return whole.end;
 }
 
+fn softThumbnailWrap(options: []const u8) bool {
+    if (!std.mem.startsWith(u8, options, "thumb|") or std.mem.count(u8, options, "\n") != 1 or
+        std.mem.indexOfAny(u8, options["thumb|".len..], "[]{}<>|\r") != null) return false;
+    return std.mem.startsWith(u8, options, "thumb|\n") or std.mem.indexOf(u8, options, " \n") != null;
+}
+
 fn figureStyleFlowSourceProofsIn(a: A, ns: *const namespaces.Registry, source: []const u8, ranges: []const FigureStyleRange, ready_caption: bool, v11_missing_caption: bool) ![]FigureStyleProof {
     return figureStyleFlowSourceProofsWithGet(a, ns, source, ranges, ready_caption, v11_missing_caption, null);
 }
@@ -1893,9 +1899,12 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
         const canonical = try canonicalFile(a, ns, target);
         if (@intFromPtr(node.text.ptr) < @intFromPtr(token.ptr)) return invalid;
         const options_start = @intFromPtr(node.text.ptr) - @intFromPtr(token.ptr) + range.start;
-        if (options_start < range.start or options_start + node.text.len > range.end or std.mem.indexOfAny(u8, node.text, if (ready_caption or v11_missing_caption) "{}\r\n" else "{}<>\r\n") != null) return invalid;
+        const caption_break = v11_missing_caption and std.mem.startsWith(u8, node.text, "thumb|\n") and softThumbnailWrap(node.text);
+        if (options_start < range.start or options_start + node.text.len > range.end or
+            (!caption_break and std.mem.indexOfAny(u8, node.text, if (ready_caption or v11_missing_caption) "{}\r\n" else "{}<>\r\n") != null)) return invalid;
         var caption_at: usize = 0;
         while (syntax.delimiter(node.text, "|", caption_at)) |separator| caption_at = separator + 1;
+        if (caption_break) caption_at += 1;
         const trailing_width = if (v11_missing_caption and !ready_caption) missingTrailingWidth(node.text) else null;
         if (trailing_width != null) caption_at = "thumb|".len;
         const empty_alt = if (v11_missing_caption) compiler.emptyMissingThumbnailAlt(node.text) else null;
@@ -2164,7 +2173,10 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
             }
             // Whole link labels are skipped here, not a behavior-control domain.
             if (ready_native != null and std.mem.indexOf(u8, source[at..iterator.cursor], "__") != null) return invalid;
-            if (std.mem.indexOfAny(u8, source[at..iterator.cursor], "\r\n") != null) {
+            const soft_wrap = v11_missing_caption and node.kind == .link and softThumbnailWrap(node.text) and
+                std.mem.indexOfAny(u8, node.target, "\r\n") == null and
+                (try compiler.figureObservationFileTargetAlloc(a, node.target, .{ .namespace_catalog = ns })) != null;
+            if (!soft_wrap and std.mem.indexOfAny(u8, source[at..iterator.cursor], "\r\n") != null) {
                 if (!v11_missing_caption or newline_links.items.len == 64) return invalid;
                 try newline_links.append(a, try v11MissingNewlineLink(a, ns, source, at, iterator.cursor, node));
             }
@@ -2184,8 +2196,14 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
                         complete_missing_figures = false;
                     }
                     const line_start_at = if (std.mem.lastIndexOfScalar(u8, source[0..at], '\n')) |line| line + 1 else 0;
-                    if (line_start_at != at) return invalid;
-                    if (v11_missing_caption) proof.v11_trailing_clear = try v11MissingTrailingClear(a, source, proof.range)
+                    const prefix = source[line_start_at..at];
+                    if (prefix.len != 0) {
+                        if (!v11_missing_caption or !std.mem.startsWith(u8, prefix, "* ") or
+                            !std.mem.endsWith(u8, prefix, ": ") or prefix.len <= 4 or
+                            std.mem.indexOfAny(u8, prefix[2 .. prefix.len - 2], "[]{}<>|*#:;&'=\r\t") != null) return invalid;
+                        const eol = std.mem.indexOfScalarPos(u8, source, end, '\n') orelse source.len;
+                        if (end != eol) return invalid;
+                    } else if (v11_missing_caption) proof.v11_trailing_clear = try v11MissingTrailingClear(a, source, proof.range)
                     else try figureStyleLineBody(a, source, proof.range, false);
                     count.* += 1;
                     selected_ready = ready_caption;
@@ -3161,7 +3179,7 @@ fn figureStyleSourceProofsRootIn(a: A, ns: *const namespaces.Registry, source: [
         var caption_at: usize = 0;
         while (syntax.delimiter(node.text, "|", caption_at)) |separator| caption_at = separator + 1;
         if (caption_at == 0 or std.mem.trim(u8, node.text[caption_at..], " \t\r\n").len == 0 or
-            std.mem.indexOfAny(u8, node.text, "{}<>\r\n") != null or
+            (std.mem.indexOfAny(u8, node.text, "{}<>\r\n") != null and !(paired and softThumbnailWrap(node.text))) or
             (std.mem.indexOf(u8, node.text, "[[") != null and (!paired or !pairedSupersededCaption(node.text, caption_at)))) return invalid;
         for (proofs[0..proof_index]) |old| {
             if (equal(old.canonical_file, canonical)) return invalid;
@@ -3186,6 +3204,10 @@ fn figureStyleSourceProofsRootIn(a: A, ns: *const namespaces.Registry, source: [
         if (source[at] == '<') {
             const tag = syntax.tagAt(source, at) orelse return invalid;
             if (!(paired and sourceNavHead(tag))) try figureStyleLiteralAttributes(a, tag);
+            if (paired and equal(source[at..tag.end], "<ref>") and std.mem.startsWith(u8, source[tag.end..], "[https://")) {
+                at = try v11MissingReferenceSourceEnd(a, ns, source, at);
+                continue;
+            }
             if (tag.is("nowiki")) {
                 if (tag.closing or tag.attrs.len != 0) return invalid;
                 if (tag.self_closing) { at = tag.end; continue; }
@@ -39433,4 +39455,24 @@ test "unclosed sister box needs a matching observed parent at the end of the pag
     try std.testing.expect(proof.sister_parent and !proof.complete_missing_figure_source);
     for ([_][]const u8{ root ++ frame ++ "</div>", root ++ box ++ frame ++ "</div><p>extra</p></div>" }) |bad|
         try std.testing.expectError(invalid, figureStyleOperationProofsWithObservedOwner(a, &ns, source, &ranges, bad, try CenteredMissingCellTesting.nodes(a, &ns, bad)));
+}
+
+test "missing thumbnail after a plain list label preserves one caption break and excludes nested file producers" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, namespaces.english_test_fixture);
+    defer ns.deinit();
+    const prefix = "* Sound: ";
+    const token = "[[File:Absent.png|thumb|\nName]]";
+    const source = prefix ++ token ++ "\n<ref>[https://example.org/ Title] (2015)</ref>";
+    const ranges = [_]FigureStyleRange{.{ .start = prefix.len, .end = prefix.len + token.len, .media_kind = .missing }};
+    const proof = (try figureStyleFlowSourceProofsIn(a, &ns, source, &ranges, false, true))[0];
+    try std.testing.expectEqualStrings("Name", source[proof.caption_start..proof.options_end]);
+    for ([_][]const u8{
+        "* [[X]]: " ++ token,
+        prefix ++ token ++ " more",
+        prefix ++ token ++ "\n<ref>[https://example.org/ Title] [[File:Extra.png]]</ref>",
+        prefix ++ "[[File:Absent.png|thumb|\nNa\ne]]",
+    }) |bad| try std.testing.expectError(invalid, figureStyleFlowSourceProofsIn(a, &ns, bad, &ranges, false, true));
 }

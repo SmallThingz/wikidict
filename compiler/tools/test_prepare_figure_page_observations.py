@@ -100,6 +100,23 @@ class SourceLinkBoundaryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate(ops, source, page, caption_bare_br=True)
 
+    def test_soft_wrap_inside_thumbnail_caption(self):
+        validate = observed.validate_ready_figure_style_token
+        validate(b"[[File:x.jpg|thumb|word \nlabel]]")
+        for token in (b"[[File:x \n.jpg|thumb|word]]", b"[[File:x.jpg|thumb|word \n\nlabel]]",
+                      b"[[File:x.jpg|thumb|word \nlabel|other]]", b"[[File:x.jpg|thumb|word \n<b>label</b>]]"):
+            with self.assertRaises(ValueError):
+                validate(token)
+
+    def test_single_newline_before_thumbnail_caption(self):
+        validate = observed.validate_missing_figure_style_token
+        validate(b'[[File:x.jpg|thumb|\ncaption]]')
+        for token in (b'[[File:x\n.jpg|thumb|caption]]', b'[[File:x.jpg|thumb|\n\ncaption]]',
+                      b'[[File:x.jpg|thumb|\n]]', b'[[File:x.jpg|thumb|\ncaption|other]]',
+                      b'[[File:x.jpg|thumb|\n<span>caption</span>]]'):
+            with self.assertRaises(ValueError):
+                validate(token)
+
     def test_v11_small_caption_suffix(self):
         validate = observed.validate_missing_figure_style_token
         prefix = b'[[File:x.jpg|thumb|caption '

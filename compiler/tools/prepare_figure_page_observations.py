@@ -1277,6 +1277,9 @@ def validate_missing_figure_style_token(block, *, caption_bare_br=False):
         validate_missing_figure_style_token(block[:at] + b']]', caption_bare_br=True)
         block = block[:at] + inner + b']]'
     structural = block.replace(b'<br>', b'') if caption_bare_br else block
+    # One newline after the thumbnail option separates the caption, not two blocks.
+    if structural.count(b"\n") == 1 and structural.count(b"|") == 2 and b"|thumb|\n" in structural:
+        structural = structural.replace(b"|thumb|\n", b"|thumb|")
     if (not block.startswith(b'[[') or not block.endswith(b']]') or
             any(token in structural for token in (b'{', b'}', b'<', b'>', b'\n', b'\r'))):
         raise ValueError('Missing Figure styles require a complete ordinary token')
@@ -1357,6 +1360,9 @@ def validate_authored_style_operations(value, source, page, sources, wiki):
 def validate_ready_figure_style_token(block):
     # Packaging closes the source interval and a finite markup vocabulary.
     # Native Book still proves File identity, caption emission and correspondence.
+    if (block.count(b"\n") == 1 and block.count(b"|") == 2 and b"|thumb|" in block and
+            b" \n" in block.split(b"|thumb|", 1)[1] and not any(c in block[2:-2] for c in b"[]{}<>")):
+        block = block.replace(b" \n", b"  ")
     if (source_link_end(block, 0) != len(block) or
             any(token in block for token in (b'{{', b'}}', b'\n', b'\r', b'\0'))):
         raise ValueError('Figure styles require one complete ordinary File operation')
