@@ -5522,7 +5522,7 @@ fn observedFigureFrameCaptionGeometryWithWitness(a: std.mem.Allocator, context: 
 {
     observedReadySubject(witness, context.frame);
     if (!figureObservedContextValid(context) or (context.nodes[context.caption].has_text != true and
-        !observedMissingCaptionFontLeaf(context) and !observedMissingCaptionEmpty(context)))
+        !observedMissingCaptionFontLeaf(context) and !observedMissingCaptionLinkLeaf(context) and !observedMissingCaptionEmpty(context)))
         return observedReadyNull(ObservedFigureFrameCaptionGeometry, witness, "observed_ready.observedFigureFrameCaptionGeometry.1");
     const frame = observedFigureComputedNode(computed, context.frame) orelse return observedReadyNull(ObservedFigureFrameCaptionGeometry, witness, "observed_ready.observedFigureFrameCaptionGeometry.2");
     const caption = observedFigureComputedNode(computed, context.caption) orelse return observedReadyNull(ObservedFigureFrameCaptionGeometry, witness, "observed_ready.observedFigureFrameCaptionGeometry.3");
@@ -12229,6 +12229,21 @@ fn observedFigureMissingState(a: std.mem.Allocator, context: FigureObservedConte
     var operation = ObservedFigureOperation.init(a, context);
     defer operation.deinit();
     return observedFigureMissingStatePrepared(a, &operation, viewport_width, width, witness);
+}
+
+// A link-only caption has no direct text. Preserve that fact for CSS queries.
+fn observedMissingCaptionLinkLeaf(context: FigureObservedContext) bool {
+    if (context.media_kind != .missing or context.nodes[context.caption].has_text != false or
+        context.nodes[context.caption].empty != false) return false;
+    var link: ?u32 = null;
+    for (context.nodes[context.caption + 1..], context.caption + 1..) |node, index| {
+        if (node.parent == context.caption) {
+            if (link != null or !std.ascii.eqlIgnoreCase(node.tag, "a") or
+                !observedMissingCaptionKindValid(context, @intCast(index))) return false;
+            link = @intCast(index);
+        } else if (link != null and node.parent == link) return false;
+    }
+    return link != null;
 }
 
 fn observedMissingCaptionEmpty(context: FigureObservedContext) bool {
