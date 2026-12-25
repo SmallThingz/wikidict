@@ -431,6 +431,11 @@ fn confirmedRevisionText(page: *const PageView, rev: []const u8, tag: []const u8
         reported: u64, length: usize, revision_hash: u160, text_hash: []const u8,
     };
     const receipts = [_]Receipt{
+        // ja.wiktionary.org/w/api.php?action=query&prop=revisions&revids=14529
+        // Both the API and XML serve 36522 identical bytes but report 36519.
+        .{ .ns = "2", .id = "3769", .revision = "14529", .reported = 36519, .length = 36522,
+            .revision_hash = 0x919f26e06bf5eeab6e1568f9f010729809a5fb32,
+            .text_hash = "4e210487b633573dd8fb96780d13c5bf410efbcfcb2dacacd7013af95ab6c635" },
         // cy.wiktionary.org/w/api.php?action=query&prop=revisions&revids=1257
         .{ .ns = "10", .id = "576", .revision = "1257", .reported = 130037, .length = 129918,
             .revision_hash = 0x06b2d6efb254fd692877afb68430b6e24e77945a,
