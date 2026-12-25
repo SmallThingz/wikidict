@@ -554,6 +554,10 @@ fn confirmedRevisionText(page: *const PageView, rev: []const u8, tag: []const u8
         .{ .ns = "10", .id = "4201", .revision = "8294", .reported = 89, .length = 95,
             .revision_hash = 0xfd80f77aceeebcf77d27b0a016aeef606a36a981,
             .text_hash = "108e356b53788b287d05774eda5c6cd85c31344dbb29096e79fad9042e66f225" },
+        // ko.wiktionary.org/w/api.php?action=query&prop=revisions&revids=3687
+        .{ .ns = "3", .id = "667", .revision = "3687", .reported = 422, .length = 420,
+            .revision_hash = 0x71e8269022bbcbbd2365130cf4280fa93eefaa3e,
+            .text_hash = "c8ee9e7d26c2685507b59dc8807b290b1a9420a2dd0dc3008d05b8c9500bdc8e" },
         // lt.wiktionary.org/w/api.php?action=query&prop=revisions&revids=2505
         .{ .ns = "10", .id = "598", .revision = "2505", .reported = 1697, .length = 1677,
             .revision_hash = 0x0e484a8aaf6b96853b693b10cb94b1f376c717f8,
