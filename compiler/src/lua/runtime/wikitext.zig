@@ -5121,13 +5121,16 @@ pub const Expander = struct {
         if (deeper) {
             const registry = self.runtime.namespace_catalog.?;
             // The reviewed Indonesian production configuration caps pages mode
-            // at one. A hidden root renders its immediate children at depth 0.
-            const capped_hidden_pages = hide_root and
+            // at one. For the visible root, the 0/14 depth-three call on lela
+            // also yields exactly the depth-one tree, including collapsed children.
+            const visible_pages = std.mem.eql(u8, depth, "3") and namespace_ids.len == 2 and
+                namespace_ids[0] == 0 and namespace_ids[1] == 14 and mode_arg == null and type_arg == null;
+            const capped_pages = (hide_root or visible_pages) and
                 std.mem.eql(u8, registry.wiki, "idwiktionary") and
                 std.mem.eql(u8, registry.dump_date, "20261001") and
                 std.mem.eql(u8, registry.content_language, "id") and
                 std.mem.eql(u8, &std.fmt.bytesToHex(registry.source_sha256, .lower), "cffb635401039a36753b9e11d7c101631f238460578c5d6ca6bcabda8c54e082");
-            if (!capped_hidden_pages) {
+            if (!capped_pages) {
                 if (!complete_leaf) return error.UnsupportedCategoryTreeOptions;
                 for (members) |title| if (namespace_lib.ofTitle(self.runtime, title).id == 14)
                     return error.UnsupportedCategoryTreeOptions;
@@ -8331,7 +8334,10 @@ test "CategoryTree hidden root retains only its filtered children" {
     registry.dump_date = "20261002";
     try std.testing.expectError(error.UnsupportedCategoryTreeOptions, expander.expandFragment("Page", deeper, 0));
     registry.dump_date = "20261001";
-    try std.testing.expectError(error.UnsupportedCategoryTreeOptions, expander.expandFragment("Page", "{{#categorytree:Probe|depth=3|namespaces=0 14|hideroot=off}}", 0));
+    try std.testing.expectEqualStrings(shown, try expander.expandFragment("Page", "{{#categorytree:Probe|depth=3|namespaces=0 14|hideroot=off|showcount=on}}", 0));
+    const default_root = try expander.expandFragment("Page", "{{#categorytree:Probe|depth=1|namespaces=0 14}}", 0);
+    try std.testing.expectEqualStrings(default_root, try expander.expandFragment("Page", "{{#categorytree:Probe|depth=3|namespaces=0 14}}", 0));
+    try std.testing.expectError(error.UnsupportedCategoryTreeOptions, expander.expandFragment("Page", "{{#categorytree:Probe|depth=4|namespaces=0 14}}", 0));
     try std.testing.expectError(error.UnsupportedCategoryTreeOptions, expander.expandFragment("Page", "{{#categorytree:Probe|depth=0|namespaces=0 14|hideroot=on}}", 0));
     try std.testing.expectError(error.UnsupportedCategoryTreeOptions, expander.expandFragment("Page", "{{#categorytree:Probe|depth=1|namespaces=0 14|hideroot=bogus}}", 0));
     try std.testing.expectError(error.UnsupportedCategoryTreeOptions, expander.expandFragment("Page", "{{#categorytree:Probe|mode=parents|depth=1|hideroot=on}}", 0));
