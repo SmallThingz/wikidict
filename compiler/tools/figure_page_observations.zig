@@ -2726,7 +2726,7 @@ const Occurrence = struct {
     right_anchor_width: ?u32 = null,
     measured_left_anchor_width: ?u32 = null,
     centered_default_size: bool = false,
-    right_default_size: bool = false,
+    upright_side: ?UprightSide = null,
     missing_content: ?ObservedMissing = null,
     yi_missing_style: bool = false,
     static_poster: ?encoder.presentation_types.StaticPoster = null,
@@ -7246,7 +7246,8 @@ pub const Book = struct {
                     };
                     break :proof .{ .width = image.width, .height = image.height };
                 } else null;
-                if (image.right_default_size and image.width > occurrence.original_width and svg_upright_fit == null) return invalid;
+                if (image.upright_side == .left and !std.mem.startsWith(u8, options, "thumb|left|upright|")) return invalid;
+                if (image.upright_side != null and image.width > occurrence.original_width and svg_upright_fit == null) return invalid;
                 if (measured_anchor and !yi_missing and (!image.measured_left_anchor or image.width != observed_file_width)) return invalid;
                 const svg_language: ?SvgLanguageEvidence = if (occurrence.svg_language orelse occurrence.resolved_svg_language) |language| proof: {
                     // Actual raster and language-key evidence was checked in the
@@ -7279,7 +7280,7 @@ pub const Book = struct {
                     .centered_width = if (image.centered) image.width else null,
                     .right_anchor_width = if (image.right_anchor) image.width else null,
                     .measured_left_anchor_width = if (image.measured_left_anchor) image.width else null,
-                    .centered_default_size = image.centered_default_size, .right_default_size = image.right_default_size,
+                    .centered_default_size = image.centered_default_size, .upright_side = image.upright_side,
                     .missing_content = image.missing_content, .yi_missing_style = yi_style_page, .static_poster = poster };
             }
             out.* = .{ .namespace_id = page.namespace_id, .page_id = page.page_id, .revision_id = page.revision_id, .title = page.title,
@@ -7649,13 +7650,13 @@ pub const Book = struct {
             const selected = try a.alloc(SelectedOccurrence, page.occurrences.len);
             for (page.occurrences, selected) |*occurrence, *slot| {
                 slot.* = .{ .source = occurrence, .stage_options = try compiler.figureObservationStageOptionsAlloc(a, occurrence.original_options, context) };
-                const right_default_source = occurrence.right_default_size and
-                    rightUprightDefaultOptions(context.image_options.?, occurrence.original_options) and
-                    rightUprightDefaultOptions(context.image_options.?, slot.stage_options);
-                if (occurrence.right_default_size and !right_default_source) return null;
+                if (occurrence.upright_side) |side| {
+                    if (!alignedUprightDefaultOptions(context.image_options.?, occurrence.original_options, side) or
+                        !alignedUprightDefaultOptions(context.image_options.?, slot.stage_options, side)) return null;
+                }
                 slot.svg_upright_fit = occurrence.svg_upright_fit != null and
                     ((bareUprightThumbnailOptions(context.image_options.?, occurrence.original_options) and
-                    bareUprightThumbnailOptions(context.image_options.?, slot.stage_options)) or right_default_source);
+                    bareUprightThumbnailOptions(context.image_options.?, slot.stage_options)) or occurrence.upright_side != null);
                 if (occurrence.svg_language) |proof| {
                     if (!svgLanguageThumbnailOptionsWithWidth(context.image_options.?, occurrence.original_options,
                             if (proof.authored) proof.language else null, proof.authored_width) or
@@ -7734,7 +7735,7 @@ fn bareUprightThumbnailOptions(registry: *const namespaces.image_options.Registr
 // Stage only the exact observed right/default/upright shape at intake. The
 // actual captured option registry proves both original and prepared source;
 // no CSS factor, default width calculation or right-class authority is used.
-fn rightUprightDefaultOptions(registry: *const namespaces.image_options.Registry, options: []const u8) bool {
+fn alignedUprightDefaultOptions(registry: *const namespaces.image_options.Registry, options: []const u8, side: UprightSide) bool {
     var parts: [5][]const u8 = undefined;
     var count: usize = 0;
     var at: usize = 0;
@@ -7752,16 +7753,16 @@ fn rightUprightDefaultOptions(registry: *const namespaces.image_options.Registry
         if (caption.len == 0 or registry.match(caption, .image) != null) return false;
     }
     if (count == 5 and std.mem.indexOfAny(u8, parts[3], "={}<>\r\n") != null) return false;
-    var thumbnail = false; var right = false; var upright = false;
+    var thumbnail = false; var aligned = false; var upright = false;
     for (parts[0..3]) |part| {
         const option = registry.match(part, .image) orelse return false;
         if (option.value != null) return false;
         if (equal(option.id, "img_thumbnail")) { if (thumbnail) return false; thumbnail = true; }
-        else if (equal(option.id, "img_right")) { if (right) return false; right = true; }
+        else if (equal(option.id, if (side == .right) "img_right" else "img_left")) { if (aligned) return false; aligned = true; }
         else if (equal(option.id, "img_upright")) { if (upright) return false; upright = true; }
         else return false;
     }
-    return thumbnail and right and upright;
+    return thumbnail and aligned and upright;
 }
 // The actual selected raster supplies the width. Verify its positive logical
 // height with the same half-up aspect fit, without granting any other width.
@@ -9771,7 +9772,8 @@ const ObservedMissing = struct {
     centered: bool = false,
     left: bool = false,
 };
-const ObservedImage = struct { width: u32, height: u32 = 0, svg_language: ?[]const u8 = null, element: ?Inventory = null, anchor: Inventory, centered: bool = false, centered_default_size: bool = false, right_anchor: bool = false, measured_left_anchor: bool = false, right_default_size: bool = false, missing_content: ?ObservedMissing = null, poster_label: ?[]const u8 = null };
+const UprightSide = enum { left, right };
+const ObservedImage = struct { width: u32, height: u32 = 0, svg_language: ?[]const u8 = null, element: ?Inventory = null, anchor: Inventory, centered: bool = false, centered_default_size: bool = false, right_anchor: bool = false, measured_left_anchor: bool = false, upright_side: ?UprightSide = null, missing_content: ?ObservedMissing = null, poster_label: ?[]const u8 = null };
 // Returned markup supplies occurrence facts, not computed CSS or image pixels.
 fn missingAnchorFile(a: A, ns: *const namespaces.Registry, anchor: Inventory) !?[]const u8 {
     if (!equal(anchor.get("class") orelse return null, "new")) return null;
@@ -10505,13 +10507,15 @@ fn observedImagesWithRegistry(a: A, ns: *const namespaces.Registry, html: []cons
                 const measured_left_anchor = measured_anchor and depth == 3 and
                     stack[0].tag.is("div") and equal(figure_classes, "mw-halign-left");
                 const height_right = occurrence.height and equal(figure_classes, "mw-halign-right");
-                const right_default_size = occurrence.width and !occurrence.height and !occurrence.anchor_attributes and
-                    occurrence.svg_language == null and occurrence.resolved_svg_language == null and
-                    equal(figure_classes, "mw-default-size mw-halign-right");
+                const upright_side: ?UprightSide = if (!occurrence.width or occurrence.height or occurrence.anchor_attributes or
+                    occurrence.svg_language != null or occurrence.resolved_svg_language != null) null
+                else if (equal(figure_classes, "mw-default-size mw-halign-right")) .right
+                else if (equal(figure_classes, "mw-default-size mw-halign-left")) .left
+                else null;
                 if (!equal(stack[depth - 2].attributes.get("typeof") orelse return invalid, "mw:File/Thumb") or
                     (!equal(figure_classes, "mw-default-size") and
                         !(explicit_centered and occurrence.anchor_attributes and !occurrence.width) and
-                        !(centered_default_size and occurrence.width) and !right_anchor and !measured_left_anchor and !height_right and !right_default_size and
+                        !(centered_default_size and occurrence.width) and !right_anchor and !measured_left_anchor and !height_right and upright_side == null and
                         !(explicit_svg_width and class_value == null)) or
                     !equal(anchor.get("class") orelse return invalid, "mw-file-description") or
                     try positiveAttribute(inv, "data-file-width") != occurrence.original_width or try positiveAttribute(inv, "data-file-height") != occurrence.original_height) return invalid;
@@ -10528,7 +10532,7 @@ fn observedImagesWithRegistry(a: A, ns: *const namespaces.Registry, html: []cons
                 }
                 const image_classes = inv.get("class") orelse return invalid;
                 if (!equal(image_classes, "mw-file-element") and !equal(image_classes, "mw-file-element mw-file-upright")) return invalid;
-                if ((centered_default_size or right_default_size) and (!equal(image_classes, "mw-file-element mw-file-upright") or inv.get("style") == null)) return invalid;
+                if ((centered_default_size or upright_side != null) and (!equal(image_classes, "mw-file-element mw-file-upright") or inv.get("style") == null)) return invalid;
                 for (inv.attributes) |attr| {
                     var known = false;
                     for ([_][]const u8{ "src", "decoding", "loading", "width", "height", "style", "class", "srcset", "data-file-width", "data-file-height", "alt", "title" }) |name|
@@ -10550,7 +10554,7 @@ fn observedImagesWithRegistry(a: A, ns: *const namespaces.Registry, html: []cons
                 const height = try positiveAttribute(inv, "height");
                 if ((right_anchor or measured_left_anchor) and !observedWidthDownfit(width, height, occurrence.original_width, occurrence.original_height)) return invalid;
                 if (occurrence.height and !observedHeightFit(width, height, occurrence.original_width, occurrence.original_height)) return invalid;
-                selected[index] = .{ .width = width, .height = height, .svg_language = occurrence.svg_language orelse occurrence.resolved_svg_language, .element = inv, .anchor = anchor, .centered = centered, .centered_default_size = centered_default_size, .right_anchor = right_anchor, .measured_left_anchor = measured_left_anchor, .right_default_size = right_default_size };
+                selected[index] = .{ .width = width, .height = height, .svg_language = occurrence.svg_language orelse occurrence.resolved_svg_language, .element = inv, .anchor = anchor, .centered = centered, .centered_default_size = centered_default_size, .right_anchor = right_anchor, .measured_left_anchor = measured_left_anchor, .upright_side = upright_side };
             };
         }
         if (!is_void) {
@@ -16861,27 +16865,30 @@ test "captured cediglia right default upright stages exact raster and requires o
     const source = @embedFile(F.prefix ++ "expanded.wikitext"); const raw = @embedFile(F.prefix ++ "raw.wikitext");
     try std.testing.expectEqualStrings(source, book.pages[0].source);
     const occurrence = book.pages[0].occurrences[0];
-    try std.testing.expect(occurrence.right_default_size and !occurrence.centered_default_size and occurrence.centered_width == null);
+    try std.testing.expect(occurrence.upright_side == .right and !occurrence.centered_default_size and occurrence.centered_width == null);
     try std.testing.expectEqual(@as(?u32, 190), occurrence.width);
     try std.testing.expect(occurrence.svg_upright_fit != null);
     try std.testing.expectEqualStrings("upright|right|thumb|La cediglia", occurrence.original_options);
     const context: compiler.Context = .{ .title = "cediglia", .namespace_catalog = &ns, .behavior_switches = &behavior, .image_options = &options };
     const selected = (try book.select(a, &ns, 0, 143745, 3991833, "cediglia", raw, source, defaults, 250, context)) orelse return error.TestUnexpectedResult;
     for ([_][]const u8{ occurrence.original_options, selected.occurrences[0].stage_options }) |source_options| {
-        try std.testing.expect(rightUprightDefaultOptions(&options, source_options));
+        try std.testing.expect(alignedUprightDefaultOptions(&options, source_options, .right));
         try std.testing.expectEqual(@as(?u32, 190), try SelectedPage.width(selected, a, occurrence.canonical_file, .thumbnail, source_options, 250));
         try std.testing.expectEqual(@as(?encoder.presentation_types.FigureSizingPolicy, .requested_fit),
             try SelectedPage.svgUprightFit(selected, a, occurrence.canonical_file, .thumbnail, source_options, 190, null));
         try std.testing.expect((try SelectedPage.svgUprightFit(selected, a, occurrence.canonical_file, .thumbnail, source_options, 191, null)) == null);
     }
-    try std.testing.expect(rightUprightDefaultOptions(&options, "right|upright|thumb|An [[article|illustration]] with prose| Caption"));
+    try std.testing.expect(alignedUprightDefaultOptions(&options, "thumb|left|upright|ba", .left));
+    try std.testing.expect(!alignedUprightDefaultOptions(&options, "thumb|right|upright|ba", .left));
+    try std.testing.expect(!alignedUprightDefaultOptions(&options, "thumb|left|upright=1|ba", .left));
+    try std.testing.expect(alignedUprightDefaultOptions(&options, "right|upright|thumb|An [[article|illustration]] with prose| Caption", .right));
     for ([_][]const u8{ "right|upright|thumb|left|Caption", "right|upright|thumb|190px|Caption",
         "right|upright|thumb||Caption", "right|upright|thumb|alt=hidden|Caption", "right|upright|thumb|A|B|C" }) |invalid_source|
-        try std.testing.expect(!rightUprightDefaultOptions(&options, invalid_source));
+        try std.testing.expect(!alignedUprightDefaultOptions(&options, invalid_source, .right));
     for ([_][]const u8{ "upright|left|thumb|Caption", "upright|thumb|Caption", "upright=1|right|thumb|Caption",
         "190px|right|thumb|Caption", "upright|right|right|Caption", "upright|right|thumb|left",
         "upright|right|thumb|Caption|left", "upright|right|unknown|Caption" }) |false_source|
-        try std.testing.expect(!rightUprightDefaultOptions(&options, false_source));
+        try std.testing.expect(!alignedUprightDefaultOptions(&options, false_source, .right));
     var changed = try PosterSvgConjunctionTesting.changedSource(a, page, "|right|", "|left |" );
     const changed_doc = try F.document(a, changed);
     var false_book = try Book.init(a, try PosterSvgConjunctionTesting.bytes(a, changed_doc), &ns, &files, defaults, 250); defer false_book.deinit();
