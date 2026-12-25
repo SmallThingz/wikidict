@@ -10848,7 +10848,7 @@ class WikibaseProviderGenerationTests(unittest.TestCase):
 
     def test_normal_new_build_requests_seal_and_provider_update_skips_native_preparation(self):
         class Boundary(Exception):pass
-        for mode in ('fresh','provider','unready'):
+        for mode in ('archive','fresh','provider','unready'):
             updating=mode=='provider'
             with self.subTest(mode=mode),tempfile.TemporaryDirectory() as tmp:
                 root=Path(tmp);work=root/'work';(work/'input').mkdir(parents=True)
@@ -10865,6 +10865,7 @@ class WikibaseProviderGenerationTests(unittest.TestCase):
                 with patch.object(b,'PROJECT',root),patch.object(b,'_PREPARED_SOURCE',threading.local()), \
                      patch.dict(sys.modules,extraction_cache=cache),patch.object(b,'expander_ready',return_value=updating), \
                      patch.object(b,'prepare_blob_tools',side_effect=prepare),patch.object(b,'bind_native_generation',side_effect=bind), \
+                     patch.object(b,'original_archive_record',return_value=({'version':b.FRESH_BZIP2_INPUT_VERSION,'source_directory':str(root)} if mode=='archive' else None)), \
                      patch.object(b,'inspect_page_index',side_effect=Boundary):
                     with self.assertRaises(Boundary):
                         b.build_sharded(dump,root/'staging',work,root/'registry','zig',1,
@@ -10874,6 +10875,11 @@ class WikibaseProviderGenerationTests(unittest.TestCase):
                             build_identity=self.changed(self.identity()),provider_update=proof)
                 if updating:
                     self.assertEqual(['update','bind'],[entry[0] for entry in calls]);self.assertTrue(calls[-1][1])
+                elif mode=='archive':
+                    self.assertEqual(['prepare'],[entry[0] for entry in calls])
+                    self.assertIn('--bzip2-source-directory',calls[0][1])
+                    self.assertNotIn('--seal-prepared-source',calls[0][1])
+                    self.assertNotIn('--extraction-cache-root',calls[0][1])
                 else:
                     self.assertEqual(['prepare','bind'],[entry[0] for entry in calls]);self.assertFalse(calls[-1][1])
                     self.assertEqual(1,calls[0][1].count('--seal-prepared-source'))

@@ -10405,6 +10405,7 @@ def build_sharded(dump, staging, workspace, registry, zig, workers, items, now_u
     if closed_whole is not None:
         worker_auxiliary_hashes=retained_roles._closed_whole_workspace_state['native_generation']['build_inputs']['auxiliary_snapshot_sha256']
     seal_for_provider_updates=(generation is None and getattr(_PREPARED_SOURCE,'request',None) is None
+                               and not is_fresh_archive(original_transport)
                                and WIKIBASE_PROVIDER_ROLES <= set(auxiliary_hashes or {}))
     if provider_update:
         if (initial_reference is not None or not seal_for_provider_updates or provider_update['root']!=str(expander_build/'.bundle-expander')
@@ -10445,7 +10446,7 @@ def build_sharded(dump, staging, workspace, registry, zig, workers, items, now_u
     if generation is None and not worker_ready:
         if expander_build.exists(): remove_artifact_tree(expander_build)
         staged=read_small_json((staged_input_root if staged_input_root is not None else workspace/'input')/'.complete.json')
-        extraction_cache=None if is_fresh_archive(original_archive_record(staged_input_root)) else edition_extraction_cache(workspace, extraction_cache_root)
+        extraction_cache=None if is_fresh_archive(original_transport) else edition_extraction_cache(workspace, extraction_cache_root)
         tools=prepare_blob_tools(workspace,zig,edition,date,build_identity,
                   expander_args=[str(dump),str(expander_build),
                      *(['--expander-only'] if retained_roles is not None else []),*archive_args,
