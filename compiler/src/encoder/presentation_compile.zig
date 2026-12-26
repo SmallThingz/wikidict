@@ -10032,7 +10032,7 @@ pub const Renderer = struct {
         while (syntax.delimiter(node.text, "|", last)) |separator| last = separator + 1;
         if (last == 0 or original_caption.ptr != node.text[last..].ptr or original_caption.len != node.text.len - last) {
             if (format != .thumbnail) return null;
-            const leading = leadingLinkedThumbnailCaption(node.text) orelse
+            const leading = if (starts(node.text, "thumb|\n")) missingThumbnailCaption(node.text, node.text["thumb|".len..]) else leadingLinkedThumbnailCaption(node.text) orelse
                 (if (original_token.ptr == selected.selected.ptr) leadingThumbnailCaption(node.text) else null) orelse return null;
             if (original_caption.ptr != leading.ptr or original_caption.len != leading.len) return null;
         }
@@ -12272,6 +12272,21 @@ pub const Renderer = struct {
     // classless UL/LI operation renders this complete authored item. This is
     // negative class custody, not a generic list or physical-parent grant.
     const OrdinaryBulletLink = struct { source: []const u8, line: []const u8, body: []const u8 };
+    // Permit just one newline inside the final File token, immediately
+    // after the thumbnail option. No second item or markup may follow it.
+    fn wrappedBulletThumbnail(line: []const u8) ?[]const u8 {
+        if (line.len > 8192 or !starts(line, "* ") or !std.mem.endsWith(u8, line, "]]")) return null;
+        const opening = std.mem.indexOf(u8, line, ": [[") orelse return null;
+        if (opening <= 2 or std.mem.indexOfAny(u8, line[2..opening], "[]{}<>|*#:;&'=\r\n\t") != null) return null;
+        const token = line[opening + 2 ..];
+        const option = "|thumb|\n";
+        const at = std.mem.indexOf(u8, token, option) orelse return null;
+        if (at <= 2 or std.mem.indexOfAny(u8, token[2..at], "[]{}<>|\r\n") != null or
+            std.mem.indexOfScalar(u8, token[2..at], ':') == null) return null;
+        const caption = token[at + option.len .. token.len - 2];
+        if (caption.len == 0 or std.mem.indexOfAny(u8, caption, "[]{}<>|\r\n") != null) return null;
+        return token;
+    }
     fn ordinaryBulletLinkState(self: *const Renderer, token: []const u8) bool {
         if (!self.figure_implicit_list_context or self.content_root != .parser_output or
             self.in_reference or self.in_template_literal_scope or self.pre_block or self.parsed_pre or
@@ -12288,7 +12303,7 @@ pub const Renderer = struct {
         const original_line = self.figureStyleOriginalSlice(selected, operation.line) orelse return false;
         const original_body = self.figureStyleOriginalSlice(selected, operation.body) orelse return false;
         const original_token = self.ordinaryLinkOriginal(selected, token) orelse return false;
-        if (original_line.len == 0 or original_line[0] != '*' or std.mem.indexOfAny(u8, original_line, "\r\n") != null or
+        if (original_line.len == 0 or original_line[0] != '*' or (std.mem.indexOfAny(u8, original_line, "\r\n") != null and !inlineOverlaySameSourceSlice(wrappedBulletThumbnail(original_line) orelse return false, original_token.bytes)) or
             !wikiClassContains(original_body, original_token.bytes)) return false;
         const parsed_body = wikiListLineBody(original_line[1..]);
         if (parsed_body.ptr != original_body.ptr or parsed_body.len != original_body.len) return false;
@@ -20655,6 +20670,16 @@ pub const Renderer = struct {
         const callback = source.resolve_height_occurrence_fn orelse return null;
         return callback(source.ctx, self.a, ns.wiki, self.context.title, file, format_value, options, height);
     }
+    // A single break immediately after the thumbnail delimiter belongs to
+    // the option syntax. Keep the visible text borrowed from that option.
+    fn missingThumbnailCaption(options: []const u8, caption: []const u8) []const u8 {
+        const prefix = "thumb|";
+        if (!starts(options, prefix ++ "\n") or caption.len <= 1 or
+            caption.ptr != options[prefix.len..].ptr or caption.len != options.len - prefix.len or
+            std.mem.indexOfAny(u8, caption[1..], "[]{}<>|\r\n") != null) return caption;
+        return caption[1..];
+    }
+
     fn figureChoice(self: *Renderer, raw: []const u8, file: []const u8, style: Style) Error!?FigureChoice {
         // A blank File title cannot own a figure, even with thumb/frame
         // options. Keep its authored label on the existing caption path.
@@ -20762,7 +20787,7 @@ pub const Renderer = struct {
                     (missing.data_width != missing_width and !observed_label_width) or
                     missing.label.len == 0 or !safeUrl(missing.href) or unresolvedExternalActionTarget(missing.href)) return self.figureUnavailable();
                 return .{ .file = file, .content = .{ .missing = missing }, .format = chosen,
-                    .horizontal = horizontal, .caption = caption, .default_size = image.width_px == null, .stage_options = raw };
+                    .horizontal = horizontal, .caption = missingThumbnailCaption(raw, caption), .default_size = image.width_px == null, .stage_options = raw };
             }
         };
         if (authenticated_missing) {
@@ -40697,8 +40722,10 @@ pub const Renderer = struct {
             inherited.self_link_target != null or inherited.code or inherited.preserve_whitespace or inherited.missing_nonaction or
             !self.interruptedBodyTargetDomain() or self.inline_image_attribute or self.figure_caption_depth != 0 or
             tracked.unknown or !noLiParentSourceRange(tracked, raw) or raw.len <= 8 or raw.len > 263 or
-            !starts(raw, "[[[[") or !std.mem.endsWith(u8, raw, "]]]]")) return false;
-        const target = raw[4 .. raw.len - 4];
+            !std.mem.endsWith(u8, raw, "]]]]")) return false;
+        const offset: usize = if (starts(raw, "[[[[")) 4 else if (starts(raw, "[[ [[") and std.mem.eql(u8, ns.wiki, "knwiktionary")) 5 else return false;
+        if (raw.len <= offset + 4) return false;
+        const target = raw[offset .. raw.len - 4];
         if (std.mem.eql(u8, ns.wiki, "nnwiktionary") and inherited.bold) {
             for (target) |byte| if (!std.ascii.isLower(byte)) return false;
             return true;
@@ -51273,7 +51300,7 @@ pub const Renderer = struct {
                     const previous_static_list = self.static_list_item;
                     defer self.static_list_item = previous_static_list;
                     const previous_bullet_link = self.ordinary_bullet_link;
-                    const bullet_link: OrdinaryBulletLink = .{ .source = input, .line = physical_line, .body = body };
+                    const bullet_link: OrdinaryBulletLink = .{ .source = input, .line = if (wrappedBulletThumbnail(list_line) != null) list_line else physical_line, .body = body };
                     const previous_example = self.static_example_line;
                     self.static_example_line = null;
                     defer self.static_example_line = previous_example;
@@ -51296,7 +51323,7 @@ pub const Renderer = struct {
                     // do not issue the normal classless wrapper operation.
                     self.ordinary_bullet_link = if (!anchored_inline and !link_label_scope and kind == .list_item and
                         std.mem.eql(u8, path, "*") and number.len == 0 and list_prefix.body_start == 1 and
-                        list_line.ptr == physical_line.ptr and list_line.len == physical_line.len and
+                        list_line.ptr == physical_line.ptr and (list_line.len == physical_line.len or wrappedBulletThumbnail(list_line) != null) and
                         (start == 0 or input[start - 1] == '\n')) &bullet_link else null;
                     defer self.ordinary_bullet_link = previous_bullet_link;
                     const previous_box_bullet = self.box_bullet_line;
@@ -151413,6 +151440,18 @@ test "Kannada plural preserves literal brackets and only the inner dictionary ac
     }
     try std.testing.expectEqual(@as(usize, 1), actions);
     try std.testing.expectEqual(@as(usize, 2), delimiters);
+    var spaced: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &registry } };
+    const separated = try spaced.parseSpans("[[ [[ಥಟ್ಟು]]]] ''ಪದದ ಬಹುವಚನ ರೂಪ''", .{});
+    try std.testing.expectEqualStrings("[[ ಥಟ್ಟು]] ಪದದ ಬಹುವಚನ ರೂಪ", try flattened(a, separated));
+    var links: usize = 0;
+    for (separated) |span| {
+        if (span.kind == .link) {
+            try std.testing.expectEqualStrings("ಥಟ್ಟು", span.target);
+            try std.testing.expectEqualStrings(span.target, span.text);
+            links += 1;
+        } else try std.testing.expect(span.target.len == 0);
+    }
+    try std.testing.expectEqual(@as(usize, 1), links);
 }
 
 test "linked thumbnail prefix retains only the exact borrowed caption and explicit right width" {
@@ -151426,4 +151465,28 @@ test "linked thumbnail prefix retains only the exact borrowed caption and explic
         "[[File:x]]|thumb|right|250px", "[[a]]|thumb|right|px", "[[a]]|thumb|right|250px|other",
         "[[a]]|thumb|left|250px", "[[a]]|thumb|right|250px|thumb|right|200px",
     }) |bad| try std.testing.expect(leadingLinkedThumbnailCaption(bad) == null);
+}
+
+test "wrapped bullet thumbnail requires the last token and one caption break" {
+    const token = "[[Fail:Example.jpg|thumb|\nCaption.]]";
+    try std.testing.expectEqualStrings(token, Renderer.wrappedBulletThumbnail("* Label: " ++ token).?);
+    for ([_][]const u8{
+        "* Label: " ++ token ++ " trailing",
+        "* Label: [[File:X|thumb|\n]]",
+        "* Label: [[File:X|thumb|\nA\nB]]",
+        "* Label: [[File:X|thumb|\nA]] [[File:Y]]",
+        "* Label: [[File:X|thumb|\nA|B]]",
+    }) |line| try std.testing.expect(Renderer.wrappedBulletThumbnail(line) == null);
+}
+
+test "missing thumbnail drops only a single borrowed leading break" {
+    const options = "thumb|\nName";
+    const label = Renderer.missingThumbnailCaption(options, options[6..]);
+    try std.testing.expectEqualStrings("Name", label);
+    try std.testing.expect(label.ptr == options[7..].ptr);
+    for ([_][]const u8{ "thumb|\n", "thumb|\nA\nB", "thumb|\nA|B", "thumb|\n[[A]]" }) |input|
+        try std.testing.expectEqualStrings(input[6..], Renderer.missingThumbnailCaption(input, input[6..]));
+    const copy = try std.testing.allocator.dupe(u8, options[6..]);
+    defer std.testing.allocator.free(copy);
+    try std.testing.expectEqualStrings(copy, Renderer.missingThumbnailCaption(options, copy));
 }
