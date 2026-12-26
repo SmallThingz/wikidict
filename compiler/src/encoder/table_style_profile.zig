@@ -2144,9 +2144,9 @@ pub const BoundedTextClassScope = struct {
     closed_row_colors: ?ClosedRowColorProof = null,
     closed_missing_figures: ?ClosedMissingFigureProof = null,
     empty_missing_figure_captions: ?EmptyMissingFigureCaptionProof = null,
-    // Only the selected paired page can issue a complete leading File
+    // A selected page can issue a complete leading File
     // interval. The renderer must still match its token and exact options.
-    paired_leading_thumbnail: ?[]const u8 = null,
+    observed_leading_thumbnail: ?[]const u8 = null,
     closed_ready_figures: ?ClosedReadyFigureProof = null,
     source_div_parent_tags: []const SourceDivParentTagProof = &.{},
     source_div_parent_tags_source: ?[]const u8 = null,

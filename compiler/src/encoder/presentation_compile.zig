@@ -48716,6 +48716,14 @@ pub const Renderer = struct {
         const row_color_observed = if (self.rowColorSourceProof() != null)
             (if (self.inline_missing orelse self.body_missing) |tracked| self.pageStyleCopiedAnchor(tracked, original) != null else false)
         else false;
+        // Escaping an unmatched extension can copy the leading File. Keep
+        // its original position only for the selected, unchanged prefix.
+        const figure_source_observed = if (self.figure_class_source_binding) |binding| prefix: {
+            const token = binding.scope.observed_leading_thumbnail orelse break :prefix false;
+            break :prefix binding.page_start == 0 and start == 0 and original.ptr == binding.owner.bytes.ptr and
+                token.len != 0 and original.len >= token.len and token.ptr == binding.projection.original.bytes.ptr and
+                binding.originalRange(original[0..token.len]) == 0;
+        } else false;
         // A selected Table constructor also copies its cell text before parsing
         // actions. Retain that exact source interval without requiring a heading
         // or row-color observer; the live binding still proves every byte.
@@ -48735,7 +48743,7 @@ pub const Renderer = struct {
             break :boundary false;
         };
         if ((self.heading_source == null and !image_map_observed and !row_color_observed and !table_source_observed and
-            !local_target_source_observed and !nah_child_boundary) or original.len == 0) return;
+            !local_target_source_observed and !figure_source_observed and !nah_child_boundary) or original.len == 0) return;
         return self.registerSourceCopyExtent(copies, start, original);
     }
 
@@ -151509,4 +151517,29 @@ test "missing thumbnail drops only a single borrowed leading break" {
     const copy = try std.testing.allocator.dupe(u8, options[6..]);
     defer std.testing.allocator.free(copy);
     try std.testing.expectEqualStrings(copy, Renderer.missingThumbnailCaption(options, copy));
+}
+
+test "observed leading thumbnail survives a later unclosed reference only at its original offset" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const token = "[[File:Absent.jpg|thumb|right|alt=Nti|Nti]]";
+    const source = token ++ "\ntext\n<ref>open";
+    const tracked = MissingText.untracked(source);
+    const projection: SourceElementProjection = .{ .original = tracked, .prepared = source,
+        .copies = &.{.{ .original_start = 0, .prepared_start = 0, .len = source.len }} };
+    var scope: table_style_profile.BoundedTextClassScope = .{ .root_tag = "div", .root_classes = "mw-parser-output",
+        .subtree_classes = "", .observed_leading_thumbnail = source[0..token.len] };
+    const binding: SourceElementBinding = .{ .scope = &scope, .projection = &projection, .owner = tracked, .page_start = 0 };
+    var renderer: Renderer = .{ .a = a, .context = .{}, .figure_class_source_binding = binding, .source_element_binding = binding };
+    const prepared = try renderer.prepareUnmatchedOpaqueWithMissing(tracked);
+    try std.testing.expectEqualStrings(token ++ "\ntext\n&lt;ref>open", prepared.bytes);
+    const selected: Renderer.FigureClassSourceDomain = .{ .scope = &scope, .selected = source };
+    const original = renderer.figureStyleOriginalSlice(selected, prepared.bytes[0..token.len]) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(original.ptr == source.ptr);
+    try std.testing.expect(renderer.figureStyleOriginalSlice(selected, try a.dupe(u8, original)) == null);
+    try std.testing.expect(renderer.figureStyleOriginalSlice(selected, prepared.bytes) == null);
+    scope.observed_leading_thumbnail = try a.dupe(u8, token);
+    const other = try renderer.prepareUnmatchedOpaqueWithMissing(tracked);
+    try std.testing.expect(renderer.figureStyleOriginalSlice(selected, other.bytes[0..token.len]) == null);
 }

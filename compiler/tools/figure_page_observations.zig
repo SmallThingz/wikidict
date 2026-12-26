@@ -7894,7 +7894,14 @@ pub const Book = struct {
                 scope.page_source_image, selected_figures, context);
             if (selected_figures.len >= 2 and selected_figures[0].proof.leading_caption_end != null and
                 selected_figures[0].proof.range.start == 0 and selected_figures[0].proof.range.media_kind == .image)
-                scope.paired_leading_thumbnail = expanded[0..selected_figures[0].proof.range.end];
+                scope.observed_leading_thumbnail = expanded[0..selected_figures[0].proof.range.end];
+            if (selected_figures.len == 1) {
+                const first = selected_figures[0].proof;
+                if (first.range.start == 0 and first.range.media_kind == .missing and
+                    first.range.end < expanded.len and expanded[first.range.end] == '\n' and
+                    compiler.rightMissingThumbnailAlt(expanded[first.options_start..first.options_end]) != null)
+                    scope.observed_leading_thumbnail = expanded[0..first.range.end];
+            }
             var empty_captions: std.ArrayList(profile.EmptyMissingCaptionOperation) = .empty;
             for (selected_figures) |figure| if (figure.proof.empty_caption and figure.proof.range.media_kind == .missing)
                 try empty_captions.append(a, .{ .start = figure.proof.range.start, .end = figure.proof.range.end });
