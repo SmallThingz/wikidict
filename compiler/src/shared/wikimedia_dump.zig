@@ -441,15 +441,6 @@ fn confirmedRevisionText(page: *const PageView, rev: []const u8, tag: []const u8
         .{ .ns = "2", .id = "55284", .revision = "294480", .reported = 25517, .length = 25513,
             .revision_hash = 0xf2580802c12e1a5510748a3086e37cad3e1a3186,
             .text_hash = "b96260c9aaf63583790ea5cffd34d7d590bd11ada56fd2e24f3241206bf44d81" },
-        .{ .ns = "1", .id = "84512", .revision = "477459", .reported = 34, .length = 35,
-            .revision_hash = 0x4a19cc14494d889fe4c6ac4c59db92e320ee61df,
-            .text_hash = "2c5ae31042a5f453d524929023437b36490172e7ce470005443c762f6103d825" },
-        .{ .ns = "1", .id = "94256", .revision = "489692", .reported = 25, .length = 26,
-            .revision_hash = 0xaf4038a2abe4d2e35ab060af755ebb63258a5398,
-            .text_hash = "26feaa6f20354edb2b8c097a644141b2dccadfb088c7f62487e3d93a7421b6d3" },
-        .{ .ns = "1", .id = "53736", .revision = "511304", .reported = 33, .length = 34,
-            .revision_hash = 0x4a5734393fbf5b15215528b675601f86b723fabf,
-            .text_hash = "869dbcfbb63c33d10bc1ab885f0fc6d9d4bfbde625b75808737273ee29d36b59" },
         .{ .ns = "13", .id = "218487", .revision = "735370", .reported = 4043, .length = 4042,
             .revision_hash = 0xf8549e02dabfe3e23c006c2bfc6399c38462a479,
             .text_hash = "b70670190227ecbc23f733f9bef150cbb22403f19270fed1947460b0a51c1848" },
@@ -676,7 +667,21 @@ fn confirmedRevisionText(page: *const PageView, rev: []const u8, tag: []const u8
     const target = line[prefix.len .. line.len - 2];
     if (std.mem.eql(u8, ns, "0")) {
         if (!std.mem.eql(u8, redirect, target) or std.mem.indexOfAny(u8, target, "[]|#<>") != null) return false;
-    } else if (!std.mem.eql(u8, ns, "8") or !std.mem.startsWith(u8, target, "Template:")) return false;
+    } else if (std.mem.eql(u8, ns, "8")) {
+        if (!std.mem.startsWith(u8, target, "Template:")) return false;
+    } else {
+        // Legacy namespaced redirects can spell spaces as underscores.
+        // Normalize only for comparing titles. Hash the original line below.
+        if (ns.len == 0 or ns[0] == '0') return false;
+        for (ns) |byte| if (!std.ascii.isDigit(byte)) return false;
+        _ = std.fmt.parseInt(u32, ns, 10) catch return false;
+        if (target.len != redirect.len or std.mem.indexOfAny(u8, target, "[]|#<>") != null) return false;
+        const colon = std.mem.indexOfScalar(u8, target, ':') orelse return false;
+        if (colon == 0 or colon + 1 == target.len) return false;
+        for (target, redirect) |raw, canonical| {
+            if (raw != canonical and !(raw == '_' and canonical == ' ')) return false;
+        }
+    }
     var digest: [20]u8 = undefined;
     std.crypto.hash.Sha1.hash(line, &digest, .{});
     return std.mem.readInt(u160, &digest, .big) == expected;
@@ -2516,6 +2521,28 @@ test "main-space legacy redirect binds its exact destination and keeps the expor
     try std.testing.expect(page.revision_size == null);
     var wrong: PageIterator = .{ .bytes = head ++ "<redirect title='zıt' />" ++ rev };
     try std.testing.expectError(error.InvalidPageSizeMetadata, wrong.next());
+}
+
+test "legacy namespaced redirects compare normalized titles but hash the original line" {
+    const T = SizeExportTest;
+    const sha = "65hpjl3dqqchjgjordvrtypefoyr9qq";
+    const head = T.root ++ "<page><title>Aneks:Przysłowia polskie - głupi</title><ns>100</ns><id>683</id>";
+    const dest = "<redirect title='Aneks:Przysłowia polskie - głupota' />";
+    const rev = "<revision><id>117625</id><timestamp>2006-01-01T00:00:00Z</timestamp>" ++ T.content ++
+        "<text bytes='50' sha1='" ++ sha ++ "' xml:space='preserve'>";
+    const body = "#REDIRECT [[Aneks:Przysłowia_polskie_-_głupota]]\n";
+    const end = "</text><sha1>" ++ sha ++ "</sha1>" ++ T.end;
+    var input: PageIterator = .{ .bytes = head ++ dest ++ rev ++ body ++ end };
+    const page = (try input.next()).?;
+    try std.testing.expectEqualStrings(body, page.text_raw.?);
+    try std.testing.expect(page.revision_size == null);
+    for ([_][]const u8{
+        head ++ "<redirect title='Aneks:Przysłowia polskie - głupoty' />" ++ rev ++ body ++ end,
+        head ++ dest ++ rev ++ "#REDIRECT [[Aneks:Przysłowia polskie - głupota]]\n" ++ end,
+    }) |xml| {
+        var bad: PageIterator = .{ .bytes = xml };
+        try std.testing.expectError(error.InvalidPageSizeMetadata, bad.next());
+    }
 }
 
 test "legacy template redirect must match both hashes before its single trailing LF" {
