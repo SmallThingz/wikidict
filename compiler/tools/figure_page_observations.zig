@@ -1859,12 +1859,13 @@ const LaterGalleryPair = struct {
 
 const missing_switch_line = "__NOEDITSECTION__ __NOTOC__\n";
 const missing_edit_line = "__NOEDITSECTION__\n";
-// A blank definition written as "# ____" contains no switch name.
+// A blank definition or example written as "# ____" or "#: ____" contains no switch name.
 // Keep every other double underscore subject to the behavior registry.
 fn hasPossibleFigureSwitch(source: []const u8) bool {
     var cursor: usize = 0;
     while (std.mem.indexOfPos(u8, source, cursor, "__")) |at| {
-        if (at < 2 or !equal(source[at - 2 .. at], "# ") or (at > 2 and source[at - 3] != '\n')) return true;
+        const prefix_len: usize = if (std.mem.endsWith(u8, source[0..at], "#: ")) 3 else if (std.mem.endsWith(u8, source[0..at], "# ")) 2 else return true;
+        if (at > prefix_len and source[at - prefix_len - 1] != '\n') return true;
         cursor = at + 2;
         while (cursor < source.len and source[cursor] == '_') cursor += 1;
         if (cursor < source.len and source[cursor] != '\n') return true;
@@ -1875,7 +1876,8 @@ fn hasPossibleFigureSwitch(source: []const u8) bool {
 test "blank definition rules do not hide figure behavior switches" {
     try std.testing.expect(!hasPossibleFigureSwitch("word\n# ____________________\n\n====Translation===="));
     try std.testing.expect(!hasPossibleFigureSwitch("# ____\n# _____"));
-    for ([_][]const u8{ "__NOTOC__", "# __TOC__", "# ___x", "text # ____", "# ____\n__NOTOC__", "# ___ __" }) |source| {
+    try std.testing.expect(!hasPossibleFigureSwitch("#: _____________\n#: ________________"));
+    for ([_][]const u8{ "#: __TOC__", "text #: ____", "#: ___x", "#: ____\n__NOTOC__", "__NOTOC__", "# __TOC__", "# ___x", "text # ____", "# ____\n__NOTOC__", "# ___ __" }) |source| {
         try std.testing.expect(hasPossibleFigureSwitch(source));
     }
 }
