@@ -6532,12 +6532,20 @@ fn selectedLeadingThumbnail(sizing: presentation_document.FigureSizingSource,
         sizing.resolve_missing_content_fn == null) return false;
     const observed = projection.observed_source orelse return false;
     const selected = sizing.text_class_scope orelse return false;
-    const token = selected.scope.observed_leading_thumbnail orelse return false;
     if (selected.scope != observed.scope or selected.scope.page_styles == null or selected.scope.page_style_root == null or
         selected.source.ptr != observed.source.ptr or selected.source.len != observed.source.len or
-        projection.original.bytes.ptr != selected.source.ptr or projection.original.bytes.len != selected.source.len or
-        token.ptr != selected.source.ptr or token.len == 0 or token.len > selected.source.len) return false;
-    return projection.preparedRange(0, token.len) == 0;
+        projection.original.bytes.ptr != selected.source.ptr or projection.original.bytes.len != selected.source.len) return false;
+    if (selected.scope.observed_leading_thumbnail) |token| {
+        if (selected.scope.observed_interior_thumbnail != null or token.ptr != selected.source.ptr or
+            token.len == 0 or token.len > selected.source.len) return false;
+        return projection.preparedRange(0, token.len) == 0;
+    }
+    const token = selected.scope.observed_interior_thumbnail orelse return false;
+    const start = std.math.sub(usize, @intFromPtr(token.ptr), @intFromPtr(selected.source.ptr)) catch return false;
+    if (start == 0 or start >= selected.source.len or token.len == 0 or token.len >= selected.source.len - start or
+        selected.source[start - 1] != '\n' or selected.source[start + token.len] != '\n') return false;
+    // Preserve both line boundaries in the very same unchanged copy.
+    return projection.preparedRange(start - 1, token.len + 2) == start - 1;
 }
 
 fn observeSourceElements(sizing: ?presentation_document.FigureSizingSource, source: []const u8) bool {
@@ -24547,7 +24555,29 @@ test "whole page missing figure requires the selected complete thumbnail range t
     var incomplete = held;
     incomplete.copies = &.{.{ .original_start = 0, .prepared_start = 0, .len = first.len - 1 }};
     try std.testing.expect(!selectedLeadingThumbnail(figure, &incomplete));
+    const interior = "[[File:Absent.jpg|thumb|right|alt=Place name|Place name]]";
+    const intro = "===Nkejiasụsụ===\nAha\n";
+    const page = intro ++ interior ++ "\n===Olumba===\n";
+    const exact = page[intro.len..][0..interior.len];
+    scope.observed_leading_thumbnail = null;
+    scope.observed_interior_thumbnail = exact;
+    figure.text_class_scope.?.source = page;
+    const prepared = try presentation_document.preparePageExternalLinksWithMissingAlloc(a, MissingText.untracked(page),
+        .{ .title = "interior thumbnail", .observe_source_elements = true, .figure_sizing = figure });
+    const issued = prepared.source_element_projection orelse return error.TestUnexpectedResult;
+    try std.testing.expect(selectedLeadingThumbnail(figure, &issued));
+    try std.testing.expect(!selectedLeadingThumbnail(figure, &held));
+    var clipped = issued;
+    clipped.copies = &.{.{ .original_start = intro.len, .prepared_start = intro.len, .len = interior.len }};
+    try std.testing.expect(!selectedLeadingThumbnail(figure, &clipped));
+    scope.observed_interior_thumbnail = try a.dupe(u8, exact);
+    try std.testing.expect(!selectedLeadingThumbnail(figure, &issued));
+    scope.observed_interior_thumbnail = exact;
     figure.resolve_missing_content_fn = null;
+    try std.testing.expect(!selectedLeadingThumbnail(figure, &issued));
+    scope.observed_interior_thumbnail = null;
+    scope.observed_leading_thumbnail = pair[0..first.len];
+    figure.text_class_scope.?.source = pair;
     try std.testing.expect(!selectedLeadingThumbnail(figure, &held));
     figure.text_class_scope.?.source = raw;
     scope.empty_missing_figure_captions = .{ .source = raw, .root = &root, .styles = &profile, .operations = &.{op} };

@@ -2147,6 +2147,9 @@ pub const BoundedTextClassScope = struct {
     // A selected page can issue a complete leading File
     // interval. The renderer must still match its token and exact options.
     observed_leading_thumbnail: ?[]const u8 = null,
+    // A standalone interior Missing thumbnail can retain its exact page
+    // projection. It cannot authorize the leading opaque-extension copy.
+    observed_interior_thumbnail: ?[]const u8 = null,
     closed_ready_figures: ?ClosedReadyFigureProof = null,
     source_div_parent_tags: []const SourceDivParentTagProof = &.{},
     source_div_parent_tags_source: ?[]const u8 = null,
