@@ -9877,7 +9877,12 @@ pub const Renderer = struct {
                 .root = selected.scope.page_style_root orelse return self.figureUnavailable(), .style = caption_style,
                 .captured_input = trim(choice.caption) };
         }
-        return .{ .value = value, .caption_style = caption_style, .image_style = image_style, .observed_caption = session };
+        // Plain Ready captions already have a verified leaf style. Use the same
+        // literal capture as a Missing caption only for the unchanged text.
+        const plain_caption_text = session.nodes.len == 0 and session.links.len == 0 and session.bold == null and session.italic == null and
+            std.mem.eql(u8, choice.caption, operation.caption) and observedReadyCaptionPlainText(operation.caption);
+        return .{ .value = value, .caption_style = caption_style, .image_style = image_style,
+            .observed_plain_caption = plain_caption_text, .observed_caption = session };
     }
 
     fn noLiParentSourceRange(tracked: MissingText, source: []const u8) bool {
@@ -40722,17 +40727,19 @@ pub const Renderer = struct {
             inherited.self_link_target != null or inherited.code or inherited.preserve_whitespace or inherited.missing_nonaction or
             !self.interruptedBodyTargetDomain() or self.inline_image_attribute or self.figure_caption_depth != 0 or
             tracked.unknown or !noLiParentSourceRange(tracked, raw) or raw.len <= 8 or raw.len > 263 or
-            !std.mem.endsWith(u8, raw, "]]]]")) return false;
-        const offset: usize = if (starts(raw, "[[[[")) 4 else if (starts(raw, "[[ [[") and std.mem.eql(u8, ns.wiki, "knwiktionary")) 5 else return false;
-        if (raw.len <= offset + 4) return false;
-        const target = raw[offset .. raw.len - 4];
+            !starts(raw, "[[") or !std.mem.endsWith(u8, raw, "]]")) return false;
+        const body = raw[2 .. raw.len - 2];
+        const kannada = std.mem.eql(u8, ns.wiki, "knwiktionary");
+        const inner = if (kannada) std.mem.trim(u8, body, " ") else body;
+        if (inner.len <= 4 or !starts(inner, "[[") or !std.mem.endsWith(u8, inner, "]]")) return false;
+        const target = inner[2 .. inner.len - 2];
         if (std.mem.eql(u8, ns.wiki, "nnwiktionary") and inherited.bold) {
             for (target) |byte| if (!std.ascii.isLower(byte)) return false;
             return true;
         }
-        if (!std.mem.eql(u8, ns.wiki, "knwiktionary")) return false;
+        if (!kannada or std.mem.trim(u8, target, " ").len == 0) return false;
         var letters = (std.unicode.Utf8View.init(target) catch return false).iterator();
-        while (letters.nextCodepoint()) |cp| if (cp < 0x0c80 or cp > 0x0cff) return false;
+        while (letters.nextCodepoint()) |cp| if (cp != ' ' and (cp < 0x0c80 or cp > 0x0cff)) return false;
         return true;
     }
 
@@ -151452,6 +151459,19 @@ test "Kannada plural preserves literal brackets and only the inner dictionary ac
         } else try std.testing.expect(span.target.len == 0);
     }
     try std.testing.expectEqual(@as(usize, 1), links);
+    for ([_][]const u8{ "[[ [[ಊಟದ ಪಾತ್ರೆ]]]]", "[[ [[ಉದ್ಯೋಗಿ]] ]]" },
+        [_][]const u8{ "[[ ಊಟದ ಪಾತ್ರೆ]]", "[[ ಉದ್ಯೋಗಿ ]]" },
+        [_][]const u8{ "ಊಟದ ಪಾತ್ರೆ", "ಉದ್ಯೋಗಿ" }) |source, display, target| {
+        var sample: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &registry } };
+        const parts = try sample.parseSpans(source, .{});
+        try std.testing.expectEqualStrings(display, try flattened(a, parts));
+        var count: usize = 0;
+        for (parts) |part| if (part.kind == .link) {
+            try std.testing.expectEqualStrings(target, part.target);
+            count += 1;
+        };
+        try std.testing.expectEqual(@as(usize, 1), count);
+    }
 }
 
 test "linked thumbnail prefix retains only the exact borrowed caption and explicit right width" {
