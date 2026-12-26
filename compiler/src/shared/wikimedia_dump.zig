@@ -431,6 +431,64 @@ fn confirmedRevisionText(page: *const PageView, rev: []const u8, tag: []const u8
         reported: u64, length: usize, revision_hash: u160, text_hash: []const u8,
     };
     const receipts = [_]Receipt{
+        // en.wiktionary.org/w/api.php?action=query&prop=revisions&revids=<revision>
+        .{ .ns = "2", .id = "43090", .revision = "283110", .reported = 3707, .length = 3704,
+            .revision_hash = 0x090068bd8a746976fe99ef13ebfc53a7d0bca387,
+            .text_hash = "1b589e5cfd836726f18f5357288ab9f092fd99798d2aa5ab8b8aa20738cbb6b6" },
+        .{ .ns = "2", .id = "53190", .revision = "292552", .reported = 36062, .length = 36054,
+            .revision_hash = 0xe15c107306bae60bc9b8226f343bce82bb797dcf,
+            .text_hash = "d19af3055efe3811c7b22cc1a4a07b62cd405eff6e75a2abd36affa82958ea2c" },
+        .{ .ns = "2", .id = "55284", .revision = "294480", .reported = 25517, .length = 25513,
+            .revision_hash = 0xf2580802c12e1a5510748a3086e37cad3e1a3186,
+            .text_hash = "b96260c9aaf63583790ea5cffd34d7d590bd11ada56fd2e24f3241206bf44d81" },
+        .{ .ns = "1", .id = "84512", .revision = "477459", .reported = 34, .length = 35,
+            .revision_hash = 0x4a19cc14494d889fe4c6ac4c59db92e320ee61df,
+            .text_hash = "2c5ae31042a5f453d524929023437b36490172e7ce470005443c762f6103d825" },
+        .{ .ns = "1", .id = "94256", .revision = "489692", .reported = 25, .length = 26,
+            .revision_hash = 0xaf4038a2abe4d2e35ab060af755ebb63258a5398,
+            .text_hash = "26feaa6f20354edb2b8c097a644141b2dccadfb088c7f62487e3d93a7421b6d3" },
+        .{ .ns = "1", .id = "53736", .revision = "511304", .reported = 33, .length = 34,
+            .revision_hash = 0x4a5734393fbf5b15215528b675601f86b723fabf,
+            .text_hash = "869dbcfbb63c33d10bc1ab885f0fc6d9d4bfbde625b75808737273ee29d36b59" },
+        .{ .ns = "13", .id = "218487", .revision = "735370", .reported = 4043, .length = 4042,
+            .revision_hash = 0xf8549e02dabfe3e23c006c2bfc6399c38462a479,
+            .text_hash = "b70670190227ecbc23f733f9bef150cbb22403f19270fed1947460b0a51c1848" },
+        .{ .ns = "2", .id = "297885", .revision = "1165927", .reported = 749, .length = 748,
+            .revision_hash = 0xfeb8aba7e3921856697212d4b646fffde49e0195,
+            .text_hash = "c247e16369fb1fdcc0c47992a29f9a901e1057458b637baf401ab95a16f52c1e" },
+        .{ .ns = "2", .id = "40130", .revision = "32595305", .reported = 1503, .length = 1475,
+            .revision_hash = 0x2a3e9d3c10bc6c6f7ccdf4ee7ee3838871349919,
+            .text_hash = "c7a3b4eb516701bfcae98629d66a836e17422acc6e35629c2657c6c6a8491423" },
+        .{ .ns = "0", .id = "5790200", .revision = "39911465", .reported = 90, .length = 88,
+            .revision_hash = 0x9fe523b445645997e92cd79d6b842a3d925ef15b,
+            .text_hash = "435eaf09289e5a94c3c24b07d5a44ca77fa944dd08e3a2075250d7d087f0c6e4" },
+        .{ .ns = "0", .id = "5790233", .revision = "39911678", .reported = 96, .length = 94,
+            .revision_hash = 0xa619254536c80fbbe4ae07064e639216acad8afb,
+            .text_hash = "412518afcf4754ad3b43e669c1238f6ea710ba3d21b731beba049f84ce7ef007" },
+        .{ .ns = "0", .id = "5866567", .revision = "41130743", .reported = 111, .length = 109,
+            .revision_hash = 0x67388e5985d675bbbb55116b3b8f4c701952e4a5,
+            .text_hash = "152e631e5488dad74b113b9de68bad3899ec50006c9980738b59ea351c449fb3" },
+        .{ .ns = "0", .id = "5867920", .revision = "41135652", .reported = 93, .length = 91,
+            .revision_hash = 0x0b94d2760bc1250f28ee328c81a600000b52ef88,
+            .text_hash = "43b1ed259ad1748f488c3dbd3477dc254809496e5e7b4628da360397e2cde6fd" },
+        .{ .ns = "0", .id = "5888146", .revision = "41217292", .reported = 102, .length = 100,
+            .revision_hash = 0xc35e31ea4d18354564b12b3e9ad8bb198929ef56,
+            .text_hash = "9d258f81549c0c249dc248498fe885d12ae301971cdb048435cbd2454f2c155b" },
+        .{ .ns = "0", .id = "5935199", .revision = "41408093", .reported = 111, .length = 109,
+            .revision_hash = 0xeaf67d0ceeaf3febe18faeb873e7d5fad000e76c,
+            .text_hash = "1ce53586e5dc5cdd565fc1d7c77b6c12e0db4ad8b203f720fb741d0d209cc3b0" },
+        .{ .ns = "0", .id = "6874158", .revision = "52315510", .reported = 202, .length = 200,
+            .revision_hash = 0x7e5db65b81c4ac32497b8c4ff26a66d57109938c,
+            .text_hash = "36191b51e9f25a49a0feb65879a7a9063c400ae9c3f28923ed15e4d6a5c3dafa" },
+        .{ .ns = "0", .id = "6874156", .revision = "52315551", .reported = 203, .length = 201,
+            .revision_hash = 0xc2a47ca6ce9af1bf2c5db0485e059d2afd0f7fa1,
+            .text_hash = "d742b945b96e302cd317f84b0432e728ceb0c84f890744f7ef3be9ea7db5cb7f" },
+        .{ .ns = "0", .id = "6875456", .revision = "52315593", .reported = 188, .length = 186,
+            .revision_hash = 0x4963dd56225f9b6208d7a64ab6b74ac184def5b4,
+            .text_hash = "3f8ab83d807cd05ca4602b049654aea999b9dd40c5bcf9891d229555c88c3d8b" },
+        .{ .ns = "1", .id = "43569", .revision = "62279283", .reported = 3943, .length = 3942,
+            .revision_hash = 0xc5ba8366e3a1519cf36dffe063aa21b8181d1b26,
+            .text_hash = "ce9ec267cc4a8a34395349d05b3ba6d03aa854d4f49580938e0c8f36ab6457d8" },
         // sv.wiktionary.org/w/api.php?action=query&prop=revisions&revids=3085360
         // Both sources carry 90 identical bytes with an 82-byte declaration.
         .{ .ns = "2", .id = "684389", .revision = "3085360", .reported = 82, .length = 90,
@@ -2369,6 +2427,27 @@ test "Hindi redirect preserves decomposed text without granting a size shortcut"
     try std.testing.expect(page.revision_size == null);
     var altered: PageIterator = .{ .bytes = head ++ "#REDIRECT [[फ़्राँसीसी]]" ++ end };
     try std.testing.expectError(error.InvalidPageSizeMetadata, altered.next());
+}
+
+test "English export receipt binds the exact page revision and preserves the text without a size" {
+    const T = SizeExportTest;
+    const sha = "ioe2rpneny5zsm7zelklvrvlwif9g7v";
+    const head = T.root ++ "<page><title>ryūsan</title><ns>0</ns><id>5790200</id><revision><id>";
+    const tag = "</id><timestamp>2016-01-01T00:00:00Z</timestamp>" ++ T.content ++
+        "<text bytes='90' sha1='" ++ sha ++ "' xml:space='preserve'>";
+    const body = "==Japanese==\n\n===Romanization===\n{{ja-romaji}}\n\n# {{ja-romanization of|りゅうさん}}";
+    const end = "</text><sha1>" ++ sha ++ "</sha1>" ++ T.end;
+    var input: PageIterator = .{ .bytes = head ++ "39911465" ++ tag ++ body ++ end };
+    const page = (try input.next()).?;
+    try std.testing.expectEqualStrings(body, page.text_raw.?);
+    try std.testing.expect(page.revision_size == null);
+    for ([_][]const u8{
+        head ++ "39911466" ++ tag ++ body ++ end,
+        head ++ "39911465" ++ tag ++ "!" ++ body[1..] ++ end,
+    }) |xml| {
+        var bad: PageIterator = .{ .bytes = xml };
+        try std.testing.expectError(error.InvalidPageSizeMetadata, bad.next());
+    }
 }
 
 test "Latin oxia receipt preserves exact source without establishing a page size" {
