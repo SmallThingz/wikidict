@@ -354,6 +354,28 @@ fn scanXmlText(stored: []const u8, hash: anytype) !usize {
 fn matchesCrlfRevision(user_talk: bool, stored: []const u8, extra: u64, expected: u160) !bool {
     if (std.mem.indexOfScalar(u8, stored, '\r') != null) return false;
     const count = std.mem.countScalar(u8, stored, '\n');
+    // Appending a user-talk section can join two CRLF submissions with
+    // two literal LFs (de revision 66259). Require a unique section break.
+    if (user_talk and count >= 2 and count - 2 == extra) {
+        const marker = "\n\n==";
+        const at = std.mem.indexOf(u8, stored, marker) orelse return false;
+        const section = stored[at + 2 ..];
+        if (std.mem.indexOf(u8, section, marker) != null) return false;
+        const heading = std.mem.sliceTo(section, '\n');
+        if (heading.len < 5 or !std.mem.endsWith(u8, heading, "==")) return false;
+        var mixed = std.crypto.hash.Sha1.init(.{});
+        for ([_][]const u8{ stored[0..at], section }, 0..) |part, i| {
+            if (i != 0) mixed.update("\n\n");
+            var rows = std.mem.splitScalar(u8, part, '\n');
+            _ = try scanXmlText(rows.first(), &mixed);
+            while (rows.next()) |row| {
+                mixed.update("\r\n");
+                _ = try scanXmlText(row, &mixed);
+            }
+        }
+        const digest = mixed.finalResult();
+        return std.mem.readInt(u160, &digest, .big) == expected;
+    }
     var lines = std.mem.splitScalar(u8, stored, '\n');
     const first = lines.first();
     // User-talk sections can have a server-generated LF after the heading
@@ -2490,6 +2512,17 @@ test "user talk LF heading with CRLF body requires the exact mixed revision" {
     try std.testing.expect(page.revision_size == null);
     var altered: PageIterator = .{ .bytes = head ++ tag ++ "== A ==\nB&amp;\n\nD" ++ end };
     try std.testing.expectError(error.InvalidPageSizeMetadata, altered.next());
+}
+
+test "user talk section separator preserves LF between CRLF submissions" {
+    var digest: [20]u8 = undefined;
+    std.crypto.hash.Sha1.hash("A&\r\nB\n\n== C ==\r\nD", &digest, .{});
+    const expected = std.mem.readInt(u160, &digest, .big);
+    const body = "A&amp;\nB\n\n== C ==\nD";
+    try std.testing.expect(try matchesCrlfRevision(true, body, 2, expected));
+    try std.testing.expect(!try matchesCrlfRevision(false, body, 2, expected));
+    try std.testing.expect(!try matchesCrlfRevision(true, body, 3, expected));
+    try std.testing.expect(!try matchesCrlfRevision(true, body ++ "!", 2, expected));
 }
 
 test "user talk overcount requires a matching decoded digest and grants no size" {
