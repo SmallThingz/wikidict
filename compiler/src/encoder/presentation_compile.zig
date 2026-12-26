@@ -8984,7 +8984,41 @@ pub const Renderer = struct {
         return true;
     }
 
+    // The structured caption parser retains a soft line break that the flat
+    // emphasis grammar excludes. Only the one original quote pair may differ
+    // from the normalized input. The continuation must remain byte-for-byte.
+    fn readySoftWrapQuote(authored: []const u8, normalized: []const u8, nodes: []const ObservedFigureCaptionNode) bool {
+        if (nodes.len != 1) return false;
+        const node = nodes[0].source;
+        if (!node.quote or node.parent != null or !node.has_text or node.opening.ptr != authored.ptr) return false;
+        const bold = node.kind == .bold;
+        if (!bold and node.kind != .italic) return false;
+        const marker: []const u8 = if (bold) "'''" else "''";
+        const opening: []const u8 = if (bold) "<b>" else "<i>";
+        const closing: []const u8 = if (bold) "</b>" else "</i>";
+        const line = std.mem.indexOf(u8, authored, " \n") orelse return false;
+        if (line <= 2 * marker.len or !std.mem.eql(u8, node.opening, marker) or
+            !std.mem.endsWith(u8, authored[0..line], marker)) return false;
+        const inner_text = authored[marker.len .. line - marker.len];
+        const suffix = authored[line..];
+        return normalized.len == opening.len + inner_text.len + closing.len + suffix.len and
+            starts(normalized, opening) and starts(normalized[opening.len..], inner_text) and
+            starts(normalized[opening.len + inner_text.len ..], closing) and std.mem.endsWith(u8, normalized, suffix);
+    }
+
     fn observedReadyCaptionSource(self: *Renderer, caption: []const u8) Error!?FigureCaptionSourceShape {
+        // A soft wrap may separate complete inline markup from a plain
+        // continuation. Keep all offsets in the original borrowed caption.
+        if (std.mem.indexOfScalar(u8, caption, '\n')) |at| {
+            if (caption.len > 4096 or at == 0 or caption[at - 1] != ' ' or
+                std.mem.indexOfAny(u8, caption, "[]|") != null) return null;
+            const continuation = caption[at + 1 ..];
+            if (continuation.len == 0 or !std.unicode.utf8ValidateSlice(continuation) or
+                !std.ascii.isAlphabetic(continuation[0]) or !observedReadyCaptionPlainText(continuation)) return null;
+            var shape = (try self.observedFigureCaptionSource(caption[0..at], false, false)) orelse return null;
+            shape.has_text = true;
+            return shape;
+        }
         return self.observedFigureCaptionSource(caption, true, false);
     }
 
@@ -9780,7 +9814,8 @@ pub const Renderer = struct {
         if (!presentation_types.validFigureGeometry(value)) return self.figureUnavailableAt("observed_ready.final_model", tracked.bytes, 0, 0);
         // The full Ready caption and its emphasis have already passed the
         // observed cascade. Bind only the normalized input from this File.
-        if (session.nodes.len == 0 and (session.bold != null or session.italic != null) and
+        if (((session.nodes.len == 0 and (session.bold != null or session.italic != null)) or
+            readySoftWrapQuote(operation.caption, choice.caption, session.nodes)) and
             self.figure_caption_quote_source != null and !std.mem.eql(u8, choice.caption, operation.caption))
         {
             if (self.observedFigureCanonicalOperation(operation)) |domain| if (domain.scope.page_style_root) |root| {
@@ -118979,6 +119014,25 @@ test "Ready Figure obligation rejects unobserved native Figures and survives sel
 }
 
 
+test "Tyap Ready soft wrap binds only the exact normalized emphasis and continuation" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var renderer: Renderer = .{ .a = a, .context = .{} };
+    const caption = "'''A̱kunkwa-a̱li''' \na̱man.";
+    const live = "<b>A̱kunkwa-a̱li</b> \na̱man.";
+    try std.testing.expect(Renderer.observedReadyCaptionOperationShape(caption) == null);
+    const shape = (try renderer.observedReadyCaptionSource(caption)) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(usize, 1), shape.nodes.len);
+    var nodes = [_]Renderer.ObservedFigureCaptionNode{.{ .source = shape.nodes[0], .style = .{} }};
+    try std.testing.expect(Renderer.readySoftWrapQuote(caption, live, &nodes));
+    try std.testing.expect(!Renderer.readySoftWrapQuote(try a.dupe(u8, caption), live, &nodes));
+    for ([_][]const u8{ "<i>A̱kunkwa-a̱li</i> \na̱man.", "<b>A̱kunkwa-a̱li</b> \na̱men.", live[0 .. live.len - 1] }) |changed|
+        try std.testing.expect(!Renderer.readySoftWrapQuote(caption, changed, &nodes));
+    nodes[0].source.quote = false;
+    try std.testing.expect(!Renderer.readySoftWrapQuote(caption, live, &nodes));
+}
+
 test "Ready obligation preflight preserves unknown metadata and invalidates detached proof caches" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
     const source = "ordinary current body";
@@ -151191,6 +151245,19 @@ test "static frame binds repeated authored nonbreaking separators around an ital
     try std.testing.expect(!changed.matches(frame, &frame.spans[1]));
     try FigureProducerTest.roundtrip(a, &r, blocks);
 }
+
+test "observed Ready soft wrap retains borrowed markup and requires plain continuation" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var renderer: Renderer = .{ .a = arena.allocator(), .context = .{} };
+    const caption = "<b>A̱kunkwa-a̱li</b> \na̱man.";
+    const shape = (try renderer.observedReadyCaptionSource(caption)) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(shape.has_text and shape.nodes.len == 1 and shape.nodes[0].opening.ptr == caption.ptr);
+    try std.testing.expect((try renderer.observedFigureCaptionSource(caption, false, true)) == null);
+    for ([_][]const u8{ "x\ny", "x \n\ny", "x \n#item", "x \ny[[z]]", "<b>x \ny</b>", "x \ny\nz" }) |bad|
+        try std.testing.expect((try renderer.observedReadyCaptionSource(bad)) == null);
+}
+
 fn italicFrameBody(body: []const u8) bool {
     if (!std.mem.startsWith(u8, body, "<i>")) return false;
     const child = syntax.tagAt(body, 0) orelse return false;
