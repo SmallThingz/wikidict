@@ -5428,12 +5428,16 @@ fn loadTableCaptionDisclosureLabels(
     titles: dump_source.PageTitleIndex,
 ) !void {
     const bew = namespaces.datedBewCaptionDisclosure();
-    if (!bew and !namespaces.datedMkCaptionDisclosure()) return;
+    const fy = std.mem.eql(u8, namespaces.wiki, "fywiktionary") and std.mem.eql(u8, namespaces.content_language, "fy") and
+        std.mem.eql(u8, namespaces.dump_date, "20261001") and std.mem.eql(u8, &std.fmt.bytesToHex(namespaces.source_sha256, .lower),
+            "eac91b6cef25cd84d6479ea4a0061ca26c0d1a1154ffa1df7194a1dda50ea651");
+    if (!bew and !fy and !namespaces.datedMkCaptionDisclosure()) return;
 
     // This census covers all titles, including the MediaWiki namespace.
     // Addresses and source transport may differ while these revision identities stay fixed.
-    const archive_title_count: usize = if (bew) 10410 else 8575;
+    const archive_title_count: usize = if (bew) 10410 else if (fy) 20370 else 8575;
     const archive_census = if (bew) "388af3a049fd2784558069a0b9f58065a642dd3d0c05ea12f2cd7c4e693f7539"
+        else if (fy) "b39e80eec6d4eb1af31408d3bb6f23d6c3297bad14c229203758c99c427f0992"
         else "019abced8d25433135781f27cb3d2725cb63277c9c0725657ba565426991bde1";
     if (titles.row_count != archive_title_count) return;
     var census: std.crypto.hash.sha2.Sha256 = .init(.{});
@@ -5469,12 +5473,13 @@ fn loadTableCaptionDisclosureLabels(
     };
     if (bew and !try loadBewCaptionDisclosureSources(namespaces, dump, page_index, titles)) return;
     const bytes = if (bew) @embedFile("data/bew-20261001-caption-disclosure-messages.tsv")
+        else if (fy) @embedFile("data/fy-20261001-caption-disclosure-messages.tsv")
         else @embedFile("data/mk-20261001-caption-disclosure-messages.tsv");
     var messages = try rows.parseAlloc(a, bytes, identity, true);
     defer rows.deinit(a, &messages);
-    const expand = (messages.get(if (bew) "bew\tcollapsible-expand" else "mk\tcollapsible-expand") orelse return error.InvalidInterfaceMessageSnapshot).source_raw orelse
+    const expand = (messages.get(if (bew) "bew\tcollapsible-expand" else if (fy) "fy\tcollapsible-expand" else "mk\tcollapsible-expand") orelse return error.InvalidInterfaceMessageSnapshot).source_raw orelse
         return error.InvalidInterfaceMessageSnapshot;
-    const collapse = (messages.get(if (bew) "bew\tcollapsible-collapse" else "mk\tcollapsible-collapse") orelse return error.InvalidInterfaceMessageSnapshot).source_raw orelse
+    const collapse = (messages.get(if (bew) "bew\tcollapsible-collapse" else if (fy) "fy\tcollapsible-collapse" else "mk\tcollapsible-collapse") orelse return error.InvalidInterfaceMessageSnapshot).source_raw orelse
         return error.InvalidInterfaceMessageSnapshot;
     // Only their two string slices are retained, and both borrow @embedFile.
     namespaces.table_caption_disclosure_labels = .{ .expand_label = expand, .collapse_label = collapse };

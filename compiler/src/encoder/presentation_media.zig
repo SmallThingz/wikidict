@@ -7,11 +7,11 @@ pub fn kind(file: []const u8) ?Kind {
     for ([_][]const u8{ ".ogg", ".oga", ".opus", ".wav", ".mp3", ".flac" }) |s| if (std.ascii.eqlIgnoreCase(extension, s)) return .audio;
     return null;
 }
-// Source file references may name SVG or TIFF rendered through the existing
-// remote raster-thumbnail path. Raw SVG/TIFF bytes remain ineligible for inline export.
+// Source file references may name SVG, TIFF or XCF rendered through the existing
+// remote raster-thumbnail path. Raw SVG/TIFF/XCF bytes remain ineligible for inline export.
 pub fn referencedKind(file: []const u8) ?Kind {
     const extension = std.fs.path.extension(file);
-    for ([_][]const u8{ ".svg", ".tif", ".tiff" }) |suffix| if (std.ascii.eqlIgnoreCase(extension, suffix)) return .image;
+    for ([_][]const u8{ ".svg", ".tif", ".tiff", ".xcf" }) |suffix| if (std.ascii.eqlIgnoreCase(extension, suffix)) return .image;
     return kind(file);
 }
 pub fn key(file: []const u8) [64]u8 {
@@ -71,4 +71,13 @@ test "Opus references reuse Ogg byte admission while MIDI remains reference only
     try std.testing.expectEqual(Kind.image, referencedKind("Picture.TIFF").?);
     try std.testing.expect(mime("<svg onload='alert(1)'>") == null);
     try std.testing.expectEqualStrings("image/png", mime("\x89PNG\r\n\x1a\n").?);
+}
+
+test "XCF references require a raster thumbnail" {
+    for ([_][]const u8{ "Blank file.xcf", "Layers.XCF" }) |file| {
+        try std.testing.expectEqual(Kind.image, referencedKind(file).?);
+        try std.testing.expect(kind(file) == null);
+    }
+    try std.testing.expect(mime("gimp xcf v001\x00") == null);
+    try std.testing.expect(referencedKind("Layers.xcf.exe") == null);
 }

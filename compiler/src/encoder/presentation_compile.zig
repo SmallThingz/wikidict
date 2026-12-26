@@ -7695,7 +7695,7 @@ test "static swatch joins only concordant source entity leaves and preserves the
         var tracked = MissingText.untracked(case.source);
         tracked.unknown = case.unknown;
         tracked.lost_missing_range = case.lost;
-        try std.testing.expectEqual(case.accept, try r.joinStaticSwatchEntities(tracked, case.source, swatch, style));
+        try std.testing.expectEqual(case.accept, try r.joinStaticSwatchEntities(tracked, null, case.source, swatch, style));
         if (case.accept) {
             try std.testing.expectEqual(@as(usize, 1), r.spans.items.len);
             const leaf = r.spans.items[0];
@@ -7704,6 +7704,54 @@ test "static swatch joins only concordant source entity leaves and preserves the
             try std.testing.expectEqual(leaf.text.len / 2, std.mem.count(u8, leaf.text, "\u{a0}"));
         }
     }
+}
+
+test "static swatch authenticates the whole table cell token independently of unrelated missing parameters" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const missing = "{{{Mga Kulay}}}";
+    const prefix = "! " ++ missing ++ "\n|-\n| ";
+    const opening = "<span style=\"background-color:rgb(255,255,255); color:; border:1px solid #000000; text-align:center;\" title=\"rgb(255,255,255)\">";
+    const spaces = "&nbsp;&nbsp;&nbsp;&nbsp;";
+    const value = opening ++ spaces ++ "</span>";
+    const source = prefix ++ value ++ " [[puti]]";
+    const token = source[prefix.len..][0..value.len];
+    const body = token[opening.len..][0..spaces.len];
+    var page: MissingText = .{ .bytes = source, .unknown = true, .ranges = &.{.{ .start = 2, .end = 2 + missing.len, .occurrence = 1 }} };
+    var r: Renderer = .{ .a = a, .context = .{ .title = "rosa" }, .content_root = .parser_output,
+        .native_body_language = "bcl", .typed_table_depth = 1 };
+    var host: NativeArticleHost = .{ .renderer = &r, .title = "rosa", .language_code = "bcl",
+        .source = page, .active_source = page, .active_snapshot = NativeArticleHost.snapshot(page), .active_whole_page = true };
+    r.native_article_host = &host;
+    const cell: MissingText = .{ .bytes = source[prefix.len..], .unknown = true };
+    const box: table_style_profile.InlineBoxResolution = .{ .static_decoration = true,
+        .border = .all(.{ .solid = .{ .width = .{ .unit = .px, .value = 1 }, .color = .{ .rgb = "#000000" } } }) };
+    const style: Style = .{ .background = "#ffffff", .native_inline_motion = .unknown };
+    try r.inlineTextWithMissing(MissingText.untracked(body), style, 0);
+    try std.testing.expect(!try r.joinStaticSwatchEntities(cell, null, body, box, style));
+    try std.testing.expect(!r.authoredStaticCellSwatch(cell, token, body[6..]));
+    const copy = try a.dupe(u8, token);
+    try std.testing.expect(!r.authoredStaticCellSwatch(.{ .bytes = copy, .unknown = true }, copy, copy[opening.len..][0..spaces.len]));
+    // Exercise the actual wiki-cell copy without any heading observer.
+    var output = MissingBuffer.empty;
+    var copies: std.ArrayList(HeadingSourceCopy) = .empty;
+    try r.appendWikiTableCopiedPart(&output, &copies, page, cell.bytes);
+    try r.registerHeadingSourceCopies(output.items, copies.items);
+    const copied = output.items[0..value.len];
+    const interior = copied[opening.len..][0..spaces.len];
+    try std.testing.expect(try r.joinStaticSwatchEntities(output.view(), copied, interior, box, style));
+    output.builder.bytes.items[opening.len] = 'X';
+    try std.testing.expect(!r.authoredStaticCellSwatch(output.view(), copied, interior));
+    try std.testing.expectEqual(@as(usize, 1), r.spans.items.len);
+    try std.testing.expectEqualStrings("\u{a0}\u{a0}\u{a0}\u{a0}", r.spans.items[0].text);
+    try std.testing.expectEqual(Provenance.entity_literal, r.spans.items[0].provenance);
+    host.active_snapshot = null;
+    try std.testing.expect(!r.authoredStaticCellSwatch(cell, token, body));
+    page.ranges = &.{.{ .start = prefix.len, .end = prefix.len + 1, .occurrence = 1 }};
+    host.active_source = page;
+    host.active_snapshot = NativeArticleHost.snapshot(page);
+    try std.testing.expect(!r.authoredStaticCellSwatch(cell, token, body));
 }
 
 test "plain square nonbreaking swatch keeps its source next to an independent language link" {
@@ -15551,7 +15599,10 @@ pub const Renderer = struct {
         const padded_space = ownership.background != null and
             (ownership.padding.left.value != 0 or ownership.padding.right.value != 0) and
             nonbreakingPaintCount(tracked.bytes[tag.end..pair.inner_end]) == 1;
-        scoped_query.source_normal_paint_run = (paint_count != 0 or padded_space) and
+        // An explicit italic child starts its own run. A possible normal
+        // reset on the already upright outer frame leaves its input unchanged.
+        const italic_child = italicFrameBody(tracked.bytes[tag.end..pair.inner_end]);
+        scoped_query.source_normal_paint_run = (paint_count != 0 or padded_space or italic_child) and
             !effective.italic and !inherited.italic and !self.block_formatting.italic;
         trace_stage = "profile_gate";
         const profile_rejection = table_style_profile.staticInlineOwnerRejection(selected, self.a, &scoped_query, css, self.customParent(effective), chain, font_receipt) catch |err| switch (err) {
@@ -16482,7 +16533,7 @@ pub const Renderer = struct {
             if (failure == error.UncompiledPresentation) self.tracePresentationRejection("inline_box", "child_rejection", tracked.bytes, at, 0, error.UncompiledPresentation);
             return failure;
         };
-            const authored_swatch = !inherited_action and try self.joinStaticSwatchEntities(tracked, body, box, effective);
+            const authored_swatch = !inherited_action and try self.joinStaticSwatchEntities(tracked, tracked.bytes[at..pair.end], body, box, effective);
             for (self.spans.items, 0..) |span, i| {
                 const nested_circle = circle_source != null and i == 1 and fixedCircleLeaf(span) != null;
                 const phonos_child = phonos != null and self.spans.items.len == 1 and presentation_types.validInlineBoxPhonosChild(span);
@@ -16846,19 +16897,39 @@ pub const Renderer = struct {
         return if (token.consumed == body.len and std.mem.eql(u8, token.bytes, "\u{a0}")) body else null;
     }
 
+    // A cell can lack declaration ancestry even when the original closed
+    // SPAN is intact. This proves only entity provenance, never geometry.
+    fn authoredStaticCellSwatch(self: *const Renderer, tracked: MissingText, token: []const u8, body: []const u8) bool {
+        if (!tracked.unknown or self.typed_table_depth == 0 or self.content_root != .parser_output or
+            !noLiParentSourceRange(tracked, token) or !wikiClassContains(token, body)) return false;
+        const host = self.native_article_host orelse return false;
+        const active = host.active_source orelse return false;
+        if (!host.matchesActive(self, active)) return false;
+        const original = self.wikiCellCurrentBodyRange(active, token) orelse return false;
+        if (!std.mem.eql(u8, original, token)) return false;
+        const opening = syntax.tagAt(original, 0) orelse return false;
+        if (!opening.is("span") or opening.closing or opening.self_closing or opening.html_pre or
+            opening.attr("style") == null or !htmlNestedAttributes(opening.attrs, &.{ "style", "title", "class" })) return false;
+        const pair = syntax.matchingTag(original, opening) orelse return false;
+        return pair.end == original.len and tableNestedSourceClose(original, "span", pair, false) and
+            body.ptr == token[opening.end..].ptr and std.mem.eql(u8, body, original[opening.end..pair.inner_end]);
+    }
+
     // The ordinary entity parser emits one source-provenance leaf per reference.
     // A uniformly styled static swatch uses a single native text run. Verify every
     // original token and its ordinary leaf before joining that run.
-    fn joinStaticSwatchEntities(self: *Renderer, tracked: MissingText, body: []const u8,
+    fn joinStaticSwatchEntities(self: *Renderer, tracked: MissingText, token_source: ?[]const u8, body: []const u8,
         box: table_style_profile.InlineBoxResolution, style: Style) Error!bool
     {
         const spans = self.spans.items;
         if (!box.static_decoration or box.cursor != null or spans.len == 0 or
-            style.kind != .text or style.target.len != 0 or
-            self.currentAuthoredSwatchRange(tracked, body, style.native_inline_motion) == null) return false;
+            style.kind != .text or style.target.len != 0) return false;
         const group: presentation_types.InlineBoxGroup(Span) = .{ .padding = box.padding, .border = box.border,
             .radius = box.radius, .spans = spans[0..1] };
         if (!staticInlineNonbreakingSwatch(.{ .text = "", .background = style.background }, group)) return false;
+        if (self.currentAuthoredSwatchRange(tracked, body, style.native_inline_motion) == null and
+            (style.native_inline_motion == .proved or
+                !self.authoredStaticCellSwatch(tracked, token_source orelse return false, body))) return false;
         var rest = body;
         for (spans) |leaf| {
             if (rest.len == 0 or rest[0] != '&' or leaf.provenance != .entity_literal or
@@ -20531,7 +20602,10 @@ pub const Renderer = struct {
                         for (language) |*byte| byte.* = std.ascii.toLower(byte.*);
                         if (validSvgRasterLanguage(language)) image.svg_language = language else supported = false;
                     }
-                } else if (!std.mem.eql(u8, option.id, "img_link")) supported = false;
+                // Linker::makeImageLink takes the makeThumbLink2 branch for
+                // framed and thumbnail files. Only inline images use valign.
+                } else if (!oneOf(option.id, &.{ "img_link", "img_baseline", "img_sub", "img_super", "img_top",
+                    "img_text_top", "img_middle", "img_bottom", "img_text_bottom" })) supported = false;
             } else caption = raw[pos..end];
             if (end == raw.len) break;
             pos = end + 1;
@@ -33146,6 +33220,31 @@ pub const Renderer = struct {
         return .{ .heading = if (heading_level == null) null else visible[0], .box = box };
     }
 
+    // Module:th-pron emits a bare DIV containing the entire homophone list.
+    // MediaWiki 1.47.0-wmf.22 jquery.makeCollapsible wraps all children
+    // when there is no explicit content child or toggle.
+    fn fyHomophoneList(source: []const u8) bool {
+        const start = "<div class=\"mw-collapsible mw-collapsed\"><div>";
+        const end = "[[Kategory:Termen yn it Taisk mei homofoanen]]</div></div>";
+        const prefix = "<span class=\"Thai\" lang=\"th\">[[";
+        const suffix = "]]</span>";
+        if (!starts(source, start) or !std.mem.endsWith(u8, source, end) or source.len <= start.len + end.len) return false;
+        var entries = std.mem.splitSequence(u8, source[start.len .. source.len - end.len], "<br>");
+        var count: usize = 0;
+        while (entries.next()) |entry| {
+            if (!starts(entry, prefix) or !std.mem.endsWith(u8, entry, suffix) or entry.len <= prefix.len + suffix.len) return false;
+            const target_label = entry[prefix.len .. entry.len - suffix.len];
+            const split = std.mem.indexOf(u8, target_label, "#Taisk|") orelse return false;
+            const word = target_label[0..split];
+            if (word.len == 0 or !std.mem.eql(u8, word, target_label[split + "#Taisk|".len ..])) return false;
+            const view = std.unicode.Utf8View.init(word) catch return false;
+            var points = view.iterator();
+            while (points.nextCodepoint()) |point| if (point < 0x0e01 or point > 0x0e4e) return false;
+            count += 1;
+        }
+        return count > 1;
+    }
+
     fn localizedDivDisclosure(self: *Renderer, source: []const u8, tag: syntax.Tag, pair: syntax.Pair) Error!?Container {
         if (!tag.is("div") or source.len > 65536) return null;
         const declension = std.mem.eql(u8, source[0..tag.end], KkDeclension.owner);
@@ -33163,7 +33262,8 @@ pub const Renderer = struct {
         const kk = std.mem.eql(u8, ns.wiki, "kkwiktionary") and std.mem.eql(u8, ns.content_language, "kk");
         const min_nan = std.mem.eql(u8, ns.wiki, "zh_min_nanwiktionary") and std.mem.eql(u8, ns.content_language, "nan");
         const yue = std.mem.eql(u8, ns.wiki, "yuewiktionary") and std.mem.eql(u8, ns.content_language, "yue");
-        if (pronunciation != (min_nan or yue) or (declension and !kk) or (!pt and !fi and !hu and !ks and !zgh and !kk and !pronunciation) or
+        const fy = std.mem.eql(u8, ns.wiki, "fywiktionary") and std.mem.eql(u8, ns.content_language, "fy") and fyHomophoneList(source);
+        if (pronunciation != (min_nan or yue) or (declension and !kk) or (!fy and !pt and !fi and !hu and !ks and !zgh and !kk and !pronunciation) or
             !std.mem.eql(u8, ns.dump_date, "20261001") or self.context.container_disclosures != null or
             self.in_reference or self.pre_block or self.parsed_pre or self.poem_depth != 0 or self.in_template_literal_scope or
             self.body_link_target.len != 0 or self.explicit_wiki_label != null or self.navigation_target_probe != null) return null;
@@ -33192,6 +33292,16 @@ pub const Renderer = struct {
         const Z = ZghDisclosure;
         const labels = ns.table_caption_disclosure_labels orelse return null;
         if (!genericDisclosureLabel(labels.expand_label) or !genericDisclosureLabel(labels.collapse_label)) return null;
+        if (fy) {
+            if (!noLiParentSourceRange(self.body_missing orelse return null, source) or pair.end != source.len) return null;
+            const children = try self.renderBodySlice(source[tag.end..pair.inner_end], false, false, null, null);
+            if (children.len == 0) return error.UncompiledPresentation;
+            const blocks = try self.a.alloc(Block, 1);
+            blocks[0] = .{ .kind = .container, .container = .{ .blocks = children } };
+            const box: Container = .{ .blocks = blocks, .disclosure = .{ .content_index = 0, .initially_collapsed = true,
+                .expand_label = labels.expand_label, .collapse_label = labels.collapse_label, .placement = .float_right } };
+            return if (presentation_types.validContainerHeader(box)) box else error.UncompiledPresentation;
+        }
         if (hu or pt) {
             // Sablon:NavFrame/style.css 3450892 and trans-top/style.css 3450893.
             const header: []const u8 = if (pt) "<div class=\"TFrame mw-collapsible mw-collapsed\"><div class=\"THead\" style=\"text-align:left;\">" else "<div class=\"NavFrame mw-collapsible translations-outer\">\n" ++
@@ -56036,6 +56146,33 @@ pub const Renderer = struct {
             }
         };
         try self.recordHeadingSourceCopy(copies, start, bytes);
+        // Final rendering may have no heading or direction collector.
+        // Preserve only the closed leading swatches, never its label or link.
+        if (!tracked.unknown or self.typed_table_depth == 0 or self.content_root != .parser_output) return;
+        if (copies.items.len != 0) {
+            const last = copies.items[copies.items.len - 1];
+            if (last.start + last.original.len == start + bytes.len) return;
+        }
+        var value = std.mem.trimStart(u8, bytes, " \t");
+        while (value.len != 0 and value[0] == '<') {
+            const opening = syntax.tagAt(value, 0) orelse return;
+            if (!opening.is("span") or opening.closing or opening.self_closing or
+                opening.attr("style") == null or !starts(value[opening.end..], "&")) return;
+            const pair = syntax.matchingTag(value, opening) orelse return;
+            const token = value[0..pair.end];
+            const body = value[opening.end..pair.inner_end];
+            var rest = body;
+            while (rest.len != 0) {
+                var scratch: [4]u8 = undefined;
+                if (rest[0] != '&') return;
+                const decoded_swatch = decodeEntity(rest, &scratch, true) orelse return;
+                if (!std.mem.eql(u8, decoded_swatch.bytes, "\u{a0}")) return;
+                rest = rest[decoded_swatch.consumed..];
+            }
+            if (self.authoredStaticCellSwatch(tracked, token, body))
+                try self.registerSourceCopyExtent(copies, start + bytes.len - value.len, token);
+            value = std.mem.trimStart(u8, value[pair.end..], " \t");
+        }
     }
     fn flushWikiTableFostered(self: *Renderer, blocks: *std.ArrayList(Block), source: *MissingBuffer, copies: *std.ArrayList(HeadingSourceCopy)) Error!void {
         if (source.items.len == 0) return;
@@ -146623,6 +146760,32 @@ test "GD and KY localized summaries preserve heading and linked caption ownershi
     }
 }
 
+test "FY homophone disclosure requires edition messages and controls all linked words" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try FigureProducerTest.namespaces(a, false);
+    ns.wiki = "fywiktionary";
+    ns.content_language = "fy";
+    ns.dump_date = "20261001";
+    const source = "<div class=\"mw-collapsible mw-collapsed\"><div><span class=\"Thai\" lang=\"th\">[[กรร#Taisk|กรร]]</span><br><span class=\"Thai\" lang=\"th\">[[กรรฐ์#Taisk|กรรฐ์]]</span>[[Kategory:Termen yn it Taisk mei homofoanen]]</div></div>";
+    try std.testing.expect(Renderer.fyHomophoneList(source));
+    try std.testing.expect(!Renderer.fyHomophoneList(source ++ "tail"));
+    var r: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+    const tag = syntax.tagAt(source, 0).?;
+    const pair = syntax.matchingTag(source, tag).?;
+    try std.testing.expect(try r.localizedDivDisclosure(source, tag, pair) == null);
+    ns.table_caption_disclosure_labels = .{ .expand_label = "Utklappe", .collapse_label = "Ynklappe" };
+    const blocks = try r.renderBody(source);
+    try std.testing.expectEqual(@as(usize, 1), blocks.len);
+    const owner = blocks[0].container orelse return error.TestUnexpectedResult;
+    const policy = owner.disclosure orelse return error.TestUnexpectedResult;
+    try std.testing.expect(policy.initially_collapsed and policy.content_index == 0 and owner.blocks.len == 1);
+    try std.testing.expectEqualStrings("Utklappe", policy.expand_label);
+    try std.testing.expectEqualStrings("Ynklappe", policy.collapse_label);
+    try FigureProducerTest.roundtrip(a, &r, blocks);
+}
+
 test "GD and NAH localized summaries require edition messages and isolate the controlled child" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -151027,4 +151190,34 @@ test "static frame binds repeated authored nonbreaking separators around an ital
     changed.separators.?.entries[0].index = 2;
     try std.testing.expect(!changed.matches(frame, &frame.spans[1]));
     try FigureProducerTest.roundtrip(a, &r, blocks);
+}
+fn italicFrameBody(body: []const u8) bool {
+    if (!std.mem.startsWith(u8, body, "<i>")) return false;
+    const child = syntax.tagAt(body, 0) orelse return false;
+    const pair = syntax.matchingTag(body, child) orelse return false;
+    return pair.end == body.len and pair.inner_end > child.end;
+}
+
+test "italic frame child must occupy the complete body" {
+    try std.testing.expect(italicFrameBody("<i>Mena? (<span class=\"plainlinks\">edit</span>)</i>"));
+    for ([_][]const u8{ "<i></i>", "<i>x", "<i>x</i>y", "x<i>y</i>", "<i style=\"font-style:inherit\">x</i>" }) |bad|
+        try std.testing.expect(!italicFrameBody(bad));
+}
+
+test "block Figure vertical options leave caption placement and sizing unchanged" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const context = try FigureProducerTest.context(a);
+    var hints: SemanticHints = .{ .figure_blocks = true };
+    var probe: Renderer = .{ .a = a, .context = context, .semantic_capture = &hints };
+    const normal = (try probe.figureChoice("thumb|caption", "Map.svg", .{})) orelse return error.TestUnexpectedResult;
+    for ([_][]const u8{ "top|thumb|caption", "thumb|caption|bottom", "thumb|middle|caption" }) |raw| {
+        const choice = (try probe.figureChoice(raw, "Map.svg", .{})) orelse return error.TestUnexpectedResult;
+        try std.testing.expectEqualStrings(normal.caption, choice.caption);
+        try std.testing.expectEqualDeep(normal.content.image, choice.content.image);
+        try std.testing.expectEqualDeep(normal.horizontal, choice.horizontal);
+        try std.testing.expectEqual(normal.format, choice.format);
+    }
+    try std.testing.expect((try probe.figureChoice("top|caption", "Map.svg", .{})) == null);
 }

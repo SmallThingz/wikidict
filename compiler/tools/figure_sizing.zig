@@ -582,6 +582,47 @@ fn observedSvgHtml(a: A, ns: *const namespaces.Registry, html: []const u8, canon
 
 // Context observations belong only to the canonical requested row; aliases
 // still compare the same physical identity without acquiring those observations.
+// WMF9 core 1926376d includes/Media/XCFHandler.php inherits BitmapHandler
+// logical axes and renders a PNG. The caller already matched the raw digest,
+// timestamp, MIME, title and both axes against this unsupported file fact.
+fn xcfThumbnailAxes(fact: FileFact, core: []const u8, repository: []const u8, image: Value) bool {
+    if (!equal(core, wmf9_core) or !equal(repository, "shared") or fact.state != .unsupported or
+        !equal(fact.mime, "image/x-xcf") or !equal(fact.mediatype, "BITMAP") or
+        !std.ascii.endsWithIgnoreCase(fact.canonical_file, ".xcf") or
+        fact.original_width == 0 or fact.original_height == 0 or !lowerHex(fact.file_sha1, 40)) return false;
+    const size = field(image, "size") catch return false;
+    const metadata = field(image, "metadata") catch return false;
+    if (size != .integer or size.integer <= 0 or metadata != .array or metadata.array.items.len != 1) return false;
+    const item = metadata.array.items[0];
+    return item == .object and item.object.count() == 2 and
+        equal(string(item, "name") catch return false, "colorType") and
+        equal(string(item, "value") catch return false, "truecolour-alpha");
+}
+
+// WMF9 WebPHandler.php (4a3fa93de539a2a13ce9cc9475af5e3e45037a5a576cac2df21139120593fe5a)
+// accepts compatible v2 metadata. The 1.44 simple VP8/VP8L decoders emit
+// only compression and axes. VP8X adds animated and transparency together.
+// Keep that omission confined to the width-only replay of unsupported facts.
+fn webpThumbnailAxes(a: A, fact: FileFact, core: []const u8, repository: []const u8, image: Value) A.Error!bool {
+    if (!equal(core, wmf9_core) or !equal(repository, "shared") or fact.state != .unsupported or
+        !equal(fact.mime, webp_handler.mime) or !equal(fact.mediatype, webp_handler.mediatype) or
+        !std.ascii.endsWithIgnoreCase(fact.canonical_file, ".webp") or !lowerHex(fact.file_sha1, 40)) return false;
+    const size = field(image, "size") catch return false;
+    if (size != .integer or size.integer <= 0) return false;
+    staticWebPAxesIn(a, image, fact.original_width, fact.original_height, true) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return false,
+    };
+    return true;
+}
+
+fn boundedThumbnailRecord(fact: FileFact, key: []const u8) Record {
+    return .{ .canonical_file = key, .file_sha1 = fact.file_sha1, .file_timestamp = fact.file_timestamp,
+        .original_width = fact.original_width, .original_height = fact.original_height,
+        .format = .thumbnail, .width_px = fact.original_width, .height_px = null, .sizing = .requested_fit,
+        .proof_kind = if (equal(fact.mime, webp_handler.mime)) "file-webp-thumbnail-width-bound" else "file-xcf-thumbnail-width-bound" };
+}
+
 fn sameFileFact(left: FileFact, right: FileFact) bool {
     return left.state == right.state and equal(left.canonical_file, right.canonical_file) and
         equal(left.file_sha1, right.file_sha1) and equal(left.file_timestamp, right.file_timestamp) and
@@ -1355,6 +1396,10 @@ fn jpegUnrotatedMetadata(a: A, image: Value) A.Error!bool {
 // Only explicit static f458 API metadata enters the WebP geometry profile.
 // Pixel decoding, animated frames and unobserved epochs remain unproved.
 fn staticWebPAxes(a: A, image: Value, width: u32, height: u32) !void {
+    return staticWebPAxesIn(a, image, width, height, false);
+}
+
+fn staticWebPAxesIn(a: A, image: Value, width: u32, height: u32, simple_v2: bool) !void {
     if (image != .object or width == 0 or height == 0) return invalid;
     for ([_][]const u8{ "thumberror", "filehidden", "suppressed", "filemissing" }) |name|
         if (image.object.contains(name)) return invalid;
@@ -1369,8 +1414,9 @@ fn staticWebPAxes(a: A, image: Value, width: u32, height: u32) !void {
     }
     const compression = metadata.get("compression") orelse return invalid;
     if (compression != .string or (!equal(compression.string, "lossy") and !equal(compression.string, "lossless"))) return invalid;
-    const animated = metadata.get("animated") orelse return invalid;
-    if (animated != .bool or animated.bool) return invalid;
+    if (metadata.get("animated")) |animated| {
+        if (animated != .bool or animated.bool) return invalid;
+    } else if (!simple_v2 or metadata.count() != 4) return invalid;
     try metadataInteger(metadata, "width", width);
     try metadataInteger(metadata, "height", height);
     if (metadata.get("transparency")) |value| if (value != .bool) return invalid;
@@ -1379,6 +1425,10 @@ fn staticWebPAxes(a: A, image: Value, width: u32, height: u32) !void {
     defer version.deinit(a);
     const number = version.get("_MW_WEBP_VERSION") orelse return invalid;
     if (version.count() != 1 or number != .integer or (number.integer != 2 and number.integer != 3)) return invalid;
+    if (!metadata.contains("animated")) {
+        const maximum: u32 = if (equal(compression.string, "lossy")) 16383 else 16384;
+        if (number.integer != 2 or width > maximum or height > maximum) return invalid;
+    }
     // The selected handler omits this field when both EXIF and XMP are absent.
     // Required static/version/axes evidence above remains mandatory.
     const media_value = metadata.get("media-metadata") orelse return;
@@ -2842,6 +2892,7 @@ pub const Registry = struct {
         }
         var seen_count: usize = 0;
         var used_observations: std.StringHashMapUnmanaged(u32) = .empty;
+        var thumbnail_width_proofs: std.StringHashMapUnmanaged(bool) = .empty;
         var canonical_facts: std.StringHashMapUnmanaged(*const FileFact) = .empty;
         var jpeg_width_proofs: std.StringHashMapUnmanaged(bool) = .empty;
         const JpegEvidence = struct {
@@ -3133,6 +3184,13 @@ pub const Registry = struct {
                     continue;
                 }
                 if (supplement) continue;
+                if (wmf9 and (equal(fact.mime, "image/x-xcf") or equal(fact.mime, webp_handler.mime))) {
+                    const proven = if (equal(fact.mime, webp_handler.mime))
+                        try webpThumbnailAxes(temp, fact.*, batch_core, repository, image)
+                    else xcfThumbnailAxes(fact.*, batch_core, repository, image);
+                    const proof = try thumbnail_width_proofs.getOrPut(a, fact.canonical_file);
+                    proof.value_ptr.* = if (proof.found_existing) proof.value_ptr.* and proven else proven;
+                }
                 if (equal(fact.mime, "application/sla") and equal(fact.mediatype, "3D")) {
                     // mediaRegistration already authenticated the entire set.
                     // Italian WMF5 87f + ThreeD43498 keeps the same STL handler,
@@ -3242,6 +3300,16 @@ pub const Registry = struct {
         location.* = .{ .stage = "resolved_records" };
         var static_poster_files: std.StringHashMapUnmanaged(*const FileFact) = .empty;
         for (doc.records) |*fact| {
+            // Wait for all aliases to agree. The unsupported state keeps the
+            // parallel height/intrinsic classification at .none.
+            if (thumbnail_width_proofs.get(fact.canonical_file) orelse false) {
+                for ([_][]const u8{ fact.requested_file, fact.canonical_file }) |key| {
+                    const suffix: []const u8 = if (equal(fact.mime, webp_handler.mime)) ".webp" else ".xcf";
+                    if (!std.ascii.endsWithIgnoreCase(key, suffix)) continue;
+                    const slot = try authorities.getOrPut(a, key);
+                    if (!slot.found_existing) slot.value_ptr.* = boundedThumbnailRecord(fact.*, key);
+                }
+            }
             if (!(static_poster_proofs.get(fact.canonical_file) orelse false)) continue;
             try static_poster_files.put(a, fact.requested_file, fact);
             try static_poster_files.put(a, fact.canonical_file, fact);
@@ -11556,4 +11624,85 @@ test "WMF9 ordinary SQL needs the V4 leaves, exact registration and deployment" 
     }
     model.object.getPtr("bitmap_handler_sha256").?.* = old_handler;
     try std.testing.expectError(invalid, profile(model, site, wmf9_core, "piwiktionary", null));
+}
+
+test "Limburgish XCF thumbnail proof preserves unsupported file classification" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const image = try std.json.parseFromSliceLeaky(Value, a,
+        \\{"size":1833,"metadata":[{"name":"colorType","value":"truecolour-alpha"}]}
+    , .{});
+    var fact = FileFact{
+        .requested_file = "Plaetje:Blank file.xcf", .canonical_file = "Plaetje:Blank file.xcf", .batch = 15,
+        .file_sha1 = "e1f6d0aa446e24054fb60d0f4cbfea268449b0be", .file_timestamp = "2015-09-08T22:08:12Z",
+        .original_width = 640, .original_height = 400, .mime = "image/x-xcf",
+        .mediatype = "BITMAP", .state = .unsupported,
+    };
+    try std.testing.expect(xcfThumbnailAxes(fact, wmf9_core, "shared", image));
+    try std.testing.expect(!xcfThumbnailAxes(fact, current_core, "shared", image));
+    try std.testing.expect(!xcfThumbnailAxes(fact, wmf9_core, "local", image));
+    try std.testing.expect(!xcfThumbnailAxes(fact, wmf9_core, "shared", try std.json.parseFromSliceLeaky(Value, a, "{\"size\":1833}", .{})));
+    fact.state = .eligible;
+    try std.testing.expect(!xcfThumbnailAxes(fact, wmf9_core, "shared", image));
+    fact.state = .unsupported;
+    fact.original_width = 0;
+    try std.testing.expect(!xcfThumbnailAxes(fact, wmf9_core, "shared", image));
+    fact.original_width = 640;
+    var ns = try TestSource.namespace(std.testing.allocator);
+    defer ns.deinit();
+    const key = try canonicalFile(a, &ns, "Blank file.xcf");
+    const registry = Registry{ .arena = arena, .namespace_catalog = &ns, .file_authority = true,
+        .records = &.{boundedThumbnailRecord(fact, key)}, .height_bound_records = &.{.none} };
+    for ([_]u32{ 1, 250, 640 }) |width|
+        try std.testing.expectEqual(@as(?types.FigureSizingPolicy, .requested_fit), try Registry.resolve(&registry, a, key, .thumbnail, width, null));
+    for ([_]?u32{ null, 0, 641 }) |width|
+        try std.testing.expect(try Registry.resolve(&registry, a, key, .thumbnail, width, null) == null);
+    try std.testing.expect(try Registry.resolve(&registry, a, key, .thumbnail, 250, 156) == null);
+    try std.testing.expect(try Registry.resolve(&registry, a, key, .framed, null, null) == null);
+    try std.testing.expect(try Registry.resolveDefaultTiffPage(&registry, a, key, .thumbnail, 250, null) == null);
+    try std.testing.expect(try Registry.resolveIntrinsicSize(&registry, a, key) == null);
+}
+
+test "Bengali WMF9 simple WebP grants bounded thumbnail widths only" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const title = "চিত্র:GSLV F16 during Liftoff carrying NISAR.webp";
+    const fact = FileFact{
+        .requested_file = title, .canonical_file = title, .batch = 128,
+        .file_sha1 = "d9fba7953c2c21ebb1f01a05f9e7e51157408655", .file_timestamp = "2025-11-23T06:23:28Z",
+        .original_width = 2152, .original_height = 2852, .mime = "image/webp", .mediatype = "BITMAP", .state = .unsupported,
+    };
+    const raw =
+        \\{"size":33894,"metadata":[{"name":"compression","value":"lossy"},{"name":"width","value":2152},{"name":"height","value":2852},{"name":"metadata","value":[{"name":"_MW_WEBP_VERSION","value":2}]}]}
+    ;
+    const image = try std.json.parseFromSliceLeaky(Value, a, raw, .{});
+    try std.testing.expect(try webpThumbnailAxes(a, fact, wmf9_core, "shared", image));
+    try std.testing.expect(!try webpThumbnailAxes(a, fact, current_core, "shared", image));
+    try std.testing.expect(!try webpThumbnailAxes(a, fact, wmf9_core, "local", image));
+    try std.testing.expectError(invalid, staticWebPAxes(a, image, 2152, 2852));
+    try std.testing.expectError(invalid, staticWebPAxesIn(a, image, 2152, 2851, true));
+    for (0..4) |mode| {
+        var altered = try std.json.parseFromSliceLeaky(Value, a, raw, .{});
+        const fields = altered.object.getPtr("metadata").?;
+        switch (mode) {
+            0 => (try StaticWebPTestSource.member(try StaticWebPTestSource.member(fields, "metadata"), "_MW_WEBP_VERSION")).* = .{ .integer = 3 },
+            1 => (try StaticWebPTestSource.member(fields, "compression")).* = .{ .string = "unknown" },
+            2 => try fields.array.append(try std.json.parseFromSliceLeaky(Value, a, "{\"name\":\"animated\",\"value\":true}", .{})),
+            else => try fields.array.append(try std.json.parseFromSliceLeaky(Value, a, "{\"name\":\"transparency\",\"value\":false}", .{})),
+        }
+        try std.testing.expect(!try webpThumbnailAxes(a, fact, wmf9_core, "shared", altered));
+    }
+    var ns = try TestSource.namespace(std.testing.allocator);
+    defer ns.deinit();
+    const key = try canonicalFile(a, &ns, "GSLV F16 during Liftoff carrying NISAR.webp");
+    const registry = Registry{ .arena = arena, .namespace_catalog = &ns, .file_authority = true,
+        .records = &.{boundedThumbnailRecord(fact, key)}, .height_bound_records = &.{.none} };
+    for ([_]u32{ 1, 250, 2152 }) |width|
+        try std.testing.expectEqual(@as(?types.FigureSizingPolicy, .requested_fit), try Registry.resolve(&registry, a, key, .thumbnail, width, null));
+    try std.testing.expect(try Registry.resolve(&registry, a, key, .thumbnail, 2153, null) == null);
+    try std.testing.expect(try Registry.resolve(&registry, a, key, .thumbnail, 250, 250) == null);
+    try std.testing.expect(try Registry.resolve(&registry, a, key, .framed, null, null) == null);
+    try std.testing.expect(try Registry.resolveIntrinsicSize(&registry, a, key) == null);
 }

@@ -186,9 +186,12 @@ fn selectedUrl(a: A, source: Source, repository: Repository, filename: []const u
         if (byte != expected and !(byte == '_' and expected == ' ')) return error.InvalidMediaResponse;
     }
 
+    const xcf = std.ascii.eqlIgnoreCase(std.fs.path.extension(filename), ".xcf");
+    if (xcf and (thumbnail == null or !std.mem.eql(u8, mime, "image/x-xcf"))) return error.InvalidMediaResponse;
     const preview = thumbnail orelse return original;
     const parsed = try cdnUrl(preview);
     if (parsed.origin == .upload and std.mem.eql(u8, parsed.path, origin.path)) {
+        if (xcf) return error.InvalidMediaResponse;
         return if (std.mem.eql(u8, mime, "image/jpeg") and nativeJpeg(filename) and trackingOnly(origin.query) and trackingOnly(parsed.query))
             original
         else
@@ -198,6 +201,7 @@ fn selectedUrl(a: A, source: Source, repository: Repository, filename: []const u
     if (!std.mem.startsWith(u8, parsed.path, transformed)) return error.InvalidMediaResponse;
     const encoded_rendition: std.Uri.Component = .{ .percent_encoded = parsed.path[transformed.len..] };
     const rendition = try encoded_rendition.toRawMaybeAlloc(a);
+    if (xcf and !std.mem.endsWith(u8, rendition, ".png")) return error.InvalidMediaResponse;
     if (rendition.len == 0 or std.mem.indexOfAny(u8, rendition, "/\\") != null or
         std.mem.eql(u8, rendition, ".") or std.mem.eql(u8, rendition, "..")) return error.InvalidMediaResponse;
     return preview;
@@ -473,7 +477,8 @@ fn openWithCommand(comptime execute: anytype, io: std.Io, a: A, root: []const u8
     const scratch = arena.allocator();
     const T = @import("blob_encoder").presentation_types;
     if (image and (file.len > 1024 or !T.validInlineImageFile(file))) return error.UnsupportedMedia;
-    const extension = std.fs.path.extension(file);
+    const xcf = image and std.ascii.eqlIgnoreCase(std.fs.path.extension(file), ".xcf");
+    const extension = if (xcf) ".png" else std.fs.path.extension(file);
     const allowed = [_][]const u8{ ".jpg", ".jpeg", ".png", ".webp", ".gif", ".ogg", ".oga", ".opus", ".mp3", ".wav", ".flac" };
     for (allowed) |value| {
         if (std.ascii.eqlIgnoreCase(extension, value)) break;
@@ -517,6 +522,13 @@ fn openWithCommand(comptime execute: anytype, io: std.Io, a: A, root: []const u8
         try std.Io.Dir.cwd().rename(temporary, .cwd(), path, io);
     }
     try io.checkCancel();
+    if (xcf) {
+        const thumbnail = try std.Io.Dir.cwd().openFile(io, path, .{});
+        defer thumbnail.close(io);
+        var header: [8]u8 = undefined;
+        if (try thumbnail.readPositionalAll(io, &header, 0) != header.len or
+            !std.mem.eql(u8, &header, "\x89PNG\r\n\x1a\n")) return error.InvalidMediaResponse;
+    }
     const absolute = try std.Io.Dir.cwd().realPathFileAlloc(io, path, scratch);
     _ = try execute(io, scratch, &.{ "xdg-open", absolute });
     // The desktop viewer owns playback; keep the just-opened file available.
@@ -1040,4 +1052,16 @@ test "terminal video clock keeps the observed start and delta exactly" {
     var buffer: [24]u8 = undefined;
     try std.testing.expectEqualStrings("1.000", try videoSeconds(&buffer, 1000));
     try std.testing.expectEqualStrings("0.817", try videoSeconds(&buffer, 1817 - 1000));
+}
+
+test "XCF source actions require a bound PNG transformation" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const source = try Source.fromScope(a, "liwiktionary-20261001");
+    const original = "https://upload.wikimedia.org/wikipedia/commons/b/b1/Blank_file.xcf";
+    const thumb = "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b1/Blank_file.xcf/640px-Blank_file.xcf.png";
+    try std.testing.expectEqualStrings(thumb, try selectedUrl(a, source, .shared, "Blank file.xcf", original, thumb, "image/x-xcf"));
+    for ([_]?[]const u8{ null, original, thumb[0 .. thumb.len - 4] }) |bad|
+        try std.testing.expectError(error.InvalidMediaResponse, selectedUrl(a, source, .shared, "Blank file.xcf", original, bad, "image/x-xcf"));
 }
