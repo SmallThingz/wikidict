@@ -1730,6 +1730,17 @@ fn missingCategorySwitches(a: A, source: []const u8, after: usize, behavior: ?*c
     // thumbnail's ownership. Recheck the dated behavior on page selection.
     const toc = "__NOTOC__";
     if (std.mem.indexOf(u8, source, "__")) |at| {
+        // The switch is the only content on an indented line, or it is
+        // isolated between a blank line and an empty list. Neither can
+        // extend a preceding frame. Require the dated behavior on selection.
+        const indented = at >= 2 and at - 2 >= after and equal(source[at - 2 .. at], "\n:") and
+            (equal(source[at..], toc) or std.mem.startsWith(u8, source[at..], toc ++ "\n"));
+        const empty_list = at >= 2 and at - 2 >= after and equal(source[at - 2 .. at], "\n\n") and
+            std.mem.startsWith(u8, source[at..], toc ++ "\n*****\n\n");
+        if ((indented or empty_list) and std.mem.indexOf(u8, source[at + toc.len ..], "__") == null) {
+            if (behavior) |registry| if (try registry.matchAt(a, source, at) != at + toc.len) return false;
+            return true;
+        }
         // A switch between a closed link and a new list is also isolated.
         // Require both block boundaries and reject any second control.
         if (at >= 3 and at - 3 >= after and equal(source[at - 3 .. at], "]]\n") and
@@ -1864,7 +1875,7 @@ const missing_edit_line = "__NOEDITSECTION__\n";
 fn hasPossibleFigureSwitch(source: []const u8) bool {
     var cursor: usize = 0;
     while (std.mem.indexOfPos(u8, source, cursor, "__")) |at| {
-        const prefix_len: usize = if (std.mem.endsWith(u8, source[0..at], "#: ")) 3 else if (std.mem.endsWith(u8, source[0..at], "# ")) 2 else return true;
+        const prefix_len: usize = if (std.mem.endsWith(u8, source[0..at], "#: ")) 3 else if (std.mem.endsWith(u8, source[0..at], "# ") or std.mem.endsWith(u8, source[0..at], "#:")) 2 else return true;
         if (at > prefix_len and source[at - prefix_len - 1] != '\n') return true;
         cursor = at + 2;
         while (cursor < source.len and source[cursor] == '_') cursor += 1;
@@ -1874,6 +1885,8 @@ fn hasPossibleFigureSwitch(source: []const u8) bool {
 }
 
 test "blank definition rules do not hide figure behavior switches" {
+    try std.testing.expect(!hasPossibleFigureSwitch("#:________\n#:________"));
+    try std.testing.expect(hasPossibleFigureSwitch("#:__NOTOC__"));
     try std.testing.expect(!hasPossibleFigureSwitch("word\n# ____________________\n\n====Translation===="));
     try std.testing.expect(!hasPossibleFigureSwitch("# ____\n# _____"));
     try std.testing.expect(!hasPossibleFigureSwitch("#: _____________\n#: ________________"));
@@ -2031,8 +2044,12 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
                 break;
             }
             if (tag.is("center")) {
-                if (selected_get == null or wiki_tables == 0) return invalid;
+                const nav_head = v11_missing_caption and selected_get == null and wiki_tables == 0 and
+                    ranges.len == 1 and at > ranges[0].end and
+                    std.mem.endsWith(u8, source[0..at], "<div class=\"NavHead\" align=\"left\">");
+                if (!nav_head and (selected_get == null or wiki_tables == 0)) return invalid;
                 const end = try selectedGetLiteralCenterEnd(source, at);
+                if (nav_head and !std.mem.startsWith(u8, source[end..], "</div>")) return invalid;
                 for (proofs) |proof| if (proof.range.start < end and proof.range.end > at) return invalid;
                 complete_missing_figures = false;
                 at = end; continue;
@@ -2137,7 +2154,7 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
                     }
                 } else {
                     if (tags[index] == 128) return invalid;
-                    if (tag.is("div") and tags[index] == 0 and observed_links != null)
+                    if (tag.is("div") and tags[index] == 0 and !v11_missing_caption and observed_links != null)
                         sister_open = equal(source[at..tag.end], "<div class=\"sister-wikipedia\">");
                     tags[index] += 1;
                 }
@@ -2183,6 +2200,16 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
             }
         }
         if (std.mem.startsWith(u8, source[at..], "[[") or std.mem.startsWith(u8, source[at..], "[http://") or std.mem.startsWith(u8, source[at..], "[https://")) {
+            // The literal empty translation slot is not a link or a File.
+            // It is outside the one completed Missing operation.
+            if (!ready_caption and ranges.len == 1 and at > ranges[0].end and
+                (std.mem.startsWith(u8, source[at..], "[[ ]], ") or std.mem.startsWith(u8, source[at..], "[[]], ")) and
+                std.mem.endsWith(u8, source[0..at], ": "))
+            {
+                at += if (source[at+2] == 32) @as(usize,5) else 4;
+                complete_missing_figures = false;
+                continue;
+            }
             var iterator: encoder.document_ir.InlineIterator = .{ .input = source, .cursor = at, .renderer_boundaries = true };
             const node = iterator.next() orelse return invalid;
             if ((node.kind != .link and node.kind != .external_link) or iterator.cursor <= at) return invalid;
@@ -7377,7 +7404,10 @@ pub const Book = struct {
                             break :paired joined;
                         }
                         const missing = try figureStyleFlowSourceProofsIn(a, ns, source_and_html.source, ranges[missing_index..][0..1], false, true);
-                        const ready = try figureStyleSourceProofsRootIn(a, ns, source_and_html.source, images, false, null, false, true);
+                        const ready = figureStyleSourceProofsRootIn(a, ns, source_and_html.source, images, false, null, false, true) catch |err| switch (err) {
+                            error.InvalidFigurePageObservations => try figureStyleFlowSourceProofs(a, ns, source_and_html.source, images, true),
+                            else => return err,
+                        };
                         const selected = try a.alloc(FigureStyleProof, ranges.len);
                         @memcpy(selected[0..missing_index], ready[0..missing_index]);
                         selected[missing_index] = missing[0];
@@ -7386,7 +7416,12 @@ pub const Book = struct {
                         for (selected) |proof| if (proof.candidates.len != 1) return invalid;
                         break :paired selected;
                     } else if ((relation_style_contract or yi_style_page) and ranges.len != 0 and ranges[0].media_kind == .missing) relation: {
-                        const selected = try figureStyleFlowSourceProofsIn(a, ns, source_and_html.source, ranges, false, true);
+                        // Mixed snapshots retain ordinary pages without source relation evidence.
+                        // The original proof also checks the direct DOM owner of an auto-closed sister div.
+                        if (relation_style_contract and page.source_element_relations == null and ranges.len == 1 and
+                            std.mem.indexOf(u8, source_and_html.source, "<div class=\"sister-wikipedia\">") != null)
+                            break :relation try figureStyleOperationProofsWithObservedOwner(a, ns, source_and_html.source, ranges, source_and_html.html, observed_nodes.items);
+                        const selected = try figureStyleFlowSourceProofsMode(a, ns, source_and_html.source, ranges, false, true, null, null, false, .{ .html = source_and_html.html, .nodes = observed_nodes.items });
                         try figureStyleCandidates(a, ns, source_and_html.html, observed_nodes.items, selected);
                         break :relation selected;
                     } else ordinary: {
@@ -39558,4 +39593,12 @@ test "local missing upload actions require the observed edition special namespac
     try std.testing.expectError(invalid, missingUploadHref(a, &ns, path ++ "&next=bad", "File:Horse photo.jpg"));
     try std.testing.expectError(invalid, missingUploadHref(a, &ns,
         "/w/index.php?title=Help:Upload&wpDestFile=Horse_photo.jpg", "File:Horse photo.jpg"));
+}
+
+test "isolated TOC switch after a missing figure keeps indented controls separate" {
+    const a = std.testing.allocator;
+    for ([_][]const u8{ "item\n:__NOTOC__", "item\n:__NOTOC__\n\nnext", "item\n\n__NOTOC__\n*****\n\nnext" }) |line|
+        try std.testing.expect(try missingCategorySwitches(a, line, 4, null));
+    for ([_][]const u8{ "item:__NOTOC__", "item\n:__NOTOC__ more", "item\n:__NOTOC__\n__TOC__", "item\n\n__NOTOC__\n*****more\n\nnext" }) |line|
+        try std.testing.expect(!try missingCategorySwitches(a, line, 4, null));
 }

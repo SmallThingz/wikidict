@@ -8082,7 +8082,7 @@ pub const Renderer = struct {
             // source interval and exact destination before taking paint.
             .quoted_input = if (!std.mem.eql(u8, choice.caption, operation.caption) and session.nodes.len != 0 and
                 self.figure_caption_quote_source != null) trim(choice.caption) else null,
-            .captured_input = if (missing.yi_missing_style or (session.nodes.len != 0 and session.links.len != 0)) choice.caption else null };
+            .captured_input = if (missing.yi_missing_style or (session.nodes.len != 0 and session.links.len != 0)) trim(choice.caption) else null };
         return .{ .value = value, .caption_style = caption_style, .missing_style = label_style,
             .observed_plain_caption = if (source_shape) |shape| shape.has_text and shape.nodes.len == 0 else false,
             .normal_font_caption = if (font) |authored| .{ .value = authored.text, .style = session.nodes[0].style } else null,
@@ -9006,6 +9006,32 @@ pub const Renderer = struct {
             starts(normalized[opening.len + inner_text.len ..], closing) and std.mem.endsWith(u8, normalized, suffix);
     }
 
+    // Match both independent quote runs to the exact normalized frame.
+    // Intervening and trailing caption text must be copied verbatim.
+    fn readyQuotePair(authored: []const u8, normalized: []const u8, nodes: []const ObservedFigureCaptionNode) bool {
+        if (nodes.len != 2) return false;
+        var at: usize = 0;
+        var rest = normalized;
+        for (nodes) |binding| {
+            const node = binding.source;
+            if (!node.quote or node.parent != null or !node.has_text or
+                !wikiClassContains(authored[at..], node.opening)) return false;
+            const bold = node.kind == .bold;
+            if (!bold and node.kind != .italic) return false;
+            const marker: []const u8 = if (bold) "'''" else "''";
+            if (!std.mem.eql(u8, marker, node.opening)) return false;
+            const offset = @intFromPtr(node.opening.ptr) - @intFromPtr(authored.ptr);
+            const begin = offset + marker.len;
+            const end = std.mem.indexOfPos(u8, authored, begin, marker) orelse return false;
+            if (end == begin) return false;
+            for ([_][]const u8{ authored[at..offset], if (bold) "<b>" else "<i>", authored[begin..end], if (bold) "</b>" else "</i>" }) |part| {
+                if (!starts(rest, part)) return false;
+                rest = rest[part.len..];
+            }
+            at = end + marker.len;
+        }
+        return std.mem.eql(u8, rest, authored[at..]);
+    }
     fn observedReadyCaptionSource(self: *Renderer, caption: []const u8) Error!?FigureCaptionSourceShape {
         // A soft wrap may separate complete inline markup from a plain
         // continuation. Keep all offsets in the original borrowed caption.
@@ -9018,6 +9044,16 @@ pub const Renderer = struct {
             var shape = (try self.observedFigureCaptionSource(caption[0..at], false, false)) orelse return null;
             shape.has_text = true;
             return shape;
+        }
+        // Accept a final, unpiped local link only after a plain caption.
+        // The observed anchor must still match the encoded title and DOM.
+        if (caption.len <= 4096 and std.mem.endsWith(u8, caption, "]]")) {
+            if (std.mem.indexOf(u8, caption, "[[")) |at| {
+                if (at + 4 < caption.len and trim(caption[0..at]).len != 0 and
+                    observedReadyCaptionPlainText(caption[0..at]) and
+                    std.mem.indexOfAny(u8, caption[at + 2 .. caption.len - 2], "[]{}<>|:#?%\\&\r\n") == null)
+                    return self.observedFigureCaptionSource(caption, false, true);
+            }
         }
         return self.observedFigureCaptionSource(caption, true, false);
     }
@@ -9815,13 +9851,19 @@ pub const Renderer = struct {
         // The full Ready caption and its emphasis have already passed the
         // observed cascade. Bind only the normalized input from this File.
         if (((session.nodes.len == 0 and (session.bold != null or session.italic != null)) or
-            readySoftWrapQuote(operation.caption, choice.caption, session.nodes)) and
+            readyQuotePair(operation.caption, choice.caption, session.nodes) or readySoftWrapQuote(operation.caption, choice.caption, session.nodes)) and
             self.figure_caption_quote_source != null and !std.mem.eql(u8, choice.caption, operation.caption))
         {
             if (self.observedFigureCanonicalOperation(operation)) |domain| if (domain.scope.page_style_root) |root| {
                 session.preflight = .{ .profile = observed.profile, .scope = domain.scope, .root = root,
                     .style = caption_style, .quoted_input = trim(choice.caption) };
             };
+        }
+        if (session.nodes.len == 1 and session.links.len == 1 and std.mem.eql(u8, trim(choice.caption), trim(operation.caption))) {
+            const selected = self.observedFigureCanonicalOperation(operation) orelse return self.figureUnavailable();
+            session.preflight = .{ .profile = observed.profile, .scope = selected.scope,
+                .root = selected.scope.page_style_root orelse return self.figureUnavailable(), .style = caption_style,
+                .captured_input = trim(choice.caption) };
         }
         return .{ .value = value, .caption_style = caption_style, .image_style = image_style, .observed_caption = session };
     }
@@ -23369,7 +23411,7 @@ pub const Renderer = struct {
         // and quote-generated output still require their existing local issuers.
         const authored = session.operation.caption;
         if (self.figureStyleOriginalSlice(selected, source.bytes)) |original|
-            return original.ptr == authored.ptr and original.len == authored.len;
+            return (original.ptr == authored.ptr and original.len == authored.len) or (session.links.len == 1 and session.nodes.len == 1 and proof.captured_input != null and inlineOverlaySameSourceSlice(original, trim(authored)));
 
         // The quote map verified the complete frame and its authored caption.
         // Retain only the exact trimmed slice passed to captureFigureCaption.
@@ -23380,7 +23422,7 @@ pub const Renderer = struct {
         // relation, so bind its own complete copy back to that exact input.
         const captured = proof.captured_input orelse return false;
         const owner = self.body_missing orelse return false;
-        if (!std.mem.eql(u8, captured, authored) or !noLiParentSourceRange(owner, captured)) return false;
+        if ((!std.mem.eql(u8, captured, authored) and !(session.nodes.len == 1 and session.links.len == 1 and std.mem.eql(u8, captured, trim(authored)))) or !noLiParentSourceRange(owner, captured)) return false;
         if (inlineOverlaySameSourceSlice(source.bytes, captured)) return true;
         const copied = self.plain_body_source_copy orelse return false;
         return inlineOverlaySameSourceSlice(copied.original, captured) and
@@ -151287,4 +151329,40 @@ test "block Figure vertical options leave caption placement and sizing unchanged
         try std.testing.expectEqual(normal.format, choice.format);
     }
     try std.testing.expect((try probe.figureChoice("top|caption", "Map.svg", .{})) == null);
+}
+test "Ready caption binds a final local target after plain text" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try ObservedMixedReadyCaptionTest.registry(a);
+    defer ns.deinit();
+    var renderer: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns } };
+    const caption = "மழை (ഉച്ചാരണം: മഴൈ)- [[മഴ]]";
+    const shape = (try renderer.observedReadyCaptionSource(caption)) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(shape.has_text and shape.nodes.len == 1 and shape.nodes[0].kind == .link);
+    try std.testing.expectEqualStrings("[[മഴ]]", shape.nodes[0].opening);
+    try std.testing.expectEqualStrings("/wiki/%E0%B4%AE%E0%B4%B4", shape.nodes[0].href);
+    for ([_][]const u8{ "x [[A|B]]", "x [[A#B]]", "x [[A]]y", "x [[A]] [[B]]", "x [[File:A]]" }) |bad|
+        try std.testing.expect((try renderer.observedReadyCaptionSource(bad)) == null);
+}
+
+test "Ready quote pair requires both source ranges and the exact intervening text" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var renderer: Renderer = .{ .a = a, .context = .{} };
+    const caption = "'''A̱meap''' (Lati̱n: ''Sciurus carolinensis'').";
+    const live = "<b>A̱meap</b> (Lati̱n: <i>Sciurus carolinensis</i>).";
+    const shape = (try renderer.observedReadyCaptionSource(caption)) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(usize, 2), shape.nodes.len);
+    var nodes = [_]Renderer.ObservedFigureCaptionNode{
+        .{ .source = shape.nodes[0], .style = .{} },
+        .{ .source = shape.nodes[1], .style = .{} },
+    };
+    try std.testing.expect(Renderer.readyQuotePair(caption, live, &nodes));
+    try std.testing.expect(!Renderer.readyQuotePair(try a.dupe(u8, caption), live, &nodes));
+    for ([_][]const u8{ "<b>A̱meap</b> <i>Sciurus carolinensis</i>.", "<b>A̱meap</b> (Lati̱n: <b>Sciurus carolinensis</b>).", live[0 .. live.len - 1] }) |changed|
+        try std.testing.expect(!Renderer.readyQuotePair(caption, changed, &nodes));
+    nodes[1].source.parent = 0;
+    try std.testing.expect(!Renderer.readyQuotePair(caption, live, &nodes));
 }
