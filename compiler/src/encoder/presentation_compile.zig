@@ -976,6 +976,18 @@ pub const PlainFontCaption = struct { opening: []const u8, size: []const u8, tex
 
 // The native File parser still has to select this same caption, and the
 // observed operation compares the complete original options byte for byte.
+pub fn leadingLinkedThumbnailCaption(options: []const u8) ?[]const u8 {
+    if (!starts(options, "[[") or options.len > 4096 or !std.mem.endsWith(u8, options, "px")) return null;
+    const separator = "]]|thumb|right|";
+    const end = std.mem.indexOfPos(u8, options, 2, separator) orelse return null;
+    const title = options[2..end];
+    if (title.len == 0 or trim(title).len != title.len or !std.unicode.utf8ValidateSlice(title) or
+        std.mem.indexOfAny(u8, title, "[]{}<>|:#?%\\&\r\n") != null) return null;
+    const width = options[end + separator.len .. options.len - 2];
+    if (width.len == 0 or width.len > 4 or width[0] == '0') return null;
+    for (width) |byte| if (!std.ascii.isDigit(byte)) return null;
+    return options[0 .. end + 2];
+}
 pub fn leadingThumbnailCaption(options: []const u8) ?[]const u8 {
     const separator = "|thumb|";
     const at = std.mem.indexOf(u8, options, separator) orelse return null;
@@ -10019,8 +10031,9 @@ pub const Renderer = struct {
         var last: usize = 0;
         while (syntax.delimiter(node.text, "|", last)) |separator| last = separator + 1;
         if (last == 0 or original_caption.ptr != node.text[last..].ptr or original_caption.len != node.text.len - last) {
-            if (format != .thumbnail or original_token.ptr != selected.selected.ptr) return null;
-            const leading = leadingThumbnailCaption(node.text) orelse return null;
+            if (format != .thumbnail) return null;
+            const leading = leadingLinkedThumbnailCaption(node.text) orelse
+                (if (original_token.ptr == selected.selected.ptr) leadingThumbnailCaption(node.text) else null) orelse return null;
             if (original_caption.ptr != leading.ptr or original_caption.len != leading.len) return null;
         }
         return .{ .source = selected.selected, .token = original_token, .caption = original_caption,
@@ -40675,18 +40688,24 @@ pub const Renderer = struct {
         return true;
     }
 
-    // Mal:st-form wraps an already linked infinitive in another pair.
-    // nnwiktionary frysast r13369 renders bold literal brackets around
-    // the ordinary child action. Only protect the two punctuation spans.
-    fn nnBoldInfinitiveShell(self: *const Renderer, tracked: MissingText, raw: []const u8, inherited: Style) bool {
+    // A template can wrap an argument that already carries its own link.
+    // Nynorsk st-form and Kannada plural entries show literal punctuation
+    // around the child action. Never make the outer brackets clickable.
+    fn linkedArgumentShell(self: *const Renderer, tracked: MissingText, raw: []const u8, inherited: Style) bool {
         const ns = self.context.namespace_catalog orelse return false;
-        if (!std.mem.eql(u8, ns.wiki, "nnwiktionary") or !inherited.bold or
-            inherited.provenance != .parsed or inherited.kind != .text or inherited.target.len != 0 or
+        if (inherited.provenance != .parsed or inherited.kind != .text or inherited.target.len != 0 or
             inherited.self_link_target != null or inherited.code or inherited.preserve_whitespace or inherited.missing_nonaction or
             !self.interruptedBodyTargetDomain() or self.inline_image_attribute or self.figure_caption_depth != 0 or
             tracked.unknown or !noLiParentSourceRange(tracked, raw) or raw.len <= 8 or raw.len > 263 or
             !starts(raw, "[[[[") or !std.mem.endsWith(u8, raw, "]]]]")) return false;
-        for (raw[4 .. raw.len - 4]) |byte| if (!std.ascii.isLower(byte)) return false;
+        const target = raw[4 .. raw.len - 4];
+        if (std.mem.eql(u8, ns.wiki, "nnwiktionary") and inherited.bold) {
+            for (target) |byte| if (!std.ascii.isLower(byte)) return false;
+            return true;
+        }
+        if (!std.mem.eql(u8, ns.wiki, "knwiktionary")) return false;
+        var letters = (std.unicode.Utf8View.init(target) catch return false).iterator();
+        while (letters.nextCodepoint()) |cp| if (cp < 0x0c80 or cp > 0x0cff) return false;
         return true;
     }
 
@@ -45143,7 +45162,7 @@ pub const Renderer = struct {
                                 nonaction.self_link_target = null;
                                 self.fallbacks.literal_markup = true;
                                 const literal_shell = token.trail.len == 0 and !token.link_has_pipe and
-                                    !token.link_label_restored_close and self.nnBoldInfinitiveShell(prepared_missing, input[raw_start..outer_end], s);
+                                    !token.link_label_restored_close and self.linkedArgumentShell(prepared_missing, input[raw_start..outer_end], s);
                                 if (literal_shell) try self.protectedLiteral("[[", nonaction);
                                 try self.inlineTextWithMissing(try missingSlice(self.a, prepared_missing, input[raw_start + 2 .. outer_end - 2]), nonaction, depth + 1);
                                 if (literal_shell) {
@@ -151365,4 +151384,46 @@ test "Ready quote pair requires both source ranges and the exact intervening tex
         try std.testing.expect(!Renderer.readyQuotePair(caption, changed, &nodes));
     nodes[1].source.parent = 0;
     try std.testing.expect(!Renderer.readyQuotePair(caption, live, &nodes));
+}
+
+test "Kannada plural preserves literal brackets and only the inner dictionary action" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var registry = try @import("namespace_registry").Registry.init(a,
+        "# wikidict-namespace-registry-v1\n# wiki\tknwiktionary\n# dump-date\t20261001\n# content-language\tkn\n" ++
+        "0\t\t\tcase-sensitive\t0\t1\t0\t\tmain\tdictionary_entries\n" ++
+        "10\tಟೆಂಪ್ಲೇಟು\tTemplate\tcase-sensitive\t1\t0\t0\t\tcompile_only\tstandard_build_input\n" ++
+        "14\tವರ್ಗ\tCategory\tcase-sensitive\t0\t0\t0\t\tcompile_only\tstandard_build_input\n");
+    defer registry.deinit();
+    var renderer: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &registry } };
+    const spans = try renderer.parseSpans("[[[[ಅಂಘ್ರಿಕಮಲ]]]] ''ಪದದ ಬಹುವಚನ ರೂಪ''", .{});
+    try std.testing.expectEqualStrings("[[ಅಂಘ್ರಿಕಮಲ]] ಪದದ ಬಹುವಚನ ರೂಪ", try flattened(a, spans));
+    var actions: usize = 0;
+    var delimiters: usize = 0;
+    for (spans) |span| {
+        if (span.kind == .link) {
+            try std.testing.expectEqualStrings("ಅಂಘ್ರಿಕಮಲ", span.target);
+            try std.testing.expectEqualStrings(span.target, span.text);
+            actions += 1;
+        } else if (std.mem.indexOfAny(u8, span.text, "[]") != null) {
+            try std.testing.expect(span.provenance == .protected_literal and span.target.len == 0);
+            delimiters += 1;
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 1), actions);
+    try std.testing.expectEqual(@as(usize, 2), delimiters);
+}
+
+test "linked thumbnail prefix retains only the exact borrowed caption and explicit right width" {
+    const caption = "[[കൂട്ടിയിട്ട തവിട് ഒരു ദൃശ്യം]]";
+    const source = caption ++ "|thumb|right|250px";
+    const selected = leadingLinkedThumbnailCaption(source) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(selected.ptr == source.ptr);
+    try std.testing.expectEqualStrings(caption, selected);
+    for ([_][]const u8{
+        "[[]]|thumb|right|250px", "[[a|b]]|thumb|right|250px", "[[a]]|thumb|right|000px",
+        "[[File:x]]|thumb|right|250px", "[[a]]|thumb|right|px", "[[a]]|thumb|right|250px|other",
+        "[[a]]|thumb|left|250px", "[[a]]|thumb|right|250px|thumb|right|200px",
+    }) |bad| try std.testing.expect(leadingLinkedThumbnailCaption(bad) == null);
 }

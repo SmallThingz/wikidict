@@ -1944,15 +1944,17 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
         var caption_at: usize = 0;
         while (syntax.delimiter(node.text, "|", caption_at)) |separator| caption_at = separator + 1;
         if (caption_break) caption_at += 1;
+        const linked = if (v11_missing_caption and !ready_caption) compiler.leadingLinkedThumbnailCaption(node.text) else null;
         const trailing_width = if (v11_missing_caption and !ready_caption) missingTrailingWidth(node.text) else null;
         if (trailing_width != null) caption_at = "thumb|".len;
+        if (linked != null) caption_at = 0;
         const empty_alt = if (v11_missing_caption) compiler.emptyMissingThumbnailAlt(node.text) else null;
         const alt_label = if (v11_missing_caption) empty_alt orelse compiler.rightMissingThumbnailAlt(node.text) else null;
         if (empty_alt != null or (v11_missing_caption and compiler.rightEmptyMissingWidth(node.text) != null)) caption_at = 0;
         const explicit_empty = v11_missing_caption and equal(node.text, "thumb|");
-        const empty_caption = v11_missing_caption and (caption_at == 0 or explicit_empty);
+        const empty_caption = linked == null and v11_missing_caption and (caption_at == 0 or explicit_empty);
         const option_end = if (empty_caption) node.text.len else caption_at;
-        if ((!empty_caption and caption_at == 0) or (!explicit_empty and std.mem.trim(u8, node.text[caption_at..], " \t\r\n").len == 0) or
+        if ((linked == null and !empty_caption and caption_at == 0) or (!explicit_empty and std.mem.trim(u8, node.text[caption_at..], " \t\r\n").len == 0) or
             std.mem.indexOf(u8, node.text[0..option_end], "[[") != null or
             (v11_missing_caption and std.mem.indexOfAny(u8, node.text[0..option_end], "<>") != null)) return invalid;
         if (ready_caption) {
@@ -1963,12 +1965,12 @@ fn figureStyleFlowSourceProofsMode(a: A, ns: *const namespaces.Registry, source:
                 caption_node.kind == .link) { mixed_caption = true; };
         } else if (centered_sup) |literal| {
             if (!equal(node.text[caption_at..], literal)) return invalid;
-        } else if (!empty_caption) try styleSourceLabelIn(a, ns, if (trailing_width) |item| item.caption else node.text[caption_at..], true, 0, false, v11_missing_caption);
+        } else if (!empty_caption) try styleSourceLabelIn(a, ns, linked orelse (if (trailing_width) |item| item.caption else node.text[caption_at..]), true, 0, false, v11_missing_caption);
         const observed_file = if (ready_native) |native| try readyFigureCanonicalFile(a, ns, native.files, canonical) else null;
         if (!ordered_pair) for (proofs[0..index]) |old| { if (equal(old.observed_canonical_file orelse old.canonical_file, observed_file orelse canonical)) return invalid; };
         proof.* = .{ .range = range, .centered_empty_sup = centered_sup, .canonical_file = canonical, .observed_canonical_file = observed_file, .options_start = options_start,
             .options_end = options_start + node.text.len, .caption_start = options_start + caption_at,
-            .leading_caption_end = if (trailing_width) |item| options_start + caption_at + item.caption.len else null, .empty_caption = empty_caption, .alt_label = alt_label, .v11_missing_left = v11_missing_caption };
+            .leading_caption_end = if (linked) |label| options_start + label.len else if (trailing_width) |item| options_start + caption_at + item.caption.len else null, .empty_caption = empty_caption, .alt_label = alt_label, .v11_missing_left = v11_missing_caption };
     }
     if (ready_caption and !mixed_caption and ready_native == null) return invalid;
     var complete_missing_figures = !ready_caption and !switched and !category_switches;
@@ -10361,6 +10363,17 @@ fn missingTrailingWidth(options: []const u8) ?struct { caption: []const u8, widt
 fn missingThumbnailOptionsForOccurrence(registry: *const namespaces.image_options.Registry, options: []const u8, occurrence: Occurrence) bool {
     const observed = occurrence.missing_content orelse return false;
     if (occurrence.missing_trailing_width) {
+        if (compiler.leadingLinkedThumbnailCaption(options)) |label| {
+            if (!equal(options, occurrence.original_options) or !observed.right or observed.left or observed.centered or
+                observed.default_size or observed.alt_proven or occurrence.missing_empty_caption) return false;
+            const right = registry.match("right", .image) orelse return false;
+            const thumb = registry.match("thumb", .image) orelse return false;
+            const raw = options[label.len + "|thumb|right|".len ..];
+            const size = registry.match(raw, .image) orelse return false;
+            return equal(right.id, "img_right") and right.value == null and equal(thumb.id, "img_thumbnail") and thumb.value == null and
+                equal(size.id, "img_width") and equal(size.value orelse return false, raw[0..raw.len-2]) and
+                (std.fmt.parseInt(u32, raw[0..raw.len-2], 10) catch return false) == observed.data_width;
+        }
         if (occurrence.missing_empty_caption or observed.default_size or observed.right or observed.centered or
             observed.left or observed.alt_proven or !equal(options, occurrence.original_options)) return false;
         const item = missingTrailingWidth(options) orelse return false;
