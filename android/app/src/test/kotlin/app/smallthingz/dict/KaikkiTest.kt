@@ -15,11 +15,22 @@ class KaikkiTest {
         assertNotEquals(entry.key, word.copy(dictionary = "en").key)
     }
 
-    @Test fun rejectTruncatedAndUnknownRecords() {
+    @Test fun rejectTruncatedAndMalformedLinkRecords() {
         for (size in data.indices) {
             assertThrows(IllegalArgumentException::class.java) { BlobDecoder.validate(data.copyOf(size)) }
         }
-        assertThrows(IllegalArgumentException::class.java) { BlobDecoder.validate(data.clone().apply { this[9] = 16 }) }
+        assertThrows(IllegalArgumentException::class.java) { BlobDecoder.validate(data.clone().apply { this[9] = 15 }) }
+    }
+
+    @Test fun preserveUnfamiliarTextRecords() {
+        for (tag in listOf(16, 255)) {
+            val bytes = data.clone().apply { this[9] = tag.toByte() }
+            BlobDecoder.validate(bytes)
+            val entry = BlobDecoder.decode(bytes, word)
+            val unknown = entry.sections.flatMap { it.lines }.filter { it.tag == 16 }
+            assertEquals(listOf(Line(16, "origin")), unknown)
+            assertEquals("house", entry.clue)
+        }
     }
 
     @Test fun releaseRangesStayDistinctWithinOneArchive() {
