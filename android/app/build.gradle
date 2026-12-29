@@ -70,7 +70,7 @@ def articleTask = { String platform ->
 }
 def mobileLibrary = articleTask('android')
 def hostLibrary = articleTask('host')
-android.sourceSets.main.jniLibs.srcDir(renderer.map { it.dir("android/jni") })
+android.sourceSets.main.jniLibs.srcDir(renderer.get().dir("android/jni").asFile)
 tasks.named('preBuild').configure { dependsOn mobileLibrary }
 tasks.withType(Test).configureEach {
     dependsOn hostLibrary
