@@ -17,23 +17,31 @@
 #include <string_view>
 
 namespace {
-int lookup(QString root, const QString &word, bool json) {
+int lookup(QString root, const QString &word, bool json, bool search, bool answer) {
     if (root.isEmpty()) root = QSettings().value("reader/root",
         QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/dictionaries").toString();
     DictApi api(root);
     api.select({}, "library");
-    const auto result = api.lookup(word);
+    auto result = search ? api.search(word) : api.lookup(word);
+    auto data = QJsonDocument::fromJson(result).object();
+    if (!answer && !search && data["entries"].toArray().isEmpty()) {
+        result = api.search(word);
+        data = QJsonDocument::fromJson(result).object();
+    }
+    const bool found = data["total_matches"].toInteger() > 0;
     if (json) {
         if (std::fwrite(result.constData(), 1, result.size(), stdout) != size_t(result.size()) ||
             std::putchar('\n') == EOF) return 2;
-        return QJsonDocument::fromJson(result).object()["total_matches"].toInteger() ? 0 : 1;
+        return found ? 0 : 1;
     }
-    const auto entries = QJsonDocument::fromJson(result).object()["entries"].toArray();
-    if (entries.isEmpty()) {
+    if (!found) {
         std::fputs("No match\n", stderr);
         return 1;
     }
     QTextStream out(stdout);
+    for (const QJsonValue match : data["matches"].toArray())
+        out << match["title"].toString() << " (" << match["language"].toString() << ")\n";
+    const auto entries = data["entries"].toArray();
     for (const QJsonValue entry : entries) {
         out << entry["title"].toString() << " (" << entry["language"].toString() << ")\n";
         for (const QJsonValue section : entry["sections"].toArray()) {
@@ -53,14 +61,22 @@ int lookup(QString root, const QString &word, bool json) {
 
 int run(int argc, char **argv) {
     // Decide before QApplication loads a display plugin, even for headless --help.
-    bool terminal = false;
+    bool window = false, cli = false, help = false;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);
-        if (arg == "--") break;
+        if (arg == "--") {
+            if (argc - i != 2) {
+                std::fputs("Expected exactly one argument after --\n", stderr);
+                return 2;
+            }
+            break;
+        }
         if (arg == "--root" || arg == "-r") { ++i; continue; }
-        if (arg == "--cli" || arg == "--json" || arg == "--help" || arg == "-h" ||
-            arg == "--version" || arg == "-v" || arg == "--help-all") terminal = true;
+        if (arg == "--gui" || arg == "--quick") window = true;
+        if (arg == "--search" || arg == "--answer" || arg == "--json" || arg == "--cli") cli = true;
+        if (arg == "--help" || arg == "-h" || arg == "--version" || arg == "-v" || arg == "--help-all") help = true;
     }
+    const bool terminal = !window || cli || help;
     std::unique_ptr<QCoreApplication> app;
     if (terminal) app = std::make_unique<QCoreApplication>(argc, argv);
     else app = std::make_unique<QApplication>(argc, argv);
@@ -69,26 +85,35 @@ int run(int argc, char **argv) {
     app->setApplicationVersion("0.1.0");
 
     QCommandLineParser parser;
-    parser.setApplicationDescription("Offline Wiktionary reader. Opens the GUI by default.");
+    parser.setApplicationDescription("Print a definition or suggest nearby words. Use -- before a literal query such as --help.");
     parser.addHelpOption();
     parser.addVersionOption();
     parser.addOptions({
         {{"r", "root"}, "Dictionary folder (default: last opened folder).", "path"},
+        {"gui", "Open the full dictionary window."},
         {"quick", "Open a floating definition search."},
-        {"cli", "Print definitions. Exit 0 for a match, 1 for no match, 2 for an error."},
-        {"json", "Print the full lookup as UTF-8 JSON. Implies --cli."},
+        {"cli", "Terminal mode (default). Exit 0 for a match, 1 for no match, 2 for an error."},
+        {"search", "List matching words, including exact matches."},
+        {"answer", "Only print an exact definition."},
+        {"json", "Print definitions or results as UTF-8 JSON."},
         {"smoke", "Validate GUI startup and exit."}
     });
     parser.addPositionalArgument("word", "Word or phrase to look up.", "[word]");
     parser.process(*app);
-    const auto word = parser.positionalArguments().join(' ').trimmed();
+    const auto args = parser.positionalArguments();
+    if (args.size() > 1 || (parser.isSet("search") && parser.isSet("answer")) ||
+        (parser.isSet("gui") && parser.isSet("quick")) || (cli && window)) {
+        std::fputs("Use one mode and one quoted query. See wikidict --help.\n", stderr);
+        return 2;
+    }
+    const auto word = args.value(0);
     const auto root = parser.value("root");
     if (terminal) {
-        if (word.isEmpty() || parser.isSet("quick") || parser.isSet("smoke")) {
-            std::fputs("Usage: wikidict --cli [--json] [--root path] -- word\n", stderr);
+        if (word.trimmed().isEmpty() || parser.isSet("quick") || parser.isSet("smoke")) {
+            std::fputs("Usage: wikidict [--search | --answer] [--json] [--root path] [--] word\n", stderr);
             return 2;
         }
-        return lookup(root, word, parser.isSet("json"));
+        return lookup(root, word, parser.isSet("json"), parser.isSet("search"), parser.isSet("answer"));
     }
     auto &gui = static_cast<QApplication &>(*app);
     smallthingz::DesktopUi desktop(gui);

@@ -274,6 +274,74 @@ struct PrefixRange {
     }
 };
 
+// Search the sorted titles as a trie. Reuse edit rows for shared UTF-8 prefixes
+// and skip a whole range when no suffix can bring it back within two edits.
+static size_t closest(dict_handle *h, View query, size_t limit, size_t offset, Json &matches) {
+    auto letter = [](View &text) {
+        size_t end=1;
+        while (end<text.size() && (text[end]&0xc0)==0x80) ++end;
+        View c=text.substr(0,end);
+        text.remove_prefix(end);
+        return c;
+    };
+    std::vector<View> word;
+    while (!query.empty() && word.size()<64) word.push_back(letter(query));
+    if (!query.empty() || word.empty()) return 0;
+    const int n=word.size(), radius=n<=3 ? 1 : 2;
+    std::vector<std::vector<int>> dp(n+radius+1,std::vector<int>(n+1,radius+1));
+    for (int j=0;j<=n;++j) dp[0][j]=j;
+    using Match=std::tuple<int,View,View>;
+    std::priority_queue<Match> best;
+    size_t count=0;
+    for (const auto &b : h->selected) {
+        std::vector<View> path;
+        for (size_t i=0;i<b->count();) {
+            auto title=b->title(i++);
+            View rest=title;
+            size_t shared=0;
+            while (shared<path.size() && rest.starts_with(path[shared])) {
+                rest.remove_prefix(path[shared++].size());
+            }
+            path.resize(shared);
+            bool skip=false;
+            while (!rest.empty()) {
+                const int d=path.size()+1;
+                if (d>n+radius) { skip=true; break; }
+                auto c=letter(rest);
+                path.push_back(c);
+                auto &row=dp[d];
+                int low=row[0]=d;
+                for (int j=std::max(1,d-radius);j<=std::min(n,d+radius);++j) {
+                    row[j]=std::min({row[j-1]+1,dp[d-1][j]+1,dp[d-1][j-1]+(c!=word[j-1])});
+                    if (d>1 && j>1 && c==word[j-2] && path[d-2]==word[j-1])
+                        row[j]=std::min(row[j],dp[d-2][j-2]+1);
+                    low=std::min(low,row[j]);
+                }
+                if (low>radius) { skip=true; break; }
+            }
+            if (skip) {
+                auto prefix=title.substr(0,title.size()-rest.size());
+                if (i<b->count() && b->title(i).starts_with(prefix))
+                    i=b->boundary(i,[&](View key){return key.starts_with(prefix);});
+                continue;
+            }
+            const int score=dp[path.size()][n];
+            if (score<=radius) {
+                ++count;
+                best.emplace(score,title,b->meta.language);
+                if (best.size()>limit+offset) best.pop();
+            }
+        }
+    }
+    while (best.size()>offset) {
+        auto [score,title,language]=best.top();
+        matches.push_back({{"title",title},{"language",language},{"distance",score}});
+        best.pop();
+    }
+    std::reverse(matches.begin(),matches.end());
+    return count;
+}
+
 static dict_status results(dict_handle *h,const char *q,size_t n,bool search,size_t limit,size_t offset,
                            dict_buffer *out, const Blob *only=nullptr) {
     return run(h,[&] {
@@ -309,8 +377,10 @@ static dict_status results(dict_handle *h,const char *q,size_t n,bool search,siz
                 ranges.push(range);
             }
         }
+        const bool suggest = search && count==0 && n;
+        if (suggest) count=closest(h,query,limit,offset,matches);
         output(out,{{"schema","dict.results.v1"},{"operation",search?"search":"lookup"},
-            {"match_mode",search?"exact-utf8-prefix":"exact-utf8"},{"query",query},{"kind","language"},
+            {"match_mode",suggest?"edit-distance":search?"exact-utf8-prefix":"exact-utf8"},{"query",query},{"kind","language"},
             {"language",language(h)},{"record_count",h->records},{"total_matches",count},{"offset",offset},
             {"has_more",search && offset<count && count-offset>limit},{"matches",std::move(matches)},{"entries",std::move(entries)}});
         return !search && !count ? DICT_NOT_FOUND : DICT_OK;

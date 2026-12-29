@@ -1,6 +1,6 @@
 pkgname=smallthingz.wikidict
 pkgver=0.1.0
-pkgrel=8
+pkgrel=9
 pkgdesc='Offline Wiktionary reader for WikiBlob dictionaries'
 arch=(x86_64)
 url=https://github.com/SmallThingz/wikidict
@@ -19,7 +19,7 @@ build() {
 check() {
   env -u DISPLAY -u WAYLAND_DISPLAY "$srcdir/gui/src/wikidict-gui" --help | grep -q -- "--json"
   QT_QPA_PLATFORM=offscreen XDG_CONFIG_HOME="$srcdir/config" XDG_DATA_HOME="$srcdir/data" \
-    timeout 35 "$srcdir/gui/src/wikidict-gui" --smoke
+    timeout 35 "$srcdir/gui/src/wikidict-gui" --gui --smoke
 }
 
 package() {
