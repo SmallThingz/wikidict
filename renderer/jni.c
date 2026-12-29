@@ -19,4 +19,3 @@ JNIEXPORT jbyteArray JNICALL Java_app_smallthingz_dict_BlobDecoder_renderNative(
     wd_free(data,n);
     return result;
 }
-
