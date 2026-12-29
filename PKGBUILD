@@ -6,7 +6,7 @@ arch=(x86_64)
 url=https://github.com/SmallThingz/wikidict
 license=(LicenseRef-Unknown)
 depends=('qt6-base>=6.8' qt6-svg hicolor-icon-theme zlib xz glibc libgcc libstdc++
-         smallthingz.mysync-client 'mysync-client-abi=1' 'libmysync.so=1-64'
+         libmysync 'mysync-client-abi=1' 'libmysync.so=1-64'
          'mysync-ore1-resource=1')
 makedepends=(cmake nlohmann-json rust pkgconf)
 checkdepends=(python)
