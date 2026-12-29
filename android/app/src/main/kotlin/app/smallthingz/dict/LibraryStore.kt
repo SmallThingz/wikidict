@@ -302,8 +302,13 @@ class LibraryStore private constructor(private val context: Context) {
     var dictionaries by observed<List<DictionaryInfo>>(emptyList()); private set
     var emptyEditions by observed<List<EmptyEditionInfo>>(emptyList()); private set
     var busy by observed<String?>(null); private set
-    var progress by observed(0f); private set
-    var transferDetail by observed<String?>(null); private set
+    val transfer = kotlinx.coroutines.flow.MutableStateFlow(0f to (null as String?))
+    private var progress: Float
+        get() = transfer.value.first
+        set(value) { transfer.value = value to transfer.value.second }
+    private var transferDetail: String?
+        get() = transfer.value.second
+        set(value) { transfer.value = progress to value }
     private val failures = LibraryFailureState { changes.value++ }
     val initializationError get() = failures.initializationError
     var error: String?
@@ -506,8 +511,9 @@ class LibraryStore private constructor(private val context: Context) {
             var size = 0L
             val max = minOf(directory.usableSpace - 32*1024*1024, 32L*1024*1024*1024)
             require(requireNotNull(item.bytes) <= max) { "Insufficient space" }
+            val stream = Network.open(item.url, item.offset, item.packed)
             val inflater = java.util.zip.Inflater(true)
-            val input = java.util.zip.InflaterInputStream(Network.open(item.url, item.offset, item.packed), inflater, 65536)
+            val input = java.util.zip.InflaterInputStream(stream, inflater, 65536)
             try { input.use { source -> temp.outputStream().buffered(256*1024).use { out ->
                 val buffer = ByteArray(256*1024); var update = 0L
                 while (true) {
@@ -515,7 +521,14 @@ class LibraryStore private constructor(private val context: Context) {
                     val n = source.read(buffer); if (n < 0) break
                     size += n; require(size <= max && (item.bytes == null || size <= item.bytes)) { "Insufficient space or invalid download size" }
                     out.write(buffer, 0, n); digest.update(buffer, 0, n)
-                    if (size-update > 1024*1024) { update = size; withContext(Dispatchers.Main) { progress = item.bytes?.let { size.toFloat()/it } ?: 0f } }
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - update >= 70 || size == item.bytes) {
+                        update = now
+                        val received = inflater.bytesRead
+                        val fraction = received.toFloat() / item.packed
+                        fun bytes(n: Long) = android.text.format.Formatter.formatShortFileSize(context, n)
+                        transfer.value = fraction to "${bytes(received)} / ${bytes(item.packed)}"
+                    }
                 }
             } }
             require(inflater.finished() && inflater.bytesRead == item.packed) { "Incomplete dictionary" }
@@ -523,7 +536,7 @@ class LibraryStore private constructor(private val context: Context) {
             val hash = digest.digest().joinToString("") { "%02x".format(it) }
             require(item.bytes == null || item.bytes == size) { "Incomplete download" }
             require(item.sha256 == null || item.sha256 == hash) { "Dictionary checksum does not match" }
-            withContext(Dispatchers.Main) { busy = "Indexing ${item.label}" }
+            withContext(Dispatchers.Main) { busy = "Indexing ${item.label}"; transfer.value = 0f to null }
             install(temp, hash, URI(item.url).path.orEmpty().substringAfterLast('/'))
         } finally { temp.delete() }
     }
@@ -612,7 +625,7 @@ class LibraryStore private constructor(private val context: Context) {
             CountingInput(source.stream().buffered(256*1024)).use { input ->
                 require(input.bytes(8).contentEquals("WIKBLB08".toByteArray())) { "Choose a Wikidict dictionary file (.wikblb or .wikblb.xz)." }
                 kind = blobKind(input.read()); require(kind == "language") { "Choose a Kaikki dictionary" }
-                if (kind == "language") { code = input.nul(); language = input.nul(); require(language.isNotBlank()) } else language = kind.replace('_',' ')
+                code = input.nul(); language = input.nul(); require(language.isNotBlank())
                 validateDictionaryFilename(filename,kind,language)
                 if (alreadyInstalled && final.isFile) return
                 var previous: ByteArray? = null
@@ -631,6 +644,7 @@ class LibraryStore private constructor(private val context: Context) {
                             statement.bindBlob(6,title.toByteArray(Charsets.UTF_8)); statement.bindString(7,kind); statement.executeInsert()
                         }
                         count++
+                        if (count % 2048 == 0) transfer.value = (input.position.toFloat() / source.length) to "%,d words".format(count)
                     }
                 }
                 require(input.read() == -1) { "Trailing dictionary data" }
