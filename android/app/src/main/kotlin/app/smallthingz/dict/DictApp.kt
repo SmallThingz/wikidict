@@ -121,7 +121,7 @@ internal fun EntryLinkChoiceDialog(state: EntryLinkChoiceState) {
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = { state.complete(request, null) }) { Text("Cancel") } },
+        dismissButton = { ReaderButton("Cancel", onClick = { state.complete(request, null) }) },
     )
 }
 
@@ -408,7 +408,7 @@ internal fun SearchResults(query: String, revision: Int, search: suspend (String
                 SearchResult.Failed -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Unable to search dictionaries. Try again.")
-                        TextButton(onClick = { retry++ }) { Text("Retry search") }
+                        ReaderButton("Retry search", onClick = { retry++ })
                     }
                 }
             }
@@ -420,7 +420,7 @@ internal fun SearchResults(query: String, revision: Int, search: suspend (String
 internal fun WordMatches(hits: List<WordHit>, open: (WordHit)->Unit) {
     if(hits.isEmpty()) Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) { Text("No matching words",style=MaterialTheme.typography.bodyMedium) }
     else LazyColumn(contentPadding=PaddingValues(horizontal=12.dp)) { items(hits,key={it.key}) { hit ->
-        ListItem(headlineContent={Text(hit.title,style=MaterialTheme.typography.titleLarge)},supportingContent={Column {Text(hit.language);Text(sourceLabel(hit.edition))}},modifier=Modifier.clickable {open(hit)})
+        ListItem(colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent), headlineContent={Text(hit.title,style=MaterialTheme.typography.titleLarge)},supportingContent={Column {Text(hit.language);Text(sourceLabel(hit.edition))}},modifier=Modifier.clickable {open(hit)})
     } }
 }
 
@@ -450,6 +450,7 @@ private fun SavedScreen(learning: LearningStore, history: Boolean, onOpen: (Save
         else LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
             items(words, key = { it.key }) { word ->
                 ListItem(
+                    colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
                     headlineContent = { Text(word.title, style = MaterialTheme.typography.titleLarge) },
                     supportingContent = { Column { Text(word.language ?: word.kind.replace('_', ' ')); Text(sourceLabel(word.edition.orEmpty())); Text(word.clue, maxLines = 2) } },
                     trailingContent = { IconButton(onClick = { if (history) learning.removeHistory(word.key) else learning.removeBookmark(word.key) }) { Icon(Icons.Filled.Close, "Remove ${word.title}", Modifier.size(18.dp)) } },

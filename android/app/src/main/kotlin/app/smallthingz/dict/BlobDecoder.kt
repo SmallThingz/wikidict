@@ -288,6 +288,7 @@ object BlobDecoder {
             val heading = field()
             require(heading.isNotEmpty() && budget-- > 0)
             val blocks = mutableListOf<Block>()
+            val extra = linkedMapOf<Int, MutableList<Block>>()
             var sense = 0
             while (true) {
                 require(p < bytes.size)
@@ -295,13 +296,24 @@ object BlobDecoder {
                 if (tag == 0) break
                 require(tag in 1..8 && budget-- > 0)
                 val spans = listOf(Span("text", field()))
-                blocks.add(when (tag) {
+                val target = if (tag < 4) blocks else extra.getOrPut(tag) { mutableListOf() }
+                target.add(when (tag) {
                     2 -> Block("definition", 1, spans, "#", (++sense).toString())
                     3 -> Block("example", 2, spans, "#:")
                     else -> Block("paragraph", 0, spans)
                 })
             }
             sections.add(Section(3, heading, blocks))
+            for ((tag, rows) in extra) {
+                val label = when (tag) {
+                    4 -> "Etymology"
+                    5 -> "Pronunciation"
+                    6 -> "Headword"
+                    7 -> "Synonyms"
+                    else -> "Antonyms"
+                }
+                sections.add(Section(4, label, rows))
+            }
         }
         require(sections.isNotEmpty())
         return sections

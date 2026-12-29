@@ -69,7 +69,7 @@ fun LibraryScreen(library: LibraryStore, autoRefresh: Boolean = true,
                 }
                 androidx.compose.animation.AnimatedVisibility(remove==dictionary.id) { Row(verticalAlignment=Alignment.CenterVertically) {
                     Text("Remove download?",Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
-                    TextButton(onClick={remove=null}){Text("Keep")};TextButton(onClick={library.remove(dictionary.id);remove=null}){Text("Remove")}
+                    ReaderButton("Keep", onClick = {remove=null});ReaderButton("Remove", onClick = {library.remove(dictionary.id);remove=null})
                 } }
             }
         }
@@ -87,8 +87,8 @@ fun LibraryScreen(library: LibraryStore, autoRefresh: Boolean = true,
                 }
                 androidx.compose.animation.AnimatedVisibility(removeEmpty==edition.edition) { Row(verticalAlignment=Alignment.CenterVertically) {
                     Text("Remove saved summary? The source folder is kept.",Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
-                    TextButton(onClick={removeEmpty=null}){Text("Keep")}
-                    TextButton(onClick={library.removeEmptyEdition(edition.edition);removeEmpty=null}){Text("Remove")}
+                    ReaderButton("Keep", onClick = {removeEmpty=null})
+                    ReaderButton("Remove", onClick = {library.removeEmptyEdition(edition.edition);removeEmpty=null})
                 } }
             }
         }
@@ -107,7 +107,7 @@ fun LibraryScreen(library: LibraryStore, autoRefresh: Boolean = true,
             OutlinedTextField(address,{address=it;message=null},singleLine=true,label={Text("HTTPS .list URL")},
                 isError=message!=null,supportingText=if(message!=null) { { Text(message.orEmpty()) } } else null,
                 modifier=Modifier.fillMaxWidth())
-            TextButton(onClick={try{library.addSource(address);address="";add=false;message=null;library.refreshCatalogs()}catch(e:Exception){message=e.message}}){Text("Add source")}
+            ReaderButton("Add source", onClick = {try{library.addSource(address);address="";add=false;message=null;library.refreshCatalogs()}catch(e:Exception){message=e.message}})
         } }
         items(library.sources,key={it}) { source -> Row(verticalAlignment=Alignment.CenterVertically) {
             Text(source,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,maxLines=3)

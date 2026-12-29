@@ -127,7 +127,7 @@ class MainActivity : ComponentActivity() {
                         onImportEdition = { editionPicker.launch(null) },
                     ) { picker.launch(arrayOf("application/octet-stream", "application/x-wikblb", "*/*")) }
                 } else {
-                    Surface(Modifier.fillMaxSize()) {
+                    Surface(Modifier.fillMaxSize(), color = androidx.compose.ui.graphics.Color.Transparent) {
                         Column(
                             Modifier.fillMaxSize().padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -135,7 +135,7 @@ class MainActivity : ComponentActivity() {
                         ) {
                             if (startup.failed) {
                                 Text("Unable to open your library.")
-                                Button(onClick = startup::retry) { Text("Try again") }
+                                ReaderButton("Try again", filled = true, onClick = startup::retry)
                             } else {
                                 CircularProgressIndicator()
                                 Text("Opening your library...")

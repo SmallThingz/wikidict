@@ -61,7 +61,7 @@ fun SettingsScreen(learning: LearningStore, onDictionaries: () -> Unit = {}) {
                 ReaderSlider("Media cache", settings.mediaCacheMb, SliderScale(0, 4096, logarithmic = true), { if (it == 0) "Off" else if (it >= 1024) "%.1f GB".format(it / 1024f) else "$it MB" }) { value ->
                     learning.updateSettings { it.copy(mediaCacheMb = value) }; scope.launch { media.trim(value) }
                 }
-                TextButton(onClick={scope.launch{MediaPlayback.stop();media.clear()}}) { Text("Clear cached media") }
+                ReaderButton("Clear cached media", onClick = {scope.launch{MediaPlayback.stop();media.clear()}})
             }
         }
         item {
@@ -88,8 +88,8 @@ fun SettingsScreen(learning: LearningStore, onDictionaries: () -> Unit = {}) {
             androidx.compose.animation.AnimatedVisibility(visibleState = confirmationVisibility) {
                 Row(Modifier.fillMaxWidth().bringIntoViewRequester(confirmationReveal).padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Clear ${clear.orEmpty()}?", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    TextButton(onClick = { clear = null }) { Text("Keep") }
-                    TextButton(onClick = { if (clear == "history") learning.clearHistory() else learning.clearStudy(); clear = null }) { Text("Clear") }
+                    ReaderButton("Keep", onClick = { clear = null })
+                    ReaderButton("Clear", onClick = { if (clear == "history") learning.clearHistory() else learning.clearStudy(); clear = null })
                 }
             }
         }
@@ -104,13 +104,5 @@ private fun PreferenceGroup(icon: ImageVector, title: String, content: @Composab
             Text(title, style = MaterialTheme.typography.titleLarge)
         }
         content()
-    }
-}
-
-@Composable
-private fun TogglePreference(label: String, checked: Boolean, onChange: (Boolean)->Unit) {
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-        Text(label,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
-        ReaderSwitch(checked,label,onChange)
     }
 }

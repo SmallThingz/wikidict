@@ -4,9 +4,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -14,14 +11,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import smallthingz.ui.components.NativeMaterialButtonView
+import smallthingz.ui.components.NativeUiAppearance
+import smallthingz.ui.components.NativeSlider
+import smallthingz.ui.components.NativeSliderValueMode
+import smallthingz.ui.components.NativeToggleRow
+import smallthingz.ui.unit.Density
+import smallthingz.ui.text.font.createFontFamilyResolver
 import smallthingz.ui.components.NativeChoice
 import smallthingz.ui.components.NativeSegmentedControl
 import smallthingz.ui.components.NativeMaterialSwitchView
@@ -56,22 +58,38 @@ fun <T> Segments(values: List<T>, selected: T, label: (T) -> String, onSelect: (
 }
 
 @Composable
-fun ReaderSwitch(checked: Boolean, label: String, onChange: (Boolean) -> Unit) {
-    val palette = LocalPalette.current.switchPalette
-    // The retained view paints the switch. Compose owns its single accessible action.
-    Box(
-        Modifier.size(52.dp, 48.dp)
-            .toggleable(checked, role = Role.Switch, onValueChange = onChange)
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) {
+internal fun ReaderButton(label: String, filled: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    val palette = LocalPalette.current.buttonPalette
+    val buttons = NativeUiAppearance.Default.buttons
+    val recipe = if (filled) buttons.filled else buttons.text
+    key(recipe) {
         AndroidView(
-            factory = { NativeMaterialSwitchView(it, palette, initialChecked = checked) },
-            modifier = Modifier.size(52.dp, 32.dp),
-            update = {
-                it.setPalette(palette)
-                it.setState(checked, enabled = true)
+            factory = { NativeMaterialButtonView(it, recipe, Density(it), createFontFamilyResolver(it), onClick = onClick) },
+            onReset = null, onRelease = { it.close() },
+            update = { it.bind(label, enabled, palette, onClick = onClick) },
+        )
+    }
+}
+
+@Composable
+internal fun TogglePreference(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val palette = LocalPalette.current
+    val action by rememberUpdatedState(onChange)
+    val size = MaterialTheme.typography.bodyMedium.fontSize.value
+    key(label, palette) {
+        AndroidView(
+            modifier = Modifier.fillMaxWidth(),
+            factory = { context ->
+                val title = android.widget.TextView(context).apply {
+                    text = label
+                    textSize = size
+                    setTextColor(palette.onSurface)
+                }
+                NativeToggleRow(context, title, null,
+                    NativeMaterialSwitchView(context, palette.switchPalette, initialChecked = checked)) { action(it) }
             },
+            onReset = null, onRelease = { it.close() },
+            update = { it.bindToggle(checked, true, palette) },
         )
     }
 }
@@ -86,8 +104,21 @@ fun ReaderSlider(label: String, value: Int, scale: SliderScale, format: (Int) ->
             Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
             Text(format(shown), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
-        Slider(value = position, onValueChange = { position = it }, onValueChangeFinished = { onCommit(scale.value(position)) },
-            steps = if (scale.logarithmic) 0 else scale.max - scale.min - 1,
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = label; stateDescription = format(shown) })
+        val palette = LocalPalette.current.settingsControls
+        AndroidView(
+            modifier = Modifier.fillMaxWidth(),
+            factory = { NativeSlider(it, palette, valueMode = NativeSliderValueMode.CONTINUOUS).apply { max = 1 } },
+            update = { slider ->
+                slider.applyPalette(palette)
+                slider.contentDescription = label
+                slider.stateDescription = format(shown)
+                if (!slider.isUserInteractionActive) slider.bindContinuousValue(position)
+                slider.onContinuousValueChanged = { position = it }
+                slider.onContinuousValueCommitted = { onCommit(scale.value(it)) }
+                slider.onContinuousInteractionFinished = { _, cancelled ->
+                    if (cancelled) position = scale.position(value)
+                }
+            },
+        )
     }
 }

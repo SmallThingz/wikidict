@@ -53,7 +53,7 @@ internal fun LearnPanel(pool: List<SavedWord>, target: Int, onAnswer: (String, B
         }
         if (sampleFailed) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Unable to load dictionary words. Try again.")
-            TextButton(onClick = onRetry) { Text("Retry words") }
+            ReaderButton("Retry words", onClick = onRetry)
         }
         Segments(Game.entries, game, { it.name }, { game = it }, Modifier.fillMaxWidth())
         when (game) {
@@ -82,7 +82,7 @@ internal fun QuizGame(pool: List<SavedWord>, target: Int, onAnswer: (String, Boo
         else if (total >= target) {
             Text("Round complete", style = MaterialTheme.typography.headlineSmall)
             Text("You got $right of $total correct.")
-            Button(onClick = { right = 0; total = 0; answerKey = null; question = pool.randomOrNull() }) { Text("Start another round") }
+            ReaderButton("Start another round", filled = true, onClick = { right = 0; total = 0; answerKey = null; question = pool.randomOrNull() })
         } else question?.let { word ->
             Text(studyClue ?: word.clue, style = MaterialTheme.typography.titleMedium)
             choices.forEach { choice ->
@@ -95,7 +95,7 @@ internal fun QuizGame(pool: List<SavedWord>, target: Int, onAnswer: (String, Boo
                     colors = if (correct) ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer) else if (wrong) ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.errorContainer) else ButtonDefaults.outlinedButtonColors(),
                 ) { Text(choice.title) }
             }
-            if (answerKey != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) { Text(if (answerKey == word.key) "Correct." else "Answer: ${word.title}", Modifier.weight(1f)); Button(onClick = { question = pool.filterNot { it.key == word.key }.randomOrNull() ?: word; answerKey = null }) { Text("Next") } }
+            if (answerKey != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) { Text(if (answerKey == word.key) "Correct." else "Answer: ${word.title}", Modifier.weight(1f)); ReaderButton("Next", filled = true, onClick = { question = pool.filterNot { it.key == word.key }.randomOrNull() ?: word; answerKey = null }) }
         }
     } }
 }
@@ -124,8 +124,8 @@ internal fun Flashcards(pool: List<SavedWord>, onOpen: (SavedWord) -> Unit, onAn
             }
             if (revealed) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { onAnswer(word.key, false); cardKey = (pool.filterNot { it.key == word.key }.randomOrNull() ?: word).key; revealedKey = null }) { Text("Again") }
-                Button(onClick = { onAnswer(word.key, true); cardKey = (pool.filterNot { it.key == word.key }.randomOrNull() ?: word).key; revealedKey = null }) { Text("Got it") }
-                TextButton(onClick = { onOpen(word) }) { Text("Read") }
+                ReaderButton("Got it", filled = true, onClick = { onAnswer(word.key, true); cardKey = (pool.filterNot { it.key == word.key }.randomOrNull() ?: word).key; revealedKey = null })
+                ReaderButton("Read", onClick = { onOpen(word) })
             }
         }
     } }
@@ -187,7 +187,7 @@ internal fun ScrambleGame(pool: List<SavedWord>, onAnswer: (String, Boolean) -> 
             }, enabled = status == null && guess.isNotBlank()) { Text("Check") }
             status?.let { correct -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (correct) "Correct." else "Answer: ${current.title}", Modifier.weight(1f))
-                TextButton(onClick = { word = playable.filterNot { it.key == current.key }.randomOrNull() ?: current; guess = ""; status = null }) { Text("Next") }
+                ReaderButton("Next", onClick = { word = playable.filterNot { it.key == current.key }.randomOrNull() ?: current; guess = ""; status = null })
             } }
         }
     } }
