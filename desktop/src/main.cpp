@@ -1,4 +1,4 @@
-#include "AudioPlaybackStartup.hpp"
+#include <smallthingz/desktop_ui.hpp>
 #include "MainWindow.hpp"
 
 #include <QApplication>
@@ -12,8 +12,8 @@
 
 namespace {
 int runGui(int argc, char **argv) {
-    WikiDict::configureAudioOnlyPlayback();
     QApplication app(argc, argv);
+    smallthingz::DesktopUi desktop(app);
     app.setWindowIcon(QIcon(QStringLiteral(":/wikidict.svg")));
     QCoreApplication::setOrganizationName(QStringLiteral("SmallThingz"));
     QCoreApplication::setApplicationName(QStringLiteral("Dict"));
@@ -34,7 +34,7 @@ int runGui(int argc, char **argv) {
 
     try {
         const QString word = parser.positionalArguments().value(0);
-        MainWindow window(parser.value(rootOption), word);
+        MainWindow window(desktop, parser.value(rootOption), word);
         window.show();
         if (parser.isSet(smokeOption)) {
             auto *ready = new QTimer(&app);
