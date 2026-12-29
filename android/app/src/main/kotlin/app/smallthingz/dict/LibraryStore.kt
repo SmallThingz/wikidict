@@ -650,7 +650,7 @@ class LibraryStore private constructor(private val context: Context) {
                 require(input.read() == -1) { "Trailing dictionary data" }
             }
             }
-            require(count > 0 || kind != "language") { "Dictionary has no entries" }
+            require(count > 0) { "Dictionary has no entries" }
             currentCoroutineContext().ensureActive()
             // The ID hashes the complete staged bytes. A missing payload may be
             // restored after full validation without replacing its registered rows.
@@ -658,14 +658,7 @@ class LibraryStore private constructor(private val context: Context) {
             require(temp.renameTo(final)) { "Cannot install dictionary" }
             placedFile = true
             if (!alreadyInstalled) {
-            db.execSQL("INSERT INTO dictionaries VALUES(?,CAST(? AS TEXT),CAST(? AS TEXT),?,?,?,?)", arrayOf<Any>(id,language.toByteArray(Charsets.UTF_8),code.toByteArray(Charsets.UTF_8),kind,count,final.length(),edition))
-            if (edition.isNotEmpty()) {
-                val collision = db.rawQuery("""SELECT 1 FROM words a JOIN dictionaries ad ON ad.id=a.dictionary
-                    JOIN dictionaries d ON d.edition=ad.edition AND d.kind=a.source_kind
-                    JOIN words w ON w.dictionary=d.id AND w.title=a.title
-                    WHERE ad.kind='alias' AND ad.edition=? LIMIT 1""", arrayOf(edition)).use { it.moveToFirst() }
-                require(!collision) { "Redirect collides with a definition in this edition" }
-            }
+                db.execSQL("INSERT INTO dictionaries VALUES(?,CAST(? AS TEXT),CAST(? AS TEXT),?,?,?,?)", arrayOf<Any>(id,language.toByteArray(Charsets.UTF_8),code.toByteArray(Charsets.UTF_8),kind,count,final.length(),edition))
             }
             if (edition.isNotEmpty()) db.delete("empty_editions", "edition=?", arrayOf(edition))
             db.setTransactionSuccessful()
@@ -710,31 +703,15 @@ class LibraryStore private constructor(private val context: Context) {
     }
     private val hitColumns = "dictionary,title,language,kind,payload,length,record_key,context_dictionary,edition"
     private fun hit(c: Cursor) = WordHit(c.getString(0),c.getString(1),c.getString(2),c.getString(3),c.getLong(4),c.getInt(5),c.getString(6),if(c.isNull(7)) null else c.getString(7),c.getString(8))
-    private fun legacySelection(title: String, language: String?, kind: String?, edition: String): WordHit? {
-        // Old records did not retain a dictionary ID. Preserve their recorded context;
-        // an ambiguous match cannot establish which source the user had selected.
-        return helper.readableDatabase.rawQuery("SELECT $hitColumns FROM word_choices WHERE normalized=substr(?,2) AND title=substr(?,2) AND edition=? AND (?='' OR kind=?) AND (?='0' OR language=substr(?,2)) LIMIT 2",
-            arrayOf(sqlText(foldSearchKey(title)),sqlText(title),edition,kind.orEmpty(),kind.orEmpty(),if(language==null) "0" else "1",sqlText(language.orEmpty()))).use { c ->
-            if (!c.moveToFirst()) null else hit(c).takeUnless { c.moveToNext() }
-        }
-    }
-    suspend fun lastWord(): WordHit? = withContext(Dispatchers.IO) {
-        val savedDictionary = prefs.getString("lastDictionary",null)
-        if (savedDictionary != null) return@withContext helper.readableDatabase.rawQuery("SELECT $hitColumns FROM word_choices WHERE dictionary=? AND record_key=substr(?,2) AND COALESCE(context_dictionary,'')=? LIMIT 1",
-            arrayOf(savedDictionary,sqlText(prefs.getString("lastRecordKey",null).orEmpty()),prefs.getString("lastContextDictionary",null).orEmpty())).use { c -> if(c.moveToFirst()) hit(c) else null }
-        prefs.getString("lastTitle",null)?.let { legacySelection(it,prefs.getString("lastLanguage",null),null,prefs.getString("lastEdition",null).orEmpty()) }
-    }
     private fun payload(hit: WordHit): ByteArray = BlobSource(File(directory,"${hit.dictionary}.wikblb")).use { it.read(hit.offset,hit.length) }
     suspend fun read(hit: WordHit): Entry = withContext(Dispatchers.IO) {
         BlobDecoder.decode(payload(hit), hit)
     }
     suspend fun savedWord(word: SavedWord): WordHit? = withContext(Dispatchers.IO) {
-        if (word.dictionary == null) return@withContext legacySelection(word.title,word.language,word.kind,word.edition.orEmpty())
+        if (word.dictionary == null) return@withContext null
         helper.readableDatabase.rawQuery("SELECT $hitColumns FROM word_choices WHERE dictionary=? AND record_key=substr(?,2) AND COALESCE(context_dictionary,'')=? LIMIT 1",
             arrayOf(word.dictionary,sqlText(word.recordKey.orEmpty()),word.contextDictionary.orEmpty())).use { c -> if(c.moveToFirst()) hit(c) else null }
     }
-    fun rememberWord(hit:WordHit) { prefs.edit().putString("lastTitle",hit.title).putString("lastLanguage",hit.language)
-        .putString("lastDictionary",hit.dictionary).putString("lastRecordKey",hit.recordKey).putString("lastContextDictionary",hit.contextDictionary).putString("lastEdition",hit.edition).apply() }
     fun remove(id: String) = operation("Removing dictionary") {
         val db = helper.writableDatabase
         var failure: Throwable? = null
