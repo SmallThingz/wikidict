@@ -107,6 +107,24 @@ class ReaderStartup internal constructor(
 class MainActivity : ComponentActivity() {
     private lateinit var startup: ReaderStartup
     private lateinit var reader: ReaderHost
+    private var syncResult: ((Boolean) -> Unit)? = null
+    private val syncPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        val callback = syncResult
+        syncResult = null
+        callback?.invoke(allowed && MySync.granted(this))
+    }
+
+    internal fun requestMySync(onDenied: () -> Unit = {}, onGranted: () -> Unit) {
+        when {
+            MySync.granted(this) -> onGranted()
+            !MySync.installed(this) -> onDenied()
+            syncResult == null -> {
+                syncResult = { if (it) onGranted() else onDenied() }
+                syncPermission.launch(MySync.PERMISSION)
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { startup.import(it) } }

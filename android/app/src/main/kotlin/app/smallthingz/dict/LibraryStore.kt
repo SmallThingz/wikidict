@@ -792,7 +792,7 @@ class LibraryStore private constructor(private val context: Context) {
         }
         helper.readableDatabase.rawQuery("SELECT $hitColumns FROM word_choices WHERE dictionary=? AND record_key=substr(?,2) AND COALESCE(context_dictionary,'')=? LIMIT 1",
             arrayOf(word.dictionary,sqlText(word.recordKey.orEmpty()),word.contextDictionary.orEmpty())).use { c -> if(c.moveToFirst()) hit(c) else null }
-    }
+    } ?: exact(word.title, word.language)
     fun remove(id: String) = operation("Removing dictionary") {
         val db = helper.writableDatabase
         var failure: Throwable? = null

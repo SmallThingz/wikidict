@@ -7,6 +7,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class SavedWord(
     val key: String, val title: String, val language: String?, val kind: String, val clue: String,
@@ -17,7 +20,7 @@ data class StudyStat(val right: Int = 0, val wrong: Int = 0, val last: Long = 0)
 data class AppSettings(
     val darkMode: String = "system",
     val historyEnabled: Boolean = true,
-    val historyLimit: Int = 10_000,
+    val historyLimit: Int = 100_000,
     val quizLength: Int = 10,
     val randomPool: String = "all",
     val collapsePronunciation: Boolean = true,
@@ -31,6 +34,8 @@ data class AppSettings(
     val collapseTranslations: Boolean = true,
     val collapseRelated: Boolean = true,
     val collapseUsage: Boolean = true,
+    val collapseDerived: Boolean = true,
+    val collapseForms: Boolean = true,
 )
 data class LearningData(
     val history: List<SavedWord> = emptyList(),
@@ -46,8 +51,10 @@ class LearningStore private constructor(context: Context) {
         }
     }
     private val prefs = context.getSharedPreferences("dict.learning.v1", Context.MODE_PRIVATE)
-    var data = LearningPersistence.load(prefs)
-        private set
+    @Volatile private var state = LearningSnapshot(
+        LearningPersistence.load(prefs), prefs.getString("merged", "").orEmpty(),
+        prefs.getLong("changed", 0), prefs.getLong("cleared", 0), prefs.getLong("reset", 0))
+    val data get() = state.data
 
     fun record(entry: Entry) {
         val recorded = data.recordEntry(entry, System.currentTimeMillis())
@@ -63,8 +70,8 @@ class LearningStore private constructor(context: Context) {
 
     fun removeHistory(key: String) = update(data.copy(history = data.history.filterNot { it.key == key }))
     fun removeBookmark(key: String) = update(data.copy(bookmarks = data.bookmarks.filterNot { it.key == key }))
-    fun clearHistory() = update(data.copy(history = emptyList()))
-    fun clearStudy() = update(data.copy(study = emptyMap()))
+    fun clearHistory() = update(data.copy(history = emptyList()), clear = true)
+    fun clearStudy() = update(data.copy(study = emptyMap()), reset = true)
     fun answer(key: String, right: Boolean) {
         val old = data.study[key] ?: StudyStat()
         val next = old.copy(
@@ -95,71 +102,148 @@ class LearningStore private constructor(context: Context) {
         return source.distinctBy { it.key }
     }
 
-    // One writer preserves update order; serialization never runs on the UI thread.
-    private val pending = Channel<LearningData>(Channel.CONFLATED)
-    private val writer = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-        for (value in pending) LearningPersistence.persist(prefs, value)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val pending = Channel<LearningSnapshot>(Channel.CONFLATED)
+    private val writes = Mutex()
+    private val sync = LearningSync(context, prefs)
+    private val requested = Channel<Unit>(Channel.CONFLATED)
+    val syncStatus = MutableStateFlow("")
+    val syncRevision = MutableStateFlow(0)
+    val syncEnabled get() = prefs.getBoolean("sync", false)
+
+    init {
+        scope.launch { for (next in pending) persist(next) }
+        scope.launch {
+            for (request in requested) {
+                delay(800)
+                requested.tryReceive()
+                if (!syncEnabled) continue
+                try {
+                    val before = state
+                    val result = sync.merge(before) { syncEnabled && state === before }
+                    if (result != null) {
+                        val merged = result.state
+                        val accepted = withContext(Dispatchers.Main) {
+                            if (!syncEnabled || state !== before) return@withContext false
+                            state = merged
+                            if (before.data !== merged.data) syncRevision.value++
+                            true
+                        }
+                        if (!accepted) continue
+                        if (!persist(merged)) {
+                            check(state !== merged) { "Cannot save merged learning data" }
+                            continue
+                        }
+                        result.publish { syncEnabled && state === merged }
+                    }
+                    syncStatus.value = ""
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: SecurityException) {
+                    syncStatus.value = "Review access"
+                } catch (_: SyncAccountChanged) {
+                    syncStatus.value = "Account changed"
+                } catch (_: Exception) {
+                    syncStatus.value = "Unavailable"
+                }
+            }
+        }
     }
-    private fun update(value: LearningData) { data = value; pending.trySend(value) }
+
+    fun enableSync(enable: Boolean) {
+        prefs.edit { putBoolean("sync", enable) }
+        syncStatus.value = ""
+        requestSync()
+    }
+
+    fun requestSync() { if (syncEnabled) requested.trySend(Unit) }
+
+    private suspend fun persist(next: LearningSnapshot) = writes.withLock {
+        state === next && LearningPersistence.persist(prefs, next)
+    }
+
+    private fun update(value: LearningData, clear: Boolean = false, reset: Boolean = false) {
+        val now = maxOf(System.currentTimeMillis(), state.changed + 1)
+        state = state.copy(data = value, changed = now,
+            cleared = if (clear) now else state.cleared, reset = if (reset) now else state.reset)
+        pending.trySend(state)
+        requestSync()
+    }
 }
 
 internal object LearningPersistence {
-    fun persist(prefs: SharedPreferences, value: LearningData) {
+    fun persist(prefs: SharedPreferences, state: LearningSnapshot): Boolean {
+        val value = state.data
         val root = JSONObject()
         root.put("history", JSONArray(value.history.map(::wordJson)))
         root.put("bookmarks", JSONArray(value.bookmarks.map(::wordJson)))
         val study = JSONObject()
         value.study.forEach { (key, stat) -> study.put(key, JSONObject().put("right", stat.right).put("wrong", stat.wrong).put("last", stat.last)) }
         root.put("study", study)
-        root.put("settings", JSONObject()
-            .put("darkMode", value.settings.darkMode)
-            .put("historyEnabled", value.settings.historyEnabled)
-            .put("historyLimit", value.settings.historyLimit)
-            .put("quizLength", value.settings.quizLength)
-            .put("randomPool", value.settings.randomPool)
-            .put("collapsePronunciation", value.settings.collapsePronunciation)
-            .put("collapseEtymology", value.settings.collapseEtymology)
-            .put("collapseHeadwords", value.settings.collapseHeadwords)
-            .put("collapseSynonyms", value.settings.collapseSynonyms)
-            .put("collapseAntonyms", value.settings.collapseAntonyms)
-            .put("collapseDetails", value.settings.collapseDetails)
-            .put("onlineImages", value.settings.onlineImages)
-            .put("collapseReferences", value.settings.collapseReferences)
-            .put("collapseTranslations", value.settings.collapseTranslations)
-            .put("collapseRelated", value.settings.collapseRelated)
-            .put("collapseUsage", value.settings.collapseUsage)
-            )
-        prefs.edit { putString("state", root.toString()) }
+        root.put("settings", settingsJson(value.settings))
+        return prefs.edit().putString("state", root.toString()).putString("merged", state.merged)
+            .putLong("changed", state.changed).putLong("cleared", state.cleared).putLong("reset", state.reset).commit()
     }
+
+    fun settingsJson(value: AppSettings) = JSONObject()
+        .put("darkMode", value.darkMode)
+        .put("historyEnabled", value.historyEnabled)
+        .put("historyLimit", value.historyLimit)
+        .put("quizLength", value.quizLength)
+        .put("randomPool", value.randomPool)
+        .put("collapsePronunciation", value.collapsePronunciation)
+        .put("collapseEtymology", value.collapseEtymology)
+        .put("collapseHeadwords", value.collapseHeadwords)
+        .put("collapseSynonyms", value.collapseSynonyms)
+        .put("collapseAntonyms", value.collapseAntonyms)
+        .put("collapseDetails", value.collapseDetails)
+        .put("onlineImages", value.onlineImages)
+        .put("collapseReferences", value.collapseReferences)
+        .put("collapseTranslations", value.collapseTranslations)
+        .put("collapseRelated", value.collapseRelated)
+        .put("collapseUsage", value.collapseUsage)
+        .put("collapseDerived", value.collapseDerived)
+        .put("collapseForms", value.collapseForms)
 
     fun load(prefs: SharedPreferences): LearningData = runCatching {
         val raw = prefs.getString("state", null) ?: return@runCatching LearningData()
         val root = JSONObject(raw)
         val settings = root.optJSONObject("settings") ?: JSONObject()
+        val ids = mutableMapOf<String, String>()
+        fun saved(name: String) = words(root.optJSONArray(name)).map { word ->
+            val id = learningKey(word.title, word.language)
+            if (word.key != id) ids[word.key] = id
+            word.copy(key = id)
+        }.distinctBy { it.key }
         LearningData(
-            history = words(root.optJSONArray("history")).take(100_000),
-            bookmarks = words(root.optJSONArray("bookmarks")),
-            study = study(root.optJSONObject("study")),
-            settings = AppSettings(
-                darkMode = settings.optString("darkMode", "system").takeIf { it in setOf("system", "light", "dark") } ?: "system",
-                collapsePronunciation = settings.optBoolean("collapsePronunciation", true),
-                collapseEtymology = settings.optBoolean("collapseEtymology", true),
-                collapseHeadwords = settings.optBoolean("collapseHeadwords", true),
-                collapseSynonyms = settings.optBoolean("collapseSynonyms", true),
-                collapseAntonyms = settings.optBoolean("collapseAntonyms", true),
-                collapseDetails = settings.optBoolean("collapseDetails", true),
-                onlineImages = settings.optBoolean("onlineImages", false),
-                collapseReferences = settings.optBoolean("collapseReferences", true),
-                collapseTranslations = settings.optBoolean("collapseTranslations", true),
-                collapseRelated = settings.optBoolean("collapseRelated", true),
-                collapseUsage = settings.optBoolean("collapseUsage", true),
-                historyEnabled = settings.optBoolean("historyEnabled", true),
-                historyLimit = settings.optInt("historyLimit", 10_000).coerceIn(1, 100_000),
-                quizLength = settings.optInt("quizLength", 10).coerceIn(3, 50),
-                randomPool = settings.optString("randomPool", "all").takeIf { it in setOf("all", "history", "bookmarks") } ?: "all",
-            ),
+            history = saved("history").take(100_000),
+            bookmarks = saved("bookmarks"),
+            study = study(root.optJSONObject("study")).mapKeys { ids[it.key] ?: it.key },
+            settings = parseSettings(settings),
         )
     }.getOrDefault(LearningData())
+
+    fun parseSettings(settings: JSONObject) = AppSettings(
+        darkMode = settings.optString("darkMode", "system").takeIf { it in setOf("system", "light", "dark") } ?: "system",
+        collapsePronunciation = settings.optBoolean("collapsePronunciation", true),
+        collapseEtymology = settings.optBoolean("collapseEtymology", true),
+        collapseHeadwords = settings.optBoolean("collapseHeadwords", true),
+        collapseSynonyms = settings.optBoolean("collapseSynonyms", true),
+        collapseAntonyms = settings.optBoolean("collapseAntonyms", true),
+        collapseDetails = settings.optBoolean("collapseDetails", true),
+        onlineImages = settings.optBoolean("onlineImages", false),
+        collapseReferences = settings.optBoolean("collapseReferences", true),
+        collapseTranslations = settings.optBoolean("collapseTranslations", true),
+        collapseRelated = settings.optBoolean("collapseRelated", true),
+        collapseUsage = settings.optBoolean("collapseUsage", true),
+        historyEnabled = settings.optBoolean("historyEnabled", true),
+        historyLimit = settings.optInt("historyLimit", 100_000).coerceIn(1, 100_000),
+        quizLength = settings.optInt("quizLength", 10).coerceIn(3, 50),
+        randomPool = settings.optString("randomPool", "all").takeIf { it in setOf("all", "history", "bookmarks") } ?: "all",
+        collapseDerived = settings.optBoolean("collapseDerived", true),
+        collapseForms = settings.optBoolean("collapseForms", true),
+    )
+
     private fun wordJson(word: SavedWord) = JSONObject()
         .put("key", word.key).put("title", word.title).put("language", word.language)
         .put("kind", word.kind).put("clue", word.clue).put("savedAt", word.savedAt)
@@ -199,4 +283,5 @@ internal fun LearningData.recordEntry(entry: Entry, now: Long): LearningData {
 }
 
 private fun Entry.saved(now: Long) = SavedWord(key, origin.title, origin.language, origin.kind, clue,
-    lastViewed = now, dictionary = origin.dictionary, recordKey = origin.recordKey, edition = origin.edition)
+    lastViewed = now, dictionary = origin.dictionary, recordKey = origin.recordKey, edition = origin.edition,
+    contextDictionary = origin.contextDictionary)

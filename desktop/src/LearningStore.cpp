@@ -26,9 +26,9 @@ QJsonObject wordJson(const SavedWord &word) {
 
 SavedWord parseWord(const QJsonObject &object) {
     SavedWord word;
-    word.key = object.value(QStringLiteral("key")).toString();
     word.title = object.value(QStringLiteral("title")).toString();
     word.language = object.value(QStringLiteral("language")).toString();
+    word.key = learningKey(word.title, word.language);
     word.kind = object.value(QStringLiteral("kind")).toString();
     word.clue = object.value(QStringLiteral("clue")).toString();
     word.originRoot = object.value(QStringLiteral("origin_root")).toString();
@@ -45,11 +45,12 @@ bool validWord(const SavedWord &word) {
 
 QVector<SavedWord> parseWords(const QJsonValue &value, qsizetype cap = std::numeric_limits<qsizetype>::max()) {
     QVector<SavedWord> out;
+    QSet<QString> seen;
     if (!value.isArray()) return out;
     for (const QJsonValue &item : value.toArray()) {
         if (!item.isObject()) continue;
         SavedWord word = parseWord(item.toObject());
-        if (validWord(word)) out.push_back(std::move(word));
+        if (validWord(word) && !seen.contains(word.key)) { seen.insert(word.key); out.push_back(std::move(word)); }
         if (out.size() >= cap) break;
     }
     return out;
@@ -59,6 +60,10 @@ QVector<SavedWord> parseWords(const QJsonValue &value, qsizetype cap = std::nume
 LearningStore::LearningStore()
     : storage_(QStringLiteral("SmallThingz"), QStringLiteral("Dict")) {
     load();
+    timer_.setSingleShot(true);
+    connect(&timer_, &QTimer::timeout, this, &LearningStore::syncNow);
+    enabled_ = storage_.value("sync/enabled", false).toBool();
+    if (enabled_) timer_.start(0);
 }
 void LearningStore::load() {
     QByteArray bytes = storage_.value(QStringLiteral("learning/state")).toByteArray();
@@ -71,7 +76,7 @@ void LearningStore::load() {
     const QJsonObject root = document.object();
     const QJsonObject settings = root.value(QStringLiteral("settings")).toObject();
     settingsValue_.historyEnabled = settings.value(QStringLiteral("history_enabled")).toBool(true);
-    settingsValue_.historyLimit = std::clamp(settings.value(QStringLiteral("history_limit")).toInt(10000), 100, 100000);
+    settingsValue_.historyLimit = std::clamp(settings.value(QStringLiteral("history_limit")).toInt(100000), 100, 100000);
     settingsValue_.quizLength = std::clamp(settings.value(QStringLiteral("quiz_length")).toInt(10), 3, 50);
     settingsValue_.randomPool = settings.value(QStringLiteral("random_pool")).toString(QStringLiteral("all"));
     if (settingsValue_.randomPool != QStringLiteral("history") &&
@@ -91,11 +96,21 @@ void LearningStore::load() {
         stat.right = std::max(0, value.value(QStringLiteral("right")).toInt());
         stat.wrong = std::max(0, value.value(QStringLiteral("wrong")).toInt());
         stat.last = static_cast<qint64>(value.value(QStringLiteral("last")).toDouble());
-        study_.insert(it.key(), stat);
+        QString key = it.key();
+        if (key.startsWith('[')) {
+            const auto old = QJsonDocument::fromJson(key.toUtf8()).array();
+            if (old.size() != 5) continue;
+            key = learningKey(old.at(4).toString(), old.at(3).toString());
+        }
+        auto &score = study_[key];
+        score.right += stat.right;
+        score.wrong += stat.wrong;
+        score.last = std::max(score.last, stat.last);
     }
 }
 
-void LearningStore::save() {
+void LearningStore::save(bool local) {
+    if (local) scheduleSync();
     QJsonArray history;
     for (const SavedWord &word : history_) history.append(wordJson(word));
     QJsonArray bookmarks;
@@ -180,8 +195,16 @@ void LearningStore::removeBookmark(const QString &key) {
     save();
 }
 
-void LearningStore::clearHistory() { history_.clear(); save(); }
-void LearningStore::clearStudy() { study_.clear(); save(); }
+void LearningStore::clearHistory() {
+    storage_.setValue("sync/clearHistory", QDateTime::currentMSecsSinceEpoch());
+    history_.clear();
+    save();
+}
+void LearningStore::clearStudy() {
+    storage_.setValue("sync/clearScores", QDateTime::currentMSecsSinceEpoch());
+    study_.clear();
+    save();
+}
 void LearningStore::answer(const QString &key, bool right) {
     StudyStat &stat = study_[key];
     if (right) ++stat.right; else ++stat.wrong;

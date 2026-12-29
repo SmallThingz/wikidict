@@ -118,7 +118,7 @@ int run(int argc, char **argv) {
     auto &gui = static_cast<QApplication &>(*app);
     smallthingz::DesktopUi desktop(gui);
     gui.setWindowIcon(QIcon(":/wikidict.svg"));
-    gui.setDesktopFileName("org.smallthingz.wikidict");
+    gui.setDesktopFileName(parser.isSet("quick") ? "org.smallthingz.wikidict.quick" : "org.smallthingz.wikidict");
     try {
         if (parser.isSet("quick")) {
             QuickLookup lookup(root, word);

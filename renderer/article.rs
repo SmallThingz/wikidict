@@ -1,3 +1,4 @@
+mod learning;
 use std::{fmt::Write, slice, str};
 type Result<T> = std::result::Result<T, ()>;
 struct Input<'a>(&'a [u8]);

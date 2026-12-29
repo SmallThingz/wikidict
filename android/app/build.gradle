@@ -62,7 +62,7 @@ def renderer = layout.buildDirectory.dir("article")
 def articleTask = { String platform ->
     tasks.register("renderLibrary${platform.capitalize()}", Exec) {
         def root = renderer.get().dir(platform).asFile
-        inputs.files('../article.sh', '../../renderer/article.rs', '../../renderer/jni.c')
+        inputs.files('../article.sh', '../../renderer/article.rs', '../../renderer/learning.rs', '../../renderer/jni.c')
         outputs.dir(root)
         environment 'JAVA_HOME', System.getProperty('java.home')
         commandLine 'bash', '../article.sh', root, platform

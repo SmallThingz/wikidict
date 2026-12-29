@@ -6,8 +6,13 @@ import com.google.gson.JsonParser
 data class Link(val start: Int, val end: Int, val target: String)
 data class Line(val tag: Int, val text: String, val links: List<Link> = emptyList())
 data class Section(val title: String, val lines: List<Line>)
+internal fun learningKey(title: String, language: String?): String {
+    val encoder = java.util.Base64.getEncoder()
+    return encoder.encodeToString(title.toByteArray()) + "." + encoder.encodeToString(language.orEmpty().toByteArray())
+}
+
 data class Entry(val origin: WordHit, val sections: List<Section>) {
-    val key get() = origin.key
+    val key = learningKey(origin.title, origin.language)
     val clue get() = sections.firstNotNullOfOrNull { section -> section.lines.firstOrNull { it.tag == 2 }?.text }.orEmpty()
 }
 
@@ -15,6 +20,7 @@ data class Entry(val origin: WordHit, val sections: List<Section>) {
 object BlobDecoder {
     init { System.loadLibrary("wdarticle") }
     @JvmStatic private external fun renderNative(bytes: ByteArray): ByteArray?
+    @JvmStatic external fun mergeNative(bytes: ByteArray): ByteArray?
 
     fun validate(bytes: ByteArray) {
         require(renderNative(bytes) != null) { "Invalid WikiBlob entry" }
