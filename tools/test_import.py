@@ -200,3 +200,24 @@ with TemporaryDirectory() as folder:
     assert [b['spans'][0]['text'] for b in sections[1]['blocks']] == [
         'hypernyms: aerosol', '空の色: first', '空の色: second', 'Field notes: third']
     lib.dict_close(handle)
+
+    # Revision patches must handle changes to both titles and definitions.
+    import delta
+    from io import BytesIO
+    def revision(name, words):
+        global target
+        target = Path(folder,name)
+        assert not load('\n'.join(json.dumps(dict(word=word, pos='noun',
+            senses=[dict(glosses=[text])])) for word,text in words))
+        return indexed(next((target/'languages').glob('*.wikblb')).read_bytes())
+    old = revision('old',[('a','keep'),('b','drop'),('d','old'),('z','last')])
+    new = revision('new',[('a','keep'),('c','insert'),('d','changed'),('z','last')])
+    patch = BytesIO()
+    delta.create(old,new,patch)
+    assert delta.apply(old,BytesIO(patch.getvalue())) == new
+    try:
+        delta.apply(new,BytesIO(patch.getvalue()))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('Applied patch to wrong base')

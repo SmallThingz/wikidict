@@ -9,7 +9,7 @@ Offline Wiktionary for Android and Linux. **0.1.0 alpha**
 3. Keep **All sections** or select just the extras you want. Definitions are always included. Check the download size and press the download icon.
 4. Search once across all installed dictionaries. Definitions work offline. Online images are optional.
 
-To change sections later, open **Library** and tap the gear beside an installed dictionary. On desktop, double-click the installed dictionary. Removing sections works offline. Adding sections downloads the new data, the shared definitions index and any links needed to align entries.
+To change sections, open **Library** and tap the gear beside an installed dictionary. On desktop, double-click the installed dictionary. Removal works offline. Additions reuse local definitions. The first edit may fetch a position map, which the app caches. **Other** downloads independently.
 
 On Android, select a word in another app and choose WikiDict from the text selection menu.
 
@@ -60,3 +60,16 @@ makepkg -si
 The [shared UI](https://github.com/SmallThingz/ui) supplies the Qt and Android screens. Both apps use the same Rust code for rendering and merging learning data.
 
 Dictionary data comes from [Wiktionary](https://www.wiktionary.org/) contributors via [Kaikki](https://kaikki.org/). See [Wiktionary licensing](https://en.wiktionary.org/wiki/Wiktionary:Copyrights) for attribution and reuse terms.
+
+## Publishing dictionary updates
+
+The pinned rebuild uses the original pair hashes in `dictionaries-v3.list`. Each row in `updates-v1.list` identifies a matching pair and three verified byte ranges in `updates-v1.bin`. They contain field positions, additional headings and links needed when restoring etymology. Keep the matching base assets available.
+
+For a new version with changed definitions or titles, create a patch between two indexed files for the same pair and selection. The tool verifies the reconstructed file before upload. It requires Python 3.11 and the GitHub CLI. Omit `--publish` for a local build.
+
+```sh
+python tools/delta.py make old.wikblb new.wikblb en-en.wdpatch --publish RELEASE_TAG
+python tools/delta.py apply old.wikblb en-en.wdpatch updated.wikblb
+```
+
+The patch contains inserts, replacements and deletions. Applying it requires the exact base SHA-256 and a new output path. The app section picker handles same-version updates. Use the command above for cross-version patches and import the result.
