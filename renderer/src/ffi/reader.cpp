@@ -84,9 +84,12 @@ static Json entry(Header h, View title, Cursor c) {
         auto heading=compact ? c.terminated() : c.field();
         require(!heading.empty());
         Json blocks=Json::array();
+        Json extras[5]; // KAI1 tags 4..8, in the same order as the importer.
+        constexpr const char *labels[]={"Etymology","Pronunciation","Headword","Synonyms","Antonyms"};
         unsigned senses=0, remaining=compact ? 0 : c.word();
         while (compact || remaining) {
             unsigned kind=c.byte(), depth=0, level=0;
+            unsigned tag=kind;
             View text,path,number;
             std::string ordinal;
             if (compact) {
@@ -114,11 +117,16 @@ static Json entry(Header h, View title, Cursor c) {
                 {"language",""},{"classes",""},{"direction",""},{"explanation",""},{"foreground",nullptr},
                 {"bold",false},{"italic",false},{"code",false},{"small",false},{"superscript",false},
                 {"subscript",false},{"strike",false},{"underline",false}};
-            blocks.push_back({{"kind",kind==2?"definition":kind==3?"example":"paragraph"},
+            auto &target=compact && tag>=4 ? extras[tag-4] : blocks;
+            target.push_back({{"kind",kind==2?"definition":kind==3?"example":"paragraph"},
                 {"depth",depth},{"level",level},{"path",path},{"number",number},{"spans",Json::array({span})}});
         }
-        indices.push_back(i);
+        indices.push_back(sections.size());
         sections.push_back({{"level",3},{"title",heading},{"anchor",""},{"anchor_fallback",""},{"blocks",std::move(blocks)}});
+        for (size_t j=0; j<std::size(extras); ++j) if (!extras[j].empty()) {
+            indices.push_back(sections.size());
+            sections.push_back({{"level",4},{"title",labels[j]},{"anchor",""},{"anchor_fallback",""},{"blocks",std::move(extras[j])}});
+        }
     }
     require(!sections.empty());
     if (!compact) c.zeros(20);

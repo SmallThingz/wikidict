@@ -13,8 +13,8 @@ static QJsonObject entry(const QByteArray &data) { return json(data)["entries"].
 static QString textOf(const QJsonObject &block) { return block["spans"].toArray().at(0)["text"].toString(); }
 
 static QString clueFor(const QJsonObject &entry) {
-    for (const auto &section : entry["sections"].toArray())
-        for (const auto &block : section["blocks"].toArray())
+    for (const QJsonValue section : entry["sections"].toArray())
+        for (const QJsonValue block : section["blocks"].toArray())
             if (block["kind"] == "definition") return textOf(block.toObject());
     return {};
 }
@@ -45,14 +45,14 @@ MainWindow::MainWindow(DesktopUi &desktop, QString root, QString word) : desktop
         action->setShortcut(key);
         return action;
     };
-    library_ = command(tr("Library"), "folder-open", QStyle::SP_DirOpenIcon, QKeySequence::Open, [this]{ chooseRoot(); });
+    library_ = command(tr("Library"), "folder", QStyle::SP_DirOpenIcon, QKeySequence::Open, [this]{ chooseRoot(); });
     auto *primary = qobject_cast<QToolButton *>(bar->widgetForAction(library_));
     primary->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     primary->setProperty("smallthingzPrimary", true);
     bar->addSeparator();
     back_ = command(tr("Back"), "go-previous", QStyle::SP_ArrowBack, QKeySequence::Back, [this]{ open(visits_.at(--visit_), false); });
     forward_ = command(tr("Forward"), "go-next", QStyle::SP_ArrowForward, QKeySequence::Forward, [this]{ open(visits_.at(++visit_), false); });
-    random_ = command(tr("Random word"), "media-playlist-shuffle", QStyle::SP_BrowserReload, QKeySequence("Ctrl+R"), [this]{
+    random_ = command(tr("Random word"), "view-refresh", QStyle::SP_BrowserReload, QKeySequence("Ctrl+R"), [this]{
         if (learning_.settings().randomPool == "all") return open();
         auto words = learningPool();
         if (words.isEmpty()) statusBar()->showMessage(tr("No words in the selected collection"), 3500);
@@ -65,17 +65,20 @@ MainWindow::MainWindow(DesktopUi &desktop, QString root, QString word) : desktop
     bar->addWidget(search_);
     actionsFor(*this)(nullptr, tr("Search"), QKeySequence::Find, [this]{ search_->setFocus(); search_->selectAll(); });
     bar->addSeparator();
-    command(tr("History"), "view-history", QStyle::SP_FileDialogDetailedView, QKeySequence("Ctrl+H"), [this]{ showLearningDialog(0); });
-    command(tr("Bookmarks"), "bookmarks", QStyle::SP_DirLinkIcon, QKeySequence("Ctrl+B"), [this]{ showLearningDialog(1); });
-    auto *learn = command(tr("Learn"), "education", QStyle::SP_FileDialogListView, QKeySequence("Ctrl+L"), [this]{ showLearningDialog(2); });
+    command(tr("History"), "clock", QStyle::SP_FileDialogDetailedView, QKeySequence("Ctrl+H"), [this]{ showLearningDialog(0); });
+    auto *saved = command(tr("Bookmarks"), "bookmarks", QStyle::SP_DirLinkIcon, QKeySequence("Ctrl+B"), [this]{ showLearningDialog(1); });
+    qobject_cast<QToolButton *>(bar->widgetForAction(saved))->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    auto *learn = command(tr("Learn"), "view-grid", QStyle::SP_FileDialogListView, QKeySequence("Ctrl+L"), [this]{ showLearningDialog(2); });
     qobject_cast<QToolButton *>(bar->widgetForAction(learn))->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    command(tr("Settings"), "configure", QStyle::SP_FileDialogInfoView, QKeySequence("Ctrl+,"), [this]{ showLearningDialog(3); });
+    command(tr("Settings"), "preferences-system", QStyle::SP_FileDialogInfoView, QKeySequence("Ctrl+,"), [this]{ showLearningDialog(3); });
 
     split_ = new QSplitter;
     split_->setChildrenCollapsible(false);
     setCentralWidget(split_);
     results_ = new QListWidget;
     results_->setUniformItemSizes(true);
+    results_->setSpacing(spacing(*this) / 2);
+    results_->setMinimumWidth(fontMetrics().horizontalAdvance("Dictionary language"));
     results_->setFrameShape(QFrame::NoFrame);
     results_->viewport()->setAutoFillBackground(false);
     auto *side = new Pane(tr("Words"), results_, split_);
@@ -91,25 +94,25 @@ MainWindow::MainWindow(DesktopUi &desktop, QString root, QString word) : desktop
     reader_->setFrameShape(QFrame::NoFrame);
     reader_->viewport()->setAutoFillBackground(false);
     page_ = new Pane(tr("WikiDict"), reader_, split_, Surface::Content);
-    auto *save = new IconButton(tr("Bookmark"), "bookmark-new", QStyle::SP_DialogSaveButton);
+    auto *save = new QToolButton;
     bookmark_ = actionsFor(*this)(nullptr, tr("Save word"), QKeySequence("Ctrl+D"), [this]{
         learning_.toggleBookmark(current_);
         updateActions();
     });
-    bookmark_->setIcon(save->icon());
+    save->setToolButtonStyle(Qt::ToolButtonTextOnly);
     bookmark_->setCheckable(true);
     save->setDefaultAction(bookmark_);
     page_->header()->addWidget(save);
     for (int step : {-1, 1}) {
         auto *zoom = new IconButton(step > 0 ? tr("Larger text") : tr("Smaller text"),
-            step > 0 ? "zoom-in" : "zoom-out", step > 0 ? QStyle::SP_ArrowUp : QStyle::SP_ArrowDown);
+            step > 0 ? "list-add" : "list-remove", step > 0 ? QStyle::SP_ArrowUp : QStyle::SP_ArrowDown);
         zoom->setShortcut(step > 0 ? QKeySequence::ZoomIn : QKeySequence::ZoomOut);
         connect(zoom, &QToolButton::clicked, this, [this, step]{
             if (reader_->font().pointSize() + step >= 8 && reader_->font().pointSize() + step <= 32) reader_->zoomIn(step);
         });
         page_->header()->addWidget(zoom);
     }
-    split_->setSizes({300,780});
+    split_->setSizes({width() / 4, width() * 3 / 4});
     split_->setStretchFactor(1,1);
     auto *timer = new QTimer(this);
     timer->setSingleShot(true);
@@ -167,6 +170,7 @@ void MainWindow::updateActions() {
     forward_->setEnabled(visit_ + 1 < visits_.size());
     bookmark_->setEnabled(!currentEntry_.isEmpty());
     bookmark_->setChecked(learning_.isBookmarked(current_.key));
+    bookmark_->setText(bookmark_->isChecked() ? tr("★ Saved") : tr("☆ Save"));
 }
 
 void MainWindow::load(QString root, QString language, QString word) {
@@ -248,7 +252,7 @@ void MainWindow::search(bool more) {
         const QSignalBlocker block(results_);
         if (!more) results_->clear();
         auto response = json(api_->search(search_->text().trimmed(), 100, results_->count()));
-        for (const auto &match : response["matches"].toArray()) results_->addItem(match["title"].toString());
+        for (const QJsonValue match : response["matches"].toArray()) results_->addItem(match["title"].toString());
         more_->setVisible(response["has_more"].toBool());
         auto total = response["total_matches"].toInteger();
         count_->setText(total ? tr("%L1 matches").arg(total) : tr("No matches"));
@@ -279,6 +283,9 @@ void MainWindow::open(QString title, bool visit) {
         QSettings().setValue("reader/word", current_.title);
         learning_.record(current_);
         updateActions();
+        const QSignalBlocker block(results_);
+        auto matches = results_->findItems(current_.title, Qt::MatchExactly | Qt::MatchCaseSensitive);
+        results_->setCurrentItem(matches.value(0));
         page_->setTitle(current_.language);
         resetFolding();
         reader_->verticalScrollBar()->setValue(0);
@@ -288,7 +295,7 @@ void MainWindow::open(QString title, bool visit) {
 void MainWindow::resetFolding() {
     folded_.clear();
     int i = 0;
-    for (const auto &section : currentEntry_["sections"].toArray()) {
+    for (const QJsonValue section : currentEntry_["sections"].toArray()) {
         auto heading = section["title"].toString().toLower();
         if ((learning_.settings().collapsePronunciation && heading.startsWith("pronunciation")) ||
             (learning_.settings().collapseEtymology && heading.startsWith("etymology"))) folded_.insert(i);
@@ -300,14 +307,18 @@ void MainWindow::resetFolding() {
 void MainWindow::render() {
     if (currentEntry_.isEmpty()) return;
     auto y = reader_->verticalScrollBar()->value();
+    bool parentFolded = false;
     QString html = "<h1>" + current_.title.toHtmlEscaped() + "</h1>";
     int index = 0;
-    for (const auto &section : currentEntry_["sections"].toArray()) {
+    for (const QJsonValue section : currentEntry_["sections"].toArray()) {
+        bool child = section["level"].toInt() == 4;
+        if (child && parentFolded) { ++index; continue; }
         bool folded = folded_.contains(index);
-        html += QString("<h3><a href='section:%1'>%2 %3</a></h3>").arg(index++)
+        if (!child) parentFolded = folded;
+        html += QString(child ? "<h4><a href='section:%1'>%2 %3</a></h4>" : "<h3><a href='section:%1'>%2 %3</a></h3>").arg(index++)
             .arg(folded ? "▸" : "▾", section["title"].toString().toHtmlEscaped());
         if (folded) continue;
-        for (const auto &block : section["blocks"].toArray()) {
+        for (const QJsonValue block : section["blocks"].toArray()) {
             auto text = textOf(block.toObject()).toHtmlEscaped().replace("\n", "<br>");
             if (block["kind"] == "example") html += "<blockquote><i>" + text + "</i></blockquote>";
             else if (block["kind"] == "definition")
