@@ -134,6 +134,13 @@ class MainActivity : ComponentActivity() {
                 picker.launch(arrayOf("application/octet-stream", "application/x-wikblb", "*/*"))
         }
         if (savedInstanceState == null) handle(intent)
+        if (intent.action == Intent.ACTION_MAIN && MySync.installed(this) && !MySync.granted(this)) {
+            val prefs = getPreferences(MODE_PRIVATE)
+            if (!prefs.getBoolean("requestedMySync", false)) {
+                prefs.edit().putBoolean("requestedMySync", true).apply()
+                requestMySync { startup.stores?.learning?.requestSync() }
+            }
+        }
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)

@@ -45,9 +45,7 @@ class LearningStore final : public QObject {
 public:
     LearningStore();
     ~LearningStore() override { stop_.request_stop(); }
-    bool syncEnabled() const { return enabled_; }
     QString syncStatus() const { return status_; }
-    void setSyncEnabled(bool enabled);
     void syncNow();
 
     const QVector<SavedWord> &history() const { return history_; }
@@ -85,7 +83,7 @@ private:
     void scheduleSync();
 
     QTimer timer_;
-    bool enabled_ = false, syncing_ = false;
+    bool syncing_ = false;
     QString status_;
     QHash<QString, QByteArray> heads_;
     std::stop_source stop_;

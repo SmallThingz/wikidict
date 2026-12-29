@@ -2,7 +2,6 @@ package app.smallthingz.dict
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.*
@@ -109,7 +108,6 @@ class LearningStore private constructor(context: Context) {
     private val requested = Channel<Unit>(Channel.CONFLATED)
     val syncStatus = MutableStateFlow("")
     val syncRevision = MutableStateFlow(0)
-    val syncEnabled get() = prefs.getBoolean("sync", false)
 
     init {
         scope.launch { for (next in pending) persist(next) }
@@ -117,14 +115,13 @@ class LearningStore private constructor(context: Context) {
             for (request in requested) {
                 delay(800)
                 requested.tryReceive()
-                if (!syncEnabled) continue
                 try {
                     val before = state
-                    val result = sync.merge(before) { syncEnabled && state === before }
+                    val result = sync.merge(before) { state === before }
                     if (result != null) {
                         val merged = result.state
                         val accepted = withContext(Dispatchers.Main) {
-                            if (!syncEnabled || state !== before) return@withContext false
+                            if (state !== before) return@withContext false
                             state = merged
                             if (before.data !== merged.data) syncRevision.value++
                             true
@@ -134,9 +131,9 @@ class LearningStore private constructor(context: Context) {
                             check(state !== merged) { "Cannot save merged learning data" }
                             continue
                         }
-                        result.publish { syncEnabled && state === merged }
+                        result.publish { state === merged }
                     }
-                    syncStatus.value = ""
+                    syncStatus.value = "Synced"
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: SecurityException) {
@@ -150,13 +147,7 @@ class LearningStore private constructor(context: Context) {
         }
     }
 
-    fun enableSync(enable: Boolean) {
-        prefs.edit { putBoolean("sync", enable) }
-        syncStatus.value = ""
-        requestSync()
-    }
-
-    fun requestSync() { if (syncEnabled) requested.trySend(Unit) }
+    fun requestSync() { requested.trySend(Unit) }
 
     private suspend fun persist(next: LearningSnapshot) = writes.withLock {
         state === next && LearningPersistence.persist(prefs, next)

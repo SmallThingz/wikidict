@@ -227,25 +227,12 @@ struct Pass {
 void LearningStore::scheduleSync() {
     storage_.setValue("sync/changed", QDateTime::currentMSecsSinceEpoch());
     heads_.clear();
-    if (!enabled_) return;
     stop_.request_stop();
     timer_.start(1500);
 }
 
-void LearningStore::setSyncEnabled(bool enabled) {
-    enabled_ = enabled;
-    storage_.setValue("sync/enabled", enabled);
-    if (enabled) syncNow();
-    else {
-        stop_.request_stop();
-        timer_.stop();
-        status_.clear();
-        emit syncStatusChanged(status_);
-    }
-}
-
 void LearningStore::syncNow() {
-    if (!enabled_ || syncing_) return;
+    if (syncing_) return;
     timer_.stop();
     syncing_ = true;
     status_ = tr("Syncing");
@@ -258,7 +245,6 @@ void LearningStore::syncNow() {
     auto *watch = new QFutureWatcher<bool>(this);
     auto next = [this, task](bool ok) {
         syncing_ = false;
-        if (!enabled_) return;
         if (stop_.stop_requested()) { timer_.start(1500); return; }
         timer_.start(60000);
         if (ok) heads_ = std::move(task->heads);

@@ -62,8 +62,7 @@ LearningStore::LearningStore()
     load();
     timer_.setSingleShot(true);
     connect(&timer_, &QTimer::timeout, this, &LearningStore::syncNow);
-    enabled_ = storage_.value("sync/enabled", false).toBool();
-    if (enabled_) timer_.start(0);
+    timer_.start(0);
 }
 void LearningStore::load() {
     QByteArray bytes = storage_.value(QStringLiteral("learning/state")).toByteArray();
