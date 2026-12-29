@@ -162,3 +162,17 @@ with TemporaryDirectory() as folder:
     assert repeated['title'] == 'noun' and repeated['blocks'][0]['number'] == '1'
     assert redirect['blocks'][0]['spans'][-1]['target'] == 'help'
     lib.dict_close(handle)
+
+    target = Path(folder, "unclassified")
+    root = bytes(target)
+    assert not load(json.dumps(dict(word="cloud", pos="unknown",
+        senses=[dict(glosses=["a visible mass"], hypernyms=[dict(word="aerosol")])],
+        sections=[dict(heading="空の色", content=["first","second"])],
+        headings={"Field notes": "third"}, categories=["metadata"])))
+    assert not lib.dict_open(root,len(root),c.byref(handle))
+    assert not lib.dict_select(handle,b'',0,b'library',7)
+    sections = result(lib.dict_lookup_json(handle,b'cloud',5,c.byref(buf)))['entries'][0]['sections']
+    assert [s['title'] for s in sections] == ['Other','Other']
+    assert [b['spans'][0]['text'] for b in sections[1]['blocks']] == [
+        'hypernyms: aerosol', '空の色: first', '空の色: second', 'Field notes: third']
+    lib.dict_close(handle)

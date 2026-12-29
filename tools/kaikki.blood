@@ -1,6 +1,6 @@
 // Kaikki JSONL to WIKBLB08 with KAI1 text records.
 // Section: heading NUL, (tag text NUL)*, 0. Tags: 1 paragraph, 2 definition, 3 example,
-// 4 etymology, 5 IPA, 6 headword, 7 synonym, 8 antonym.
+// 4 etymology, 5 IPA, 6 headword, 7 synonym, 8 antonym, 16 other.
 // The host owns the input line, growable byte buffer and stable title sort.
 bridge "C" Host {
     fn next_json() -> u64;
@@ -18,6 +18,7 @@ bridge "C" Host {
     fn emit_key(i: i32);
     fn emit_row(i: i32);
     fn flush_bytes();
+    fn other(obj: u64);
     fn extras(obj: u64, tag: i32, key: *const u8);
     fn finish(titles: i32);
 }
@@ -106,6 +107,7 @@ fn sense(obj: u64) {
     }
     related(7, get(obj, "synonyms"), "Synonyms: ");
     related(8, get(obj, "antonyms"), "Antonyms: ");
+    Host.other(obj);
 }
 
 fn section(obj: u64) {
@@ -144,6 +146,7 @@ fn section(obj: u64) {
     }
     related(7, get(obj, "synonyms"), "Synonyms: ");
     related(8, get(obj, "antonyms"), "Antonyms: ");
+    Host.other(obj);
     details(obj);
     extra(obj, 13, "forms");
     let redirect = get(obj, "redirect");

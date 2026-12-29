@@ -146,3 +146,50 @@ void extras(uintptr_t obj, int tag, const char *key) {
         octet(0);
     }
 }
+
+// Keep named content outside the standard Kaikki fields. Preserve the source
+// heading on each line so unrelated notes never lose their context.
+static void other_line(const char *heading, json_t *v, unsigned depth) {
+    if (depth > 32) fail("section nesting too deep");
+    if (json_is_string(v)) {
+        if (!json_string_length(v)) return;
+        octet(16);
+        literal(heading); literal(": "); value((uintptr_t)v); octet(0);
+    } else if (json_is_array(v)) {
+        size_t i; json_t *part;
+        json_array_foreach(v,i,part) other_line(heading,part,depth+1);
+    } else if (json_is_object(v)) {
+        const char *name=json_string_value(json_object_get(v,"heading"));
+        if (!name) name=json_string_value(json_object_get(v,"title"));
+        if (name && *name) heading=name;
+        const char *key; json_t *part;
+        json_object_foreach(v,key,part) {
+            if (!strcmp(key,"text") || !strcmp(key,"content") || !strcmp(key,"body") ||
+                !strcmp(key,"word") || !strcmp(key,"term") || !strcmp(key,"sections") ||
+                !strcmp(key,"paragraphs") || !strcmp(key,"lines") || !strcmp(key,"children")) {
+                other_line(heading,part,depth+1);
+            } else if (!name && (!strcmp(heading,"sections") || !strcmp(heading,"headings"))) {
+                other_line(key,part,depth+1);
+            }
+        }
+    }
+}
+void other(uintptr_t obj) {
+    // Skip already consumed fields and extraction metadata, never match a
+    // list of Wiktionary heading names.
+    static const char *const consumed[]={
+        "word","title","pos","lang","lang_code","senses","glosses","raw_glosses",
+        "tags","raw_tags","links","etymology_text","etymology_links","sounds",
+        "examples","synonyms","antonyms","usage_notes","notes","related","derived",
+        "translations","references","forms","redirect","id","senseid","wikidata",
+        "categories","topics","source","original_title","pos_title","pos_num",
+        "etymology_number","wikipedia","redirects","lang_name",NULL
+    };
+    const char *key; json_t *v;
+    json_object_foreach((json_t *)obj,key,v) {
+        if (strstr(key,"_templates")) continue;
+        size_t i=0;
+        while (consumed[i] && strcmp(consumed[i],key)) ++i;
+        if (!consumed[i]) other_line(key,v,0);
+    }
+}
