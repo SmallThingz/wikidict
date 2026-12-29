@@ -1,0 +1,12 @@
+.zig-cache/
+/target/
+zig-out/
+zig-pkg/
+.tmp/
+.worktree/
+.worktrees/
+__pycache__/
+*.py[cod]
+
+/data/
+enwiktionary.xml

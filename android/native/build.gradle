@@ -1,0 +1,124 @@
+// With the wrapper distribution already provisioned, opt in from android/: ./gradlew --offline -PnativeAndroid=true -Pandroid.builtInKotlin=false \
+//   -PdictffiAndroidDir=/absolute/verified/abi-libraries :native:verifyReleaseNativeApk
+buildscript {
+    repositories { google(); mavenCentral() }
+    dependencies { classpath 'com.android.tools.build:gradle:9.2.0' }
+}
+apply plugin: 'com.android.application'
+['java', 'java-library', 'org.jetbrains.kotlin.android', 'com.android.built-in-kotlin'].each { id ->
+    plugins.withId(id) { throw new GradleException("Unexpected JVM source plugin in :native: ${id}") }
+}
+repositories { google(); mavenCentral() }
+
+def baseline = rootProject.file('app/src')
+def isolated = providers.gradleProperty('isolatedValidation').getOrElse('false').toBoolean()
+def requiredNdk = '29.0.14206865'
+// Never allow AGP to generate a replacement key in a fresh HOME. Production
+// stays unsigned for its external release signer, as it does in :app.
+def debugConfig = android.signingConfigs.debug
+def validationSigner = debugConfig.storeFile?.isFile() ? debugConfig : null
+android {
+    namespace = 'app.smallthingz.dict'
+    compileSdk = 37
+    buildToolsVersion = '37.0.0'
+    ndkVersion = requiredNdk
+    defaultConfig {
+        applicationId 'app.smallthingz.dict'
+        minSdk = 31
+        targetSdk = 37
+        versionCode 4
+        versionName '0.4.0'
+        ndk { abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64' }
+    }
+    buildFeatures { buildConfig = false; compose = false; aidl = false; viewBinding = false; dataBinding = false }
+    sourceSets {
+        configureEach { java.srcDirs = [] }
+        main {
+            res.srcDirs = [new File(baseline, 'main/res')]
+            assets.srcDirs = [new File(baseline, 'main/assets')]
+            jniLibs.srcDirs = []
+        }
+        debug { assets.srcDirs = [new File(baseline, 'debug/assets')] }
+    }
+    buildTypes {
+        debug {
+            signingConfig = validationSigner
+            if (isolated) applicationIdSuffix '.validation'
+        }
+        release {
+            minifyEnabled true
+            // Resource names may be resolved by native code; R8 cannot trace them.
+            shrinkResources false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            // No debug signer for production. Same external release signer as :app.
+        }
+        performance {
+            initWith release
+            if (isolated) applicationIdSuffix '.validation'
+            signingConfig = validationSigner
+        }
+    }
+}
+
+['release', 'performance'].each { name ->
+    android.buildTypes.getByName(name).proguardFiles(layout.buildDirectory.file("generated/nativeUi/${name}/bridge/consumer-rules.pro"))
+}
+
+// AGP wires generated source directories to their consumer tasks, including direct
+// mergeAssets/mergeNativeLibs invocations. Never trust an earlier Gradle-native stage.
+abstract class PrepareNativeUi extends Exec {
+    @OutputDirectory abstract DirectoryProperty getLibraries()
+    @OutputDirectory abstract DirectoryProperty getNotices()
+    @OutputDirectory abstract DirectoryProperty getBridge()
+}
+
+def ffi = providers.gradleProperty('dictffiAndroidDir')
+def sdk = androidComponents.sdkComponents.sdkDirectory
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    def name = variant.name
+    def stage = layout.buildDirectory.dir("generated/nativeUi/${name}")
+    def prepare = tasks.register("prepare${name.capitalize()}NativeUi", PrepareNativeUi) {
+        doNotTrackState('Cargo and the external native dependency graph are validated on each invocation')
+        bridge.set(stage.map { it.dir('bridge') })
+        environment 'RUSTUP_AUTO_INSTALL', '0'
+        workingDir rootProject.projectDir.parentFile
+        doFirst {
+            if (name != 'release') {
+                if (validationSigner == null) throw new GradleException('Existing WikiDict validation keystore required; no replacement key will be generated')
+                def ks = java.security.KeyStore.getInstance(validationSigner.storeFile, validationSigner.storePassword.toCharArray())
+                def cert = ks.getCertificate(validationSigner.keyAlias)
+                def fingerprint = cert ? java.security.MessageDigest.getInstance('SHA-256').digest(cert.encoded).encodeHex().toString() : null
+                if (fingerprint != '451d06e1441fd8288e80d82b28598c36668478744db78f192c9e17ec459977fd') {
+                    throw new GradleException('Validation signer differs from the existing WikiDict debug certificate')
+                }
+            }
+            if (!ffi.present || !new File(ffi.get()).absolute) {
+                throw new GradleException('Set -PdictffiAndroidDir to an absolute directory containing <abi>/libdictffi.so for all four ABIs')
+            }
+            def ndk = System.getenv('ANDROID_NDK_HOME') ?: new File(sdk.get().asFile, "ndk/${requiredNdk}")
+            commandLine 'python3', '-B', project.file('prepare.py'),
+                '--ndk', ndk, '--ffi-root', ffi.get(), '--libraries', libraries.get().asFile,
+                '--notices', notices.get().asFile, '--bridge', bridge.get().asFile,
+                '--profile', (name == 'debug' ? 'debug' : 'release')
+        }
+    }
+    variant.sources.jniLibs.addGeneratedSourceDirectory(prepare, { it.libraries })
+    variant.sources.assets.addGeneratedSourceDirectory(prepare, { it.notices })
+    dependencies.add("${name}Implementation", files(prepare.flatMap { it.bridge.file('native-ui-android-bridge.jar') }))
+    tasks.matching { it.name == "pre${name.capitalize()}Build" }.configureEach { dependsOn prepare }
+    def apkDir = variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.APK.INSTANCE)
+    tasks.register("verify${name.capitalize()}NativeApk", Exec) {
+        group = 'verification'
+        description = "Check the assembled ${name} APK, bridge DEX and all four ABI payloads"
+        inputs.dir(apkDir)
+        dependsOn prepare
+        doFirst {
+            def p = prepare.get()
+            commandLine 'python3', '-B', project.file('verify_apk.py'),
+                '--apk-dir', apkDir.get().asFile, '--build-tools', new File(sdk.get().asFile, 'build-tools/37.0.0'),
+                '--jni-libs', p.libraries.get().asFile, '--notices', p.notices.get().asFile,
+                '--bridge-jar', p.bridge.file('native-ui-android-bridge.jar').get().asFile,
+                '--application-id', variant.applicationId.get(), '--variant', name
+        }
+    }
+}

@@ -1,0 +1,20 @@
+[package]
+name = "wikidict-qt"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "wikidict-qt"
+path = "src/main.rs"
+required-features = ["qt-widgets"]
+
+[features]
+default = []
+qt-widgets = ["dep:wikidict", "dep:native-ui", "dep:native-ui-qt-sys"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wikidict = { package = "wikidict-native-app", path = "../../android/native-app", optional = true }
+native-ui = { workspace = true, features = ["qt-widgets", "text-field-declaration"], optional = true }
+native-ui-qt-sys = { git = "https://github.com/SmallThingz/native-ui.git", rev = "a8285b8d5f7818c944157254ccd683475ec759e9", default-features = false, features = ["abi"], optional = true }
