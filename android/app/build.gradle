@@ -6,6 +6,9 @@ repositories { google(); mavenCentral() }
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 kotlin { compilerOptions { jvmTarget = JvmTarget.JVM_17 } }
 
+// Private native-device builds can select ARM64 without changing supported default ABIs.
+def arm64Only = providers.gradleProperty('wikidictArm64Only').map { it == 'true' }.orElse(false).get()
+
 android {
     namespace = 'app.smallthingz.dict'
     def host = project(":native-ui").file("applications/wikidict/host/src/main")
@@ -17,8 +20,9 @@ android {
         applicationId 'app.smallthingz.dict'
         minSdk = 31
         targetSdk = 37
-        versionCode 5
+        versionCode 6
         versionName "0.1.0"
+        if (arm64Only) { ndk { abiFilters "arm64-v8a" } }
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     buildTypes {
@@ -45,7 +49,7 @@ android {
     }
 }
 
-// Shared MIT client artifact, assembled once from MySync clients/android at b46a92b (ORE2).
+// Shared MIT client artifact, assembled once from the qualified current MySync ORE2 release.
 def mysyncAar = file(providers.gradleProperty('mysyncAndroidAar')
     .orElse('libs/mysync-android-client-release.aar').get())
 if (!mysyncAar.isFile()) {
@@ -53,7 +57,7 @@ if (!mysyncAar.isFile()) {
 }
 def mysyncSha = java.security.MessageDigest.getInstance('SHA-256')
     .digest(mysyncAar.bytes).encodeHex().toString()
-if (mysyncSha != '5121f19b4a75d3ce29b01e3f66291879dc1aaa2d0ce17f0a5ffb7d3910b73159') {
+if (mysyncSha != '8e410f990198b633acfd8081ee01bd49aa2843f2d190b39a60fbcda2e9c04647') {
     throw new GradleException('MySync Android client artifact does not match the qualified release')
 }
 
@@ -74,16 +78,17 @@ dependencies {
 def renderer = layout.buildDirectory.dir("article")
 def articleTask = { String platform ->
     tasks.register("renderLibrary${platform.capitalize()}", Exec) {
-        def root = renderer.get().dir(platform).asFile
+        def root = renderer.get().dir(platform == "android" && arm64Only ? "android-arm64" : platform).asFile
         inputs.files('../article.sh', '../../renderer/article.rs', '../../renderer/learning.rs', '../../renderer/sections.rs', '../../renderer/jni.c')
+        inputs.property('arm64Only', platform == 'android' && arm64Only)
         outputs.dir(root)
         environment 'JAVA_HOME', System.getProperty('java.home')
-        commandLine 'bash', '../article.sh', root, platform
+        commandLine 'bash', '../article.sh', root, platform, (platform == 'android' && arm64Only ? 'arm64-v8a' : 'all')
     }
 }
 def mobileLibrary = articleTask('android')
 def hostLibrary = articleTask('host')
-android.sourceSets.main.jniLibs.srcDir(renderer.get().dir("android/jni").asFile)
+android.sourceSets.main.jniLibs.srcDir(renderer.get().dir(arm64Only ? "android-arm64/jni" : "android/jni").asFile)
 tasks.named('preBuild').configure { dependsOn mobileLibrary }
 tasks.withType(Test).configureEach {
     dependsOn hostLibrary

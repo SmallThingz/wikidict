@@ -19,6 +19,7 @@ fi
 ndk=${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.2.12479018}
 bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
 build arm64-v8a aarch64-linux-android "$bin/aarch64-linux-android31-clang" -llog
+if [[ ${3:-all} == arm64-v8a ]]; then exit; fi
 build x86_64 x86_64-linux-android "$bin/x86_64-linux-android31-clang" -llog
 build armeabi-v7a armv7-linux-androideabi "$bin/armv7a-linux-androideabi31-clang" -llog
 build x86 i686-linux-android "$bin/i686-linux-android31-clang" -llog
