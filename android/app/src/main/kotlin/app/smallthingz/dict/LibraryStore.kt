@@ -703,36 +703,43 @@ class LibraryStore private constructor(private val context: Context) {
     }
 
     suspend fun search(query: String, limit: Int = 80): List<WordHit> = withContext(Dispatchers.IO) {
+        matching(query).take(limit.coerceIn(1, 500)).toList()
+    }
+
+    // Resume the same ordered merge for each page. No open SQLite cursor between pages.
+    internal fun matching(query: String): Sequence<WordHit> = sequence {
         val text = query.trim()
-        val n = limit.coerceIn(1, 500)
         val index = indexes
         val active = dictionaries
-        if (index.isEmpty()) return@withContext sqlSearch(text, n)
         class Range(var head: WordHit, val rest: Iterator<WordHit>)
         val order = compareBy<Range>({ it.head.title != text }, { it.head.title.length != text.length }, { it.head.title }, { it.head.language })
         val queue = java.util.PriorityQueue(order)
         fun enqueue(rows: Iterator<WordHit>) {
             if (rows.hasNext()) queue.add(Range(rows.next(), rows))
         }
-        if (active.any { it.id !in index }) enqueue(sqlSearch(text, n).iterator())
+        if (active.any { it.id !in index }) enqueue(sequence {
+            var offset = 0
+            do {
+                val rows = sqlSearch(text, 80, offset)
+                yieldAll(rows)
+                offset += rows.size
+            } while (rows.size == 80)
+        }.iterator())
         val keys = variants(text)
         for (dict in active) {
-            ensureActive()
             val blob = index[dict.id] ?: continue
             for (key in keys) enqueue(blob.matches(key, dict).iterator())
         }
-        buildList {
-            while (size < n && queue.isNotEmpty()) {
-                val range = queue.remove()
-                add(range.head)
-                if (range.rest.hasNext()) {
-                    range.head = range.rest.next()
-                    queue.add(range)
-                }
+        while (queue.isNotEmpty()) {
+            val range = queue.remove()
+            yield(range.head)
+            if (range.rest.hasNext()) {
+                range.head = range.rest.next()
+                queue.add(range)
             }
         }
     }
-    private fun sqlSearch(query: String, limit: Int): List<WordHit> {
+    private fun sqlSearch(query: String, limit: Int, offset: Int): List<WordHit> {
         val q = foldSearchKey(query.trim())
         val upper = searchPrefixUpperBound(q)
         val range = if (upper == null) "normalized >= substr(?,2)"
@@ -740,7 +747,7 @@ class LibraryStore private constructor(private val context: Context) {
         val count = limit.coerceIn(1,500).toString()
         val arguments = if (upper == null) arrayOf(sqlText(q), count)
             else arrayOf(sqlText(q), sqlText(upper), count)
-        return helper.readableDatabase.rawQuery("SELECT $hitColumns FROM word_choices WHERE $range ORDER BY normalized,title,language,dictionary LIMIT ?", arguments).use { c -> buildList {
+        return helper.readableDatabase.rawQuery("SELECT $hitColumns FROM word_choices WHERE $range ORDER BY normalized,title,language,dictionary,record_key LIMIT ? OFFSET ?", arguments + offset.toString()).use { c -> buildList {
             while(c.moveToNext()) add(hit(c))
         } }
     }
