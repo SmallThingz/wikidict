@@ -10,7 +10,7 @@ if (providers.gradleProperty('nativeAndroid').orNull == 'true') {
     }
     include ':native'
 } else {
-    def revision = '5b7ed8e5e785ba015e9d7364dfc47112890de3e5'
+    def revision = 'e834056ebafc289e239d7ce38dfa9ae658a9435d'
     def ui = file(providers.gradleProperty('kotlinUiDir').orElse('../../ui').get())
     if (!new File(ui, 'build.gradle').isFile() || !new File(ui, '.git').exists()) {
         throw new GradleException("Set -PkotlinUiDir to a SmallThingz/ui checkout at ${revision}")

@@ -7,12 +7,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelProvider
@@ -118,31 +113,8 @@ class MainActivity : ComponentActivity() {
         val editionPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> uri?.let { startup.importEdition(it) } }
         startup = ViewModelProvider(this)[ReaderStartup::class.java]
         setContent {
-            val stores = startup.stores
-            DictTheme(stores?.learning?.data?.settings?.darkMode ?: "system") {
-                if (stores != null) {
-                    DictApp(stores.library, stores.learning,
-                        importNavigationRequest = startup.importNavigationRequest,
-                        onImportNavigationHandled = startup::consumeImportNavigation,
-                        onImportEdition = { editionPicker.launch(null) },
-                    ) { picker.launch(arrayOf("application/octet-stream", "application/x-wikblb", "*/*")) }
-                } else {
-                    Surface(Modifier.fillMaxSize(), color = androidx.compose.ui.graphics.Color.Transparent) {
-                        Column(
-                            Modifier.fillMaxSize().padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)
-                        ) {
-                            if (startup.failed) {
-                                Text("Unable to open your library.")
-                                ReaderButton("Try again", filled = true, onClick = startup::retry)
-                            } else {
-                                CircularProgressIndicator()
-                                Text("Opening your library...")
-                            }
-                        }
-                    }
-                }
+            ReaderHost(startup, { editionPicker.launch(null) }) {
+                picker.launch(arrayOf("application/octet-stream", "application/x-wikblb", "*/*"))
             }
         }
         if (savedInstanceState == null) handle(intent)

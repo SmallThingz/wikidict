@@ -12,6 +12,9 @@ kotlin { compilerOptions { jvmTarget = JvmTarget.JVM_17 } }
 
 android {
     namespace = 'app.smallthingz.dict'
+    def host = project(":native-ui").file("applications/wikidict/host/src/main")
+    sourceSets.main.kotlin.srcDir(new File(host, "kotlin"))
+    sourceSets.main.res.srcDir(new File(host, "res"))
     compileSdk = 37
     buildToolsVersion = '37.0.0'
     ndkVersion = '29.0.14206865'
