@@ -95,7 +95,7 @@ internal class LearningSync(private val context: Context, private val prefs: Sha
     private var applied: LearningSnapshot? = null
 
     fun merge(state: LearningSnapshot, current: () -> Boolean): SyncResult? {
-        val client = MySync(context)
+        val client = SyncProvider(context)
         val account = prefs.getString("syncAccount", null)
         if (account != null && account != client.account) throw SyncAccountChanged()
         if (!current()) return null

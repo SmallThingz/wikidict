@@ -111,16 +111,16 @@ class MainActivity : ComponentActivity() {
     private val syncPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         val callback = syncResult
         syncResult = null
-        callback?.invoke(allowed && MySync.granted(this))
+        callback?.invoke(allowed && SyncProvider.granted(this))
     }
 
-    internal fun requestMySync(onDenied: () -> Unit = {}, onGranted: () -> Unit) {
+    internal fun requestSyncAccess(onDenied: () -> Unit = {}, onGranted: () -> Unit) {
         when {
-            MySync.granted(this) -> onGranted()
-            !MySync.installed(this) -> onDenied()
+            SyncProvider.granted(this) -> onGranted()
+            !SyncProvider.installed(this) -> onDenied()
             syncResult == null -> {
                 syncResult = { if (it) onGranted() else onDenied() }
-                syncPermission.launch(MySync.PERMISSION)
+                syncPermission.launch(SyncProvider.PERMISSION)
             }
         }
     }
@@ -134,11 +134,11 @@ class MainActivity : ComponentActivity() {
                 picker.launch(arrayOf("application/octet-stream", "application/x-wikblb", "*/*"))
         }
         if (savedInstanceState == null) handle(intent)
-        if (intent.action == Intent.ACTION_MAIN && MySync.installed(this) && !MySync.granted(this)) {
+        if (intent.action == Intent.ACTION_MAIN && SyncProvider.installed(this) && !SyncProvider.granted(this)) {
             val prefs = getPreferences(MODE_PRIVATE)
-            if (!prefs.getBoolean("requestedMySync", false)) {
-                prefs.edit().putBoolean("requestedMySync", true).apply()
-                requestMySync { startup.stores?.learning?.requestSync() }
+            if (!prefs.getBoolean("requestedSyncAccess", false)) {
+                prefs.edit().putBoolean("requestedSyncAccess", true).apply()
+                requestSyncAccess { startup.stores?.learning?.requestSync() }
             }
         }
     }

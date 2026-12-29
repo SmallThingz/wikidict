@@ -4,10 +4,10 @@
 #include <QJsonObject>
 #include <QStringList>
 
-// Blocking MySync session. Pin one provider generation for the whole sync pass.
-class MySync final {
+// Blocking SyncProvider session. Pin one provider generation for the whole sync pass.
+class SyncProvider final {
 public:
-    MySync();
+    SyncProvider();
     QString account() const { return account_; }
     QString device() const { return device_; }
     QStringList devices() const { return devices_; }

@@ -12,7 +12,7 @@ On Android, select a word in another app and choose WikiDict from the text selec
 
 ## Quick lookup
 
-Press **Super+D** in [MyWM](https://github.com/ItsMeSamey/mywm) or run `wikidict --quick`. The dialog stays above tiled windows in MyWM.
+Run `wikidict --quick` to open a floating definition window. Bind **Super+D** to this command in your desktop shortcut settings.
 
 | Key | While searching | After Enter |
 | --- | --- | --- |
@@ -38,7 +38,7 @@ After `--`, supply exactly one argument. Quote multiword queries. A lookup exits
 
 ## Sync
 
-Link both devices to the same [MySync](https://github.com/ItsMeSamey/mysync) account. Allow WikiDict to access MySync on Android. Open WikiDict on both devices. **Settings > MySync** shows the current status.
+Link both devices to the same sync account. On Android, grant WikiDict access when prompted. Open WikiDict on both devices and check **Settings > Sync** for the connection status.
 
 History, bookmarks, quiz scores and reading preferences sync automatically. The default history limit is 100,000 words. Dictionary downloads stay local, so install the language pairs you need on each device. Quick lookup and terminal searches leave history unchanged.
 

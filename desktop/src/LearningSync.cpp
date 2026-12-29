@@ -1,5 +1,5 @@
 #include "LearningStore.hpp"
-#include "MySync.hpp"
+#include "SyncProvider.hpp"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -19,7 +19,7 @@ using Heads = QHash<QString, QByteArray>;
 using Words = QVector<SavedWord>;
 
 void check(bool valid) {
-    if (!valid) throw std::runtime_error("Invalid MySync data");
+    if (!valid) throw std::runtime_error("Invalid sync data");
 }
 
 QByteArray digest(const QByteArray &data) {
@@ -35,10 +35,10 @@ QByteArray unpack(const QByteArray &data) {
         if (result == Z_OK) { out.resize(length); return out; }
         check(result == Z_BUF_ERROR);
     }
-    throw std::runtime_error("MySync snapshot too large");
+    throw std::runtime_error("Sync snapshot too large");
 }
 
-QByteArray fetch(MySync &sync, const QString &key, const QByteArray &head, std::stop_token stop) {
+QByteArray fetch(SyncProvider &sync, const QString &key, const QByteArray &head, std::stop_token stop) {
     const auto hash = head.left(64);
     const auto size = head.mid(65).toInt();
     check(hash.size() == 64 && QByteArray::fromHex(hash).toHex() == hash &&
@@ -160,10 +160,10 @@ struct Pass {
     Snapshot values;
     qint64 changed;
     bool updated = false;
-    std::unique_ptr<MySync> provider{};
+    std::unique_ptr<SyncProvider> provider{};
 
     void run(std::stop_token stop) {
-        provider = std::make_unique<MySync>();
+        provider = std::make_unique<SyncProvider>();
         auto &sync = *provider;
         if (account.isEmpty()) { account = sync.account(); return; }
         check(account == sync.account() && !stop.stop_requested());

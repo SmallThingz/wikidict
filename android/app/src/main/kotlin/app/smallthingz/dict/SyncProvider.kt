@@ -8,7 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 // Construct on an IO worker for one sync pass. A provider restart invalidates the pass.
-internal class MySync(context: Context) {
+internal class SyncProvider(context: Context) {
     companion object {
         private const val PROVIDER = "com.smallthingz.centeral"
         private const val AUTHORITY = "$PROVIDER.ipc"
@@ -32,7 +32,7 @@ internal class MySync(context: Context) {
     private val generation: String
 
     init {
-        if (!granted(context)) throw SecurityException("MySync permission required")
+        if (!granted(context)) throw SecurityException("Sync permission required")
         val identity = request("get_identity", "identity")
         account = identity.getJSONObject("data").getString("public_key")
         generation = identity.getString("provider_generation")
@@ -69,8 +69,8 @@ internal class MySync(context: Context) {
         }
         val method = if (bound) "request_for_owner" else "request"
         val response = JSONObject(checkNotNull(resolver.call(uri, method, null, extras)?.getString("response")))
-        check(response.getString("result") == result) { "MySync rejected $operation" }
-        if (bound) check(response.getString("provider_generation") == generation) { "MySync restarted" }
+        check(response.getString("result") == result) { "Sync provider rejected $operation" }
+        if (bound) check(response.getString("provider_generation") == generation) { "Sync provider restarted" }
         return response
     }
 

@@ -1,4 +1,4 @@
-#include "MySync.hpp"
+#include "SyncProvider.hpp"
 
 #include <QDeadlineTimer>
 #include <QDir>
@@ -19,7 +19,7 @@ constexpr int maxValue = 32 * 1024; // Same page size as the Android Binder clie
 constexpr int maxFrame = 16 * 1024 * 1024;
 
 void require(bool ok) {
-    if (!ok) throw std::runtime_error("MySync unavailable or invalid reply");
+    if (!ok) throw std::runtime_error("Sync provider unavailable or invalid reply");
 }
 
 bool isHexId(const QString &s) {
@@ -27,7 +27,7 @@ bool isHexId(const QString &s) {
 }
 }
 
-MySync::MySync() {
+SyncProvider::SyncProvider() {
     auto base = qEnvironmentVariable("XDG_RUNTIME_DIR");
     if (!QDir::isAbsolutePath(base)) base = qEnvironmentVariable("XDG_CONFIG_HOME");
     if (!QDir::isAbsolutePath(base)) base = QDir::homePath() + "/.config";
@@ -56,7 +56,7 @@ MySync::MySync() {
 }
 
 // The caller can check its local account binding before any registration.
-void MySync::ensureRegistered() const {
+void SyncProvider::ensureRegistered() const {
     if (registered_) return;
     const auto record = request({{"operation","register_app"}, {"display_name","WikiDict"},
                                  {"protocols",QJsonArray{}}}, "app");
@@ -69,7 +69,7 @@ void MySync::ensureRegistered() const {
     registered_ = true;
 }
 
-QJsonValue MySync::request(QJsonObject operation, const QString &expected) const {
+QJsonValue SyncProvider::request(QJsonObject operation, const QString &expected) const {
     // centeral-sdk uses one length-prefixed JSON envelope per loopback connection.
     const auto body = QJsonDocument(QJsonObject{{"token",token_}, {"app_id",app},
                                                 {"request",operation}}).toJson(QJsonDocument::Compact);
@@ -94,7 +94,7 @@ QJsonValue MySync::request(QJsonObject operation, const QString &expected) const
     return reply["data"];
 }
 
-QByteArray MySync::get(const QString &key) const {
+QByteArray SyncProvider::get(const QString &key) const {
     ensureRegistered();
     const auto data = request({{"operation","kv_get"}, {"resource_id",resource}, {"key",key}}, "value");
     if (data.isNull()) return {};
@@ -111,7 +111,7 @@ QByteArray MySync::get(const QString &key) const {
     return value;
 }
 
-void MySync::put(const QString &key, const QByteArray &value) const {
+void SyncProvider::put(const QString &key, const QByteArray &value) const {
     require(value.size() <= maxValue);
     ensureRegistered();
     QJsonArray bytes;

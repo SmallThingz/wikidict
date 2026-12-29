@@ -20,7 +20,7 @@ target_link_libraries(dictffi PRIVATE nlohmann_json::nlohmann_json ZLIB::ZLIB)
 target_include_directories(dictffi PUBLIC "${WIKIDICT_CORE}/renderer/src/ffi")
 
 set(host "${SMALLTHINGZ_UI}/qt/applications/wikidict")
-qt_add_executable(wikidict-gui main.cpp "${host}/MainWindow.cpp" "${host}/LibraryDialog.cpp" DictApi.cpp MySync.cpp LearningSync.cpp LearningStore.cpp LibraryStore.cpp)
+qt_add_executable(wikidict-gui main.cpp "${host}/MainWindow.cpp" "${host}/LibraryDialog.cpp" DictApi.cpp SyncProvider.cpp LearningSync.cpp LearningStore.cpp LibraryStore.cpp)
 target_include_directories(wikidict-gui PRIVATE "${host}" "${CMAKE_CURRENT_SOURCE_DIR}")
 qt_add_resources(wikidict-gui launcher PREFIX "/" BASE "${host}" FILES "${host}/wikidict.svg")
 target_compile_features(wikidict-gui PRIVATE cxx_std_20)
