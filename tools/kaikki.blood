@@ -18,6 +18,7 @@ bridge "C" Host {
     fn emit_key(i: i32);
     fn emit_row(i: i32);
     fn flush_bytes();
+    fn extras(obj: u64, tag: i32, key: *const u8);
     fn finish(titles: i32);
 }
 
@@ -62,6 +63,19 @@ fn related(tag: i32, arr: u64, label: &str) {
     Host.octet(0);
 }
 
+fn extra(obj: u64, tag: i32, key: &str) {
+    Host.extras(obj, tag, @unsafe { key as *const u8 });
+}
+
+fn details(obj: u64) {
+    extra(obj, 9, "usage_notes");
+    extra(obj, 9, "notes");
+    extra(obj, 10, "related");
+    extra(obj, 11, "derived");
+    extra(obj, 12, "translations");
+    extra(obj, 14, "references");
+}
+
 fn sense(obj: u64) {
     let mut gloss = get(obj, "glosses");
     if Host.items(gloss) == 0 { gloss = get(obj, "raw_glosses"); }
@@ -74,6 +88,8 @@ fn sense(obj: u64) {
     }
     join_text(gloss, " › ");
     Host.octet(0);
+    extra(obj, 15, "links");
+    details(obj);
     let examples = get(obj, "examples");
     let mut i: i32 = 0;
     while i < Host.items(examples) {
@@ -99,6 +115,7 @@ fn section(obj: u64) {
     if empty(pos) { put_str("Entry"); } else { Host.value(pos); }
     Host.octet(0);
     paragraph(4, get(obj, "etymology_text"));
+    extra(obj, 15, "etymology_links");
     let sounds = get(obj, "sounds");
     let mut i: i32 = 0;
     while i < Host.items(sounds) {
@@ -127,6 +144,8 @@ fn section(obj: u64) {
     }
     related(7, get(obj, "synonyms"), "Synonyms: ");
     related(8, get(obj, "antonyms"), "Antonyms: ");
+    details(obj);
+    extra(obj, 13, "forms");
     let redirect = get(obj, "redirect");
     if !empty(redirect) {
         Host.octet(1);

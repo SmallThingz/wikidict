@@ -77,8 +77,8 @@ void LearningStore::load() {
     if (settingsValue_.randomPool != QStringLiteral("history") &&
         settingsValue_.randomPool != QStringLiteral("bookmarks")) settingsValue_.randomPool = QStringLiteral("all");
     settingsValue_.theme = settings.value(QStringLiteral("theme")).toString(QStringLiteral("system"));
-    settingsValue_.collapsePronunciation = settings.value(QStringLiteral("collapse_pronunciation")).toBool(true);
-    settingsValue_.collapseEtymology = settings.value(QStringLiteral("collapse_etymology")).toBool(true);
+    settingsValue_.onlineImages = settings["online_images"].toBool();
+    for (const auto tag : settings["expanded"].toArray()) settingsValue_.expandedTags.insert(tag.toInt());
     if (settingsValue_.theme != QStringLiteral("light") && settingsValue_.theme != QStringLiteral("dark"))
         settingsValue_.theme = QStringLiteral("system");
     history_ = parseWords(root.value(QStringLiteral("history")), settingsValue_.historyLimit);
@@ -108,14 +108,16 @@ void LearningStore::save() {
             {QStringLiteral("last"), static_cast<double>(it.value().last)},
         });
     }
+    QJsonArray expanded;
+    for (int tag : settingsValue_.expandedTags) expanded.append(tag);
     const QJsonObject settings{
         {QStringLiteral("history_enabled"), settingsValue_.historyEnabled},
         {QStringLiteral("history_limit"), settingsValue_.historyLimit},
         {QStringLiteral("quiz_length"), settingsValue_.quizLength},
         {QStringLiteral("random_pool"), settingsValue_.randomPool},
         {QStringLiteral("theme"), settingsValue_.theme},
-        {QStringLiteral("collapse_pronunciation"), settingsValue_.collapsePronunciation},
-        {QStringLiteral("collapse_etymology"), settingsValue_.collapseEtymology},
+        {QStringLiteral("online_images"), settingsValue_.onlineImages},
+        {QStringLiteral("expanded"), expanded},
     };
     const QJsonObject root{
         {QStringLiteral("history"), history},
@@ -202,8 +204,12 @@ void LearningStore::setTheme(const QString &value) {
     settingsValue_.theme = value == QStringLiteral("light") || value == QStringLiteral("dark") ? value : QStringLiteral("system");
     save();
 }
-void LearningStore::setCollapsePronunciation(bool value) { settingsValue_.collapsePronunciation = value; save(); }
-void LearningStore::setCollapseEtymology(bool value) { settingsValue_.collapseEtymology = value; save(); }
+void LearningStore::setOnlineImages(bool enabled) { settingsValue_.onlineImages = enabled; save(); }
+void LearningStore::setExpanded(int tag, bool expanded) {
+    if (expanded) settingsValue_.expandedTags.insert(tag);
+    else settingsValue_.expandedTags.remove(tag);
+    save();
+}
 
 bool LearningStore::isBookmarked(const QString &key) const {
     return std::any_of(bookmarks_.cbegin(), bookmarks_.cend(), [&](const SavedWord &word) { return word.key == key; });

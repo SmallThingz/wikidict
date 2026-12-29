@@ -1,12 +1,13 @@
 pkgname=smallthingz.wikidict
 pkgver=0.1.0
-pkgrel=5
+pkgrel=6
 pkgdesc='Offline Wiktionary reader for WikiBlob dictionaries'
 arch=(x86_64)
 url=https://github.com/SmallThingz/wikidict
 license=(LicenseRef-Unknown)
 depends=('qt6-base>=6.8' qt6-svg hicolor-icon-theme zlib xz glibc libgcc libstdc++)
-makedepends=(cmake nlohmann-json)
+makedepends=(cmake nlohmann-json rust)
+optdepends=("speech-dispatcher: read words aloud" "espeak-ng: alternate speech engine")
 options=(!debug !lto)
 
 build() {

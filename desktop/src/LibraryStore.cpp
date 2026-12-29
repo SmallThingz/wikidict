@@ -2,6 +2,7 @@
 #include <QScopeGuard>
 #include "LibraryStore.hpp"
 #include "DictApi.hpp"
+#include "index.hpp"
 #include "LibraryStoreRecovery_p.hpp"
 
 #include <QBuffer>
@@ -228,14 +229,16 @@ QByteArray validateAlias(const QByteArray &payload, const QByteArray &key) {
         key != QByteArray(1, char('0' + sourceKind)) + '\t' + fields[1]) invalid();
     return fields[6];
 }
-Dictionary validate(const QString &path, const std::atomic_bool &cancel, const Progress &progress) {
+Dictionary validate(const QString &path, const std::atomic_bool &cancel, const Progress &progress, bool verified) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) fail(file.errorString());
-    if (file.read(8) != QByteArrayLiteral("WIKBLB08")) fail(QStringLiteral("This file is not a WikiDict dictionary. Choose a .wikblb or .wikblb.xz file."));
+    const auto version = file.read(8);
+    const bool indexed = version == "WIKBLB09";
+    if (!indexed && version != QByteArrayLiteral("WIKBLB08")) fail(QStringLiteral("This file is not a WikiDict dictionary. Choose a .wikblb or .wikblb.xz file."));
     char ch;
     if (!file.getChar(&ch)) fail(QStringLiteral("The dictionary has an invalid kind."));
     const auto kindTag = static_cast<unsigned char>(ch);
-    if (kindTag < 1 || kindTag > kinds.size()) fail(QStringLiteral("The dictionary has an invalid kind."));
+    if (kindTag < 1 || kindTag > kinds.size() || (indexed && kindTag != 1)) fail(QStringLiteral("The dictionary has an invalid kind."));
     Dictionary result;
     result.kind = kinds.at(kindTag - 1);
     if (kindTag == 1) {
@@ -254,6 +257,30 @@ Dictionary validate(const QString &path, const std::atomic_bool &cancel, const P
     const QByteArray header = file.read(headerEnd);
     if (header.size() != headerEnd) fail(file.errorString());
     DictApi validator(QFileInfo(path).absolutePath());
+    if (indexed) {
+        const auto *mapped = file.map(0, file.size());
+        if (!mapped) fail(file.errorString());
+        const wikiblob::Index index({reinterpret_cast<const char *>(mapped), size_t(file.size())}, headerEnd);
+        auto bytes = [](std::string_view s) { return QByteArray::fromRawData(s.data(), qsizetype(s.size())); };
+        std::string block;
+        result.words = index.size();
+        for (size_t i = 0; i < index.size(); ++i) {
+            if (i % 2048 == 0) {
+                checkCancel(cancel);
+                progress(QStringLiteral("Checking index"), i, result.words);
+            }
+            index.verifyRow(i);
+            const auto title = bytes(index.title(i));
+            if (!title.isValidUtf8()) fail(QStringLiteral("Invalid dictionary title"));
+            // Release members are verified by their SHA-256. Local files also
+            // need semantic validation, one independently compressed block at a time.
+            if (!verified) {
+                if (index.first(i)) index.unpack(i,block);
+                validator.validateRecord(header, title, bytes(index.record(i,block)));
+            }
+        }
+        return result;
+    }
     QByteArray previous;
     result.words = 0;
     qint64 lastProgress = 0;
@@ -475,22 +502,28 @@ QList<CatalogItem> parseCatalog(const QByteArray &data) {
     QList<CatalogItem> result;
     QSet<QUrl> seen;
     const auto lines = QString::fromUtf8(data).split(QLatin1Char('\n'));
-    const bool release = data.startsWith("WikiDict/1\n");
-    static const QRegularExpression archive(QStringLiteral("^[a-z_]+wiktionary-[0-9]{8}[.]zip$"));
+    const bool indexed = data.startsWith("WikiDict/2\n");
+    const bool release = indexed || data.startsWith("WikiDict/1\n");
+    static const QRegularExpression archive(QStringLiteral("^[a-z_]+wiktionary-[0-9]{8}[.](?:zip|wdb)$"));
     static const QRegularExpression checksum(QStringLiteral("^[a-f0-9]{64}$"));
     for (const auto &raw : lines) {
         const QString line = raw.trimmed();
-        if (release && line == "WikiDict/1") continue;
+        if (release && line == lines.first()) continue;
         if (line.isEmpty() || line.startsWith(QLatin1Char('#'))) continue;
         const auto fields = line.split(QLatin1Char('\t'));
         if (release) {
             if (fields.size() != 6 || !archive.match(fields[0]).hasMatch() || !checksum.match(fields[4]).hasMatch()
-                    || fields[1].toInt() <= 0 || fields[2].toInt() <= 0 || fields[3].toInt() <= 0 || result.size() >= 50000)
+                    || indexed != fields[0].endsWith(".wdb") || result.size() >= 50000)
                 fail(QStringLiteral("Invalid release catalogue"));
+            bool valid = false;
+            const auto offset = fields[1].toLongLong(&valid);
+            const auto packed = fields[2].toLongLong(), size = fields[3].toLongLong();
+            if (!valid || offset < 0 || packed <= 0 || offset > MaxDownloadBytes - packed ||
+                size <= 0 || size > MaxDownloadBytes || (indexed && size != packed))
+                fail(QStringLiteral("Invalid release range"));
             QUrl url(Release + fields[0]);
-            url.setQuery("member=" + fields[1]);
-            result.append(CatalogItem{url, fields[5], fields[3].toLongLong(), fields[4].toLatin1(),
-                                      fields[1].toLongLong(), fields[2].toLongLong()});
+            url.setQuery("member=" + QString::number(offset));
+            result.append(CatalogItem{url, fields[5], size, fields[4].toLatin1(), offset, packed});
             continue;
         }
         if (fields.size() > 4) fail(QStringLiteral("The catalogue contains an invalid row."));
@@ -577,7 +610,8 @@ QString sourceHost(const QString &root) {
 QString dictionaryPath(const QString &root, const Dictionary &dictionary) {
     if (dictionary.kind != QStringLiteral("language")) return QDir(root).filePath(featureName(dictionary.kind));
     const QByteArray hash = QCryptographicHash::hash(dictionary.heading.toUtf8(), QCryptographicHash::Sha256).toHex();
-    return QDir(root).filePath(QStringLiteral("languages/") + QString::fromLatin1(hash) + QStringLiteral(".wikblb"));
+    const auto suffix = dictionary.definitionLanguage.isEmpty() ? QString() : "." + dictionary.definitionLanguage;
+    return QDir(root).filePath(QStringLiteral("languages/") + QString::fromLatin1(hash) + suffix + QStringLiteral(".wikblb"));
 }
 QString formatBytes(qint64 bytes) {
     if (bytes < 0) return QStringLiteral("Size unknown");
@@ -592,7 +626,13 @@ QList<Dictionary> installed(const QString &root) {
     if (root.isEmpty() || !QDir(root).exists()) return result;
     const auto cache = metadata(root);
     auto append = [&](Dictionary dictionary) {
-        const QString raw = dictionaryPath(root, dictionary);
+        QString raw = dictionaryPath(root, dictionary);
+        if (dictionary.kind == "language" && !QFileInfo::exists(raw) && !QFileInfo::exists(raw + ".xz")) {
+            static const QRegularExpression qualified(QStringLiteral(" → ([a-z_]+)$"));
+            dictionary.definitionLanguage = qualified.match(dictionary.heading).captured(1);
+            if (dictionary.definitionLanguage.isEmpty()) return;
+            raw = dictionaryPath(root, dictionary);
+        }
         dictionary.path = QFileInfo::exists(raw) ? raw : raw + QStringLiteral(".xz");
         const QFileInfo info(dictionary.path);
         if (!info.isFile()) return;
@@ -657,8 +697,24 @@ std::shared_ptr<PreparedImport> prepareImport(const QString &root, const QString
         validationPath = prepared->directory->filePath(QStringLiteral("unpacked.wikblb"));
         decompress(copied, validationPath, root, cancel, progress);
     }
-    prepared->dictionary = validate(validationPath, cancel, progress);
+    prepared->dictionary = validate(validationPath, cancel, progress, !expectedHash.isEmpty() && sourceName.endsWith(".wdb"));
     const QString originalName = sourceName.isEmpty() ? QFileInfo(source).fileName() : QFileInfo(sourceName).fileName();
+    // Preserve the first installed heading and all its bookmarks. Another
+    // edition can publish the same heading. Qualify the incoming one only,
+    // without changing its published bytes or relying on a disposable cache.
+    static const QRegularExpression archive(QStringLiteral("^([a-z_]+)wiktionary-[0-9]{8}[.](?:wdb|zip)$"));
+    const auto edition = archive.match(originalName).captured(1);
+    if (!sourceName.isEmpty() && !edition.isEmpty() && prepared->dictionary.kind == "language") {
+        auto qualified = prepared->dictionary;
+        qualified.definitionLanguage = edition;
+        qualified.heading += QStringLiteral(" → ") + edition;
+        if (containsDictionary(root, prepared->dictionary) || containsDictionary(root, qualified)) {
+            auto local = qualified;
+            local.definitionLanguage.clear();
+            if (containsDictionary(root, local)) fail(QStringLiteral("A local dictionary already uses this edition label."));
+            prepared->dictionary = std::move(qualified);
+        }
+    }
     prepared->editionGroup = editionGroup(originalName);
     if (!prepared->editionGroup.isEmpty() && originalName != prepared->editionGroup + QChar('-') +
             QFileInfo(dictionaryPath(root, prepared->dictionary)).fileName() + (compressed ? QStringLiteral(".xz") : QString()))

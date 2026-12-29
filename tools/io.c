@@ -113,3 +113,36 @@ void finish(int32_t titles) {
     free(buf.p);
 }
 uint32_t row_length(int32_t i) { return rows[i].n; }
+
+// Kaikki annotations may contain strings, pairs, or objects.
+void extras(uintptr_t obj, int tag, const char *key) {
+    json_t *a=json_object_get((json_t *)obj,key),*v;
+    if (json_is_string(a)) {
+        if (json_string_length(a)) { octet(tag);value((uintptr_t)a);octet(0); }
+        return;
+    }
+    size_t i;
+    json_array_foreach(a,i,v) {
+        if (tag==15) {
+            const char *label=json_string_value(json_array_get(v,0)), *url=json_string_value(json_array_get(v,1));
+            if (label && *label && url && *url) {
+                octet(tag); literal(label); octet(9); literal(url); octet(0);
+            }
+            continue;
+        }
+        const char *word=json_is_string(v)?json_string_value(v):json_string_value(json_object_get(v,tag==13?"form":"word"));
+        if (!word || !*word) continue;
+        octet(tag);
+        const char *lang=json_string_value(json_object_get(v,"lang"));
+        if (lang) { literal(lang); literal(": "); }
+        literal(word);
+        json_t *tags=json_object_get(v,"tags");
+        if (json_is_array(tags) && json_array_size(tags)) {
+            literal(" (");
+            size_t j;json_t *t;
+            json_array_foreach(tags,j,t) { if (j) literal(", "); literal(text((uintptr_t)t)); }
+            literal(")");
+        }
+        octet(0);
+    }
+}

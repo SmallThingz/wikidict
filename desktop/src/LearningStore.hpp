@@ -2,6 +2,7 @@
 
 #include <QHash>
 #include <QSettings>
+#include <QSet>
 #include <QString>
 #include <QVector>
 
@@ -30,8 +31,8 @@ struct LearningSettings {
     int quizLength = 10;
     QString randomPool = QStringLiteral("all");
     QString theme = QStringLiteral("system");
-    bool collapsePronunciation = true;
-    bool collapseEtymology = true;
+    bool onlineImages = false;
+    QSet<int> expandedTags;
 };
 class LearningStore final {
 public:
@@ -55,8 +56,8 @@ public:
     void setQuizLength(int value);
     void setRandomPool(const QString &value);
     void setTheme(const QString &value);
-    void setCollapsePronunciation(bool value);
-    void setCollapseEtymology(bool value);
+    void setOnlineImages(bool enabled);
+    void setExpanded(int tag, bool expanded);
 
     bool isBookmarked(const QString &key) const;
     QVector<SavedWord> pool(const QVector<SavedWord> &fallback = {}) const;

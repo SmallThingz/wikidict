@@ -11,7 +11,7 @@ class KaikkiTest {
         BlobDecoder.validate(data)
         val entry = BlobDecoder.decode(data, word)
         assertEquals("house", entry.clue)
-        assertEquals("घर", entry.sections.single().lines.last().text)
+        assertEquals("घर", entry.sections.single().lines.single { it.tag == 3 }.text)
         assertNotEquals(entry.key, word.copy(dictionary = "en").key)
     }
 
@@ -19,7 +19,7 @@ class KaikkiTest {
         for (size in data.indices) {
             assertThrows(IllegalArgumentException::class.java) { BlobDecoder.validate(data.copyOf(size)) }
         }
-        assertThrows(IllegalArgumentException::class.java) { BlobDecoder.validate(data.clone().apply { this[9] = 9 }) }
+        assertThrows(IllegalArgumentException::class.java) { BlobDecoder.validate(data.clone().apply { this[9] = 16 }) }
     }
 
     @Test fun releaseRangesStayDistinctWithinOneArchive() {

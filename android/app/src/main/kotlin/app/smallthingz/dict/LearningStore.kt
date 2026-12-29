@@ -26,6 +26,11 @@ data class AppSettings(
     val collapseSynonyms: Boolean = true,
     val collapseAntonyms: Boolean = true,
     val collapseDetails: Boolean = true,
+    val onlineImages: Boolean = false,
+    val collapseReferences: Boolean = true,
+    val collapseTranslations: Boolean = true,
+    val collapseRelated: Boolean = true,
+    val collapseUsage: Boolean = true,
 )
 data class LearningData(
     val history: List<SavedWord> = emptyList(),
@@ -118,6 +123,11 @@ internal object LearningPersistence {
             .put("collapseSynonyms", value.settings.collapseSynonyms)
             .put("collapseAntonyms", value.settings.collapseAntonyms)
             .put("collapseDetails", value.settings.collapseDetails)
+            .put("onlineImages", value.settings.onlineImages)
+            .put("collapseReferences", value.settings.collapseReferences)
+            .put("collapseTranslations", value.settings.collapseTranslations)
+            .put("collapseRelated", value.settings.collapseRelated)
+            .put("collapseUsage", value.settings.collapseUsage)
             )
         prefs.edit { putString("state", root.toString()) }
     }
@@ -138,6 +148,11 @@ internal object LearningPersistence {
                 collapseSynonyms = settings.optBoolean("collapseSynonyms", true),
                 collapseAntonyms = settings.optBoolean("collapseAntonyms", true),
                 collapseDetails = settings.optBoolean("collapseDetails", true),
+                onlineImages = settings.optBoolean("onlineImages", false),
+                collapseReferences = settings.optBoolean("collapseReferences", true),
+                collapseTranslations = settings.optBoolean("collapseTranslations", true),
+                collapseRelated = settings.optBoolean("collapseRelated", true),
+                collapseUsage = settings.optBoolean("collapseUsage", true),
                 historyEnabled = settings.optBoolean("historyEnabled", true),
                 historyLimit = settings.optInt("historyLimit", 10_000).coerceIn(1, 100_000),
                 quizLength = settings.optInt("quizLength", 10).coerceIn(3, 50),

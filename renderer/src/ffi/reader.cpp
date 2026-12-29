@@ -1,4 +1,6 @@
 #include "dict.h"
+#include "index.hpp"
+#include <optional>
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <bit>
@@ -66,76 +68,22 @@ struct Cursor {
 
 struct Header { View code, language; };
 static Header header(Cursor &c) {
-    require(c.take(9)=="WIKBLB08\1");
+    const auto marker=c.take(9);
+    require(marker=="WIKBLB08\1" || marker=="WIKBLB09\1");
     return {c.name(),c.name()};
 }
 
-// Published DPR2 records carry explicit layout. KAI1 infers it from each tag.
+extern "C" unsigned char *wd_render(const char *, size_t, size_t *);
+extern "C" void wd_free(unsigned char *, size_t);
+
 static Json entry(Header h, View title, Cursor c) {
-    auto magic=c.take(4);
-    bool compact=magic=="KAI1";
-    require(compact || magic=="DPR2");
-    if (!compact) c.zeros(4);
-    unsigned count=compact ? 0 : c.word();
-    Json sections=Json::array(), indices=Json::array();
-    unsigned budget=1000000;
-    for (unsigned i=0; compact ? !c.bytes.empty() : i<count; ++i) {
-        require(budget--);
-        if (!compact) require(c.byte()==3);
-        auto heading=compact ? c.terminated() : c.field();
-        require(!heading.empty());
-        Json blocks=Json::array();
-        Json extras[5]; // KAI1 tags 4..8, in the same order as the importer.
-        constexpr const char *labels[]={"Etymology","Pronunciation","Headword","Synonyms","Antonyms"};
-        unsigned senses=0, remaining=compact ? 0 : c.word();
-        while (compact || remaining) {
-            unsigned kind=c.byte(), depth=0, level=0;
-            unsigned tag=kind;
-            View text,path,number;
-            std::string ordinal;
-            if (compact) {
-                if (!kind) break;
-                require(kind<=8);
-                if (kind>3) kind=1;
-                depth=kind-1;
-                if (kind==2) { path="#"; ordinal=std::to_string(++senses); number=ordinal; }
-                if (kind==3) path="#:";
-                text=c.terminated();
-            } else {
-                --remaining;
-                depth=c.byte();
-                level=c.byte();
-                require((kind==0 || kind==2 || kind==3) && c.word()==1);
-                c.zeros(3);
-                text=c.field();
-                c.zeros(21);
-                path=c.field();
-                number=c.field();
-                c.zeros(1);
-            }
-            require(budget--);
-            Json span={{"kind","text"},{"role","normal"},{"text",text},{"target",""},{"trail",""},
-                {"language",""},{"classes",""},{"direction",""},{"explanation",""},{"foreground",nullptr},
-                {"bold",false},{"italic",false},{"code",false},{"small",false},{"superscript",false},
-                {"subscript",false},{"strike",false},{"underline",false}};
-            auto &target=compact && tag>=4 ? extras[tag-4] : blocks;
-            target.push_back({{"kind",kind==2?"definition":kind==3?"example":"paragraph"},
-                {"depth",depth},{"level",level},{"path",path},{"number",number},{"spans",Json::array({span})}});
-        }
-        indices.push_back(sections.size());
-        sections.push_back({{"level",3},{"title",heading},{"anchor",""},{"anchor_fallback",""},{"blocks",std::move(blocks)}});
-        for (size_t j=0; j<std::size(extras); ++j) if (!extras[j].empty()) {
-            indices.push_back(sections.size());
-            sections.push_back({{"level",4},{"title",labels[j]},{"anchor",""},{"anchor_fallback",""},{"blocks",std::move(extras[j])}});
-        }
-    }
-    require(!sections.empty());
-    if (!compact) c.zeros(20);
-    require(c.bytes.empty());
+    size_t n = 0;
+    auto *data = wd_render(c.bytes.data(), c.bytes.size(), &n);
+    require(data != nullptr);
+    const auto release = [n](unsigned char *p){ wd_free(p,n); };
+    std::unique_ptr<unsigned char, decltype(release)> buffer(data, release);
     return {{"title",title},{"kind","language"},{"language_code",h.code},{"language",h.language},
-        {"sections",std::move(sections)},{"display_title",Json::array()},{"preamble_spans",Json::array()},
-        {"media",Json::array()},{"references",Json::array()},{"redirect",nullptr},{"alias",nullptr},
-        {"organization",{{"lexemes",Json::array()},{"other_sections",std::move(indices)}}}};
+            {"sections",Json::parse(data,data+n)}};
 }
 
 // A canonical base-128 length follows the title terminator.
@@ -152,8 +100,33 @@ struct Blob {
     void *data;
     size_t size;
     Header meta;
+    std::string edition, qualified;
     std::vector<Row> rows;
+    std::optional<wikiblob::Index> mapped;
+    size_t count() const { return mapped ? mapped->size() : rows.size(); }
+    View title(size_t i) const { return mapped ? mapped->title(i) : rows[i].title(); }
+    Json lookup(size_t i) const {
+        if (!mapped) return entry(meta,title(i),{rows[i].payload()});
+        std::string block;
+        mapped->unpack(i,block);
+        return entry(meta,title(i),{mapped->record(i,block)});
+    }
+    template<class Before> size_t boundary(size_t first, Before before) const {
+        size_t end=count();
+        while (first<end) {
+            size_t mid=first+(end-first)/2;
+            if (before(title(mid))) first=mid+1;
+            else end=mid;
+        }
+        return first;
+    }
     explicit Blob(const fs::path &path) {
+        // The installer names a colliding edition <heading hash>.<source>.wikblb.
+        const auto stem=path.stem().string();
+        if (stem.size()>65 && stem[64]=='.' &&
+            stem.find_first_not_of("0123456789abcdef")==64 &&
+            stem.find_first_not_of("abcdefghijklmnopqrstuvwxyz_",65)==std::string::npos)
+            edition=stem.substr(65);
         int fd=open(path.c_str(),O_RDONLY);
         if (fd<0) throw std::runtime_error("Cannot open dictionary");
         struct stat st{};
@@ -167,10 +140,19 @@ struct Blob {
     Cursor read() {
         Cursor c{{static_cast<char*>(data),size}};
         meta=header(c);
+        if (!edition.empty()) {
+            qualified=std::string(meta.language)+" → "+edition;
+            meta.language=qualified;
+        }
         return c;
     }
     void index() {
         Cursor c=read();
+        View file{static_cast<char*>(data),size};
+        if (file.starts_with("WIKBLB09")) {
+            mapped.emplace(file,size-c.bytes.size());
+            return;
+        }
         while (!c.bytes.empty()) {
             View title=c.name();
             require(rows.empty() || rows.back().title()<title);
@@ -253,7 +235,7 @@ dict_status dict_select(dict_handle *h,const char *lang,size_t n,const char *kin
                 if (b->meta.language != View(lang,n)) continue;
             }
             b->index();
-            records += b->rows.size();
+            records += b->count();
             selected.push_back(std::move(b));
             if (!all) break;
         }
@@ -269,24 +251,26 @@ static View language(const dict_handle *h) {
 dict_status dict_stats_json(dict_handle *h,dict_buffer *out) {
     return run(h,[&] {
         require(!h->selected.empty());
-        size_t capacity=0, bytes=0;
+        size_t capacity=0, bytes=0, indexBytes=0;
         for (const auto &b : h->selected) {
             capacity+=b->rows.capacity();
+            indexBytes+=b->mapped ? b->mapped->bytes() : b->count()*sizeof(Row);
             bytes+=b->size;
         }
         return output(out,{{"schema","dict.stats.v1"},{"language",language(h)},{"kind","language"},
-            {"records",h->records},{"index_bytes",h->records*sizeof(Row)},
+            {"records",h->records},{"index_bytes",indexBytes},
             {"index_heap_bytes",capacity*sizeof(Row)},{"cache_map_bytes",bytes}});
     });
 }
 
 // Keep one cursor per prefix range. Only materialize the requested page.
 struct PrefixRange {
-    const Row *row, *end;
-    View language;
+    const Blob *blob;
+    size_t row,end;
+    View key;
     bool operator<(const PrefixRange &other) const {
-        if (row->title()!=other.row->title()) return row->title()>other.row->title();
-        return language>other.language;
+        if (key!=other.key) return key>other.key;
+        return blob->meta.language>other.blob->meta.language;
     }
 };
 
@@ -300,15 +284,17 @@ static dict_status results(dict_handle *h,const char *q,size_t n,bool search,siz
         std::priority_queue<PrefixRange> ranges;
         for (const auto &b : h->selected) {
             if (only && b.get()!=only) continue;
-            const auto &rows=b->rows;
-            auto first=std::lower_bound(rows.begin(),rows.end(),query,[](Row r,View v){return r.title()<v;});
+            size_t first=n ? b->boundary(0,[&](View key){return key<query;}) : 0;
+            if (first==b->count()) continue;
+            auto key=b->title(first);
             if (search) {
-                auto end=std::partition_point(first,rows.end(),[&](Row r){return r.title().starts_with(query);});
+                if (!key.starts_with(query)) continue;
+                size_t end=n ? b->boundary(first+1,[&](View v){return v.starts_with(query);}) : b->count();
                 count+=end-first;
-                if (first!=end) ranges.push({std::to_address(first),std::to_address(end),b->meta.language});
-            } else if (first!=rows.end() && first->title()==query) {
+                ranges.push({b.get(),first,end,key});
+            } else if (key==query) {
                 ++count;
-                entries.push_back(entry(b->meta,query,{first->payload()}));
+                entries.push_back(b->lookup(first));
             }
         }
         size_t skip=offset;
@@ -316,8 +302,11 @@ static dict_status results(dict_handle *h,const char *q,size_t n,bool search,siz
             auto range=ranges.top();
             ranges.pop();
             if (skip) --skip;
-            else matches.push_back({{"title",range.row->title()},{"language",range.language}});
-            if (++range.row!=range.end) ranges.push(range);
+            else matches.push_back({{"title",range.key},{"language",range.blob->meta.language}});
+            if (++range.row!=range.end) {
+                range.key=range.blob->title(range.row);
+                ranges.push(range);
+            }
         }
         output(out,{{"schema","dict.results.v1"},{"operation",search?"search":"lookup"},
             {"match_mode",search?"exact-utf8-prefix":"exact-utf8"},{"query",query},{"kind","language"},
@@ -338,11 +327,11 @@ dict_status dict_random_json(dict_handle *h,dict_buffer *out) {
         std::random_device rng;
         auto index=std::uniform_int_distribution<size_t>(0,h->records-1)(rng);
         for (const auto &b : h->selected) {
-            if (index<b->rows.size()) {
-                auto title=b->rows[index].title();
+            if (index<b->count()) {
+                auto title=b->title(index);
                 return results(h,title.data(),title.size(),false,1,0,out,b.get());
             }
-            index-=b->rows.size();
+            index-=b->count();
         }
         return DICT_NOT_FOUND;
     });

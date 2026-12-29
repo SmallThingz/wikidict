@@ -1,5 +1,6 @@
 #include <smallthingz/desktop_ui.hpp>
 #include "MainWindow.hpp"
+#include "QuickLookup.hpp"
 
 #include <QApplication>
 #include <QIcon>
@@ -27,6 +28,8 @@ int runGui(int argc, char **argv) {
     QCommandLineOption rootOption({QStringLiteral("r"), QStringLiteral("root")},
         QStringLiteral("Dictionary folder (otherwise reopen the last folder)."), QStringLiteral("path"));
     parser.addOption(rootOption);
+    QCommandLineOption quickOption(QStringLiteral("quick"), QStringLiteral("Open a floating definition search."));
+    parser.addOption(quickOption);
     QCommandLineOption smokeOption(QStringLiteral("smoke"), QStringLiteral("Construct the native UI and exit after startup validation."));
     parser.addOption(smokeOption);
     parser.addPositionalArgument(QStringLiteral("word"), QStringLiteral("Word to open initially."), QStringLiteral("[word]"));
@@ -34,6 +37,12 @@ int runGui(int argc, char **argv) {
 
     try {
         const QString word = parser.positionalArguments().value(0);
+        if (parser.isSet(quickOption)) {
+            QuickLookup lookup(parser.value(rootOption), word);
+            lookup.show();
+            if (parser.isSet(smokeOption)) QTimer::singleShot(0, &app, &QCoreApplication::quit);
+            return app.exec();
+        }
         MainWindow window(desktop, parser.value(rootOption), word);
         window.show();
         if (parser.isSet(smokeOption)) {

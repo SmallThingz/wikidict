@@ -6,9 +6,17 @@ qt_standard_project_setup()
 set(SMALLTHINGZ_UI "${WIKIDICT_CORE}/../ui" CACHE PATH "SmallThingz/ui checkout")
 add_subdirectory("${SMALLTHINGZ_UI}/qt" shared-ui)
 
+find_program(RUSTC rustc REQUIRED)
+set(article "${CMAKE_CURRENT_BINARY_DIR}/libarticle.a")
+add_custom_command(OUTPUT "${article}" COMMAND "${RUSTC}" --edition 2021 --crate-type staticlib
+    -C panic=abort -O "${WIKIDICT_CORE}/renderer/article.rs" -o "${article}"
+    DEPENDS "${WIKIDICT_CORE}/renderer/article.rs" VERBATIM)
+add_custom_target(article_backend DEPENDS "${article}")
 add_library(dictffi STATIC "${WIKIDICT_CORE}/renderer/src/ffi/reader.cpp")
+add_dependencies(dictffi article_backend)
+target_link_libraries(dictffi PRIVATE "${article}" ${CMAKE_DL_LIBS})
 target_compile_features(dictffi PRIVATE cxx_std_20)
-target_link_libraries(dictffi PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(dictffi PRIVATE nlohmann_json::nlohmann_json ZLIB::ZLIB)
 target_include_directories(dictffi PUBLIC "${WIKIDICT_CORE}/renderer/src/ffi")
 
 set(host "${SMALLTHINGZ_UI}/qt/applications/wikidict")

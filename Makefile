@@ -11,9 +11,13 @@ build/kaikki: tools/kaikki.blood tools/io.c
 	$(BLOOD) build --emit obj -O2 tools/kaikki.blood -o build/kaikki.ll
 	$(CC) $(CPPFLAGS) $(CFLAGS) tools/io.c build/kaikki.o "$(BLOOD_RUST_RUNTIME)" -Wl,-z,muldefs $(LDFLAGS) -ljansson -lm -ldl -lpthread -o $@
 
-build/libdictffi.so: renderer/src/ffi/reader.cpp renderer/src/ffi/dict.h
+build/libarticle.a: renderer/article.rs
 	mkdir -p build
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -O2 -Wall -Wextra -fPIC -shared $< -o $@
+	rustc --edition 2021 --crate-type staticlib -O -C panic=abort $< -o $@
+
+build/libdictffi.so: renderer/src/ffi/reader.cpp renderer/src/ffi/dict.h renderer/src/ffi/index.hpp build/libarticle.a
+	mkdir -p build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -O2 -Wall -Wextra -fPIC -shared $< build/libarticle.a -Wl,--exclude-libs,ALL -ldl -lpthread -lz -o $@
 
 test: all
 	python3 tools/test_import.py

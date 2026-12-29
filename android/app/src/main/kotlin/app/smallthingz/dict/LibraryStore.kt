@@ -62,19 +62,22 @@ data class WordHit(val dictionary: String, val title: String, val language: Stri
 data class CatalogItem(val url: String, val label: String, val bytes: Long? = null, val sha256: String? = null, val offset: Long = 0, val packed: Long = 0)
 object Catalog {
     const val ROOT = "https://github.com/SmallThingz/wikidict/releases/download/wiktionaries-kaikki-20261030/"
-    const val DEFAULT = ROOT + "dictionaries.list"
+    const val DEFAULT = ROOT + "dictionaries-v2.list"
     const val LIMIT = 8*1024*1024
-    private val archive = Regex("[a-z_]+wiktionary-[0-9]{8}[.]zip")
+    private val archive = Regex("[a-z0-9_-]+wiktionary-[0-9]{8}[.](zip|wdb)")
     private val checksum = Regex("[a-f0-9]{64}")
     fun parse(text: String): List<CatalogItem> {
         require(text.toByteArray().size <= LIMIT)
-        if (text.startsWith("WikiDict/1\n")) return text.lineSequence().drop(1).filter(String::isNotEmpty).map {
+        val indexed = text.startsWith("WikiDict/2\n")
+        if (indexed || text.startsWith("WikiDict/1\n")) return text.lineSequence().drop(1).filter(String::isNotEmpty).map {
             val f = it.split('\t')
             require(f.size == 6 && archive.matches(f[0]) && checksum.matches(f[4]))
             val offset = f[1].toLong()
             val packed = f[2].toLong()
             val size = f[3].toLong()
-            require(offset in 1..Int.MAX_VALUE.toLong() && packed in 1..Int.MAX_VALUE.toLong() && size in 1..Int.MAX_VALUE.toLong())
+            require(f[0].endsWith(".wdb") == indexed)
+            if (indexed) require(packed == size) else require(offset > 0)
+            require(offset in 0..Int.MAX_VALUE.toLong() && packed in 1..Int.MAX_VALUE.toLong() && size in 1..Int.MAX_VALUE.toLong())
             CatalogItem(ROOT + f[0], f[5], size, f[4], offset, packed)
         }.take(50001).toList().also { require(it.size <= 50000) }
         return text.lineSequence().map(String::trim).filter { it.isNotEmpty() && !it.startsWith('#') }.map { line ->
@@ -290,6 +293,7 @@ class LibraryStore private constructor(private val context: Context) {
         fun get(context: Context) = instance ?: synchronized(this) { instance ?: LibraryStore(context.applicationContext).also { instance = it } }
     }
     private val directory = File(context.filesDir, "dictionaries").apply { mkdirs() }
+    @Volatile private var indexes = emptyMap<String, IndexedBlob>()
     private val helper = LibraryDatabase(context).apply { setWriteAheadLoggingEnabled(true) }
     private val mutex = Mutex()
     private val downloadLock = Any()
@@ -320,7 +324,7 @@ class LibraryStore private constructor(private val context: Context) {
     private val downloadRecordKeys = listOf("downloadId", "downloadUrl", "downloadLabel", "downloadBytes", "downloadHash")
     private val downloadClear = DownloadClearOwner()
     var hasRetainedDownload by observed(downloadId() >= 0); private set
-    var sources by observed(prefs.getStringSet("sources", setOf(Catalog.DEFAULT))!!.toList()); private set
+    var sources by observed((setOf(Catalog.DEFAULT) + prefs.getStringSet("sources", emptySet()).orEmpty()).toList()); private set
     init { scope.launch {
         val opened = mutex.withLock {
             failures.initialize(open = {
@@ -333,6 +337,15 @@ class LibraryStore private constructor(private val context: Context) {
     } }
     private suspend fun refresh() {
         val empty = readEmptyEditions(helper.readableDatabase)
+        indexes = helper.readableDatabase.rawQuery("SELECT id FROM dictionaries", null).use { cursor ->
+            buildMap {
+                while (cursor.moveToNext()) {
+                    val id = cursor.getString(0)
+                    val file = File(directory, "$id.wikblb")
+                    (indexes[id] ?: if (file.isFile) IndexedBlob.open(file) else null)?.let { put(id, it) }
+                }
+            }
+        }
         publishLibrarySnapshot(helper.readableDatabase) { values ->
             dictionaries = values; emptyEditions = empty; revision++
         }
@@ -512,8 +525,8 @@ class LibraryStore private constructor(private val context: Context) {
             val max = minOf(directory.usableSpace - 32*1024*1024, 32L*1024*1024*1024)
             require(requireNotNull(item.bytes) <= max) { "Insufficient space" }
             val stream = Network.open(item.url, item.offset, item.packed)
-            val inflater = java.util.zip.Inflater(true)
-            val input = java.util.zip.InflaterInputStream(stream, inflater, 65536)
+            val inflater = if (item.url.endsWith(".wdb")) null else java.util.zip.Inflater(true)
+            val input = if (inflater == null) stream else java.util.zip.InflaterInputStream(stream, inflater, 65536)
             try { input.use { source -> temp.outputStream().buffered(256*1024).use { out ->
                 val buffer = ByteArray(256*1024); var update = 0L
                 while (true) {
@@ -524,15 +537,15 @@ class LibraryStore private constructor(private val context: Context) {
                     val now = android.os.SystemClock.elapsedRealtime()
                     if (now - update >= 70 || size == item.bytes) {
                         update = now
-                        val received = inflater.bytesRead
+                        val received = inflater?.bytesRead ?: size
                         val fraction = received.toFloat() / item.packed
                         fun bytes(n: Long) = android.text.format.Formatter.formatShortFileSize(context, n)
                         transfer.value = fraction to "${bytes(received)} / ${bytes(item.packed)}"
                     }
                 }
             } }
-            require(inflater.finished() && inflater.bytesRead == item.packed) { "Incomplete dictionary" }
-            } finally { inflater.end() }
+            if (inflater != null) require(inflater.finished() && inflater.bytesRead == item.packed) { "Incomplete dictionary" }
+            } finally { inflater?.end() }
             val hash = digest.digest().joinToString("") { "%02x".format(it) }
             require(item.bytes == null || item.bytes == size) { "Incomplete download" }
             require(item.sha256 == null || item.sha256 == hash) { "Dictionary checksum does not match" }
@@ -612,7 +625,9 @@ class LibraryStore private constructor(private val context: Context) {
     }
     private suspend fun install(temp: File, hash: String, filename: String) {
         val db = helper.writableDatabase
-        val edition = dictionaryEdition(filename)
+        val index = IndexedBlob.open(temp)
+        val edition = if (index != null && filename.endsWith(".wdb"))
+            dictionaryEdition(filename.removeSuffix(".wdb") + "-$hash.wikblb") else dictionaryEdition(filename)
         val id = if (edition.isEmpty()) hash else "$hash-$edition"
         val alreadyInstalled = db.rawQuery("SELECT id FROM dictionaries WHERE id=?", arrayOf(id)).use { it.moveToFirst() }
         var count = 0; var language = ""; var code = ""; var kind = ""
@@ -621,7 +636,15 @@ class LibraryStore private constructor(private val context: Context) {
         var failure: Throwable? = null
         db.beginTransaction()
         try {
-            BlobSource(temp).use { source ->
+            if (index != null) {
+                if (alreadyInstalled && final.isFile) return
+                val coroutine = currentCoroutineContext()
+                index.validate { coroutine.ensureActive() }
+                kind = "language"
+                count = index.count
+                code = index.code
+                language = index.language
+            } else BlobSource(temp).use { source ->
             CountingInput(source.stream().buffered(256*1024)).use { input ->
                 require(input.bytes(8).contentEquals("WIKBLB08".toByteArray())) { "Choose a Wikidict dictionary file (.wikblb or .wikblb.xz)." }
                 kind = blobKind(input.read()); require(kind == "language") { "Choose a Kaikki dictionary" }
@@ -673,7 +696,43 @@ class LibraryStore private constructor(private val context: Context) {
             )
         }
     }
+    private fun variants(query: String): Set<String> {
+        if (query.isEmpty()) return setOf("")
+        val lower = query.lowercase()
+        return linkedSetOf(query, lower, lower.replaceFirstChar { it.titlecase() }, query.uppercase())
+    }
+
     suspend fun search(query: String, limit: Int = 80): List<WordHit> = withContext(Dispatchers.IO) {
+        val text = query.trim()
+        val n = limit.coerceIn(1, 500)
+        val index = indexes
+        val active = dictionaries
+        if (index.isEmpty()) return@withContext sqlSearch(text, n)
+        class Range(var head: WordHit, val rest: Iterator<WordHit>)
+        val order = compareBy<Range>({ it.head.title.length != text.length }, { it.head.title }, { it.head.language })
+        val queue = java.util.PriorityQueue(order)
+        fun enqueue(rows: Iterator<WordHit>) {
+            if (rows.hasNext()) queue.add(Range(rows.next(), rows))
+        }
+        if (active.any { it.id !in index }) enqueue(sqlSearch(text, n).iterator())
+        val keys = variants(text)
+        for (dict in active) {
+            ensureActive()
+            val blob = index[dict.id] ?: continue
+            for (key in keys) enqueue(blob.matches(key, dict).iterator())
+        }
+        buildList {
+            while (size < n && queue.isNotEmpty()) {
+                val range = queue.remove()
+                add(range.head)
+                if (range.rest.hasNext()) {
+                    range.head = range.rest.next()
+                    queue.add(range)
+                }
+            }
+        }
+    }
+    private fun sqlSearch(query: String, limit: Int): List<WordHit> {
         val q = foldSearchKey(query.trim())
         val upper = searchPrefixUpperBound(q)
         val range = if (upper == null) "normalized >= substr(?,2)"
@@ -681,7 +740,7 @@ class LibraryStore private constructor(private val context: Context) {
         val count = limit.coerceIn(1,500).toString()
         val arguments = if (upper == null) arrayOf(sqlText(q), count)
             else arrayOf(sqlText(q), sqlText(upper), count)
-        helper.readableDatabase.rawQuery("SELECT $hitColumns FROM word_choices WHERE $range ORDER BY normalized,title,language,dictionary LIMIT ?", arguments).use { c -> buildList {
+        return helper.readableDatabase.rawQuery("SELECT $hitColumns FROM word_choices WHERE $range ORDER BY normalized,title,language,dictionary LIMIT ?", arguments).use { c -> buildList {
             while(c.moveToNext()) add(hit(c))
         } }
     }
@@ -690,6 +749,7 @@ class LibraryStore private constructor(private val context: Context) {
         if(total==0L) return@withContext null
         var pick=kotlin.random.Random.nextLong(total)
         val dictionary=choices.first { if(pick<it.count) true else {pick-=it.count;false} }
+        indexes[dictionary.id]?.let { return@withContext it.hit(pick.toInt(), dictionary) }
         val db=helper.readableDatabase
         val first=db.rawQuery("SELECT MIN(rowid) FROM words WHERE dictionary=?",arrayOf(dictionary.id)).use{it.moveToFirst();it.getLong(0)}
         db.rawQuery("SELECT $hitColumns FROM word_choices WHERE wordid=? AND dictionary=? ORDER BY language LIMIT 1",arrayOf((first+pick).toString(),dictionary.id)).use{c ->
@@ -697,6 +757,15 @@ class LibraryStore private constructor(private val context: Context) {
         }
     }
     suspend fun exact(title: String, language: String? = null, edition: String? = null): WordHit? = withContext(Dispatchers.IO) {
+        val index = indexes
+        val active = dictionaries
+        val candidates = active.filter { edition == null || it.edition == edition }.sortedBy { it.language != language }
+        val keys = variants(title)
+        for (dict in candidates) {
+            val blob = index[dict.id] ?: continue
+            for (key in keys) blob.matches(key, dict, true).firstOrNull()?.let { return@withContext it }
+        }
+        if (active.all { it.id in index }) return@withContext null
         helper.readableDatabase.rawQuery("SELECT $hitColumns FROM word_choices WHERE normalized=substr(?,2) AND (?='0' OR edition=?) ORDER BY CASE WHEN language=substr(?,2) THEN 0 ELSE 1 END, CASE WHEN title=substr(?,2) THEN 0 ELSE 1 END, dictionary LIMIT 1",arrayOf(sqlText(foldSearchKey(title)),if(edition==null) "0" else "1",edition.orEmpty(),sqlText(language.orEmpty()),sqlText(title))).use{c ->
             if(c.moveToFirst()) hit(c) else null
         }
@@ -705,10 +774,15 @@ class LibraryStore private constructor(private val context: Context) {
     private fun hit(c: Cursor) = WordHit(c.getString(0),c.getString(1),c.getString(2),c.getString(3),c.getLong(4),c.getInt(5),c.getString(6),if(c.isNull(7)) null else c.getString(7),c.getString(8))
     private fun payload(hit: WordHit): ByteArray = BlobSource(File(directory,"${hit.dictionary}.wikblb")).use { it.read(hit.offset,hit.length) }
     suspend fun read(hit: WordHit): Entry = withContext(Dispatchers.IO) {
-        BlobDecoder.decode(payload(hit), hit)
+        val raw = if (hit.length == 0) indexes.getValue(hit.dictionary).read(hit.offset.toInt()) else payload(hit)
+        BlobDecoder.decode(raw, hit)
     }
     suspend fun savedWord(word: SavedWord): WordHit? = withContext(Dispatchers.IO) {
         if (word.dictionary == null) return@withContext null
+        indexes[word.dictionary]?.let { blob ->
+            val dict = dictionaries.firstOrNull { it.id == word.dictionary } ?: return@withContext null
+            return@withContext blob.matches(word.recordKey ?: word.title, dict, true).firstOrNull()
+        }
         helper.readableDatabase.rawQuery("SELECT $hitColumns FROM word_choices WHERE dictionary=? AND record_key=substr(?,2) AND COALESCE(context_dictionary,'')=? LIMIT 1",
             arrayOf(word.dictionary,sqlText(word.recordKey.orEmpty()),word.contextDictionary.orEmpty())).use { c -> if(c.moveToFirst()) hit(c) else null }
     }

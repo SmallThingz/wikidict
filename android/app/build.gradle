@@ -57,3 +57,22 @@ dependencies {
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.7.0'
     androidTestImplementation 'androidx.test.ext:junit:1.3.0'
 }
+
+def renderer = layout.buildDirectory.dir("article")
+def articleTask = { String platform ->
+    tasks.register("renderLibrary${platform.capitalize()}", Exec) {
+        def root = renderer.get().dir(platform).asFile
+        inputs.files('../article.sh', '../../renderer/article.rs', '../../renderer/jni.c')
+        outputs.dir(root)
+        environment 'JAVA_HOME', System.getProperty('java.home')
+        commandLine 'bash', '../article.sh', root, platform
+    }
+}
+def mobileLibrary = articleTask('android')
+def hostLibrary = articleTask('host')
+android.sourceSets.main.jniLibs.srcDir(renderer.map { it.dir("android/jni") })
+tasks.named('preBuild').configure { dependsOn mobileLibrary }
+tasks.withType(Test).configureEach {
+    dependsOn hostLibrary
+    systemProperty 'java.library.path', renderer.get().dir("host/host").asFile
+}

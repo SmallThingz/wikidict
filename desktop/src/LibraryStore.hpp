@@ -30,9 +30,10 @@ struct Dictionary {
     qint64 bytes = 0;
     qint64 words = -1;
     QByteArray sha256;
+    QString definitionLanguage = {};
 };
 inline const QString Release = QStringLiteral("https://github.com/SmallThingz/wikidict/releases/download/wiktionaries-kaikki-20261030/");
-inline const QString DefaultCatalog = Release + QStringLiteral("dictionaries.list");
+inline const QString DefaultCatalog = Release + QStringLiteral("dictionaries-v2.list");
 struct CatalogItem {
     QUrl url;
     QString label;

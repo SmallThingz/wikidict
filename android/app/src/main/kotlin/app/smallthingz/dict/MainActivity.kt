@@ -106,12 +106,13 @@ class ReaderStartup internal constructor(
 
 class MainActivity : ComponentActivity() {
     private lateinit var startup: ReaderStartup
+    private lateinit var reader: ReaderHost
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { startup.import(it) } }
         val editionPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> uri?.let { startup.importEdition(it) } }
         startup = ViewModelProvider(this)[ReaderStartup::class.java]
-        ReaderHost(this, startup, { editionPicker.launch(null) }) {
+        reader = ReaderHost(this, startup, { editionPicker.launch(null) }) {
                 picker.launch(arrayOf("application/octet-stream", "application/x-wikblb", "*/*"))
         }
         if (savedInstanceState == null) handle(intent)
@@ -121,6 +122,12 @@ class MainActivity : ComponentActivity() {
         handle(intent)
     }
     private fun handle(intent: Intent) {
+        if (intent.action == Intent.ACTION_PROCESS_TEXT) {
+            val word = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.trim().orEmpty()
+            if (word.length in 1..256 && word.none(Char::isWhitespace)) reader.define(word)
+            else finish()
+            return
+        }
         if (intent.action == Intent.ACTION_VIEW) intent.data?.let { startup.import(it, showLibrary = true) }
         if (intent.action == Intent.ACTION_SEND) intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { startup.import(it, showLibrary = true) }
     }
