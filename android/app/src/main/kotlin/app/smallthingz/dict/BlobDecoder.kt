@@ -76,6 +76,7 @@ object BlobDecoder {
             }
             if (lines != null) out.add(Section(title, lines))
         }
+        zeros(20)
         require(!b.hasRemaining())
     }
 }

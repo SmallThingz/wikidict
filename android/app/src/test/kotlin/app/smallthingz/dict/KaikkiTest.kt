@@ -45,6 +45,7 @@ class KaikkiTest {
         field("#")
         field("1")
         b.put(0)
+        b.put(ByteArray(20))
         val bytes = b.array().copyOf(b.position())
         assertEquals("house", BlobDecoder.decode(bytes, word).clue)
         assertThrows(IllegalArgumentException::class.java) { BlobDecoder.validate(bytes + 0) }
