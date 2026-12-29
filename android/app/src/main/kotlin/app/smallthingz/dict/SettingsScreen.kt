@@ -1,4 +1,5 @@
 package app.smallthingz.dict
+import androidx.compose.ui.draw.clip
 
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -97,10 +98,10 @@ fun SettingsScreen(learning: LearningStore, onDictionaries: () -> Unit = {}) {
 
 @Composable
 private fun PreferenceGroup(icon: ImageVector, title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.extraLarge).panel().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(icon, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.primary)
-            Text(title, style = MaterialTheme.typography.titleLarge.copy(fontSize = 24.sp))
+            Text(title, style = MaterialTheme.typography.titleLarge)
         }
         content()
     }

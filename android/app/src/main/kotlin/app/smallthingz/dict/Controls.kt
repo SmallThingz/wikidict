@@ -22,7 +22,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import smallthingz.ui.components.NativeMaterialSwitchPalette
+import smallthingz.ui.components.NativeChoice
+import smallthingz.ui.components.NativeSegmentedControl
 import smallthingz.ui.components.NativeMaterialSwitchView
 
 @Composable
@@ -41,29 +42,22 @@ fun DockButton(icon: ImageVector, label: String, selected: Boolean, selectedActi
 
 @Composable
 fun <T> Segments(values: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow).padding(4.dp).selectableGroup()) {
-        values.forEach { value ->
-            val fill by animateColorAsState(if (value == selected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent, label = "segment")
-            Box(Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(14.dp)).background(fill)
-                .selectable(value == selected, role = Role.RadioButton, onClick = { onSelect(value) }).padding(horizontal = 3.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
-                Text(label(value), style = MaterialTheme.typography.labelLarge, color = if (value == selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-    }
+    val palette = LocalPalette.current.pageControls
+    val options = values.mapIndexed { i, value -> NativeChoice(i.toString(), label(value)) }
+    AndroidView(
+        modifier = modifier.fillMaxWidth(),
+        factory = { NativeSegmentedControl(it, palette) },
+        onReset = null, onRelease = { it.close() },
+        update = { control ->
+            control.onSelectionRequest = { id -> onSelect(values[id.toInt()]); true }
+            control.bind(options, values.indexOf(selected).toString(), palette)
+        },
+    )
 }
 
 @Composable
 fun ReaderSwitch(checked: Boolean, label: String, onChange: (Boolean) -> Unit) {
-    val palette = with(MaterialTheme.colorScheme) {
-        NativeMaterialSwitchPalette(
-            surface = surface.toArgb(),
-            onSurface = onSurface.toArgb(),
-            primary = primary.toArgb(),
-            onPrimary = onPrimary.toArgb(),
-            outline = outline.toArgb(),
-            surfaceContainerHighest = surfaceContainerHighest.toArgb(),
-        )
-    }
+    val palette = LocalPalette.current.switchPalette
     // The retained view paints the switch. Compose owns its single accessible action.
     Box(
         Modifier.size(52.dp, 48.dp)

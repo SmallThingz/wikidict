@@ -7,48 +7,113 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 
-val Editorial = FontFamily.Serif
-private val Paper = lightColorScheme(
-    primary = Color(0xFF855332), onPrimary = Color(0xFFFFF8ED),
-    primaryContainer = Color(0xFFE9D6BE), onPrimaryContainer = Color(0xFF402715),
-    background = Color(0xFFF4F0E7), surface = Color(0xFFF4F0E7), onSurface = Color(0xFF283B34),
-    onBackground = Color(0xFF283B34), onSurfaceVariant = Color(0xFF627169),
-    surfaceContainerLow = Color(0xFFEDE8DD), surfaceContainer = Color(0xFFE7E2D6),
-    surfaceContainerHigh = Color(0xFFDDD8CA), outline = Color(0xFF7B8176), outlineVariant = Color(0xFFCBCDBF),
-    secondaryContainer = Color(0xFFDCE4D4), onSecondaryContainer = Color(0xFF283B34),
-)
-private val Ink = darkColorScheme(
-    primary = Color(0xFFE5B58C), onPrimary = Color(0xFF382417),
-    primaryContainer = Color(0xFF493B2D), onPrimaryContainer = Color(0xFFF4D7B8),
-    background = Color(0xFF18221E), surface = Color(0xFF18221E), onSurface = Color(0xFFE8E5D7),
-    onBackground = Color(0xFFE8E5D7), onSurfaceVariant = Color(0xFFA5B2A7),
-    surfaceContainerLow = Color(0xFF202D26), surfaceContainer = Color(0xFF29352C),
-    surfaceContainerHigh = Color(0xFF354036), outline = Color(0xFF929E90), outlineVariant = Color(0xFF465348),
-    secondaryContainer = Color(0xFF354738), onSecondaryContainer = Color(0xFFE8E5D7),
-)
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import smallthingz.ui.components.NativeColorScheme
+import smallthingz.ui.components.NativeForeground
+import smallthingz.ui.components.NativeUiAppearance
+import smallthingz.ui.text.NativeTypographyRole
+
+internal val LocalPalette = staticCompositionLocalOf<NativeColorScheme> { error("Missing DictTheme") }
+
+@Composable
+internal fun Modifier.panel(): Modifier {
+    val palette = LocalPalette.current
+    val paint = remember(palette) { NativeForeground.foregroundBackground(palette.pageControls) }
+    return drawBehind {
+        paint.setBounds(0, 0, size.width.toInt(), size.height.toInt())
+        drawIntoCanvas { paint.draw(it.nativeCanvas) }
+    }
+}
+
+private fun NativeTypographyRole.compose() = with(style) {
+    TextStyle(fontFamily = FontFamily.Default, fontSize = fontSizeSp.sp, lineHeight = lineHeightSp.sp,
+        letterSpacing = letterSpacingSp.sp, fontWeight = FontWeight(fontWeight))
+}
+
 private val Type = Typography(
-    displayMedium = TextStyle(fontFamily = Editorial, fontSize = 68.sp, lineHeight = 70.sp, letterSpacing = (-2).sp),
-    headlineMedium = TextStyle(fontFamily = Editorial, fontSize = 38.sp, lineHeight = 42.sp),
-    titleLarge = TextStyle(fontFamily = Editorial, fontSize = 27.sp, lineHeight = 32.sp),
-    titleMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 17.sp, lineHeight = 23.sp),
-    bodyLarge = TextStyle(fontFamily = Editorial, fontSize = 20.sp, lineHeight = 27.sp),
-    bodyMedium = TextStyle(fontSize = 15.sp, lineHeight = 22.sp),
-    bodySmall = TextStyle(fontSize = 13.sp, lineHeight = 19.sp),
-    labelSmall = TextStyle(fontSize = 11.sp, lineHeight = 16.sp, letterSpacing = 1.4.sp),
+    displayLarge = NativeTypographyRole.DISPLAY_LARGE.compose(),
+    displayMedium = NativeTypographyRole.DISPLAY_MEDIUM.compose(),
+    displaySmall = NativeTypographyRole.DISPLAY_SMALL.compose(),
+    headlineLarge = NativeTypographyRole.HEADLINE_LARGE.compose(),
+    headlineMedium = NativeTypographyRole.HEADLINE_MEDIUM.compose(),
+    headlineSmall = NativeTypographyRole.HEADLINE_SMALL.compose(),
+    titleLarge = NativeTypographyRole.TITLE_LARGE.compose(),
+    titleMedium = NativeTypographyRole.TITLE_MEDIUM.compose(),
+    titleSmall = NativeTypographyRole.TITLE_SMALL.compose(),
+    bodyLarge = NativeTypographyRole.BODY_LARGE.compose(),
+    bodyMedium = NativeTypographyRole.BODY_MEDIUM.compose(),
+    bodySmall = NativeTypographyRole.BODY_SMALL.compose(),
+    labelLarge = NativeTypographyRole.LABEL_LARGE.compose(),
+    labelMedium = NativeTypographyRole.LABEL_MEDIUM.compose(),
+    labelSmall = NativeTypographyRole.LABEL_SMALL.compose(),
 )
+
+private fun NativeColorScheme.compose() = lightColorScheme(
+    primary = Color(primary),
+    onPrimary = Color(onPrimary),
+    primaryContainer = Color(primaryContainer),
+    onPrimaryContainer = Color(onPrimaryContainer),
+    inversePrimary = Color(inversePrimary),
+    secondary = Color(secondary),
+    onSecondary = Color(onSecondary),
+    secondaryContainer = Color(secondaryContainer),
+    onSecondaryContainer = Color(onSecondaryContainer),
+    tertiary = Color(tertiary),
+    onTertiary = Color(onTertiary),
+    tertiaryContainer = Color(tertiaryContainer),
+    onTertiaryContainer = Color(onTertiaryContainer),
+    background = Color(background),
+    onBackground = Color(onBackground),
+    surface = Color(surface),
+    onSurface = Color(onSurface),
+    surfaceVariant = Color(surfaceVariant),
+    onSurfaceVariant = Color(onSurfaceVariant),
+    surfaceTint = Color(surfaceTint),
+    inverseSurface = Color(inverseSurface),
+    inverseOnSurface = Color(inverseOnSurface),
+    error = Color(error),
+    onError = Color(onError),
+    errorContainer = Color(errorContainer),
+    onErrorContainer = Color(onErrorContainer),
+    outline = Color(outline),
+    outlineVariant = Color(outlineVariant),
+    scrim = Color(scrim),
+    surfaceBright = Color(surfaceBright),
+    surfaceDim = Color(surfaceDim),
+    surfaceContainer = Color(surfaceContainer),
+    surfaceContainerHigh = Color(surfaceContainerHigh),
+    surfaceContainerHighest = Color(surfaceContainerHighest),
+    surfaceContainerLow = Color(surfaceContainerLow),
+    surfaceContainerLowest = Color(surfaceContainerLowest),
+)
+
 internal val LocalReaderDarkTheme = staticCompositionLocalOf { false }
 
 @Composable
 fun DictTheme(mode: String, content: @Composable () -> Unit) {
     val dark = when (mode) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
     val view = LocalView.current
-    SideEffect {
+    val context = LocalContext.current
+    val palette = remember(context, LocalConfiguration.current, dark) {
+        NativeUiAppearance.Default.resolveColorScheme(context, dark)
+    }
+    val scheme = remember(palette) { palette.compose() }
+    DisposableEffect(view, palette) {
+        val previous = view.background
+        view.background = NativeUiAppearance.Default.backdrops.pageBackground(palette)
+        onDispose { view.background = previous }
+    }
+    LaunchedEffect(view, dark) {
         (view.context as? Activity)?.window?.let { window ->
             WindowCompat.getInsetsController(window, view).apply {
                 isAppearanceLightStatusBars = !dark
@@ -56,7 +121,7 @@ fun DictTheme(mode: String, content: @Composable () -> Unit) {
             }
         }
     }
-    CompositionLocalProvider(LocalReaderDarkTheme provides dark) {
-        MaterialTheme(colorScheme = if (dark) Ink else Paper, typography = Type, content = content)
+    CompositionLocalProvider(LocalPalette provides palette, LocalReaderDarkTheme provides dark) {
+        MaterialTheme(colorScheme = scheme, typography = Type, content = content)
     }
 }

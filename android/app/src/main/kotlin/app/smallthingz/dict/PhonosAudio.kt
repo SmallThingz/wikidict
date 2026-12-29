@@ -84,8 +84,8 @@ internal fun PhonosPlaybackButton(source: Span, style: TextStyle, enabled: Boole
     val theme = MaterialTheme.colorScheme
     val focusColor = (control.focus?.color as? FigureColor.Rgb)?.value?.let(::canonicalColorArgb)?.let { Color(it.toInt()) }
         ?: theme.primary
-    val highlight = if (LocalReaderDarkTheme.current) theme.primaryContainer else Color(0xffe8eeff)
-    val errorColor = if (LocalReaderDarkTheme.current) theme.surfaceVariant else Color(0xffeaecf0)
+    val highlight = theme.primaryContainer
+    val errorColor = theme.errorContainer
     val fraction = if (!playing || progress == null || progress.durationMillis <= 0) 0f
         else (progress.positionMillis.toFloat() / progress.durationMillis).coerceIn(0f, 1f)
     TooltipBox(positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),

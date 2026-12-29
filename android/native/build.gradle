@@ -27,7 +27,7 @@ android {
         minSdk = 31
         targetSdk = 37
         versionCode 4
-        versionName '0.4.0'
+        versionName '0.1.0'
         ndk { abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64' }
     }
     buildFeatures { buildConfig = false; compose = false; aidl = false; viewBinding = false; dataBinding = false }

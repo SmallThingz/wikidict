@@ -10,10 +10,10 @@ if (providers.gradleProperty('nativeAndroid').orNull == 'true') {
     }
     include ':native'
 } else {
-    def revision = 'c337da027e385bfa3d42523c822d0a35b3f414a0'
-    def ui = file(providers.gradleProperty('kotlinUiDir').orElse('../../kotlin-ui').get())
+    def revision = '5b7ed8e5e785ba015e9d7364dfc47112890de3e5'
+    def ui = file(providers.gradleProperty('kotlinUiDir').orElse('../../ui').get())
     if (!new File(ui, 'build.gradle').isFile() || !new File(ui, '.git').exists()) {
-        throw new GradleException("Set -PkotlinUiDir to a SmallThingz/kotlin-ui checkout at ${revision}")
+        throw new GradleException("Set -PkotlinUiDir to a SmallThingz/ui checkout at ${revision}")
     }
     def git = { String... args ->
         providers.exec {
@@ -22,7 +22,7 @@ if (providers.gradleProperty('nativeAndroid').orNull == 'true') {
         }.standardOutput.asText.get().trim()
     }
     if (git('rev-parse', 'HEAD') != revision || git('status', '--porcelain')) {
-        throw new GradleException("Expected a clean SmallThingz/kotlin-ui checkout at ${revision} in ${ui}")
+        throw new GradleException("Expected a clean SmallThingz/ui checkout at ${revision} in ${ui}")
     }
     include ':app', ':native-ui'
     project(':native-ui').projectDir = ui

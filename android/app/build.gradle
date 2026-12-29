@@ -19,8 +19,8 @@ android {
         applicationId 'app.smallthingz.dict'
         minSdk = 31
         targetSdk = 37
-        versionCode 4
-        versionName '0.4.0'
+        versionCode 5
+        versionName "0.1.0"
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         ndk { abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64' }
         externalNativeBuild { cmake { arguments '-DANDROID_STL=c++_static' } }
@@ -51,7 +51,7 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
-    packaging { resources { excludes += ['META-INF/LICENSE*', 'META-INF/AL2.0', 'META-INF/LGPL2.1'] } }
+    packaging { jniLibs { useLegacyPackaging = true }; dex { useLegacyPackaging = true }; resources { excludes += ['META-INF/LICENSE*', 'META-INF/AL2.0', 'META-INF/LGPL2.1'] } }
 }
 
 dependencies {
@@ -74,14 +74,3 @@ dependencies {
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.7.0'
     androidTestImplementation 'androidx.test.ext:junit:1.3.0'
 }
-
-// Reuse the pinned UI checkout's brand surface and grain without vendoring them.
-def plate = tasks.register('launcherPlate', Sync) {
-    from(project(':native-ui').file('applications/reverb/src/main/res')) {
-        include 'drawable/reverb_brand_plate.xml', 'drawable-nodpi/reverb_brand_grain_tile.png',
-                'values*/reverb_brand_surface.xml'
-    }
-    into layout.buildDirectory.dir('generated/launcherPlate')
-}
-android.sourceSets.main.res.srcDir(layout.buildDirectory.dir("generated/launcherPlate").get().asFile)
-tasks.named("preBuild").configure { dependsOn plate }

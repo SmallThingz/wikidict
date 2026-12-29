@@ -19,7 +19,7 @@ class NativeManifestTest(unittest.TestCase):
         self.assertNotIn("package", NATIVE.attrib)
         self.assertIsNone(NATIVE.find("uses-sdk"))
         self.assertEqual(NATIVE.get(A + "versionCode"), "4")
-        self.assertEqual(NATIVE.get(A + "versionName"), "0.4.0")
+        self.assertEqual(NATIVE.get(A + "versionName"), "0.1.0")
         self.assertCountEqual([c.tag for c in NATIVE], [c.tag for c in BASE])
         for tag in ("uses-permission", "queries"):
             expected = BASE.findall(tag)

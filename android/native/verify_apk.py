@@ -46,7 +46,7 @@ def verify_apk(apk_dir, build_tools, jni_libs, bridge_jar, notices, application_
     row, = meta["elements"]
     name = row["outputFile"]
     need(name == Path(name).name and name.endswith(".apk") and not row["filters"] and
-         (row["versionCode"], row["versionName"]) == (4, "0.4.0"), "unexpected Gradle output")
+         (row["versionCode"], row["versionName"]) == (4, "0.1.0"), "unexpected Gradle output")
     apk = apk_dir / name
     need(not apk.is_symlink(), "indirect APK output")
     before = apk.stat()
@@ -105,7 +105,7 @@ def verify_apk(apk_dir, build_tools, jni_libs, bridge_jar, notices, application_
         sha = digest(raw)
     tool("zipalign", "-c", "-P", "16", "4", apk)
     badging = tool("aapt2", "dump", "badging", apk)
-    for pattern, value in ((r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", (application_id, "4", "0.4.0")),
+    for pattern, value in ((r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", (application_id, "4", "0.1.0")),
                            (r"^sdkVersion:'([^']+)'$", "31"), (r"^targetSdkVersion:'([^']+)'$", "37"),
                            (r"^launchable-activity: name='([^']+)'", ID + ".MainActivity")):
         need(re.findall(pattern, badging, re.M) == [value], f"unexpected APK badging: expected {value}")

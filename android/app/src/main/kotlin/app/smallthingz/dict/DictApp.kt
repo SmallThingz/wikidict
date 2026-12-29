@@ -283,13 +283,13 @@ fun DictApp(library: LibraryStore, learning: LearningStore,
     }
     LaunchedEffect(screen, selected?.key, searching) { dockHidden = false }
     EntryLinkChoiceDialog(linkChoiceState)
-    Scaffold(snackbarHost = { SnackbarHost(snackbar) }, bottomBar = {
+    Scaffold(containerColor = androidx.compose.ui.graphics.Color.Transparent, snackbarHost = { SnackbarHost(snackbar) }, bottomBar = {
         androidx.compose.animation.AnimatedVisibility(
             visible = !dockHidden || screen != AppScreen.Dictionary || searching,
             enter = androidx.compose.animation.slideInVertically { it } + androidx.compose.animation.fadeIn(),
             exit = androidx.compose.animation.slideOutVertically { it } + androidx.compose.animation.fadeOut(),
         ) {
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Box(Modifier.panel()) {
             Box(Modifier.navigationBarsPadding().imePadding()) {
                 androidx.compose.animation.Crossfade(searching, label = "dock") { search ->
                     if (search) SearchDock(query, { value -> navigation.interrupt { query = value } }, { returnTo(AppScreen.Dictionary) })
@@ -319,48 +319,46 @@ fun DictApp(library: LibraryStore, learning: LearningStore,
             bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
         ) else padding
         Box(Modifier.fillMaxSize().padding(contentPadding)) {
-            androidx.compose.animation.Crossfade(screen, animationSpec = androidx.compose.animation.core.tween(140), label = "page") { destination ->
-                when(destination) {
-                    AppScreen.Library -> LibraryScreen(library,
-                        autoRefresh = !importLibraryVisit && importNavigationRequest == 0L,
-                        onImportEdition = onImportEdition, onSelectEmpty = ::openEmpty, onImport = onImport)
-                    AppScreen.Dictionary -> {
-                        if (searching) {
-                            SearchResults(query, library.revision, { library.search(it) }, ::open)
-                        } else if (selectedEmpty != null) {
-                            EmptyEditionSummary(selectedEmpty) { selectedEmptyId = null; returnTo(AppScreen.Library) }
-                        } else selected?.let { entry ->
-                            CompositionLocalProvider(LocalUriHandler provides readerUri, LocalMissingLinkVisits provides session.missingLinkVisits) {
-                                EntryView(entry, learning.isBookmarked(entry), { learning.toggleBookmark(entry) }, readingState = visits.currentId?.takeIf { visits.entryKey == entry.key }?.let {
-                                    readingStates.getOrPut(it) { EntryReadingState() }
-                                }, settings = learning.data.settings, onScrollDirection = { dockHidden = it }, anchorRequest = anchorRequest, onAnchorConsumed = { if (anchorRequest === it) anchorRequest = null }, onNavigate = { navigation.cancel() }, onLink = { target ->
-                                    dispatchEntryLink(entry, target, readerUri::openUri,
-                                        { navigation.openLink(it, entry) },
-                                        { scope.launch { snackbar.showSnackbar("The source edition for this link is unavailable.") } })
-                                })
-                            }
-                        } ?: LibraryScreen(library, autoRefresh = importNavigationRequest == 0L,
-                            onImportEdition = onImportEdition, onSelectEmpty = ::openEmpty, onImport = onImport)
-                    }
-                    AppScreen.Saved -> SavedScreen(learning, false, ::openWord)
-                    AppScreen.History -> SavedScreen(learning, true, ::openWord)
-                    AppScreen.Learn -> learnState.SaveableStateProvider(AppScreen.Learn) {
-                        LearnResults(library.revision, learning.data.settings.randomPool, {
-                            val hits=LinkedHashMap<String,WordHit>()
-                            repeat(64){library.random()?.let{hits[it.key]=it}}
-                            hits.values.mapNotNull { try{library.read(it)}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(_:Exception){null} }
-                        }) { study, pending, failed, retry ->
-                            LearnScreen(learning, study, ::openWord, ::randomWord, pending, failed, retry,
-                                library.revision, { word ->
-                                    activeStudyClue(word, listOfNotNull(selected) + study, library::savedWord, library::read,
-                                        { id -> library.dictionaries.any { it.id == id } })
-                                })
+            when(screen) {
+                AppScreen.Library -> LibraryScreen(library,
+                    autoRefresh = !importLibraryVisit && importNavigationRequest == 0L,
+                    onImportEdition = onImportEdition, onSelectEmpty = ::openEmpty, onImport = onImport)
+                AppScreen.Dictionary -> {
+                    if (searching) {
+                        SearchResults(query, library.revision, { library.search(it) }, ::open)
+                    } else if (selectedEmpty != null) {
+                        EmptyEditionSummary(selectedEmpty) { selectedEmptyId = null; returnTo(AppScreen.Library) }
+                    } else selected?.let { entry ->
+                        CompositionLocalProvider(LocalUriHandler provides readerUri, LocalMissingLinkVisits provides session.missingLinkVisits) {
+                            EntryView(entry, learning.isBookmarked(entry), { learning.toggleBookmark(entry) }, readingState = visits.currentId?.takeIf { visits.entryKey == entry.key }?.let {
+                                readingStates.getOrPut(it) { EntryReadingState() }
+                            }, settings = learning.data.settings, onScrollDirection = { dockHidden = it }, anchorRequest = anchorRequest, onAnchorConsumed = { if (anchorRequest === it) anchorRequest = null }, onNavigate = { navigation.cancel() }, onLink = { target ->
+                                dispatchEntryLink(entry, target, readerUri::openUri,
+                                    { navigation.openLink(it, entry) },
+                                    { scope.launch { snackbar.showSnackbar("The source edition for this link is unavailable.") } })
+                            })
                         }
-                    }
-                    AppScreen.Settings -> SettingsScreen(learning) { navigation.interrupt {
-                        importLibraryVisit = false; screen = AppScreen.Library
-                    } }
+                    } ?: LibraryScreen(library, autoRefresh = importNavigationRequest == 0L,
+                        onImportEdition = onImportEdition, onSelectEmpty = ::openEmpty, onImport = onImport)
                 }
+                AppScreen.Saved -> SavedScreen(learning, false, ::openWord)
+                AppScreen.History -> SavedScreen(learning, true, ::openWord)
+                AppScreen.Learn -> learnState.SaveableStateProvider(AppScreen.Learn) {
+                    LearnResults(library.revision, learning.data.settings.randomPool, {
+                        val hits=LinkedHashMap<String,WordHit>()
+                        repeat(64){library.random()?.let{hits[it.key]=it}}
+                        hits.values.mapNotNull { try{library.read(it)}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(_:Exception){null} }
+                    }) { study, pending, failed, retry ->
+                        LearnScreen(learning, study, ::openWord, ::randomWord, pending, failed, retry,
+                            library.revision, { word ->
+                                activeStudyClue(word, listOfNotNull(selected) + study, library::savedWord, library::read,
+                                    { id -> library.dictionaries.any { it.id == id } })
+                            })
+                    }
+                }
+                AppScreen.Settings -> SettingsScreen(learning) { navigation.interrupt {
+                    importLibraryVisit = false; screen = AppScreen.Library
+                } }
             }
             if(loading) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
         }
