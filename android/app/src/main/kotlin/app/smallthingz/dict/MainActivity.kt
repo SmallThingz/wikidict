@@ -5,9 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelProvider
@@ -31,10 +29,12 @@ class ReaderStartup internal constructor(
         { ReaderStores(LibraryStore.get(application), LearningStore.get(application)) }
     )
 
-    internal var stores by mutableStateOf<ReaderStores?>(null); private set
-    internal var failed by mutableStateOf(false); private set
+    internal val changes = kotlinx.coroutines.flow.MutableStateFlow(0)
+    private fun <T> observed(value: T) = kotlin.properties.Delegates.observable(value) { _, _, _ -> changes.value++ }
+    internal var stores by observed<ReaderStores?>(null); private set
+    internal var failed by observed(false); private set
     private var importNavigationSequence = savedState.get<Long>("importNavigationSequence") ?: 0L
-    internal var importNavigationRequest by mutableStateOf(savedState.get<Long>("importNavigationRequest") ?: 0L); private set
+    internal var importNavigationRequest by observed(savedState.get<Long>("importNavigationRequest") ?: 0L); private set
     private var opening: Job? = null
     private val resolver = application.contentResolver
 
@@ -45,7 +45,6 @@ class ReaderStartup internal constructor(
         failed = false
         opening = viewModelScope.launch {
             try {
-                NativePackagedFont.prepare(getApplication<Application>())
                 stores = withContext(Dispatchers.IO) { openStores() }
                 drainImports()
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -112,10 +111,8 @@ class MainActivity : ComponentActivity() {
         val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { startup.import(it) } }
         val editionPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> uri?.let { startup.importEdition(it) } }
         startup = ViewModelProvider(this)[ReaderStartup::class.java]
-        setContent {
-            ReaderHost(startup, { editionPicker.launch(null) }) {
+        ReaderHost(this, startup, { editionPicker.launch(null) }) {
                 picker.launch(arrayOf("application/octet-stream", "application/x-wikblb", "*/*"))
-            }
         }
         if (savedInstanceState == null) handle(intent)
     }
@@ -123,8 +120,6 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         handle(intent)
     }
-    override fun onStop() { SpeechPlayback.stop(); MediaPlayback.stop(); super.onStop() }
-    override fun onDestroy() { SpeechPlayback.close(); super.onDestroy() }
     private fun handle(intent: Intent) {
         if (intent.action == Intent.ACTION_VIEW) intent.data?.let { startup.import(it, showLibrary = true) }
         if (intent.action == Intent.ACTION_SEND) intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { startup.import(it, showLibrary = true) }

@@ -43,6 +43,7 @@ dict_status dict_validate_record(
     const char *title, size_t title_len,
     const uint8_t *payload, size_t payload_len);
 
+/* Use kind "library" with an empty language for merged title and language results. */
 dict_status dict_select(
     dict_handle *handle,
     const char *language, size_t language_len,

@@ -5,7 +5,6 @@ import android.net.Uri
 import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
-import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -56,31 +55,6 @@ private fun sqlText(value: String) = "x$value"
 
 data class DictionaryInfo(val id: String, val language: String, val code: String, val kind: String, val count: Int, val bytes: Long, val edition: String = "")
 /** An installed language label may name a fragment's owner; the action itself stays untouched. */
-internal fun installedLinkOwner(target: EntryLink, entry: Entry, dictionaries: List<DictionaryInfo>): DictionaryInfo? {
-    if (entry.edition.isEmpty() || entry.navigationKind != "language" || entry.navigationLanguage.isNullOrEmpty()) return null
-    val fragment = target.fragment.replace('_', ' ')
-    val owners = dictionaries.filter { it.edition == entry.edition && it.kind == "language" }
-    owners.firstOrNull { it.language == fragment }?.let { return it }
-    return owners.filter { it.language.equals(fragment, ignoreCase = true) }.singleOrNull()
-}
-
-/** Exact ordinary lookup scope; aliases retain their existing current-owner route. */
-internal data class OrdinaryLinkQuery(val title: String, val edition: String, val kind: String, val language: String? = null)
-
-internal fun ordinaryLinkChoices(
-    key: String, entry: Entry, current: WordHit?, explicitOwner: DictionaryInfo?,
-    exact: (OrdinaryLinkQuery) -> List<WordHit>,
-): List<WordHit> {
-    if (current != null || explicitOwner != null || entry.edition.isEmpty() ||
-        entry.kind != "language" || entry.navigationKind != "language" ||
-        entry.navigationLanguage.isNullOrEmpty() || entry.redirect != null) return listOfNotNull(current)
-    val query = OrdinaryLinkQuery(key, entry.edition, entry.navigationKind)
-    val ownerless = exact(query.copy(language = "Unclassified"))
-    if (ownerless.isNotEmpty()) return ownerless
-    // Retain every exact owner for an explicit choice; never pick database order.
-    return exact(query)
-}
-
 data class WordHit(val dictionary: String, val title: String, val language: String, val kind: String, val offset: Long, val length: Int,
     val recordKey: String = title, val contextDictionary: String? = null, val edition: String = "") {
     val key get() = "$dictionary\u0000${contextDictionary.orEmpty()}\u0000$recordKey"
@@ -298,14 +272,6 @@ internal suspend fun publishLibrarySnapshot(db: SQLiteDatabase, publish: (List<D
     currentCoroutineContext().ensureActive()
 }
 
-// Entry.copy rebuilds reading rows and abbreviations, so origin binding stays on IO too.
-internal suspend fun readEntryOnIo(hit: WordHit, resolve: () -> Entry): Entry =
-    withContext(Dispatchers.IO) {
-        val entry = resolve()
-        currentCoroutineContext().ensureActive()
-        entry.copy(origin = hit)
-    }
-
 class LibraryStore private constructor(private val context: Context) {
     companion object {
         @Volatile private var instance: LibraryStore? = null
@@ -317,23 +283,27 @@ class LibraryStore private constructor(private val context: Context) {
     private val downloadLock = Any()
     private val operations = LibraryOperationOwner(mutex, downloadLock)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    var dictionaries by mutableStateOf<List<DictionaryInfo>>(emptyList()); private set
-    var emptyEditions by mutableStateOf<List<EmptyEditionInfo>>(emptyList()); private set
-    var busy by mutableStateOf<String?>(null); private set
-    var progress by mutableFloatStateOf(0f); private set
-    var transferDetail by mutableStateOf<String?>(null); private set
-    private val failures = LibraryFailureState()
+    val changes = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    private fun <T> observed(value: T) = kotlin.properties.Delegates.observable(value) { _, old, next ->
+        if (old != next) changes.value++
+    }
+    var dictionaries by observed<List<DictionaryInfo>>(emptyList()); private set
+    var emptyEditions by observed<List<EmptyEditionInfo>>(emptyList()); private set
+    var busy by observed<String?>(null); private set
+    var progress by observed(0f); private set
+    var transferDetail by observed<String?>(null); private set
+    private val failures = LibraryFailureState { changes.value++ }
     val initializationError get() = failures.initializationError
     var error: String?
         get() = failures.operationError
         private set(value) { failures.operationError = value }
-    var revision by mutableIntStateOf(0); private set
-    var catalog by mutableStateOf<List<CatalogItem>>(emptyList()); private set
+    var revision by observed(0); private set
+    var catalog by observed<List<CatalogItem>>(emptyList()); private set
     private val prefs = context.getSharedPreferences("library", Context.MODE_PRIVATE)
     private val downloadRecordKeys = listOf("downloadId", "downloadUrl", "downloadLabel", "downloadBytes", "downloadHash")
     private val downloadClear = DownloadClearOwner()
-    var hasRetainedDownload by mutableStateOf(downloadId() >= 0); private set
-    var sources by mutableStateOf(prefs.getStringSet("sources", if (BuildConfig.DEBUG) setOf(Catalog.DEBUG_FIXTURE) else emptySet())!!.toList()); private set
+    var hasRetainedDownload by observed(downloadId() >= 0); private set
+    var sources by observed(prefs.getStringSet("sources", if (BuildConfig.DEBUG) setOf(Catalog.DEBUG_FIXTURE) else emptySet())!!.toList()); private set
     init { scope.launch {
         val opened = mutex.withLock {
             failures.initialize(open = {
@@ -628,7 +598,7 @@ class LibraryStore private constructor(private val context: Context) {
             BlobSource(temp).use { source ->
             CountingInput(source.stream().buffered(256*1024)).use { input ->
                 require(input.bytes(8).contentEquals("WIKBLB08".toByteArray())) { "Choose a Wikidict dictionary file (.wikblb or .wikblb.xz)." }
-                kind = blobKind(input.read())
+                kind = blobKind(input.read()); require(kind == "language") { "Choose a Kaikki dictionary" }
                 if (kind == "language") { code = input.nul(); language = input.nul(); require(language.isNotBlank()) } else language = kind.replace('_',' ')
                 validateDictionaryFilename(filename,kind,language)
                 if (alreadyInstalled && final.isFile) return
@@ -641,17 +611,11 @@ class LibraryStore private constructor(private val context: Context) {
                         val raw = title.toByteArray(); previous?.let { require(compareUtf8(it,raw) < 0) { "Dictionary titles are not sorted" } }; previous = raw
                         val length = input.varuint(); require(length in 4..128L*1024*1024 && length <= source.length-input.position) { "Invalid record size" }
                         val offset = input.position
-                        val alias = if (kind == "alias") AliasDecoder.decode(input.bytes(length.toInt()), title, edition) else null
-                        if (alias == null) {
-                            // Validate the same complete record the reader will consume,
-                            // before publishing either its rows or backing file.
-                            BlobDecoder.decode(input.bytes(length.toInt()), title, kind,
-                                if (kind == "language") language else null, code, edition)
-                        }
-                        val lookup = alias?.sourceKey ?: title
+                        BlobDecoder.validate(input.bytes(length.toInt()))
+                        val lookup = title
                         if (statement != null) {
                             statement.bindString(1,id); statement.bindBlob(2,lookup.toByteArray(Charsets.UTF_8)); statement.bindBlob(3,foldSearchKey(lookup).toByteArray(Charsets.UTF_8)); statement.bindLong(4,offset); statement.bindLong(5,length)
-                            statement.bindBlob(6,title.toByteArray(Charsets.UTF_8)); statement.bindString(7,alias?.sourceKind ?: kind); statement.executeInsert()
+                            statement.bindBlob(6,title.toByteArray(Charsets.UTF_8)); statement.bindString(7,kind); statement.executeInsert()
                         }
                         count++
                     }
@@ -734,71 +698,13 @@ class LibraryStore private constructor(private val context: Context) {
         prefs.getString("lastTitle",null)?.let { legacySelection(it,prefs.getString("lastLanguage",null),null,prefs.getString("lastEdition",null).orEmpty()) }
     }
     private fun payload(hit: WordHit): ByteArray = BlobSource(File(directory,"${hit.dictionary}.wikblb")).use { it.read(hit.offset,hit.length) }
-    private fun plain(hit: WordHit): Entry {
-        val dictionary = dictionaries.firstOrNull { it.id == hit.dictionary } ?: error("Dictionary was removed")
-        return (if(dictionary.kind == "alias") AliasDecoder.decode(payload(hit),hit.recordKey).entry()
-            else BlobDecoder.decode(payload(hit),hit.title,hit.kind,if(hit.kind=="language")hit.language else null,dictionary.code)).copy(edition=dictionary.edition,contentDictionary=dictionary.id)
-    }
-    suspend fun read(hit: WordHit): Entry = readEntryOnIo(hit) {
-        val dictionary = dictionaries.firstOrNull { it.id == hit.dictionary } ?: error("Dictionary was removed")
-        if (dictionary.kind != "alias") return@readEntryOnIo plain(hit)
-        val alias = AliasDecoder.decode(payload(hit),hit.recordKey)
-        val own = alias.entry().copy(redirect=alias.redirect(false),edition=dictionary.edition,contentDictionary=dictionary.id,
-            navigationKind=alias.sourceKind,navigationLanguage=hit.language.takeIf { alias.sourceKind == "language" && it.isNotEmpty() })
-        val kind = alias.targetKind ?: return@readEntryOnIo own
-        // Follow only one edge. Another redirect (including a cycle) stays a compiled redirect page.
-        val targetKey = "${blobKinds.indexOf(kind)+1}\t${alias.targetKey}"
-        helper.readableDatabase.rawQuery("SELECT $hitColumns FROM word_choices WHERE dictionary=? AND record_key=? LIMIT 1",arrayOf(hit.dictionary,targetKey)).use { c ->
-            if (c.moveToFirst()) {
-                val nextHit = hit(c)
-                val next = AliasDecoder.decode(payload(nextHit),nextHit.recordKey)
-                require(next.sourceNamespace == alias.targetNamespace && next.sourceTitle == alias.targetTitle && next.sourceKind == kind)
-                return@readEntryOnIo next.entry().copy(redirect=alias.redirect(true),edition=dictionary.edition,contentDictionary=dictionary.id,
-                    navigationKind=next.sourceKind,navigationLanguage=hit.language.takeIf { hit.kind == "language" && next.sourceKind == "language" && it.isNotEmpty() })
-            }
-        }
-        if (dictionary.edition.isEmpty()) return@readEntryOnIo own
-        val targetDictionary = if (kind == "language") {
-            if (hit.kind != "language") return@readEntryOnIo own
-            dictionaries.firstOrNull { it.id == hit.contextDictionary && it.edition == dictionary.edition && it.kind == kind }
-        } else dictionaries.singleOrNull { it.edition == dictionary.edition && it.kind == kind }
-        targetDictionary ?: return@readEntryOnIo own
-        helper.readableDatabase.rawQuery("SELECT $hitColumns FROM word_choices WHERE dictionary=? AND title=substr(?,2) LIMIT 1",arrayOf(targetDictionary.id,sqlText(alias.targetKey))).use { c ->
-            if (c.moveToFirst()) plain(hit(c)).copy(redirect=alias.redirect(true)) else own
-        }
+    suspend fun read(hit: WordHit): Entry = withContext(Dispatchers.IO) {
+        BlobDecoder.decode(payload(hit), hit)
     }
     suspend fun savedWord(word: SavedWord): WordHit? = withContext(Dispatchers.IO) {
         if (word.dictionary == null) return@withContext legacySelection(word.title,word.language,word.kind,word.edition.orEmpty())
         helper.readableDatabase.rawQuery("SELECT $hitColumns FROM word_choices WHERE dictionary=? AND record_key=substr(?,2) AND COALESCE(context_dictionary,'')=? LIMIT 1",
             arrayOf(word.dictionary,sqlText(word.recordKey.orEmpty()),word.contextDictionary.orEmpty())).use { c -> if(c.moveToFirst()) hit(c) else null }
-    }
-    suspend fun link(target: EntryLink, entry: Entry): WordHit? = linkChoices(target, entry).singleOrNull()
-    suspend fun linkChoices(target: EntryLink, entry: Entry): List<WordHit> = withContext(Dispatchers.IO) {
-        val key = if (target.targetFragment == null) target.title.replace('_',' ') else target.title
-        if (entry.edition.isEmpty()) {
-            val dictionary = entry.origin?.dictionary ?: return@withContext emptyList()
-            return@withContext helper.readableDatabase.rawQuery("SELECT $hitColumns FROM word_choices WHERE normalized=substr(?,2) AND dictionary=? AND kind=? ORDER BY CASE WHEN title=substr(?,2) THEN 0 ELSE 1 END LIMIT 1",
-                arrayOf(sqlText(foldSearchKey(key)),dictionary,entry.navigationKind,sqlText(key))).use { c -> if(c.moveToFirst()) listOf(hit(c)) else emptyList() }
-        }
-        if (entry.navigationKind == "language" && entry.navigationLanguage.isNullOrEmpty()) return@withContext emptyList()
-        // A language heading names an owner only when that owner is installed in this edition.
-        // Other fragments remain ordinary within-owner section destinations.
-        val explicitOwner = installedLinkOwner(target, entry, dictionaries)
-        val linkLanguage = explicitOwner?.language ?: entry.navigationLanguage.orEmpty()
-        val current = helper.readableDatabase.rawQuery("SELECT $hitColumns FROM word_choices WHERE normalized=substr(?,2) AND edition=? AND kind=? AND (substr(?,2)='' OR language=substr(?,2)) ORDER BY CASE WHEN title=substr(?,2) THEN 0 ELSE 1 END LIMIT 1",
-            arrayOf(sqlText(foldSearchKey(key)),entry.edition,entry.navigationKind,sqlText(linkLanguage),sqlText(linkLanguage),sqlText(key))).use { c -> if(c.moveToFirst()) hit(c) else null }
-        ordinaryLinkChoices(key, entry, current, explicitOwner) { query ->
-            // word_choices also contains aliases expanded into language contexts. The
-            // backing dictionary must itself be an ordinary owner in this edition.
-            helper.readableDatabase.rawQuery("""SELECT $hitColumns FROM word_choices
-                WHERE normalized=substr(?,2) AND title=substr(?,2) AND edition=? AND kind=?
-                  AND dictionary IN (SELECT id FROM dictionaries WHERE edition=? AND kind=?
-                    AND (?='0' OR language=substr(?,2))) ORDER BY language,dictionary,record_key""",
-                arrayOf(sqlText(foldSearchKey(query.title)),sqlText(query.title),query.edition,query.kind,
-                    query.edition,query.kind,if(query.language==null) "0" else "1",sqlText(query.language.orEmpty()))).use { c -> buildList {
-                while (c.moveToNext()) add(hit(c))
-            } }
-        }
     }
     fun rememberWord(hit:WordHit) { prefs.edit().putString("lastTitle",hit.title).putString("lastLanguage",hit.language)
         .putString("lastDictionary",hit.dictionary).putString("lastRecordKey",hit.recordKey).putString("lastContextDictionary",hit.contextDictionary).putString("lastEdition",hit.edition).apply() }

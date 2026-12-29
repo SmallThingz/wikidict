@@ -2,9 +2,6 @@ package app.smallthingz.dict
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
@@ -45,7 +42,7 @@ class LearningStore private constructor(context: Context) {
         }
     }
     private val prefs = context.getSharedPreferences("dict.learning.v1", Context.MODE_PRIVATE)
-    var data by mutableStateOf(LearningPersistence.load(prefs))
+    var data = LearningPersistence.load(prefs)
         private set
 
     fun record(entry: Entry) {
@@ -182,38 +179,12 @@ internal object LearningPersistence {
 
 internal fun LearningData.recordEntry(entry: Entry, now: Long): LearningData {
     val word = entry.saved(now)
-    val legacyKey = if (entry.origin != null && entry.edition.isEmpty() && entry.redirect == null)
-        "${entry.kind}\u0000${entry.language.orEmpty()}\u0000${entry.title}" else null
-    fun sameIdentity(old: SavedWord) = word.dictionary != null && word.recordKey != null &&
-        old.dictionary == word.dictionary && old.recordKey == word.recordKey &&
-        old.contextDictionary == word.contextDictionary && old.edition.orEmpty() == word.edition.orEmpty()
-    fun refresh(words: List<SavedWord>): List<SavedWord> {
-        // Never merge into an existing target or guess which duplicate/legacy row to migrate.
-        val migration = if (legacyKey != null && legacyKey != word.key && words.none { it.key == word.key })
-            words.singleOrNull { it.key == legacyKey && sameIdentity(it) } else null
-        return words.map { old ->
-            when {
-                old === migration -> old.copy(key = word.key, clue = word.clue)
-                old.key == word.key && sameIdentity(old) -> old.copy(clue = word.clue)
-                else -> old
-            }
-        }
-    }
-    val refreshedBookmarks = refresh(bookmarks)
-    val refreshedHistory = refresh(history)
-    // Legacy study statistics have no stored origin and may combine several old identities.
-    // Keep them under their original key even when a surviving row can be migrated.
-    if (!settings.historyEnabled) return copy(bookmarks = refreshedBookmarks, history = refreshedHistory)
-    val previous = refreshedHistory.firstOrNull { it.key == word.key }
-    val merged = word.copy(views = (previous?.views ?: 0) + 1, lastViewed = now)
-    val recorded = (listOf(merged) + refreshedHistory.filterNot { it.key == word.key })
-        .take(settings.historyLimit.coerceIn(1, 100_000))
-    return copy(history = recorded, bookmarks = refreshedBookmarks)
+    val bookmarks = bookmarks.map { if (it.key == word.key) word.copy(savedAt = it.savedAt) else it }
+    if (!settings.historyEnabled) return copy(bookmarks = bookmarks)
+    val views = history.firstOrNull { it.key == word.key }?.views ?: 0
+    return copy(bookmarks = bookmarks, history = (listOf(word.copy(views = views + 1)) +
+        history.filterNot { it.key == word.key }).take(settings.historyLimit))
 }
 
-private fun Entry.saved(now: Long) = SavedWord(
-    key = key, title = redirect?.source ?: origin?.title ?: title, language = origin?.language?.takeIf { it.isNotEmpty() } ?: language,
-    kind = origin?.kind ?: kind, clue = clue(),
-    lastViewed = now, views = 1,
-    dictionary = origin?.dictionary, recordKey = origin?.recordKey, contextDictionary = origin?.contextDictionary, edition = edition.takeIf { it.isNotEmpty() },
-)
+private fun Entry.saved(now: Long) = SavedWord(key, origin.title, origin.language, origin.kind, clue,
+    lastViewed = now, dictionary = origin.dictionary, recordKey = origin.recordKey, edition = origin.edition)

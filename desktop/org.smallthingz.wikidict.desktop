@@ -7,4 +7,4 @@ Exec=wikidict-gui
 Icon=org.smallthingz.wikidict
 StartupWMClass=org.smallthingz.wikidict
 Terminal=false
-Categories=Education;Office;Dictionary;
+Categories=Utility;Dictionary;TextTools;

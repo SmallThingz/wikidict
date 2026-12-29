@@ -1,15 +1,14 @@
 package app.smallthingz.dict
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 
 /** Opening installed storage and refreshing a catalogue have independent outcomes. */
-internal class LibraryFailureState {
-    var initializationError by mutableStateOf<String?>(null)
+internal class LibraryFailureState(changed: () -> Unit = {}) {
+    private fun <T> state(initial: T, changed: () -> Unit) =
+        kotlin.properties.Delegates.observable(initial) { _, before, after -> if (before != after) changed() }
+    var initializationError by state<String?>(null, changed)
         private set
-    private var operationMessage by mutableStateOf<String?>(null)
+    private var operationMessage by state<String?>(null, changed)
     private var catalogueOwnsError = false
     var operationError: String?
         get() = operationMessage

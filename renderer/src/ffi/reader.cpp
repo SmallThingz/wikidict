@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <memory>
 #include <random>
+#include <queue>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -180,7 +181,8 @@ struct Blob {
 };
 struct dict_handle {
     fs::path root;
-    std::unique_ptr<Blob> selected;
+    std::vector<std::unique_ptr<Blob>> selected;
+    size_t records = 0;
     char error[256]{};
 };
 
@@ -238,46 +240,88 @@ dict_status dict_languages_json(dict_handle *h,dict_buffer *out) {
 }
 dict_status dict_select(dict_handle *h,const char *lang,size_t n,const char *kind,size_t k) {
     return run(h,[&] {
-        require(lang && kind && View(kind,k)=="language");
-        for (auto &d:fs::directory_iterator(h->root)) if (d.path().extension()==".wikblb") {
-            auto b=std::make_unique<Blob>(d.path());
-            b->read();
-            if (b->meta.language!=View(lang,n)) continue;
+        require(lang && kind);
+        bool all = View(kind,k) == "library";
+        require(all || View(kind,k) == "language");
+        std::vector<std::unique_ptr<Blob>> selected;
+        size_t records = 0;
+        for (auto &d : fs::directory_iterator(h->root)) {
+            if (d.path().extension() != ".wikblb") continue;
+            auto b = std::make_unique<Blob>(d.path());
+            if (!all) {
+                b->read();
+                if (b->meta.language != View(lang,n)) continue;
+            }
             b->index();
-            h->selected=std::move(b);
-            return DICT_OK;
+            records += b->rows.size();
+            selected.push_back(std::move(b));
+            if (!all) break;
         }
-        return DICT_NOT_FOUND;
+        if (selected.empty()) return DICT_NOT_FOUND;
+        h->selected = std::move(selected);
+        h->records = records;
+        return DICT_OK;
     });
+}
+static View language(const dict_handle *h) {
+    return h->selected.size()==1 ? h->selected.front()->meta.language : View{};
 }
 dict_status dict_stats_json(dict_handle *h,dict_buffer *out) {
     return run(h,[&] {
-        require(h->selected!=nullptr);
-        auto &b=*h->selected;
-        return output(out,{{"schema","dict.stats.v1"},{"language",b.meta.language},{"kind","language"},
-            {"records",b.rows.size()},{"index_bytes",b.rows.size()*sizeof(Row)},
-            {"index_heap_bytes",b.rows.capacity()*sizeof(Row)},{"cache_map_bytes",b.size}});
+        require(!h->selected.empty());
+        size_t capacity=0, bytes=0;
+        for (const auto &b : h->selected) {
+            capacity+=b->rows.capacity();
+            bytes+=b->size;
+        }
+        return output(out,{{"schema","dict.stats.v1"},{"language",language(h)},{"kind","language"},
+            {"records",h->records},{"index_bytes",h->records*sizeof(Row)},
+            {"index_heap_bytes",capacity*sizeof(Row)},{"cache_map_bytes",bytes}});
     });
 }
-static dict_status results(dict_handle *h,const char *q,size_t n,bool search,size_t limit,size_t offset,dict_buffer *out) {
+
+// Keep one cursor per prefix range. Only materialize the requested page.
+struct PrefixRange {
+    const Row *row, *end;
+    View language;
+    bool operator<(const PrefixRange &other) const {
+        if (row->title()!=other.row->title()) return row->title()>other.row->title();
+        return language>other.language;
+    }
+};
+
+static dict_status results(dict_handle *h,const char *q,size_t n,bool search,size_t limit,size_t offset,
+                           dict_buffer *out, const Blob *only=nullptr) {
     return run(h,[&] {
-        require(h->selected && q && (search || n));
-        auto &b=*h->selected;
+        require(!h->selected.empty() && q && (search || n));
         View query(q,n);
-        auto first=std::lower_bound(b.rows.begin(),b.rows.end(),query,[](Row r,View v){return r.title()<v;});
         size_t count=0;
         Json matches=Json::array(), entries=Json::array();
-        if (search) {
-            auto end=std::partition_point(first,b.rows.end(),[&](Row r){return r.title().starts_with(query);});
-            count=end-first;
-            for (size_t i=offset; i<count && i-offset<limit; ++i) matches.push_back({{"title",first[i].title()}});
-        } else if (first!=b.rows.end() && first->title()==query) {
-            count=1;
-            entries.push_back(entry(b.meta,query,{first->payload()}));
+        std::priority_queue<PrefixRange> ranges;
+        for (const auto &b : h->selected) {
+            if (only && b.get()!=only) continue;
+            const auto &rows=b->rows;
+            auto first=std::lower_bound(rows.begin(),rows.end(),query,[](Row r,View v){return r.title()<v;});
+            if (search) {
+                auto end=std::partition_point(first,rows.end(),[&](Row r){return r.title().starts_with(query);});
+                count+=end-first;
+                if (first!=end) ranges.push({std::to_address(first),std::to_address(end),b->meta.language});
+            } else if (first!=rows.end() && first->title()==query) {
+                ++count;
+                entries.push_back(entry(b->meta,query,{first->payload()}));
+            }
+        }
+        size_t skip=offset;
+        while (!ranges.empty() && matches.size()<limit) {
+            auto range=ranges.top();
+            ranges.pop();
+            if (skip) --skip;
+            else matches.push_back({{"title",range.row->title()},{"language",range.language}});
+            if (++range.row!=range.end) ranges.push(range);
         }
         output(out,{{"schema","dict.results.v1"},{"operation",search?"search":"lookup"},
             {"match_mode",search?"exact-utf8-prefix":"exact-utf8"},{"query",query},{"kind","language"},
-            {"language",b.meta.language},{"record_count",b.rows.size()},{"total_matches",count},{"offset",offset},
+            {"language",language(h)},{"record_count",h->records},{"total_matches",count},{"offset",offset},
             {"has_more",search && offset<count && count-offset>limit},{"matches",std::move(matches)},{"entries",std::move(entries)}});
         return !search && !count ? DICT_NOT_FOUND : DICT_OK;
     });
@@ -290,11 +334,17 @@ dict_status dict_lookup_json(dict_handle *h,const char *q,size_t n,dict_buffer *
 }
 dict_status dict_random_json(dict_handle *h,dict_buffer *out) {
     return run(h,[&] {
-        require(h->selected!=nullptr);
-        auto &rows=h->selected->rows;
+        require(h->records!=0);
         std::random_device rng;
-        View title=rows[std::uniform_int_distribution<size_t>(0,rows.size()-1)(rng)].title();
-        return dict_lookup_json(h,title.data(),title.size(),out);
+        auto index=std::uniform_int_distribution<size_t>(0,h->records-1)(rng);
+        for (const auto &b : h->selected) {
+            if (index<b->rows.size()) {
+                auto title=b->rows[index].title();
+                return results(h,title.data(),title.size(),false,1,0,out,b.get());
+            }
+            index-=b->rows.size();
+        }
+        return DICT_NOT_FOUND;
     });
 }
 void dict_buffer_free(dict_handle *,dict_buffer *b) {
