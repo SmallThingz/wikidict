@@ -15,6 +15,7 @@ add_library(wikidict-product STATIC
     InlineAudioControls.hpp
 )
 add_executable(wikidict-gui main.cpp)
+qt_add_resources(wikidict-gui launcher PREFIX "/" FILES wikidict.svg)
 target_compile_features(wikidict-gui PRIVATE cxx_std_20)
 target_compile_options(wikidict-gui PRIVATE -Wall -Wextra -Wpedantic)
 target_include_directories(wikidict-gui PRIVATE "${WIKIDICT_CORE}/renderer/src/ffi")

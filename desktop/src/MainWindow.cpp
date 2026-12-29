@@ -3506,6 +3506,7 @@ QString backgroundInk(const QString &background) {
 
 QString readerFamily() { return QFontDatabase::systemFont(QFontDatabase::GeneralFont).family(); }
 QString egyptianFamily() { return readerFamily(); }
+} // namespace
 
 MainWindow::MainWindow(const QString &root, const QString &initialWord)
     : QMainWindow() {

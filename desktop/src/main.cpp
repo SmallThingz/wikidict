@@ -2,6 +2,7 @@
 #include "MainWindow.hpp"
 
 #include <QApplication>
+#include <QIcon>
 #include <QCommandLineOption>
 #include <QCommandLineParser>
 #include <QMessageBox>
@@ -13,6 +14,7 @@ namespace {
 int runGui(int argc, char **argv) {
     WikiDict::configureAudioOnlyPlayback();
     QApplication app(argc, argv);
+    app.setWindowIcon(QIcon(QStringLiteral(":/wikidict.svg")));
     QCoreApplication::setOrganizationName(QStringLiteral("SmallThingz"));
     QCoreApplication::setApplicationName(QStringLiteral("Dict"));
     QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
