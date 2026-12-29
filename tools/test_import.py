@@ -87,6 +87,30 @@ with TemporaryDirectory() as folder:
     assemble.restype = c.c_bool
     out = stage/'out.wikblb'
     assert assemble(bytes(stage)) and out.read_bytes() == packed
+    # Offline removal must work without access to the catalog or any streams.
+    native = c.CDLL('./build/test-sections.so')
+    native.wd_reselect.restype = c.c_bool
+    edit = Path(folder, 'edit')
+    edit.mkdir()
+    mask = native.wd_section_mask(bytes(out))
+    assert mask & (1 << 3) and mask & (1 << 4)
+    assert native.wd_reselect(bytes(edit), bytes(out), mask, 0)
+    minimal = edit/'out.wikblb'
+    assert native.wd_section_mask(bytes(minimal)) == 0
+    out.unlink()
+    # Add only examples, then reuse them while adding all remaining fields.
+    (edit/'0').hardlink_to(stage/'0')
+    (edit/'3').hardlink_to(stage/'3')
+    minimal.rename(edit/'core')
+    assert native.wd_reselect(bytes(edit), bytes(edit/'core'), 0, 8)
+    assert native.wd_section_mask(bytes(minimal)) == 8
+    (stage/'3').unlink()
+    assert native.wd_reselect(bytes(stage), bytes(minimal), 8, mask)
+    assert out.read_bytes() == packed
+    out.unlink()
+    assert not native.wd_reselect(bytes(stage), bytes(edit/'core'), 0, mask)
+    assert not out.exists()
+    assert native.wd_reselect(bytes(stage), bytes(minimal), 8, mask)
     out.unlink()
     for tag in range(3,16):
         (stage/str(tag)).unlink(missing_ok=True)

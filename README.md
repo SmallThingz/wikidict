@@ -9,6 +9,8 @@ Offline Wiktionary for Android and Linux. **0.1.0 alpha**
 3. Keep **All sections** or select just the extras you want. Definitions are always included. Check the download size and press the download icon.
 4. Search once across all installed dictionaries. Definitions work offline. Online images are optional.
 
+To change sections later, open **Library** and tap the gear beside an installed dictionary. On desktop, double-click the installed dictionary. Removing sections works offline. Adding sections downloads the new data, the shared definitions index and any links needed to align entries.
+
 On Android, select a word in another app and choose WikiDict from the text selection menu.
 
 ## Quick lookup
