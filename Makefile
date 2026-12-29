@@ -11,7 +11,7 @@ build/kaikki: tools/kaikki.blood tools/io.c
 	$(BLOOD) build --emit obj -O2 tools/kaikki.blood -o build/kaikki.ll
 	$(CC) $(CPPFLAGS) $(CFLAGS) tools/io.c build/kaikki.o "$(BLOOD_RUST_RUNTIME)" -Wl,-z,muldefs $(LDFLAGS) -ljansson -lm -ldl -lpthread -o $@
 
-build/libarticle.a: renderer/article.rs renderer/learning.rs
+build/libarticle.a: renderer/article.rs renderer/learning.rs renderer/sections.rs
 	mkdir -p build
 	rustc --edition 2021 --crate-type staticlib -O -C panic=abort $< -o $@
 

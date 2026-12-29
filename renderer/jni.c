@@ -26,3 +26,12 @@ JNIEXPORT jbyteArray JNICALL Java_app_smallthingz_dict_BlobDecoder_renderNative(
 JNIEXPORT jbyteArray JNICALL Java_app_smallthingz_dict_BlobDecoder_mergeNative(JNIEnv *env,jclass type,jbyteArray input){
     return transform(env,input,wd_merge);
 }
+extern _Bool wd_assemble(const char *folder);
+JNIEXPORT jboolean JNICALL Java_app_smallthingz_dict_BlobDecoder_assembleNative(JNIEnv *env,jclass type,jstring folder){
+    if (!folder) return JNI_FALSE;
+    const char *path = (*env)->GetStringUTFChars(env,folder,NULL);
+    if (!path) return JNI_FALSE;
+    jboolean ok = wd_assemble(path);
+    (*env)->ReleaseStringUTFChars(env,folder,path);
+    return ok;
+}

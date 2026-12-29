@@ -10,7 +10,7 @@ build() {
     if [[ $abi = host ]]; then dir="$dest/host"; fi
     mkdir -p "$dir"
     rustc --edition 2021 --crate-type staticlib --target "$target" -C opt-level=s -C panic=abort -C codegen-units=1 article.rs -o "$dest/$abi.a"
-    "$cc" -fPIC -shared -Os -Wl,--gc-sections,--exclude-libs,ALL,-z,max-page-size=16384 -s jni.c "$dest/$abi.a" "$@" -ldl -lm -o "$dir/libwdarticle.so"
+    "$cc" -fPIC -shared -Os -Wl,--gc-sections,--exclude-libs,ALL,-z,max-page-size=16384 -s jni.c "$dest/$abi.a" "$@" -ldl -lm -lz -o "$dir/libwdarticle.so"
 }
 if [[ ${2:-} == host ]]; then
     build host "$(rustc -vV | sed -n 's/^host: //p')" cc "-I$JAVA_HOME/include" "-I$JAVA_HOME/include/linux" -lpthread

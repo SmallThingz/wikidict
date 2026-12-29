@@ -5,8 +5,9 @@ Offline Wiktionary for Android and Linux. **0.1.0 alpha**
 ## First lookup
 
 1. Open **Library**. On desktop, run `wikidict --gui` and press **Ctrl+O**.
-2. Download a language pair from the [Kaikki catalog](https://github.com/SmallThingz/wikidict/releases/tag/wiktionaries-kaikki-20261030). For example, choose Hindi to English for Hindi words with English definitions.
-3. Search once across all installed dictionaries. Definitions work offline. Online images are optional.
+2. Choose a language pair from the [Kaikki catalog](https://github.com/SmallThingz/wikidict/releases/tag/wiktionaries-kaikki-20261030). For example, choose Hindi to English for Hindi words with English definitions.
+3. Keep **All sections** or select just the extras you want. Definitions are always included. Check the download size and press the download icon.
+4. Search once across all installed dictionaries. Definitions work offline. Online images are optional.
 
 On Android, select a word in another app and choose WikiDict from the text selection menu.
 

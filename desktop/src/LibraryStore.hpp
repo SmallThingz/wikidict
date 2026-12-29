@@ -31,9 +31,12 @@ struct Dictionary {
     qint64 words = -1;
     QByteArray sha256;
     QString definitionLanguage = {};
+    QByteArray catalogueHash = {};
 };
 inline const QString Release = QStringLiteral("https://github.com/SmallThingz/wikidict/releases/download/wiktionaries-kaikki-20261030/");
-inline const QString DefaultCatalog = Release + QStringLiteral("dictionaries-v2.list");
+inline const QString DefaultCatalog = Release + QStringLiteral("dictionaries-v3.list");
+inline constexpr int CatalogLimit = 12 * 1024 * 1024;
+inline constexpr int SectionHeaderBytes = 14 * 36;
 struct CatalogItem {
     QUrl url;
     QString label;
@@ -41,8 +44,21 @@ struct CatalogItem {
     QByteArray sha256;
     qint64 offset = 0;
     qint64 packed = 0;
+    qint64 sectionOffset = 0;
+    QByteArray sectionHash = {};
     qint64 transferSize() const { return packed ? packed : bytes; }
+    QUrl sectionUrl() const {
+        QUrl result = url.adjusted(QUrl::RemoveQuery);
+        result.setPath(result.path().chopped(4) + ".sections");
+        return result;
+    }
 };
+struct SectionPart {
+    int tag;
+    qint64 offset, size;
+    QByteArray hash;
+};
+QList<SectionPart> parseSections(const CatalogItem &item, const QByteArray &header);
 void unpackMember(const QString &path, QFile &output, qint64 size, const std::atomic_bool &cancelled);
 struct PreparedImport {
     std::unique_ptr<QTemporaryDir> directory;
@@ -74,6 +90,9 @@ bool containsDictionary(const QString &root, const Dictionary &dictionary);
 std::shared_ptr<PreparedImport> prepareImport(const QString &root, const QString &source,
     const QByteArray &expectedHash, qint64 expectedBytes, const std::atomic_bool &cancel,
     const Progress &progress, const QString &sourceName = {});
+std::shared_ptr<PreparedImport> prepareSections(const QString &root, const QString &directory,
+    const QByteArray &catalogueHash, const std::atomic_bool &cancel,
+    const Progress &progress, const QString &sourceName);
 void commitImport(const QString &root, PreparedImport &prepared);
 void removeDictionary(const QString &root, const Dictionary &dictionary);
 }

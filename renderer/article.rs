@@ -1,3 +1,4 @@
+mod sections;
 mod learning;
 use std::{fmt::Write, slice, str};
 type Result<T> = std::result::Result<T, ()>;
@@ -86,41 +87,86 @@ fn span(out: &mut String, text: &str, target: &str) {
     }
     out.push('}');
 }
+// Kaikki stores link labels, not offsets. Han, kana and Southeast Asian
+// scripts can abut another word without an intervening space.
+fn joined(left: &str, right: &str) -> bool {
+    let Some(a) = left.chars().next_back() else {
+        return false;
+    };
+    let Some(b) = right.chars().next() else {
+        return false;
+    };
+    if matches!(b, '\u{0300}'..='\u{036f}' | '\u{fe00}'..='\u{fe0f}' | '\u{200d}')
+        || a == '\u{200d}'
+    {
+        return true;
+    }
+    let contiguous = |c: char| {
+        matches!(c,
+        '\u{0e00}'..='\u{0eff}' | '\u{1000}'..='\u{109f}' | '\u{1780}'..='\u{17ff}' |
+        '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{20000}'..='\u{323af}')
+    };
+    a.is_alphanumeric() && b.is_alphanumeric() && !contiguous(a) && !contiguous(b)
+}
+fn term(out: &mut String, word: &str) {
+    // Keep the complete qualifier visible, but outside the linked word.
+    let (key, qualifier) = word
+        .rsplit_once(" (")
+        .filter(|(key, tail)| !key.is_empty() && tail.ends_with(')'))
+        .map_or((word, ""), |(key, _)| (key, &word[key.len()..]));
+    span(out, key, key);
+    if !qualifier.is_empty() {
+        span(out, qualifier, "")
+    }
+}
 fn spans(out: &mut String, line: &Line) {
     let text = line.text;
-    if matches!(line.tag, 7 | 8 | 10 | 11 | 12) {
+    if line.tag == 4 && text.is_empty() {
+        for (i, &(label, target)) in line.links.iter().enumerate() {
+            if i != 0 {
+                span(out, ", ", "")
+            }
+            span(out, label, target)
+        }
+        return;
+    }
+    if line.tag == 1 {
+        if let Some(word) = text.strip_prefix("See ").filter(|w| !w.is_empty()) {
+            span(out, "See ", "");
+            span(out, word, word);
+            return;
+        }
+    }
+    if matches!(line.tag, 7 | 8) {
         let words = text
             .strip_prefix("Synonyms: ")
             .or_else(|| text.strip_prefix("Antonyms: "))
             .unwrap_or(text);
-        for (i, s) in words.split(", ").enumerate() {
+        for (i, word) in words.split(", ").enumerate() {
             if i != 0 {
                 span(out, ", ", "")
             }
-            let (lang, word) = s.split_once(": ").unwrap_or(("", s));
-            if !lang.is_empty() {
-                span(out, &s[..lang.len() + 2], "")
-            }
-            span(out, word, word.split(" (").next().unwrap_or(word));
+            term(out, word)
         }
         return;
     }
+    // Other relations have one record per word. Commas belong to the
+    // word or its qualifiers, not to a second target.
+    if matches!(line.tag, 10..=12) {
+        let word = if let Some((lang, word)) = text.split_once(": ") {
+            span(out, &text[..lang.len() + 2], "");
+            word
+        } else {
+            text
+        };
+        term(out, word);
+        return;
+    }
     let mut ranges = Vec::new();
-    for &(label, target) in &line.links {
-        let key = target.split('#').next().unwrap_or(target);
-        if key.is_empty() || label.is_empty() {
-            continue;
-        }
+    for &(label, key) in &line.links {
         for (p, _) in text.match_indices(label).take(64) {
             let end = p + label.len();
-            if label.starts_with(char::is_alphanumeric)
-                && text[..p].ends_with(char::is_alphanumeric)
-            {
-                continue;
-            }
-            if label.ends_with(char::is_alphanumeric)
-                && text[end..].starts_with(char::is_alphanumeric)
-            {
+            if joined(&text[..p], label) || joined(label, &text[end..]) {
                 continue;
             }
             ranges.push((p, std::cmp::Reverse(end), key));
@@ -245,13 +291,25 @@ fn render(data: &[u8], out: &mut String) -> Result<()> {
                 }
             }
             if tag == 15 {
-                if let Some(last) = lines.last_mut() {
-                    let pair = text.split_once('\t').ok_or(())?;
-                    if last.links.len() > 8192 {
-                        return Err(());
-                    }
-                    last.links.push(pair)
+                let (label, target) = text.split_once('\t').ok_or(())?;
+                let key = target.split('#').next().unwrap_or(target);
+                if label.is_empty() || key.is_empty() {
+                    continue;
                 }
+                // Some source editions only supply etymology links.
+                if lines.is_empty() {
+                    lines.push(Line {
+                        tag: 4,
+                        text: "",
+                        links: vec![],
+                    });
+                    mask |= 1 << 4;
+                }
+                let links = &mut lines.last_mut().unwrap().links;
+                if links.len() >= 8192 {
+                    return Err(());
+                }
+                links.push((label, key));
                 continue;
             }
             if !(1..=14).contains(&tag) {

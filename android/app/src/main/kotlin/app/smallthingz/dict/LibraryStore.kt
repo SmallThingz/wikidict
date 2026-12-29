@@ -59,26 +59,33 @@ data class WordHit(val dictionary: String, val title: String, val language: Stri
     val recordKey: String = title, val contextDictionary: String? = null, val edition: String = "") {
     val key get() = "$dictionary\u0000${contextDictionary.orEmpty()}\u0000$recordKey"
 }
-data class CatalogItem(val url: String, val label: String, val bytes: Long? = null, val sha256: String? = null, val offset: Long = 0, val packed: Long = 0)
+data class CatalogItem(val url: String, val label: String, val bytes: Long? = null, val sha256: String? = null, val offset: Long = 0, val packed: Long = 0,
+                       val sectionOffset: Long? = null, val sectionHash: String? = null)
 object Catalog {
     const val ROOT = "https://github.com/SmallThingz/wikidict/releases/download/wiktionaries-kaikki-20261030/"
-    const val DEFAULT = ROOT + "dictionaries-v2.list"
-    const val LIMIT = 8*1024*1024
+    const val DEFAULT = ROOT + "dictionaries-v3.list"
+    const val LIMIT = 12*1024*1024
     private val archive = Regex("[a-z0-9_-]+wiktionary-[0-9]{8}[.](zip|wdb)")
     private val checksum = Regex("[a-f0-9]{64}")
-    fun parse(text: String): List<CatalogItem> {
+    fun parse(text: String, allowSections: Boolean = true): List<CatalogItem> {
         require(text.toByteArray().size <= LIMIT)
-        val indexed = text.startsWith("WikiDict/2\n")
+        val sections = text.startsWith("WikiDict/3\n")
+        val indexed = sections || text.startsWith("WikiDict/2\n")
         if (indexed || text.startsWith("WikiDict/1\n")) return text.lineSequence().drop(1).filter(String::isNotEmpty).map {
             val f = it.split('\t')
-            require(f.size == 6 && archive.matches(f[0]) && checksum.matches(f[4]))
+            require(f.size == (if (sections) 8 else 6) && archive.matches(f[0]) && checksum.matches(f[4]))
             val offset = f[1].toLong()
             val packed = f[2].toLong()
             val size = f[3].toLong()
             require(f[0].endsWith(".wdb") == indexed)
             if (indexed) require(packed == size) else require(offset > 0)
             require(offset in 0..Int.MAX_VALUE.toLong() && packed in 1..Int.MAX_VALUE.toLong() && size in 1..Int.MAX_VALUE.toLong())
-            CatalogItem(ROOT + f[0], f[5], size, f[4], offset, packed)
+            val item = CatalogItem(ROOT + f[0], f[5], size, f[4], offset, packed)
+            if (!sections || !allowSections) item else {
+                val start = f[6].toLong()
+                require(start in 0..(32L * 1024 * 1024 * 1024 - 504) && checksum.matches(f[7]))
+                item.copy(sectionOffset = start, sectionHash = f[7])
+            }
         }.take(50001).toList().also { require(it.size <= 50000) }
         return text.lineSequence().map(String::trim).filter { it.isNotEmpty() && !it.startsWith('#') }.map { line ->
             val fields = line.split('\t'); require(fields.size in 1..4) { "Invalid catalogue row" }
@@ -324,11 +331,12 @@ class LibraryStore private constructor(private val context: Context) {
     private val downloadRecordKeys = listOf("downloadId", "downloadUrl", "downloadLabel", "downloadBytes", "downloadHash")
     private val downloadClear = DownloadClearOwner()
     var hasRetainedDownload by observed(downloadId() >= 0); private set
-    var sources by observed((setOf(Catalog.DEFAULT) + prefs.getStringSet("sources", emptySet()).orEmpty()).toList()); private set
+    var sources by observed((setOf(Catalog.DEFAULT) + (prefs.getStringSet("sources", emptySet()).orEmpty() - (Catalog.ROOT + "dictionaries-v2.list"))).toList()); private set
     init { scope.launch {
         val opened = mutex.withLock {
             failures.initialize(open = {
                 val installed=helper.readableDatabase.rawQuery("SELECT id FROM dictionaries",null).use{c->buildSet{while(c.moveToNext())add(c.getString(0)+".wikblb")}}
+                directory.listFiles()?.filter { it.name.endsWith(".sections.part") }?.forEach { it.deleteRecursively() }
                 directory.listFiles()?.filter{it.extension=="part" || (it.extension=="wikblb" && it.name !in installed)}?.forEach{it.delete()}
                 refresh()
             }, publishFailure = { change -> withContext(Dispatchers.Main) { change() } })
@@ -478,7 +486,7 @@ class LibraryStore private constructor(private val context: Context) {
             val failures = ArrayList<String>()
             for(source in requestedSources) {
                 try {
-                    entries += Catalog.parse(Network.read(source, Catalog.LIMIT).decodeToString(throwOnInvalidSequence=true))
+                    entries += Catalog.parse(Network.read(source, Catalog.LIMIT).decodeToString(throwOnInvalidSequence=true), source == Catalog.DEFAULT)
                 } catch(e:CancellationException) { throw e }
                 catch(e:Exception) { failures += "${URI(source).host}: ${e.message ?: "Unavailable"}" }
             }
@@ -488,6 +496,32 @@ class LibraryStore private constructor(private val context: Context) {
                     this@LibraryStore.failures.publishCatalogueError(failures.takeIf{it.isNotEmpty()}?.joinToString("\n"))
                 }
             }
+        }
+    }
+    internal fun download(plan: SectionDownload, tags: Set<Int>): Job {
+        val item = plan.item
+        if (plan.selected(tags).size == plan.parts.size) return download(item)
+        return operation("Downloading ${item.label}") {
+            val stage = File(directory, "${UUID.randomUUID()}.sections.part")
+            require(stage.mkdir()) { "Cannot stage dictionary" }
+            try {
+                require(plan.bytes(tags) + item.packed + 32L*1024*1024 <= stage.usableSpace) { "Insufficient space" }
+                var last = 0L
+                plan.fetch(stage, tags) { received, total ->
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - last >= 70 || received == total) {
+                        last = now
+                        fun bytes(n: Long) = android.text.format.Formatter.formatShortFileSize(context, n)
+                        transfer.value = received.toFloat() / total to "${bytes(received)} / ${bytes(total)}"
+                    }
+                }
+                withContext(Dispatchers.Main) { busy = "Indexing ${item.label}"; transfer.value = 0f to null }
+                require(BlobDecoder.assembleNative(stage.absolutePath)) { "Cannot assemble dictionary" }
+                currentCoroutineContext().ensureActive()
+                val file = File(stage, "out.wikblb")
+                val hash = file.inputStream().use { hashImportedDictionary(it) }
+                install(file, hash, item.url.substringAfterLast('/'))
+            } finally { stage.deleteRecursively() }
         }
     }
     fun download(item: CatalogItem) = operation("Downloading ${item.label}", ownsDownload = item.packed == 0L) {

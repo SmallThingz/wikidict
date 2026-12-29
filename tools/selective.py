@@ -79,7 +79,7 @@ def transform(data, streams, split=False):
                     s = streams[tag]
                     a = cursors[tag]
                     b = field(s, a)
-                    if tag != 15 or parent in (1,2) or parent in streams:
+                    if tag != 15 or parent in (1,2) or (parent if parent is not None else 4) in streams:
                         row.append(tag)
                         row.extend(s[a:b])
                     cursors[tag] = b

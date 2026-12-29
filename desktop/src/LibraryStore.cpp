@@ -29,6 +29,8 @@
 #include <algorithm>
 #include <stdexcept>
 
+extern "C" bool wd_assemble(const char *folder);
+
 namespace LibraryStorage {
 namespace {
 [[noreturn]] void fail(const QString &message) { throw std::runtime_error(message.toStdString()); }
@@ -496,13 +498,42 @@ void unpackMember(const QString &path, QFile &output, qint64 size, const std::at
     if (status != Z_STREAM_END || qint64(z.total_out) != size || qint64(z.total_in) != input.size() || !output.flush())
         fail(QStringLiteral("Incomplete dictionary"));
 }
+QList<SectionPart> parseSections(const CatalogItem &item, const QByteArray &header) {
+    if (header.size() != SectionHeaderBytes ||
+        QCryptographicHash::hash(header, QCryptographicHash::Sha256).toHex() != item.sectionHash)
+        fail(QStringLiteral("Invalid section index"));
+    qint64 offset = item.sectionOffset + SectionHeaderBytes;
+    QList<SectionPart> parts;
+    for (int i = 0; i < SectionHeaderBytes / 36; ++i) {
+        const qint64 size = qFromLittleEndian<quint32>(header.constData() + i * 36);
+        if ((!i && !size) || offset > MaxDownloadBytes - size) fail(QStringLiteral("Invalid section size"));
+        if (size) parts.append({i ? i + 2 : 0, offset, size, header.mid(i * 36 + 4, 32)});
+        offset += size;
+    }
+    return parts;
+}
+
+std::shared_ptr<PreparedImport> prepareSections(const QString &root, const QString &directory,
+        const QByteArray &catalogueHash, const std::atomic_bool &cancel,
+        const Progress &progress, const QString &sourceName) {
+    checkCancel(cancel);
+    if (!wd_assemble(QFile::encodeName(directory).constData()))
+        fail(QStringLiteral("Cannot assemble dictionary sections"));
+    checkCancel(cancel);
+    const auto path = QDir(directory).filePath("out.wikblb");
+    auto prepared = prepareImport(root, path, payloadHash(path), QFileInfo(path).size(), cancel, progress, sourceName);
+    prepared->dictionary.catalogueHash = catalogueHash;
+    return prepared;
+}
+
 QList<CatalogItem> parseCatalog(const QByteArray &data) {
-    if (data.size() > 8 * 1024 * 1024 || !data.isValidUtf8())
+    if (data.size() > CatalogLimit || !data.isValidUtf8())
         fail(QStringLiteral("The catalogue is too large or is not valid UTF-8."));
     QList<CatalogItem> result;
     QSet<QUrl> seen;
     const auto lines = QString::fromUtf8(data).split(QLatin1Char('\n'));
-    const bool indexed = data.startsWith("WikiDict/2\n");
+    const bool selective = data.startsWith("WikiDict/3\n");
+    const bool indexed = selective || data.startsWith("WikiDict/2\n");
     const bool release = indexed || data.startsWith("WikiDict/1\n");
     static const QRegularExpression archive(QStringLiteral("^[a-z_]+wiktionary-[0-9]{8}[.](?:zip|wdb)$"));
     static const QRegularExpression checksum(QStringLiteral("^[a-f0-9]{64}$"));
@@ -512,7 +543,7 @@ QList<CatalogItem> parseCatalog(const QByteArray &data) {
         if (line.isEmpty() || line.startsWith(QLatin1Char('#'))) continue;
         const auto fields = line.split(QLatin1Char('\t'));
         if (release) {
-            if (fields.size() != 6 || !archive.match(fields[0]).hasMatch() || !checksum.match(fields[4]).hasMatch()
+            if (fields.size() != (selective ? 8 : 6) || !archive.match(fields[0]).hasMatch() || !checksum.match(fields[4]).hasMatch()
                     || indexed != fields[0].endsWith(".wdb") || result.size() >= 50000)
                 fail(QStringLiteral("Invalid release catalogue"));
             bool valid = false;
@@ -523,7 +554,14 @@ QList<CatalogItem> parseCatalog(const QByteArray &data) {
                 fail(QStringLiteral("Invalid release range"));
             QUrl url(Release + fields[0]);
             url.setQuery("member=" + QString::number(offset));
-            result.append(CatalogItem{url, fields[5], size, fields[4].toLatin1(), offset, packed});
+            CatalogItem item{url, fields[5], size, fields[4].toLatin1(), offset, packed};
+            if (selective) {
+                item.sectionOffset = fields[6].toLongLong(&valid);
+                if (!valid || item.sectionOffset < 0 || item.sectionOffset > MaxDownloadBytes - SectionHeaderBytes ||
+                    !checksum.match(fields[7]).hasMatch()) fail(QStringLiteral("Invalid section index"));
+                item.sectionHash = fields[7].toLatin1();
+            }
+            result.append(std::move(item));
             continue;
         }
         if (fields.size() > 4) fail(QStringLiteral("The catalogue contains an invalid row."));
@@ -642,6 +680,7 @@ QList<Dictionary> installed(const QString &root) {
             && entry.value(QStringLiteral("modified")).toString() == QString::number(info.lastModified().toMSecsSinceEpoch())) {
             dictionary.words = qint64(entry.value(QStringLiteral("words")).toDouble(-1));
             dictionary.sha256 = entry.value(QStringLiteral("sha256")).toString().toLatin1();
+            dictionary.catalogueHash = entry.value(QStringLiteral("catalogueHash")).toString().toLatin1();
         }
         result.append(dictionary);
     };
@@ -784,6 +823,7 @@ void commitImport(const QString &root, PreparedImport &prepared) {
     entry.insert(QStringLiteral("bytes"), double(dictionary.bytes));
     entry.insert(QStringLiteral("words"), double(dictionary.words));
     entry.insert(QStringLiteral("sha256"), QString::fromLatin1(dictionary.sha256));
+    if (!dictionary.catalogueHash.isEmpty()) entry.insert(QStringLiteral("catalogueHash"), QString::fromLatin1(dictionary.catalogueHash));
     entry.insert(QStringLiteral("modified"), QString::number(QFileInfo(dictionary.path).lastModified().toMSecsSinceEpoch()));
     cache.insert(QDir(root).relativeFilePath(dictionary.path), entry);
     saveMetadata(root, cache);

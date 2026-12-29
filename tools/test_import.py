@@ -65,3 +65,32 @@ with TemporaryDirectory() as folder:
     assert sections[0]['blocks'][0]['spans'][-1]['target']=='aid'
     assert sections[1]['blocks'][0]['spans'][-1]['target']=='helper'
     lib.dict_close(handle)
+
+    # Multiple senses, examples and repeated parts of speech must stay in order.
+    target = Path(folder, "edge")
+    root = bytes(target)
+    gloss = '東京で一日, cat in scatter, e\u0301, "🦁"'
+    rows = [
+        dict(word="edge", pos="noun", etymology_links=[["水", "水#Chinese"]],
+             senses=[dict(glosses=["first", gloss], examples=[dict(text="一", english="one"), dict(text="二")],
+                          links=[["東", "east"], ["東京", "東京#Japanese"], ["cat", "cat"], ["e", "letter"]]),
+                     dict(raw_glosses=["second"])],
+             translations=[dict(lang="Arabic", word="مُسَاعَدَة", tags=["Hijazi-Arabic", "feminine"])]),
+        dict(word="edge", pos="noun", senses=[dict(glosses=["third"])]),
+        dict(word="edge", redirect="help"),
+    ]
+    assert not load("\n".join(map(json.dumps, rows)))
+    assert not lib.dict_open(root,len(root),c.byref(handle))
+    assert not lib.dict_select(handle,b'',0,b'library',7)
+    entry = result(lib.dict_lookup_json(handle,b'edge',4,c.byref(buf)))['entries'][0]
+    noun, origin, translations, repeated, redirect = entry['sections']
+    blocks = noun['blocks']
+    assert [b.get('number') for b in blocks] == ['1', None, None, '2']
+    assert [''.join(s['text'] for s in b['spans']) for b in blocks] == ['first › '+gloss, '一 / one', '二', 'second']
+    assert [s['target'] for s in blocks[0]['spans'] if 'target' in s] == ['東京', 'cat']
+    assert origin['blocks'][0]['spans'] == [dict(text='水',target='水')]
+    assert translations['blocks'][0]['spans'] == [
+        dict(text='Arabic: '), dict(text='مُسَاعَدَة',target='مُسَاعَدَة'), dict(text=' (Hijazi-Arabic, feminine)')]
+    assert repeated['title'] == 'noun' and repeated['blocks'][0]['number'] == '1'
+    assert redirect['blocks'][0]['spans'][-1]['target'] == 'help'
+    lib.dict_close(handle)

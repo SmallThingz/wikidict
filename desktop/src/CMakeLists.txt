@@ -10,7 +10,7 @@ find_program(RUSTC rustc REQUIRED)
 set(article "${CMAKE_CURRENT_BINARY_DIR}/libarticle.a")
 add_custom_command(OUTPUT "${article}" COMMAND "${RUSTC}" --edition 2021 --crate-type staticlib
     -C panic=abort -O "${WIKIDICT_CORE}/renderer/article.rs" -o "${article}"
-    DEPENDS "${WIKIDICT_CORE}/renderer/article.rs" "${WIKIDICT_CORE}/renderer/learning.rs" VERBATIM)
+    DEPENDS "${WIKIDICT_CORE}/renderer/article.rs" "${WIKIDICT_CORE}/renderer/learning.rs" "${WIKIDICT_CORE}/renderer/sections.rs" VERBATIM)
 add_custom_target(article_backend DEPENDS "${article}")
 add_library(dictffi STATIC "${WIKIDICT_CORE}/renderer/src/ffi/reader.cpp")
 add_dependencies(dictffi article_backend)

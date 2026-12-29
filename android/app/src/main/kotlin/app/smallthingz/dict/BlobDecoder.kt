@@ -21,6 +21,7 @@ object BlobDecoder {
     init { System.loadLibrary("wdarticle") }
     @JvmStatic private external fun renderNative(bytes: ByteArray): ByteArray?
     @JvmStatic external fun mergeNative(bytes: ByteArray): ByteArray?
+    @JvmStatic external fun assembleNative(folder: String): Boolean
 
     fun validate(bytes: ByteArray) {
         require(renderNative(bytes) != null) { "Invalid WikiBlob entry" }

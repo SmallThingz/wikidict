@@ -1,6 +1,6 @@
 rootProject.name = 'DictAndroid'
 
-def revision = '83adc507a6d9e0126290038650eee21829a6ff7b'
+def revision = '37b4820772814c577bb62c4237fb90d6c1570f22'
 def ui = file(providers.gradleProperty('kotlinUiDir').orElse('../../ui').get())
 if (!new File(ui, 'build.gradle').isFile() || !new File(ui, '.git').exists()) {
     throw new GradleException("Set -PkotlinUiDir to a SmallThingz/ui checkout at ${revision}")
