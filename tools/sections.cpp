@@ -22,7 +22,7 @@ string hexOf(View bytes){
     }
     return out;
 }
-string word(uint32_t n){return string((char*)&n,4);}
+string word(uint32_t n){return {char(n),char(n>>8),char(n>>16),char(n>>24)};}
 View field(View &v){
     auto n=v.find('\0');check(n!=View::npos);
     auto s=v.substr(0,n+1);v.remove_prefix(n+1);return s;

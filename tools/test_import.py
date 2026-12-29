@@ -65,6 +65,50 @@ with TemporaryDirectory() as folder:
     assert sections[0]['blocks'][0]['spans'][-1]['target']=='aid'
     assert sections[1]['blocks'][0]['spans'][-1]['target']=='helper'
     lib.dict_close(handle)
+    # Share the same compressed test entry across the release packer and native clients.
+    from hashlib import sha256
+    from struct import iter_unpack
+    from section_catalog import catalog
+    stage = Path(folder, 'stage')
+    stage.mkdir()
+    (stage/'test.wdb').write_bytes(packed)
+    listing = stage/'list'
+    listing.write_text(f'WikiDict/2\ntest.wdb\t0\t{len(packed)}\t{len(packed)}\t{sha256(packed).hexdigest()}\tEnglish\n')
+    run([Path('build/sections').resolve(), 'test.wdb', 'list'], cwd=stage, check=True)
+    assert catalog(listing, stage).startswith('WikiDict/3\n')
+    archive = stage/'test.sections'
+    data = archive.read_bytes()
+    pos = 504
+    for tag, (size, digest) in zip([0, *range(3,16)], iter_unpack('<I32s', data[:504])):
+        if size:
+            (stage/str(tag)).write_bytes(data[pos:pos+size])
+            pos += size
+    assemble = c.CDLL('./build/test-sections.so').wd_assemble
+    assemble.restype = c.c_bool
+    out = stage/'out.wikblb'
+    assert assemble(bytes(stage)) and out.read_bytes() == packed
+    out.unlink()
+    for tag in range(3,16):
+        (stage/str(tag)).unlink(missing_ok=True)
+    assert assemble(bytes(stage))
+    path.write_bytes(out.read_bytes())
+    assert not lib.dict_open(root,len(root),c.byref(handle))
+    assert not lib.dict_select(handle,b'',0,b'library',7)
+    entry = result(lib.dict_lookup_json(handle,b'help',4,c.byref(buf)))['entries'][0]
+    assert [s['title'] for s in entry['sections']] == ['noun']
+    assert len(entry['sections'][0]['blocks']) == 1
+    lib.dict_close(handle)
+    out.unlink()
+    core = stage/'0'
+    core.write_bytes(core.read_bytes()[:-1])
+    assert not assemble(bytes(stage)) and not out.exists()
+    archive.write_bytes(data[:-1])
+    try:
+        catalog(listing, stage)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('Accepted truncated release')
 
     # Multiple senses, examples and repeated parts of speech must stay in order.
     target = Path(folder, "edge")
