@@ -1,5 +1,6 @@
 find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Concurrent Network Svg)
 find_package(nlohmann_json 3.11 REQUIRED)
+find_package(ZLIB REQUIRED)
 qt_standard_project_setup()
 
 set(SMALLTHINGZ_UI "${WIKIDICT_CORE}/../ui" CACHE PATH "SmallThingz/ui checkout")
@@ -16,7 +17,7 @@ target_include_directories(wikidict-gui PRIVATE "${host}" "${CMAKE_CURRENT_SOURC
 qt_add_resources(wikidict-gui launcher PREFIX "/" BASE "${host}" FILES "${host}/wikidict.svg")
 target_compile_features(wikidict-gui PRIVATE cxx_std_20)
 target_compile_options(wikidict-gui PRIVATE -Wall -Wextra -Wpedantic)
-target_link_libraries(wikidict-gui PRIVATE SmallThingz::Widgets Qt6::Concurrent Qt6::Network Qt6::Svg dictffi)
+target_link_libraries(wikidict-gui PRIVATE SmallThingz::Widgets Qt6::Concurrent Qt6::Network Qt6::Svg ZLIB::ZLIB dictffi)
 install(TARGETS wikidict-gui RUNTIME DESTINATION bin)
 install(FILES ../org.smallthingz.wikidict.desktop DESTINATION share/applications)
 install(FILES "${host}/wikidict.svg" DESTINATION share/icons/hicolor/scalable/apps RENAME org.smallthingz.wikidict.svg)

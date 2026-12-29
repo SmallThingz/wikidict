@@ -1,3 +1,5 @@
+#include <zlib.h>
+#include <QScopeGuard>
 #include "LibraryStore.hpp"
 #include "DictApi.hpp"
 #include "LibraryStoreRecovery_p.hpp"
@@ -441,16 +443,56 @@ bool isHttpsUrl(const QUrl &url) {
     return url.isValid() && url.scheme() == QStringLiteral("https") && !url.host().isEmpty()
         && url.userInfo().isEmpty() && !url.hasFragment();
 }
+void unpackMember(const QString &path, QFile &output, qint64 size, const std::atomic_bool &cancelled) {
+    QFile input(path);
+    z_stream z{};
+    if (!input.open(QIODevice::ReadOnly) || inflateInit2(&z, -MAX_WBITS) != Z_OK)
+        fail(QStringLiteral("Cannot open dictionary download"));
+    const auto cleanup = qScopeGuard([&] { inflateEnd(&z); });
+    unsigned char in[65536], out[65536];
+    int status = Z_OK;
+    while (status == Z_OK) {
+        if (cancelled.load()) fail(QStringLiteral("Cancelled"));
+        if (!z.avail_in) {
+            auto n = input.read(reinterpret_cast<char *>(in), sizeof(in));
+            if (n < 0) fail(input.errorString());
+            z.next_in = in;
+            z.avail_in = n;
+        }
+        z.next_out = out;
+        z.avail_out = sizeof(out);
+        status = inflate(&z, Z_NO_FLUSH);
+        const qint64 count = sizeof(out) - z.avail_out;
+        if (qint64(z.total_out) > size || output.write(reinterpret_cast<char *>(out), count) != count)
+            fail(QStringLiteral("Invalid size or insufficient space"));
+    }
+    if (status != Z_STREAM_END || qint64(z.total_out) != size || qint64(z.total_in) != input.size() || !output.flush())
+        fail(QStringLiteral("Incomplete dictionary"));
+}
 QList<CatalogItem> parseCatalog(const QByteArray &data) {
-    if (data.size() > 2 * 1024 * 1024 || !data.isValidUtf8())
+    if (data.size() > 8 * 1024 * 1024 || !data.isValidUtf8())
         fail(QStringLiteral("The catalogue is too large or is not valid UTF-8."));
     QList<CatalogItem> result;
     QSet<QUrl> seen;
     const auto lines = QString::fromUtf8(data).split(QLatin1Char('\n'));
+    const bool release = data.startsWith("WikiDict/1\n");
+    static const QRegularExpression archive(QStringLiteral("^[a-z_]+wiktionary-[0-9]{8}[.]zip$"));
+    static const QRegularExpression checksum(QStringLiteral("^[a-f0-9]{64}$"));
     for (const auto &raw : lines) {
         const QString line = raw.trimmed();
+        if (release && line == "WikiDict/1") continue;
         if (line.isEmpty() || line.startsWith(QLatin1Char('#'))) continue;
         const auto fields = line.split(QLatin1Char('\t'));
+        if (release) {
+            if (fields.size() != 6 || !archive.match(fields[0]).hasMatch() || !checksum.match(fields[4]).hasMatch()
+                    || fields[1].toInt() <= 0 || fields[2].toInt() <= 0 || fields[3].toInt() <= 0 || result.size() >= 50000)
+                fail(QStringLiteral("Invalid release catalogue"));
+            QUrl url(Release + fields[0]);
+            url.setQuery("member=" + fields[1]);
+            result.append(CatalogItem{url, fields[5], fields[3].toLongLong(), fields[4].toLatin1(),
+                                      fields[1].toLongLong(), fields[2].toLongLong()});
+            continue;
+        }
         if (fields.size() > 4) fail(QStringLiteral("The catalogue contains an invalid row."));
         CatalogItem item;
         item.url = QUrl(fields[0], QUrl::StrictMode);

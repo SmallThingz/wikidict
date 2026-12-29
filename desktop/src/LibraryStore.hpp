@@ -12,6 +12,7 @@
 #include <stdexcept>
 
 class QTemporaryDir;
+class QFile;
 
 namespace LibraryStorage {
 // A failed rollback left the installed root different from its prior state.
@@ -30,12 +31,18 @@ struct Dictionary {
     qint64 words = -1;
     QByteArray sha256;
 };
+inline const QString Release = QStringLiteral("https://github.com/SmallThingz/wikidict/releases/download/wiktionaries-kaikki-20261030/");
+inline const QString DefaultCatalog = Release + QStringLiteral("dictionaries.list");
 struct CatalogItem {
     QUrl url;
     QString label;
     qint64 bytes = -1;
     QByteArray sha256;
+    qint64 offset = 0;
+    qint64 packed = 0;
+    qint64 transferSize() const { return packed ? packed : bytes; }
 };
+void unpackMember(const QString &path, QFile &output, qint64 size, const std::atomic_bool &cancelled);
 struct PreparedImport {
     std::unique_ptr<QTemporaryDir> directory;
     Dictionary dictionary;
