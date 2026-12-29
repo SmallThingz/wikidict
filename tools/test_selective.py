@@ -19,8 +19,8 @@ with ZipFile(archive,'w',ZIP_DEFLATED) as z:
 with ZipFile(archive) as z, TemporaryDirectory() as tmp:
     prefix, = languages(z)
     markers = dict(zip(ALL, [b'usage',b'origin',b'sound',b'form',b'syn',b'opposite']))
-    for n in range(len(ALL)+1):
-        for selected in combinations(ALL,n):
+    for n in range(len(markers)+1):
+        for selected in combinations(markers,n):
             path = Path(tmp)/'out.wikblb'
             extract(z,prefix,selected,path)
             result = path.read_bytes()
@@ -28,5 +28,5 @@ with ZipFile(archive) as z, TemporaryDirectory() as tmp:
             assert b'house' in result
             for field,text in markers.items():
                 assert (text in result) == (field in selected)
-            if n==len(ALL):
+            if n==len(markers):
                 assert result == blob

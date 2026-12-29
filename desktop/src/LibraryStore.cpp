@@ -708,7 +708,7 @@ std::shared_ptr<PreparedImport> prepareImport(const QString &root, const QString
         auto qualified = prepared->dictionary;
         qualified.definitionLanguage = edition;
         qualified.heading += QStringLiteral(" → ") + edition;
-        if (containsDictionary(root, prepared->dictionary) || containsDictionary(root, qualified)) {
+        if (edition != "en" || containsDictionary(root, prepared->dictionary) || containsDictionary(root, qualified)) {
             auto local = qualified;
             local.definitionLanguage.clear();
             if (containsDictionary(root, local)) fail(QStringLiteral("A local dictionary already uses this edition label."));

@@ -13,7 +13,8 @@ from urllib.parse import quote, unquote
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
-FIELDS = {3:'examples', 4:'etymology', 5:'pronunciation', 6:'headwords', 7:'synonyms', 8:'antonyms'}
+FIELDS = {3:'examples', 4:'etymology', 5:'pronunciation', 6:'headwords', 7:'synonyms', 8:'antonyms',
+          9:'usage', 10:'related', 11:'derived', 12:'translations', 13:'forms', 14:'references', 15:'links'}
 ALL = tuple(FIELDS.values())
 ROOT = 'https://github.com/SmallThingz/wikidict/releases/download/wiktionaries-kaikki-20261030/'
 
@@ -58,9 +59,11 @@ def transform(data, streams, split=False):
             q = field(data, p)
             row.extend(data[p:q])
             p = q
+            parent = None
             while data[p]:
                 tag = data[p]
                 p += 1
+                if tag != 15: parent = tag
                 if tag in (1, 2):
                     q = field(data, p)
                     row.extend(data[p-1:q])
@@ -76,8 +79,9 @@ def transform(data, streams, split=False):
                     s = streams[tag]
                     a = cursors[tag]
                     b = field(s, a)
-                    row.append(tag)
-                    row.extend(s[a:b])
+                    if tag != 15 or parent in (1,2) or parent in streams:
+                        row.append(tag)
+                        row.extend(s[a:b])
                     cursors[tag] = b
             row.append(0)
             p += 1

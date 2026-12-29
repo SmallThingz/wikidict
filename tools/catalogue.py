@@ -1,30 +1,43 @@
-"""Index the pinned release's compressed WikiBlob ranges for both readers."""
+"""Create the release catalogue from concatenated WIKBLB09 members."""
 from hashlib import sha256
+from mmap import mmap, ACCESS_READ
 from pathlib import Path
+from struct import unpack_from
 from sys import argv
-from struct import unpack
-from zipfile import ZipFile, ZIP_DEFLATED
+
+def members(file):
+    with file.open("rb") as f, mmap(f.fileno(), 0, access=ACCESS_READ) as data:
+        pos = 0
+        while pos < len(data):
+            if data[pos:pos+9] != b"WIKBLB09\x01":
+                raise ValueError(f"Invalid member at {file}:{pos}")
+            code_end = data.find(b"\0", pos+9)
+            heading_end = data.find(b"\0", code_end+1)
+            if code_end <= pos+9 or heading_end <= code_end+1:
+                raise ValueError("Missing language or heading")
+            code = data[pos+9:code_end].decode()
+            heading = data[code_end+1:heading_end].decode()
+            count, blocks = unpack_from("<II", data, heading_end+1)
+            size, = unpack_from("<I", data, heading_end+9+12*count+4*blocks)
+            if not 0 < blocks <= count or not 0 < size <= len(data)-pos:
+                raise ValueError("Invalid index")
+            digest = sha256(memoryview(data)[pos:pos+size]).hexdigest()
+            yield pos,size,digest,count,code,heading
+            pos += size
 
 def index(folder):
     rows = []
-    archives = {}
-    for row in (folder / 'languages.tsv').read_text().splitlines()[1:]:
-        edition, code, name, member, titles, *_ = row.split('\t')
-        if edition not in archives:
-            archives[edition] = ZipFile(next(folder.glob(edition+'wiktionary-*.zip')))
-        archive = archives[edition]
-        info = archive.getinfo(member)
-        assert info.compress_type == ZIP_DEFLATED and not info.extra
-        archive.fp.seek(info.header_offset + 26)
-        offset = info.header_offset + 30 + sum(unpack("<HH", archive.fp.read(4)))
-        digest = sha256()
-        with archive.open(info) as stream:
-            while chunk := stream.read(1<<20):
-                digest.update(chunk)
-        rows.append((-int(titles), f'{Path(archive.filename).name}\t{offset}\t{info.compress_size}\t{info.file_size}\t{digest.hexdigest()}\t{name} ({code} → {edition})'))
-    print('WikiDict/1')
-    for _, line in sorted(rows):
+    for file in folder.glob("*wiktionary-*.wdb"):
+        edition = file.name.split("wiktionary-")[0]
+        for offset,size,digest,count,code,name in members(file):
+            label = f"{name} ({code} → {edition})"
+            rows.append((count, f"{file.name}\t{offset}\t{size}\t{size}\t{digest}\t{label}"))
+    if not rows:
+        raise ValueError("No edition archives")
+    print("WikiDict/2")
+    for _, line in sorted(rows, reverse=True):
         print(line)
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     index(Path(argv[1]))
+

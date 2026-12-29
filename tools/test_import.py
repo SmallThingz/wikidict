@@ -33,3 +33,35 @@ with TemporaryDirectory() as folder:
     blocks = entry['sections'][0]['blocks']
     assert blocks[0]['spans'][0]['text']=='é' and blocks[1]['kind']=='example'
     lib.dict_close(handle)
+
+    from pack import indexed
+    from catalogue import members
+    from zipfile import ZipFile, ZIP_DEFLATED
+    from selective import ALL, extract, languages, pack
+    rich = dict(word="help",lang_code="en",pos="noun",etymology_text="From helper",
+                etymology_links=[["helper","helper"]],usage_notes=["useful note"],
+                senses=[dict(glosses=["offer aid"],links=[["aid","aid#English"]],examples=[dict(text="help me")])])
+    target = Path(folder, "rich")
+    root = bytes(target)
+    assert not load(json.dumps(rich))
+    path = next((target/"languages").glob("*.wikblb"))
+    raw = path.read_bytes()
+    with ZipFile(Path(folder,"fields.zip"),"w", ZIP_DEFLATED) as archive:
+        pack(archive,raw)
+    with ZipFile(Path(folder,"fields.zip")) as archive:
+        prefix, = languages(archive)
+        extract(archive,prefix,ALL,Path(folder,"full"))
+        assert Path(folder,"full").read_bytes() == raw
+        extract(archive,prefix,["links"],Path(folder,"links"))
+        assert b"helper" not in Path(folder,"links").read_bytes()
+    packed=indexed(raw)
+    path.write_bytes(packed)
+    assert list(members(path))[0][3:] == (1,"en","English")
+    assert not lib.dict_open(root,len(root),c.byref(handle))
+    assert not lib.dict_select(handle,b'',0,b'library',7)
+    entry=result(lib.dict_lookup_json(handle,b'help',4,c.byref(buf)))['entries'][0]
+    sections=entry["sections"]
+    assert [s['title'] for s in sections]==['noun','Etymology','Usage notes']
+    assert sections[0]['blocks'][0]['spans'][-1]['target']=='aid'
+    assert sections[1]['blocks'][0]['spans'][-1]['target']=='helper'
+    lib.dict_close(handle)

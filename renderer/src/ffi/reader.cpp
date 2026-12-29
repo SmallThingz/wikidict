@@ -295,6 +295,7 @@ static dict_status results(dict_handle *h,const char *q,size_t n,bool search,siz
             } else if (key==query) {
                 ++count;
                 entries.push_back(b->lookup(first));
+                if (!b->edition.empty()) entries.back()["edition"]=b->edition;
             }
         }
         size_t skip=offset;
