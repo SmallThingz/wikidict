@@ -71,12 +71,6 @@ void emit(const void *p,size_t n) {
 void literal(const char *s) { emit(s,strlen(s)); }
 void value(uintptr_t obj) { literal(text(obj)); }
 void octet(int32_t x) { unsigned char c=x;emit(&c,1); }
-void decimal(int32_t x) { char s[16];snprintf(s,sizeof s,"%d",x);literal(s); }
-uint32_t mark(void) { return (uint32_t)buf.n; }
-void patch(uint32_t pos,uint32_t x) {
-    if ((size_t)pos+4>buf.n) fail("invalid patch");
-    for (int i=0;i<4;i++) buf.p[pos+i]=x>>(8*i);
-}
 void store_row(uintptr_t key) {
     const char *word=text(key);
     if (!*word) fail("missing headword");

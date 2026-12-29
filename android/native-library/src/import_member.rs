@@ -140,7 +140,7 @@ fn record_length(data: &[u8], pos: &mut usize) -> io::Result<usize> {
 /// Index only after the worker has explicit consent for this grant and exact provider
 /// display name. Recognizes a validated legacy release filename, otherwise a plain local
 /// .wikblb name is unscoped. Refuses malformed release-like names. The scope is a local acquisition label, not an origin signature.
-/// Supports raw WIKBLB08 language members with complete DPR2/3/H records. Keys are at
+/// Supports raw WIKBLB08 language members with KAI1 and published Kaikki DPR2 records. Keys are at
 /// most 4096 original UTF-8 bytes; non-ASCII needs the Android API 31+ system ICU
 /// opt-in. C0/C1 controls and DEL are not admitted. No Unicode normalization.
 /// Per member: 1 MiB raw, 4096 records, 1 MiB of changed UTF-8 search keys.
@@ -196,7 +196,7 @@ pub fn index_selected(input: File, display_name: &str) -> io::Result<IndexedMemb
         let length = record_length(&bytes, &mut pos)?;
         let end = pos + length;
         let payload = &bytes[pos..end];
-        if !matches!(&payload[..4], b"DPR2" | b"DPR3" | b"DPRH") {
+        if !matches!(&payload[..4], b"KAI1" | b"DPR2") {
             return Err(unsupported("unsupported presentation generation"));
         }
         validator.record(header, title, payload)?;

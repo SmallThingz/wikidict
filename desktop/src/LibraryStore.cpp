@@ -266,9 +266,7 @@ Dictionary validate(const QString &path, const std::atomic_bool &cancel, const P
             fail(QStringLiteral("The dictionary contains an invalid or truncated record."));
         const QByteArray payload = file.read(qint64(length));
         if (quint64(payload.size()) != length) fail(QStringLiteral("The dictionary contains an invalid or truncated record."));
-        const QByteArray presentation = result.kind == QStringLiteral("alias")
-            ? validateAlias(payload, title) : payload;
-        validator.requirePresentationCapability(presentation);
+        if (result.kind == QStringLiteral("alias")) validateAlias(payload, title);
         validator.validateRecord(header, title, payload);
         checkCancel(cancel);
         ++result.words;

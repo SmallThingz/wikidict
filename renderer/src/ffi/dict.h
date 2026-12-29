@@ -23,7 +23,7 @@ typedef enum dict_status {
     DICT_INTERNAL_ERROR = 5
 } dict_status;
 
-// ABI 10 calling convention. This reader accepts the Kaikki DPR2 subset.
+// ABI 10 calling convention. This reader accepts KAI1 and the published Kaikki DPR2 subset.
 #define DICT_ABI_VERSION 10u
 
 uint32_t dict_abi_version(void);

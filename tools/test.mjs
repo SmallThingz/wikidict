@@ -24,6 +24,8 @@ try {
     const {rows, metadata} = await buildIndex({size:bytes.length, read:(p,n)=>bytes.subarray(p,p+n)});
     assert.deepEqual(rows.map(r=>r.title), ['a','é']);
     const {title,offset,length} = rows[1];
+    assert.equal(bytes.subarray(offset,offset+4).toString(), "KAI1");
+    assert.throws(() => decode(bytes.subarray(offset,offset+length-1), {...metadata,title}));
     const {sections} = decode(bytes.subarray(offset,offset+length), {...metadata,title});
     assert.deepEqual(sections.map(s=>s.title), ['0','2']);
     assert.equal(sections[0].blocks[0].spans[0].text, title);

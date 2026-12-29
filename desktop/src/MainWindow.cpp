@@ -5643,7 +5643,6 @@ bool MainWindow::refreshReading() {
     };
     document->setLayoutEnabled(false);
     CompiledContent::require(unchangedInitial());
-    DictApi::requireJsonPresentationCapability(currentEntry_);
     CompiledInlineAction::validateEntry(currentEntry_);
     ReferenceRendering::begin(document, readingComposition_);
     CompiledContent::require(unchangedInitial());

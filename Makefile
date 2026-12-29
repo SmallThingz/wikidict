@@ -17,3 +17,4 @@ build/libdictffi.so: renderer/src/ffi/reader.cpp renderer/src/ffi/dict.h
 
 test: all
 	node tools/test.mjs
+	python3 tools/test_selective.py

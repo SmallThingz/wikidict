@@ -1,6 +1,7 @@
 #include "dict.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <bit>
 #include <filesystem>
 #include <fcntl.h>
 #include <memory>
@@ -33,6 +34,13 @@ struct Cursor {
         return n;
     }
     View field() { return take(word()); }
+    View terminated() {
+        auto n=bytes.find('\0');
+        require(n<=32*MiB);
+        auto v=take(n);
+        take(1);
+        return v;
+    }
     View name() {
         size_t n = bytes.find('\0');
         require(n && n<=MiB);
@@ -46,7 +54,7 @@ struct Cursor {
             unsigned b=byte();
             n |= (b&127)<<shift;
             if (b<128) {
-                require(n>=32 && n<=64*MiB);
+                require(n>=7 && n<=64*MiB && (shift==0 || b));
                 return take(n);
             }
         }
@@ -61,25 +69,47 @@ static Header header(Cursor &c) {
     return {c.name(),c.name()};
 }
 
-// Read the single-text-span DPR2 subset emitted by tools/kaikki.blood.
+// Published DPR2 records carry explicit layout. KAI1 infers it from each tag.
 static Json entry(Header h, View title, Cursor c) {
-    require(c.take(4)=="DPR2");
-    c.zeros(4);
+    auto magic=c.take(4);
+    bool compact=magic=="KAI1";
+    require(compact || magic=="DPR2");
+    if (!compact) c.zeros(4);
+    unsigned count=compact ? 0 : c.word();
     Json sections=Json::array(), indices=Json::array();
-    unsigned count=c.word();
-    require(count>0);
-    for (unsigned i=0; i<count; ++i) {
-        require(c.byte()==3);
-        auto heading=c.field();
+    unsigned budget=1000000;
+    for (unsigned i=0; compact ? !c.bytes.empty() : i<count; ++i) {
+        require(budget--);
+        if (!compact) require(c.byte()==3);
+        auto heading=compact ? c.terminated() : c.field();
+        require(!heading.empty());
         Json blocks=Json::array();
-        for (unsigned n=c.word(); n; --n) {
-            unsigned kind=c.byte(), depth=c.byte(), level=c.byte();
-            require((kind==0 || kind==2 || kind==3) && c.word()==1);
-            c.zeros(3);
-            auto text=c.field();
-            c.zeros(21);
-            auto path=c.field(), number=c.field();
-            c.zeros(1);
+        unsigned senses=0, remaining=compact ? 0 : c.word();
+        while (compact || remaining) {
+            unsigned kind=c.byte(), depth=0, level=0;
+            View text,path,number;
+            std::string ordinal;
+            if (compact) {
+                if (!kind) break;
+                require(kind<=8);
+                if (kind>3) kind=1;
+                depth=kind-1;
+                if (kind==2) { path="#"; ordinal=std::to_string(++senses); number=ordinal; }
+                if (kind==3) path="#:";
+                text=c.terminated();
+            } else {
+                --remaining;
+                depth=c.byte();
+                level=c.byte();
+                require((kind==0 || kind==2 || kind==3) && c.word()==1);
+                c.zeros(3);
+                text=c.field();
+                c.zeros(21);
+                path=c.field();
+                number=c.field();
+                c.zeros(1);
+            }
+            require(budget--);
             Json span={{"kind","text"},{"role","normal"},{"text",text},{"target",""},{"trail",""},
                 {"language",""},{"classes",""},{"direction",""},{"explanation",""},{"foreground",nullptr},
                 {"bold",false},{"italic",false},{"code",false},{"small",false},{"superscript",false},
@@ -90,7 +120,8 @@ static Json entry(Header h, View title, Cursor c) {
         indices.push_back(i);
         sections.push_back({{"level",3},{"title",heading},{"anchor",""},{"anchor_fallback",""},{"blocks",std::move(blocks)}});
     }
-    c.zeros(20);
+    require(!sections.empty());
+    if (!compact) c.zeros(20);
     require(c.bytes.empty());
     return {{"title",title},{"kind","language"},{"language_code",h.code},{"language",h.language},
         {"sections",std::move(sections)},{"display_title",Json::array()},{"preamble_spans",Json::array()},
@@ -98,7 +129,16 @@ static Json entry(Header h, View title, Cursor c) {
         {"organization",{{"lexemes",Json::array()},{"other_sections",std::move(indices)}}}};
 }
 
-struct Row { View title, payload; };
+// A canonical base-128 length follows the title terminator.
+struct Row {
+    const char *start;
+    uint32_t keySize, dataSize;
+    View title() const { return {start,keySize}; }
+    View payload() const {
+        unsigned prefix=(std::bit_width(dataSize)+6)/7;
+        return {start+keySize+1+prefix,dataSize};
+    }
+};
 struct Blob {
     void *data;
     size_t size;
@@ -124,8 +164,8 @@ struct Blob {
         Cursor c=read();
         while (!c.bytes.empty()) {
             View title=c.name();
-            require(rows.empty() || rows.back().title<title);
-            rows.push_back({title,c.record()});
+            require(rows.empty() || rows.back().title()<title);
+            rows.push_back({title.data(),uint32_t(title.size()),uint32_t(c.record().size())});
         }
         require(!rows.empty());
     }
@@ -216,16 +256,16 @@ static dict_status results(dict_handle *h,const char *q,size_t n,bool search,siz
         require(h->selected && q && (search || n));
         auto &b=*h->selected;
         View query(q,n);
-        auto first=std::lower_bound(b.rows.begin(),b.rows.end(),query,[](Row r,View v){return r.title<v;});
+        auto first=std::lower_bound(b.rows.begin(),b.rows.end(),query,[](Row r,View v){return r.title()<v;});
         size_t count=0;
         Json matches=Json::array(), entries=Json::array();
         if (search) {
-            auto end=std::partition_point(first,b.rows.end(),[&](Row r){return r.title.starts_with(query);});
+            auto end=std::partition_point(first,b.rows.end(),[&](Row r){return r.title().starts_with(query);});
             count=end-first;
-            for (size_t i=offset; i<count && i-offset<limit; ++i) matches.push_back({{"title",first[i].title}});
-        } else if (first!=b.rows.end() && first->title==query) {
+            for (size_t i=offset; i<count && i-offset<limit; ++i) matches.push_back({{"title",first[i].title()}});
+        } else if (first!=b.rows.end() && first->title()==query) {
             count=1;
-            entries.push_back(entry(b.meta,query,{first->payload}));
+            entries.push_back(entry(b.meta,query,{first->payload()}));
         }
         output(out,{{"schema","dict.results.v1"},{"operation",search?"search":"lookup"},
             {"match_mode",search?"exact-utf8-prefix":"exact-utf8"},{"query",query},{"kind","language"},
@@ -245,7 +285,7 @@ dict_status dict_random_json(dict_handle *h,dict_buffer *out) {
         require(h->selected!=nullptr);
         auto &rows=h->selected->rows;
         std::random_device rng;
-        View title=rows[std::uniform_int_distribution<size_t>(0,rows.size()-1)(rng)].title;
+        View title=rows[std::uniform_int_distribution<size_t>(0,rows.size()-1)(rng)].title();
         return dict_lookup_json(h,title.data(),title.size(),out);
     });
 }

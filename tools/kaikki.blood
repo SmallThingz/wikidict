@@ -1,4 +1,6 @@
-// Kaikki JSONL to WIKBLB08 with DPR2 text presentations.
+// Kaikki JSONL to WIKBLB08 with KAI1 text records.
+// Section: heading NUL, (tag text NUL)*, 0. Tags: 1 paragraph, 2 definition, 3 example,
+// 4 etymology, 5 IPA, 6 headword, 7 synonym, 8 antonym.
 // The host owns the input line, growable byte buffer and stable title sort.
 bridge "C" Host {
     fn next_json() -> u64;
@@ -9,9 +11,6 @@ bridge "C" Host {
     fn octet(x: i32);
     fn literal(s: *const u8);
     fn value(obj: u64);
-    fn decimal(x: i32);
-    fn mark() -> u32;
-    fn patch(pos: u32, x: u32);
     fn store_row(key: u64);
     fn sort_rows() -> i32;
     fn same_key(i: i32, j: i32) -> i32;
@@ -34,25 +33,6 @@ fn put_str(s: &str) {
     Host.literal(@unsafe { s as *const u8 });
 }
 
-fn word32(n: u32) {
-    let pos = Host.mark();
-    Host.octet(0);
-    Host.octet(0);
-    Host.octet(0);
-    Host.octet(0);
-    Host.patch(pos, n);
-}
-
-fn begin_field() -> u32 {
-    let pos = Host.mark();
-    word32(0);
-    pos
-}
-
-fn end_field(pos: u32) {
-    Host.patch(pos, Host.mark() - pos - 4);
-}
-
 fn join_text(arr: u64, sep: &str) {
     let mut i: i32 = 0;
     while i < Host.items(arr) {
@@ -62,47 +42,16 @@ fn join_text(arr: u64, sep: &str) {
     }
 }
 
-fn start_block(kind: i32) -> u32 {
-    Host.octet(kind);
-    if kind == 2 { Host.octet(1); }
-    else if kind == 3 { Host.octet(2); }
-    else { Host.octet(0); }
-    Host.octet(0);
-    word32(1);
-    // One plain text span, normal role, no formatting flags.
-    Host.octet(0);
-    Host.octet(0);
-    Host.octet(0);
-    begin_field()
-}
-
-fn end_block(pos: u32, kind: i32, number: i32) {
-    end_field(pos);
-    // Target, trail, language, classes, direction, feature.
-    let mut i: i32 = 0;
-    while i < 5 { word32(0); i += 1; }
-    Host.octet(0);
-    let path = begin_field();
-    if kind == 2 { put_str("#"); }
-    if kind == 3 { put_str("#:"); }
-    end_field(path);
-    let num = begin_field();
-    if number > 0 { Host.decimal(number); }
-    end_field(num);
-    Host.octet(0);
-}
-
-fn paragraph(text: u64) -> u32 {
-    if empty(text) { return 0; }
-    let pos = start_block(0);
+fn paragraph(tag: i32, text: u64) {
+    if empty(text) { return; }
+    Host.octet(tag);
     Host.value(text);
-    end_block(pos, 0, 0);
-    1
+    Host.octet(0);
 }
 
-fn related(arr: u64, label: &str) -> u32 {
-    if Host.items(arr) == 0 { return 0; }
-    let pos = start_block(0);
+fn related(tag: i32, arr: u64, label: &str) {
+    if Host.items(arr) == 0 { return; }
+    Host.octet(tag);
     put_str(label);
     let mut i: i32 = 0;
     while i < Host.items(arr) {
@@ -110,91 +59,82 @@ fn related(arr: u64, label: &str) -> u32 {
         Host.value(get(Host.item(arr, i), "word"));
         i += 1;
     }
-    end_block(pos, 0, 0);
-    1
+    Host.octet(0);
 }
 
-fn sense(obj: u64, number: i32) -> u32 {
+fn sense(obj: u64) {
     let mut gloss = get(obj, "glosses");
     if Host.items(gloss) == 0 { gloss = get(obj, "raw_glosses"); }
     let tags = get(obj, "tags");
-    let pos = start_block(2);
+    Host.octet(2);
     if Host.items(tags) > 0 {
         put_str("(");
         join_text(tags, ", ");
         put_str(") ");
     }
     join_text(gloss, " › ");
-    end_block(pos, 2, number);
+    Host.octet(0);
     let examples = get(obj, "examples");
-    let mut count: u32 = 1;
     let mut i: i32 = 0;
     while i < Host.items(examples) {
         let ex = Host.item(examples, i);
         let text = get(ex, "text");
         let translation = get(ex, "english");
         if !empty(text) {
-            let start = start_block(3);
+            Host.octet(3);
             Host.value(text);
             if !empty(translation) { put_str(" / "); Host.value(translation); }
-            end_block(start, 3, 0);
-            count += 1;
+            Host.octet(0);
         }
         i += 1;
     }
-    count += related(get(obj, "synonyms"), "Synonyms: ");
-    count += related(get(obj, "antonyms"), "Antonyms: ");
-    count
+    related(7, get(obj, "synonyms"), "Synonyms: ");
+    related(8, get(obj, "antonyms"), "Antonyms: ");
 }
 
 fn section(obj: u64) {
     let mut word = get(obj, "word");
     if empty(word) { word = get(obj, "title"); }
-    Host.octet(3);
-    let heading = begin_field();
     let pos = get(obj, "pos");
     if empty(pos) { put_str("Entry"); } else { Host.value(pos); }
-    end_field(heading);
-    let blocks = begin_field();
-    let mut count = paragraph(get(obj, "etymology_text"));
+    Host.octet(0);
+    paragraph(4, get(obj, "etymology_text"));
     let sounds = get(obj, "sounds");
     let mut i: i32 = 0;
     while i < Host.items(sounds) {
         let sound = Host.item(sounds, i);
         let ipa = get(sound, "ipa");
         if !empty(ipa) {
-            let start = start_block(0);
+            Host.octet(5);
             let tags = get(sound, "tags");
             if Host.items(tags) > 0 { join_text(tags, ", "); put_str(" "); }
             Host.value(ipa);
-            end_block(start, 0, 0);
-            count += 1;
+            Host.octet(0);
         }
         i += 1;
     }
     let heads = get(obj, "head_templates");
     i = 0;
     while i < Host.items(heads) {
-        count += paragraph(get(Host.item(heads, i), "expansion"));
+        paragraph(6, get(Host.item(heads, i), "expansion"));
         i += 1;
     }
     let senses = get(obj, "senses");
     i = 0;
     while i < Host.items(senses) {
-        count += sense(Host.item(senses, i), i + 1);
+        sense(Host.item(senses, i));
         i += 1;
     }
-    count += related(get(obj, "synonyms"), "Synonyms: ");
-    count += related(get(obj, "antonyms"), "Antonyms: ");
+    related(7, get(obj, "synonyms"), "Synonyms: ");
+    related(8, get(obj, "antonyms"), "Antonyms: ");
     let redirect = get(obj, "redirect");
     if !empty(redirect) {
-        let start = start_block(0);
+        Host.octet(1);
         put_str("See ");
         Host.value(redirect);
-        end_block(start, 0, 0);
-        count += 1;
+        Host.octet(0);
     }
-    Host.patch(blocks, count);
+    Host.octet(0);
     Host.store_row(word);
 }
 
@@ -222,7 +162,7 @@ fn main() -> i32 {
     let mut titles: i32 = 0;
     while i < n {
         let mut j = i + 1;
-        let mut length: u32 = 32 + Host.row_length(i);
+        let mut length: u32 = 4 + Host.row_length(i);
         while j < n && Host.same_key(i, j) != 0 {
             length += Host.row_length(j);
             j += 1;
@@ -234,13 +174,8 @@ fn main() -> i32 {
             length = length / 128;
         }
         Host.octet(length as i32);
-        put_str("DPR2");
-        word32(0);
-        word32((j - i) as u32);
+        put_str("KAI1");
         while i < j { Host.emit_row(i); i += 1; }
-        // Preamble, lexemes, other sections, references and media.
-        let mut k: i32 = 0;
-        while k < 5 { word32(0); k += 1; }
         Host.flush_bytes();
         titles += 1;
     }

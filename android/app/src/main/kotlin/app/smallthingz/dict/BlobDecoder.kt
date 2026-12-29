@@ -13,6 +13,10 @@ object BlobDecoder {
         decode(bytes, title, kind, language, code, edition = "")
 
     fun decode(bytes: ByteArray, title: String, kind: String, language: String?, code: String, edition: String): Entry {
+        if (bytes.size >= 4 && bytes[0].toInt() == 75 && bytes[1].toInt() == 65 &&
+            bytes[2].toInt() == 73 && bytes[3].toInt() == 49) {
+            return Entry(title, emptyList(), kind, language, code, compactSections(bytes), emptyList(), edition = edition)
+        }
         val r = Reader(bytes)
         require(r.byte() == 68 && r.byte() == 80 && r.byte() == 82) { "Unsupported presentation format" }
         var magicVersion = r.byte()
@@ -270,6 +274,39 @@ object BlobDecoder {
         }
         return entry
     }
+    private fun compactSections(bytes: ByteArray): List<Section> {
+        var p = 4
+        var budget = 1_000_000
+        fun field(): String {
+            val start = p
+            while (p < bytes.size && bytes[p].toInt() != 0) p++
+            require(p < bytes.size && p - start <= 32 * 1024 * 1024)
+            return bytes.decodeToString(start, p++, throwOnInvalidSequence = true)
+        }
+        val sections = mutableListOf<Section>()
+        while (p < bytes.size) {
+            val heading = field()
+            require(heading.isNotEmpty() && budget-- > 0)
+            val blocks = mutableListOf<Block>()
+            var sense = 0
+            while (true) {
+                require(p < bytes.size)
+                val tag = bytes[p++].toInt()
+                if (tag == 0) break
+                require(tag in 1..8 && budget-- > 0)
+                val spans = listOf(Span("text", field()))
+                blocks.add(when (tag) {
+                    2 -> Block("definition", 1, spans, "#", (++sense).toString())
+                    3 -> Block("example", 2, spans, "#:")
+                    else -> Block("paragraph", 0, spans)
+                })
+            }
+            sections.add(Section(3, heading, blocks))
+        }
+        require(sections.isNotEmpty())
+        return sections
+    }
+
     private class Reader(bytes: ByteArray) {
         val buffer: ByteBuffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         private val utf8 = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)

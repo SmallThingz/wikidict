@@ -82,7 +82,41 @@ function checkCellPaintHeader(bytes) {
   require(bytes.length >= 9 && bytes[4] === 1, 'Invalid cell paint envelope');
 }
 
+// Map compact blocks to the same plain presentation used by published DPR2 files.
+function compactEntry(bytes,metadata) {
+  let p=4, budget=1000000;
+  function field() {
+    const end=bytes.indexOf(0,p);
+    require(end>=p && end-p<=32*1024*1024);
+    const value=utf8.decode(bytes.subarray(p,end));
+    p=end+1;
+    return value;
+  }
+  const sections=[];
+  while (p<bytes.length) {
+    const title=field(), body=[];
+    require(title && --budget>=0);
+    let number=0;
+    while (bytes[p]!==0) {
+      const tag=bytes[p++];
+      require(tag>=1 && tag<=8 && --budget>=0);
+      const type=tag===2||tag===3?tag:0;
+      const span={kind:'text',role:'normal',text:field(),target:'',trail:'',language:'',classes:'',direction:'',
+        explanation:'',foreground:null,background:null,bold:false,italic:false,code:false,small:false,
+        superscript:false,subscript:false,strike:false,underline:false};
+      body.push({kind:blocks[type],depth:type?type-1:0,level:0,spans:[span],anchor:'',anchor_fallback:'',
+        path:type===2?'#':type===3?'#:':'',number:type===2?String(++number):''});
+    }
+    p++;
+    sections.push({level:3,title,anchor:'',anchor_fallback:'',blocks:body});
+  }
+  require(sections.length);
+  return {...metadata,presentation_version:'DPR2',display_title:[],sections,preamble_spans:[],
+    organization:{lexemes:[],other_sections:[]},references:[],media:[]};
+}
+
 export function decode(bytes, metadata) {
+  if (bytes[0]===75 && bytes[1]===65 && bytes[2]===73 && bytes[3]===49) return compactEntry(bytes,metadata);
   const inputBoxEnvelope = bytes[3] === 0x65 && bytes[0] === 0x44 && bytes[1] === 0x50 && bytes[2] === 0x52;
   let sawCreateControl = false;
   if (inputBoxEnvelope) {
@@ -1114,7 +1148,7 @@ export async function buildIndex(source, {publication = false, onAlias} = {}) {
         }
         magic = utf8.decode(header.subarray(0, 4));
       }
-      require(magicStrings.has(magic));
+      require(magic==='KAI1'||magicStrings.has(magic));
       const headerSize = presentationHeaderSize(magic);
       if (headerSize > 4) {
         require((header?.length ?? length) >= headerSize, 'Truncated presentation header');
