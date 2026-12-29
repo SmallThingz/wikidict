@@ -26,7 +26,7 @@ struct StudyStat {
 
 struct LearningSettings {
     bool historyEnabled = true;
-    int historyLimit = 100;
+    int historyLimit = 10000;
     int quizLength = 10;
     QString randomPool = QStringLiteral("all");
     QString theme = QStringLiteral("system");

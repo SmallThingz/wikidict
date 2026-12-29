@@ -1,11 +1,11 @@
 pkgname=smallthingz.wikidict
 pkgver=0.1.0
-pkgrel=3
+pkgrel=4
 pkgdesc='Offline Wiktionary reader for WikiBlob dictionaries'
 arch=(x86_64)
 url=https://github.com/SmallThingz/wikidict
 license=(LicenseRef-Unknown)
-depends=('qt6-base>=6.8' qt6-svg hicolor-icon-theme xz glibc libgcc libstdc++)
+depends=('qt6-base>=6.8' qt6-svg hicolor-icon-theme zlib xz glibc libgcc libstdc++)
 makedepends=(cmake nlohmann-json)
 options=(!debug !lto)
 

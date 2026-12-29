@@ -71,7 +71,7 @@ void LearningStore::load() {
     const QJsonObject root = document.object();
     const QJsonObject settings = root.value(QStringLiteral("settings")).toObject();
     settingsValue_.historyEnabled = settings.value(QStringLiteral("history_enabled")).toBool(true);
-    settingsValue_.historyLimit = std::clamp(settings.value(QStringLiteral("history_limit")).toInt(100), 1, 500);
+    settingsValue_.historyLimit = std::clamp(settings.value(QStringLiteral("history_limit")).toInt(10000), 100, 100000);
     settingsValue_.quizLength = std::clamp(settings.value(QStringLiteral("quiz_length")).toInt(10), 3, 50);
     settingsValue_.randomPool = settings.value(QStringLiteral("random_pool")).toString(QStringLiteral("all"));
     if (settingsValue_.randomPool != QStringLiteral("history") &&
@@ -189,7 +189,7 @@ void LearningStore::answer(const QString &key, bool right) {
 
 void LearningStore::setHistoryEnabled(bool value) { settingsValue_.historyEnabled = value; save(); }
 void LearningStore::setHistoryLimit(int value) {
-    settingsValue_.historyLimit = std::clamp(value, 1, 500);
+    settingsValue_.historyLimit = std::clamp(value, 100, 100000);
     if (history_.size() > settingsValue_.historyLimit) history_.resize(settingsValue_.historyLimit);
     save();
 }

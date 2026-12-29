@@ -17,16 +17,15 @@ data class StudyStat(val right: Int = 0, val wrong: Int = 0, val last: Long = 0)
 data class AppSettings(
     val darkMode: String = "system",
     val historyEnabled: Boolean = true,
-    val historyLimit: Int = 100,
+    val historyLimit: Int = 10_000,
     val quizLength: Int = 10,
     val randomPool: String = "all",
     val collapsePronunciation: Boolean = true,
     val collapseEtymology: Boolean = true,
-    val collapseOtherSections: Boolean = true,
+    val collapseHeadwords: Boolean = true,
+    val collapseSynonyms: Boolean = true,
+    val collapseAntonyms: Boolean = true,
     val collapseDetails: Boolean = true,
-    val allowImages: Boolean = false,
-    val allowAudio: Boolean = false,
-    val mediaCacheMb: Int = 100,
 )
 data class LearningData(
     val history: List<SavedWord> = emptyList(),
@@ -76,7 +75,6 @@ class LearningStore private constructor(context: Context) {
         val next = transformed.copy(
             historyLimit = transformed.historyLimit.coerceIn(1, 100_000),
             quizLength = transformed.quizLength.coerceIn(3, 50),
-            mediaCacheMb = transformed.mediaCacheMb.coerceIn(0, 4096),
         )
         update(data.copy(settings = next, history = data.history.take(next.historyLimit)))
     }
@@ -116,11 +114,11 @@ internal object LearningPersistence {
             .put("randomPool", value.settings.randomPool)
             .put("collapsePronunciation", value.settings.collapsePronunciation)
             .put("collapseEtymology", value.settings.collapseEtymology)
-            .put("collapseOtherSections", value.settings.collapseOtherSections)
+            .put("collapseHeadwords", value.settings.collapseHeadwords)
+            .put("collapseSynonyms", value.settings.collapseSynonyms)
+            .put("collapseAntonyms", value.settings.collapseAntonyms)
             .put("collapseDetails", value.settings.collapseDetails)
-            .put("allowImages", value.settings.allowImages)
-            .put("allowAudio", value.settings.allowAudio)
-            .put("mediaCacheMb", value.settings.mediaCacheMb))
+            )
         prefs.edit { putString("state", root.toString()) }
     }
 
@@ -136,13 +134,12 @@ internal object LearningPersistence {
                 darkMode = settings.optString("darkMode", "system").takeIf { it in setOf("system", "light", "dark") } ?: "system",
                 collapsePronunciation = settings.optBoolean("collapsePronunciation", true),
                 collapseEtymology = settings.optBoolean("collapseEtymology", true),
-                collapseOtherSections = settings.optBoolean("collapseOtherSections", true),
+                collapseHeadwords = settings.optBoolean("collapseHeadwords", true),
+                collapseSynonyms = settings.optBoolean("collapseSynonyms", true),
+                collapseAntonyms = settings.optBoolean("collapseAntonyms", true),
                 collapseDetails = settings.optBoolean("collapseDetails", true),
-                allowImages = settings.optBoolean("allowImages", false),
-                allowAudio = settings.optBoolean("allowAudio", false),
-                mediaCacheMb = settings.optInt("mediaCacheMb", 100).coerceIn(0,4096),
                 historyEnabled = settings.optBoolean("historyEnabled", true),
-                historyLimit = settings.optInt("historyLimit", 100).coerceIn(1, 100_000),
+                historyLimit = settings.optInt("historyLimit", 10_000).coerceIn(1, 100_000),
                 quizLength = settings.optInt("quizLength", 10).coerceIn(3, 50),
                 randomPool = settings.optString("randomPool", "all").takeIf { it in setOf("all", "history", "bookmarks") } ?: "all",
             ),

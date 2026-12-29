@@ -1,6 +1,4 @@
 /build/
-/Cargo.lock
-/target/
 .tmp/
 .worktree/
 .worktrees/
@@ -8,7 +6,6 @@ __pycache__/
 *.py[cod]
 
 /data/
-enwiktionary.xml
 
 /src/
 /pkg/

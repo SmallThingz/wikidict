@@ -1,4 +1,4 @@
-# Linux: Blood bootstrap seed 3ceccbd2, LLVM 18, libjansson-dev, nlohmann-json3-dev, Node 24.
+# Linux: Blood bootstrap seed 3ceccbd2, LLVM 18, libjansson-dev, nlohmann-json3-dev.
 # Set BLOOD and BLOOD_RUST_RUNTIME to bootstrap/seed and bootstrap/libblood_runtime_blood.a.
 # make test && tools/import.sh English.jsonl.gz English en English
 BLOOD ?= blood
@@ -16,5 +16,5 @@ build/libdictffi.so: renderer/src/ffi/reader.cpp renderer/src/ffi/dict.h
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -O2 -Wall -Wextra -fPIC -shared $< -o $@
 
 test: all
-	node tools/test.mjs
+	python3 tools/test_import.py
 	python3 tools/test_selective.py

@@ -59,15 +59,27 @@ data class WordHit(val dictionary: String, val title: String, val language: Stri
     val recordKey: String = title, val contextDictionary: String? = null, val edition: String = "") {
     val key get() = "$dictionary\u0000${contextDictionary.orEmpty()}\u0000$recordKey"
 }
-data class CatalogItem(val url: String, val label: String, val bytes: Long? = null, val sha256: String? = null)
+data class CatalogItem(val url: String, val label: String, val bytes: Long? = null, val sha256: String? = null, val offset: Long = 0, val packed: Long = 0)
 object Catalog {
-    const val DEFAULT = "https://github.com/SmallThingz/wikidict/releases/latest/download/dictionaries.list"
-    const val DEBUG_FIXTURE = "asset://debug-dictionaries.list"
-    fun parse(text: String, debug: Boolean = false): List<CatalogItem> {
-        require(text.toByteArray().size <= 2*1024*1024) { "Catalogue is too large" }
+    const val ROOT = "https://github.com/SmallThingz/wikidict/releases/download/wiktionaries-kaikki-20261030/"
+    const val DEFAULT = ROOT + "dictionaries.list"
+    const val LIMIT = 8*1024*1024
+    private val archive = Regex("[a-z_]+wiktionary-[0-9]{8}[.]zip")
+    private val checksum = Regex("[a-f0-9]{64}")
+    fun parse(text: String): List<CatalogItem> {
+        require(text.toByteArray().size <= LIMIT)
+        if (text.startsWith("WikiDict/1\n")) return text.lineSequence().drop(1).filter(String::isNotEmpty).map {
+            val f = it.split('\t')
+            require(f.size == 6 && archive.matches(f[0]) && checksum.matches(f[4]))
+            val offset = f[1].toLong()
+            val packed = f[2].toLong()
+            val size = f[3].toLong()
+            require(offset in 1..Int.MAX_VALUE.toLong() && packed in 1..Int.MAX_VALUE.toLong() && size in 1..Int.MAX_VALUE.toLong())
+            CatalogItem(ROOT + f[0], f[5], size, f[4], offset, packed)
+        }.take(50001).toList().also { require(it.size <= 50000) }
         return text.lineSequence().map(String::trim).filter { it.isNotEmpty() && !it.startsWith('#') }.map { line ->
             val fields = line.split('\t'); require(fields.size in 1..4) { "Invalid catalogue row" }
-            val uri = URI(fields[0]); require(uri.scheme == "https" || (debug && uri.scheme == "asset")) { "Catalogue links must use HTTPS" }
+            val uri = URI(fields[0]); require(uri.scheme == "https") { "Catalogue links must use HTTPS" }
             require(uri.host != null && uri.userInfo == null && uri.fragment == null)
             val size = fields.getOrNull(2)?.takeIf { it.isNotBlank() }?.toLong()?.also { require(it > 0) }
             val hash = fields.getOrNull(3)?.takeIf { it.isNotBlank() }?.lowercase()?.also { require(it.matches(Regex("[a-f0-9]{64}"))) }
@@ -303,7 +315,7 @@ class LibraryStore private constructor(private val context: Context) {
     private val downloadRecordKeys = listOf("downloadId", "downloadUrl", "downloadLabel", "downloadBytes", "downloadHash")
     private val downloadClear = DownloadClearOwner()
     var hasRetainedDownload by observed(downloadId() >= 0); private set
-    var sources by observed(prefs.getStringSet("sources", if (BuildConfig.DEBUG) setOf(Catalog.DEBUG_FIXTURE) else emptySet())!!.toList()); private set
+    var sources by observed(prefs.getStringSet("sources", setOf(Catalog.DEFAULT))!!.toList()); private set
     init { scope.launch {
         val opened = mutex.withLock {
             failures.initialize(open = {
@@ -321,8 +333,7 @@ class LibraryStore private constructor(private val context: Context) {
         }
     }
     fun addSource(url: String) {
-        val uri = URI(url.trim()); require((BuildConfig.DEBUG && uri.toString() == Catalog.DEBUG_FIXTURE) ||
-            (uri.scheme == "https" && uri.host != null && uri.userInfo == null)) { "Use an HTTPS catalogue URL" }
+        val uri = URI(url.trim()); require((uri.scheme == "https" && uri.host != null && uri.userInfo == null)) { "Use an HTTPS catalogue URL" }
         sources = (sources + uri.toString()).distinct(); prefs.edit().putStringSet("sources", sources.toSet()).apply()
     }
     fun removeSource(url: String) { sources = sources - url; prefs.edit().putStringSet("sources", sources.toSet()).apply(); refreshCatalogs() }
@@ -449,22 +460,20 @@ class LibraryStore private constructor(private val context: Context) {
             val failures = ArrayList<String>()
             for(source in requestedSources) {
                 try {
-                    entries += if(BuildConfig.DEBUG && (source == Catalog.DEBUG_FIXTURE || source == Catalog.DEFAULT))
-                        context.assets.open("debug-dictionaries.list").use { Catalog.parse(it.bufferedReader().readText(),true) }
-                    else Catalog.parse(Network.read(source,2*1024*1024).decodeToString(throwOnInvalidSequence=true))
+                    entries += Catalog.parse(Network.read(source, Catalog.LIMIT).decodeToString(throwOnInvalidSequence=true))
                 } catch(e:CancellationException) { throw e }
                 catch(e:Exception) { failures += "${URI(source).host}: ${e.message ?: "Unavailable"}" }
             }
             withContext(Dispatchers.Main) {
                 if (sources === requestedSources) {
-                    catalog=entries.distinctBy{it.url}
+                    catalog=entries.distinctBy { it.url to it.offset }
                     this@LibraryStore.failures.publishCatalogueError(failures.takeIf{it.isNotEmpty()}?.joinToString("\n"))
                 }
             }
         }
     }
-    fun download(item: CatalogItem) = operation("Downloading ${item.label}", ownsDownload = !item.url.startsWith("asset://")) {
-        if (!item.url.startsWith("asset://")) {
+    fun download(item: CatalogItem) = operation("Downloading ${item.label}", ownsDownload = item.packed == 0L) {
+        if (item.packed == 0L) {
             require(URI(item.url).let { it.scheme == "https" && it.host != null && it.userInfo == null })
             require(item.bytes == null || item.bytes in 1..32L*1024*1024*1024) { "Dictionary is too large" }
             val existing = downloadId()
@@ -496,8 +505,10 @@ class LibraryStore private constructor(private val context: Context) {
             val digest = MessageDigest.getInstance("SHA-256")
             var size = 0L
             val max = minOf(directory.usableSpace - 32*1024*1024, 32L*1024*1024*1024)
-            val input = if (BuildConfig.DEBUG && item.url.startsWith("asset://")) context.assets.open(item.url.removePrefix("asset://")) else Network.open(item.url)
-            input.use { source -> temp.outputStream().buffered(256*1024).use { out ->
+            require(requireNotNull(item.bytes) <= max) { "Insufficient space" }
+            val inflater = java.util.zip.Inflater(true)
+            val input = java.util.zip.InflaterInputStream(Network.open(item.url, item.offset, item.packed), inflater, 65536)
+            try { input.use { source -> temp.outputStream().buffered(256*1024).use { out ->
                 val buffer = ByteArray(256*1024); var update = 0L
                 while (true) {
                     currentCoroutineContext().ensureActive()
@@ -507,6 +518,8 @@ class LibraryStore private constructor(private val context: Context) {
                     if (size-update > 1024*1024) { update = size; withContext(Dispatchers.Main) { progress = item.bytes?.let { size.toFloat()/it } ?: 0f } }
                 }
             } }
+            require(inflater.finished() && inflater.bytesRead == item.packed) { "Incomplete dictionary" }
+            } finally { inflater.end() }
             val hash = digest.digest().joinToString("") { "%02x".format(it) }
             require(item.bytes == null || item.bytes == size) { "Incomplete download" }
             require(item.sha256 == null || item.sha256 == hash) { "Dictionary checksum does not match" }
