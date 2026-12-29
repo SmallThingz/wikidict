@@ -9,3 +9,7 @@ __pycache__/
 
 /data/
 enwiktionary.xml
+
+/src/
+/pkg/
+/*.pkg.tar.*

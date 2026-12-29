@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=WikiDict
+GenericName=Offline dictionary
+Comment=Look up words in Wiktionary
+Exec=wikidict-gui
+Icon=org.smallthingz.wikidict
+StartupWMClass=org.smallthingz.wikidict
+Terminal=false
+Categories=Education;Office;Dictionary;
