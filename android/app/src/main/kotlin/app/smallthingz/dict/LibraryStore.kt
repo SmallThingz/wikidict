@@ -709,7 +709,7 @@ class LibraryStore private constructor(private val context: Context) {
         val active = dictionaries
         if (index.isEmpty()) return@withContext sqlSearch(text, n)
         class Range(var head: WordHit, val rest: Iterator<WordHit>)
-        val order = compareBy<Range>({ it.head.title.length != text.length }, { it.head.title }, { it.head.language })
+        val order = compareBy<Range>({ it.head.title != text }, { it.head.title.length != text.length }, { it.head.title }, { it.head.language })
         val queue = java.util.PriorityQueue(order)
         fun enqueue(rows: Iterator<WordHit>) {
             if (rows.hasNext()) queue.add(Range(rows.next(), rows))
