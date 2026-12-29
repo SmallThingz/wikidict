@@ -506,6 +506,31 @@ void unpackMember(const QString &path, QFile &output, qint64 size, const std::at
     if (status != Z_STREAM_END || qint64(z.total_out) != size || qint64(z.total_in) != input.size() || !output.flush())
         fail(QStringLiteral("Incomplete dictionary"));
 }
+SectionUpdates sectionUpdates(const QByteArray &index, const QByteArray &sha256) {
+    // Keep the small catalogue as bytes. Decode just the selected pair.
+    if (sha256.size() != 64 || !index.startsWith(UpdateHeader) || index.size() > CatalogLimit) return {};
+    const auto start = index.indexOf('\n' + sha256 + '\t');
+    if (start < 0) return {};
+    const auto end = index.indexOf('\n', start + 1);
+    const auto row = index.mid(start + 1, end < 0 ? -1 : end - start - 1).trimmed().split('\t');
+    if (row.size() != 8) return {};
+    bool ok;
+    auto offset = row.at(1).toLongLong(&ok);
+    if (!ok || offset < 0) return {};
+    SectionUpdates result;
+    int i = 2;
+    for (auto *part : {&result.map, &result.other, &result.links}) {
+        part->offset = offset;
+        part->size = row.at(i++).toLongLong(&ok);
+        if (!ok || part->size < 0 || part->size > MaxDownloadBytes - offset) return {};
+        const auto &hex = row.at(i++);
+        part->hash = QByteArray::fromHex(hex);
+        if (hex.size() != 64 || part->hash.size() != 32) return {};
+        offset += part->size;
+    }
+    return result;
+}
+
 QList<SectionPart> parseSections(const CatalogItem &item, const QByteArray &header) {
     if (header.size() != SectionHeaderBytes ||
         QCryptographicHash::hash(header, QCryptographicHash::Sha256).toHex() != item.sectionHash)
@@ -533,7 +558,7 @@ void inspectSections(Dictionary &dictionary, const QString &directory, const std
         dictionary.catalogueHash = source == dictionary.path ? dictionary.sha256 : payloadHash(source);
     if (dictionary.sections.mask < 0) {
         const auto mask = wd_section_mask(QFile::encodeName(source).constData());
-        if (mask & ~0xfff8u) fail(QStringLiteral("This dictionary does not support section changes."));
+        if (mask & ~0x1fff8u) fail(QStringLiteral("This dictionary does not support section changes."));
         dictionary.sections.mask = int(mask);
     }
     checkCancel(cancel);
@@ -735,7 +760,7 @@ QList<Dictionary> installed(const QString &root) {
             dictionary.sha256 = entry.value(QStringLiteral("sha256")).toString().toLatin1();
             dictionary.catalogueHash = entry.value(QStringLiteral("catalogueHash")).toString().toLatin1();
             const int mask = entry.value("sections").toInt(-1);
-            if (!(mask & ~0xfff8)) dictionary.sections.mask = mask;
+            if (!(mask & ~0x1fff8)) dictionary.sections.mask = mask;
             dictionary.sections.header = QByteArray::fromBase64(entry.value("sectionHeader").toString().toLatin1());
         }
         result.append(dictionary);

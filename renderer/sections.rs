@@ -39,7 +39,7 @@ struct Column {
     pos: usize,
 }
 impl Column {
-    fn open(path: &Path, tag: usize) -> Result<Self> {
+    fn open(path: &Path, tag: impl ToString) -> Result<Self> {
         Ok(Self {
             file: Some(File::open(path.join(tag.to_string()))?),
             src: vec![],
@@ -270,6 +270,128 @@ fn scan(raw: &mut &[u8], mut put: impl FnMut(usize, &[u8])) -> Result<()> {
     Ok(())
 }
 
+const OTHER: u32 = 1 << 16;
+const REGULAR: u32 = 0xfff8;
+
+// One ordinal per part of speech, across all titles. A missing heading can
+// be inserted without any original text, position map, or downloaded index.
+#[derive(Default)]
+struct Notes {
+    source: Column,
+    ordinal: usize,
+    next: usize,
+}
+impl Notes {
+    fn open(folder: &Path, include: bool) -> Result<Self> {
+        if !include {
+            return Ok(Self::default());
+        }
+        let mut source = Column::open(folder, 16)?;
+        let next = word(&mut source)?;
+        check(next != 0)?;
+        Ok(Self {
+            source,
+            ordinal: 0,
+            next,
+        })
+    }
+    fn finish_section(&mut self, row: &mut Vec<u8>) -> Result<()> {
+        self.ordinal += 1;
+        if self.ordinal == self.next {
+            let n = word(&mut self.source)?;
+            check(n > 0 && n <= 1_000_000)?;
+            for _ in 0..n {
+                row.push(16);
+                self.source.field(row)?;
+                check(row.len() <= MAX)?;
+            }
+            self.next = word(&mut self.source)?;
+            check(self.next == 0 || self.next > self.ordinal)?;
+        }
+        row.push(0);
+        Ok(())
+    }
+}
+fn enabled(mask: u32, tag: u8) -> bool {
+    !(3..=16).contains(&tag) || mask & (1 << tag) != 0
+}
+fn take_value<'a>(raw: &mut &'a [u8], tag: u8) -> Result<&'a [u8]> {
+    check(raw.first() == Some(&tag))?;
+    *raw = &raw[1..];
+    field(raw)
+}
+struct Merge {
+    map: Option<Column>,
+    links: Column,
+    orphan: bool,
+}
+impl Merge {
+    // Consume existing fields in their original order. The map supplies
+    // only the tag numbers lost when optional columns were skipped.
+    fn edit(
+        &mut self,
+        mut raw: &[u8],
+        row: &mut Vec<u8>,
+        streams: &mut [Option<Column>; 16],
+        notes: &mut Notes,
+        old: u32,
+        new: u32,
+    ) -> Result<()> {
+        while !raw.is_empty() {
+            let heading = field(&mut raw)?;
+            check(heading.len() > 1)?;
+            row.extend_from_slice(heading);
+            let mut parent = 4;
+            loop {
+                let tag = match &mut self.map {
+                    Some(map) => map.byte()?,
+                    None => *raw.first().ok_or(INVALID)?,
+                };
+                if tag == 0 {
+                    break;
+                }
+                if tag != 15 {
+                    parent = tag
+                }
+                let attached =
+                    |mask| tag != 15 || enabled(mask, parent) || (parent == 4 && self.orphan);
+                let present = self.map.is_none() || enabled(old, tag) && attached(old);
+                let keep = enabled(new, tag) && attached(new);
+                if present {
+                    let value = take_value(&mut raw, tag)?;
+                    if keep {
+                        row.push(tag);
+                        row.extend_from_slice(value)
+                    }
+                } else if let Some(Some(col)) = streams.get_mut(tag as usize) {
+                    let before = row.len();
+                    row.push(tag);
+                    col.field(row)?;
+                    if !keep {
+                        row.truncate(before)
+                    }
+                } else if keep {
+                    check(tag == 15 && parent == 4)?;
+                    row.push(tag);
+                    self.links.field(row)?;
+                }
+                check(row.len() <= MAX)?;
+            }
+            // Other is appended separately, outside the pinned v3 map.
+            while raw.first() == Some(&16) {
+                let value = take_value(&mut raw, 16)?;
+                if new & OTHER != 0 {
+                    row.push(16);
+                    row.extend_from_slice(value)
+                }
+            }
+            check(raw.first() == Some(&0))?;
+            raw = &raw[1..];
+            notes.finish_section(row)?;
+        }
+        Ok(())
+    }
+}
 struct Change {
     installed: Installed,
     old: u32,
@@ -281,22 +403,38 @@ fn assemble(
     payload: &mut File,
     mut change: Option<Change>,
 ) -> Result<()> {
-    let local = change.as_ref().is_some_and(|c| c.new & !c.old == 0);
-    let mut core = if local {
+    let added = change.as_ref().map_or(0, |c| c.new & !c.old);
+    let mut core = if change.is_some() {
         Column::default()
     } else {
         Column::open(folder, 0)?
     };
+    let mut notes = Notes::open(
+        folder,
+        if change.is_some() {
+            added & OTHER != 0
+        } else {
+            folder.join("16").exists()
+        },
+    )?;
+    let mut merge = Merge {
+        map: if added & REGULAR != 0 {
+            Some(Column::open(folder, "map")?)
+        } else {
+            None
+        },
+        links: if added & (1 << 4) != 0 && folder.join("17").exists() {
+            Column::open(folder, 17)?
+        } else {
+            Column::default()
+        },
+        orphan: folder.join("4").metadata().is_ok_and(|m| m.len() == 0)
+            || (added & REGULAR == 0 && change.as_ref().is_some_and(|c| !enabled(c.old, 4))),
+    };
     let mut streams: [Option<Column>; 16] = Default::default();
     for (tag, col) in streams.iter_mut().enumerate().skip(3) {
-        if let Some(c) = &change {
-            if c.new & (1 << tag) == 0 {
-                continue;
-            }
-            if c.old & (1 << tag) != 0 && (local || tag != 15) {
-                *col = Some(Column::default());
-                continue;
-            }
+        if change.is_some() && added & (1 << tag) == 0 {
+            continue;
         }
         match Column::open(folder, tag) {
             Ok(c) => *col = Some(c),
@@ -304,7 +442,7 @@ fn assemble(
             Err(e) => return Err(e),
         }
     }
-    let (meta, count) = if let Some(c) = change.as_ref().filter(|_| local) {
+    let (meta, count) = if let Some(c) = &change {
         (c.installed.header.clone(), c.installed.count)
     } else {
         let mut header = [0; 9];
@@ -315,12 +453,9 @@ fn assemble(
         core.field(&mut meta)?;
         let count = word(&mut core)?;
         check(count > 0 && count <= 10_000_000)?;
-        if let Some(c) = &change {
-            check(c.installed.header == meta && c.installed.count == count)?;
-        }
         (meta, count)
     };
-    let orphan_links = !local && streams[4].is_none() && folder.join("4").exists();
+
     let mut title = vec![];
     let mut writer = BufWriter::new(out);
     writer.write_all(&meta)?;
@@ -330,82 +465,49 @@ fn assemble(
     let mut row = vec![];
     let mut blocks = Blocks::default();
     for i in 0..count {
-        // Keep existing columns in row-sized buffers. A new column needs the
-        // published skeleton to locate its values among the original senses.
-        if let Some(c) = &mut change {
-            let mut raw = c.installed.read(i, &mut title)?;
-            if local {
-                check(!core.fill()?)?;
-                core.buf.clear();
-                core.pos = 0;
-                core.buf.extend_from_slice(&title);
-            }
-            for col in streams.iter_mut().flatten().filter(|x| x.file.is_none()) {
-                check(!col.fill()?)?;
-                col.buf.clear();
-                col.pos = 0;
-            }
-            scan(&mut raw, |tag, v| {
-                if local {
-                    if tag != 0 {
-                        core.buf.push(tag as u8)
-                    }
-                    if !(3..16).contains(&tag) {
-                        core.buf.extend_from_slice(v)
-                    }
-                }
-                if let Some(Some(col)) = streams.get_mut(tag) {
-                    if col.file.is_none() {
-                        col.buf.extend_from_slice(v)
-                    }
-                }
-            })?;
-            if local {
-                core.buf.push(0)
-            }
-        }
         let start = names.len();
-        core.field(&mut names)?;
-        if change.is_some() {
-            check(names[start..] == title)?;
-        }
-        check(names.len() > start + 1 && names.len() - start <= 1_048_577)?;
         row.clear();
         row.extend_from_slice(b"KAI1");
-        loop {
-            let before = row.len();
-            core.field(&mut row)?;
-            if row.len() == before + 1 {
-                row.pop();
-                break;
-            }
-            let mut keep = streams[4].is_some()
-                || (local && change.as_ref().is_some_and(|c| c.old & (1 << 4) == 0))
-                || orphan_links;
+        if let Some(c) = &mut change {
+            let raw = c.installed.read(i, &mut title)?;
+            names.extend_from_slice(&title);
+            merge.edit(raw, &mut row, &mut streams, &mut notes, c.old, c.new)?;
+        } else {
+            core.field(&mut names)?;
+            check(names.len() > start + 1 && names.len() - start <= 1_048_577)?;
             loop {
-                let tag = core.byte()? as usize;
-                if tag == 0 {
-                    row.push(0);
+                let before = row.len();
+                core.field(&mut row)?;
+                if row.len() == before + 1 {
+                    row.pop();
                     break;
                 }
-                if !(3..16).contains(&tag) {
-                    keep = true;
-                    row.push(tag as u8);
-                    core.field(&mut row)?;
-                } else {
-                    if tag != 15 {
-                        keep = streams[tag].is_some();
+                let mut keep = streams[4].is_some();
+                loop {
+                    let tag = core.byte()? as usize;
+                    if tag == 0 {
+                        notes.finish_section(&mut row)?;
+                        break;
                     }
-                    if let Some(Some(col)) = streams.get_mut(tag) {
-                        let end = row.len();
+                    if !(3..16).contains(&tag) {
+                        keep = true;
                         row.push(tag as u8);
-                        col.field(&mut row)?;
-                        if !keep {
-                            row.truncate(end)
+                        core.field(&mut row)?;
+                    } else {
+                        if tag != 15 {
+                            keep = streams[tag].is_some();
+                        }
+                        if let Some(Some(col)) = streams.get_mut(tag) {
+                            let end = row.len();
+                            row.push(tag as u8);
+                            col.field(&mut row)?;
+                            if !keep {
+                                row.truncate(end)
+                            }
                         }
                     }
+                    check(row.len() <= MAX)?;
                 }
-                check(row.len() <= MAX)?;
             }
         }
         check(row.len() > 4 && row.len() <= MAX)?;
@@ -417,7 +519,10 @@ fn assemble(
         }
         blocks.raw.extend_from_slice(&row);
     }
-    check(!core.fill()?)?;
+    check(!core.fill()? && !merge.links.fill()? && notes.next == 0 && !notes.source.fill()?)?;
+    if let Some(map) = &mut merge.map {
+        check(!map.fill()?)?;
+    }
     for col in streams.iter_mut().flatten() {
         check(!col.fill()?)?;
     }
@@ -483,7 +588,7 @@ pub unsafe extern "C" fn wd_reselect(
     new: u32,
 ) -> bool {
     (|| -> Result<()> {
-        check((old | new) & !0xfff8 == 0)?;
+        check((old | new) & !(REGULAR | OTHER) == 0)?;
         build(
             path(folder)?,
             Some(Change {
@@ -503,11 +608,11 @@ pub unsafe extern "C" fn wd_section_mask(existing: *const c_char) -> u32 {
         let mut mask = 0;
         for i in 0..src.count {
             scan(&mut src.read(i, &mut title)?, |tag, _| {
-                if (3..16).contains(&tag) {
+                if (3..=16).contains(&tag) {
                     mask |= 1 << tag
                 }
             })?;
-            if mask == 0xfff8 {
+            if mask == REGULAR | OTHER {
                 break;
             }
         }

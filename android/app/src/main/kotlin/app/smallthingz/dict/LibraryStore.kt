@@ -474,6 +474,42 @@ class LibraryStore private constructor(private val context: Context) {
             }
         }
     }
+    private val updates = File(context.filesDir, UpdateIndex.FILE)
+    @Volatile private var refreshing: Job? = null
+
+    // The optional index must never hold up normal dictionary downloads.
+    @Synchronized private fun refreshUpdates(force: Boolean = false): Job {
+        refreshing?.takeIf { it.isActive }?.let { return it }
+        return scope.launch {
+            val stage = File(context.filesDir, UpdateIndex.FILE + ".part")
+            try {
+                // The update file is immutable within a pinned release.
+                val key = Catalog.ROOT + UpdateIndex.FILE
+                fun checksum(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
+                    .joinToString("") { "%02x".format(it) }
+                if (!force && updates.length() in 1L..16L*1024*1024 &&
+                    checksum(updates.readBytes()) == prefs.getString(key, null)) return@launch
+                val raw = Network.read(key, 16*1024*1024)
+                UpdateIndex.read(raw.inputStream())
+                stage.writeBytes(raw)
+                check(stage.renameTo(updates))
+                prefs.edit().putString(key, checksum(raw)).apply()
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Keep the last verified index. The chooser offers retry. */ }
+            finally { stage.delete() }
+        }.also { refreshing = it }
+    }
+
+    internal suspend fun sectionUpdates(plan: SectionDownload, tags: Set<Int>, retry: Boolean = false): SectionDownload {
+        val hash = plan.item.sha256 ?: return plan
+        if (retry) refreshUpdates(true).join()
+        val index = try { updates.inputStream().use { UpdateIndex.read(it, hash) } }
+            catch (_: Exception) { null }
+        return plan.withUpdates(index, tags, context.cacheDir)
+    }
+
+    internal fun pendingUpdates() = refreshing?.takeIf { it.isActive }
+
     fun refreshCatalogs(): Job {
         val requestedSources = sources
         if (requestedSources.isEmpty()) {
@@ -482,6 +518,7 @@ class LibraryStore private constructor(private val context: Context) {
             return Job().apply { complete() }
         }
         return operation("Reading catalogues", stillCurrent = { sources === requestedSources }) {
+            if (Catalog.DEFAULT in requestedSources) refreshUpdates()
             val entries = ArrayList<CatalogItem>()
             val failures = ArrayList<String>()
             for(source in requestedSources) {
@@ -524,9 +561,8 @@ class LibraryStore private constructor(private val context: Context) {
 
     internal fun download(plan: SectionDownload, tags: Set<Int>, installed: InstalledSections? = null): Job {
         val item = plan.item
-        if (installed == null && plan.selected(tags).size == plan.parts.size) return downloadWhole(item, plan)
-        val needed = installed?.additions(tags) ?: tags
-        val fetch = installed == null || needed.isNotEmpty()
+        if (installed == null && plan.whole(tags)) return downloadWhole(item, plan)
+        val fetch = installed == null || installed.additions(tags).isNotEmpty()
         return operation(if (fetch) "Downloading ${item.label}" else "Updating ${item.label}") {
             val prior = installed?.dictionary
             if (prior != null) require(canManage(prior.id)) { "Dictionary changed" }
@@ -536,7 +572,7 @@ class LibraryStore private constructor(private val context: Context) {
                 val output = if (fetch) item.packed else requireNotNull(prior).bytes
                 require(plan.bytes(tags, installed) + output + 32L*1024*1024 <= stage.usableSpace) { "Insufficient space" }
                 var last = 0L
-                if (fetch) plan.fetch(stage, needed) { received, total ->
+                plan.fetch(stage, tags, installed = installed) { received, total ->
                     val now = android.os.SystemClock.elapsedRealtime()
                     if (now - last >= 70 || received == total) {
                         last = now
@@ -709,7 +745,7 @@ class LibraryStore private constructor(private val context: Context) {
                 require(!alreadyInstalled || id == prior.id) { "Dictionary already installed" }
             }
             if (plan != null) {
-                val mask = (tags ?: plan.parts.drop(1).map { it.tag }.toSet()).sectionMask()
+                val mask = (tags ?: plan.parts.map { it.tag }.filter { it in 3..15 }.toSet()).sectionMask()
                 db.execSQL("INSERT OR REPLACE INTO section_choices VALUES(?,?,?,?)", arrayOf<Any?>(id, mask, plan.source(), plan.header))
             }
             if (index != null) {

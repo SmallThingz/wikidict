@@ -29,6 +29,16 @@ class SectionDownloadTest {
         "b".repeat(64) + "\tHindi (hi → en)\t11\t" + hash(header).joinToString("") { "%02x".format(it) }
     private val item = Catalog.parse(row).single()
 
+    private val map = frame("\u0004\u0002\u0003\u0005\u0000")
+    private val other = frame("\u0001\u0000\u0000\u0000\u0001\u0000\u0000\u0000note\u0000\u0000\u0000\u0000\u0000")
+    private val links = frame("old link\u0000")
+    private val updates = ByteArray(9) + map + other + links
+    private val indexRow = "WikiDictUpdates/1\n${item.sha256}\t9\t" +
+        listOf(map, other, links).joinToString("\t") { part ->
+            "${part.size}\t" + hash(part).joinToString("") { "%02x".format(it) }
+        }
+    private val extras = UpdateIndex.read(indexRow.byteInputStream(), item.sha256)
+
     @Test fun selectedRangesRoundTripToIndexedDictionary() = runBlocking {
         val archive = ByteArray(11) + header + core + examples + origin + ipa
         val reads = mutableListOf<Pair<Long, Long>>()
@@ -58,9 +68,9 @@ class SectionDownloadTest {
         val reads = mutableListOf<Pair<Long, Long>>()
         fun open(url: String, start: Long, size: Long): java.io.InputStream {
             reads.add(start to size)
-            return archive.inputStream(start.toInt(), size.toInt())
+            return (if (url == UpdateIndex.URL) updates else archive).inputStream(start.toInt(), size.toInt())
         }
-        val plan = SectionDownload.load(item, ::open)
+        val plan = SectionDownload.load(item, ::open).withUpdates(extras, emptySet())
         assertEquals(row, plan.source())
         assertArrayEquals(header, plan.header)
         val info = DictionaryInfo("old", "Hindi", "hi", "language", 1, 900)
@@ -68,8 +78,10 @@ class SectionDownloadTest {
         val partial = full.copy(tags = setOf(3))
         val desired = setOf(3, 5)
         assertEquals(0L, plan.bytes(partial.tags, full))
-        assertEquals((core.size + ipa.size).toLong(), plan.bytes(desired, partial))
-        assertEquals(setOf(5, 15), partial.copy(tags = setOf(3, 15)).additions(desired + 15))
+        assertTrue(plan.whole(full.tags))
+        assertFalse(plan.whole(full.tags + 16))
+        assertEquals((map.size + ipa.size).toLong(), plan.bytes(desired, partial))
+        assertEquals(setOf(5), partial.copy(tags = setOf(3, 15)).additions(desired + 15))
         val root = createTempDirectory().toFile()
         try {
             plan.fetch(root, full.tags, ::open) { _, _ -> }
@@ -84,13 +96,62 @@ class SectionDownloadTest {
             assertEquals(partial.tags, sectionTags(BlobDecoder.sectionMask(reduced.absolutePath)))
             val stage = root.resolve("add").apply { mkdir() }
             reads.clear()
-            plan.fetch(stage, partial.additions(desired), ::open) { _, _ -> }
-            assertEquals(listOf(515L to core.size.toLong(), archive.size - ipa.size.toLong() to ipa.size.toLong()), reads)
+            plan.fetch(stage, desired, ::open, partial) { _, _ -> }
+            assertEquals(listOf(archive.size - ipa.size.toLong() to ipa.size.toLong(), 9L to map.size.toLong()), reads)
+            assertFalse(stage.resolve("0").exists())
             assertTrue(BlobDecoder.reselect(stage.absolutePath, reduced.absolutePath, partial.tags.sectionMask(), desired.sectionMask()))
             val index = requireNotNull(IndexedBlob.open(stage.resolve("out.wikblb")))
             index.validate {}
             assertArrayEquals("KAI1noun\u0000\u0002house\u0000\u0003example\u0000\u0005/ɡʱəɾ/\u0000\u0000".toByteArray(), index.read(0))
+            val more = root.resolve("other").apply { mkdir() }
+            reads.clear()
+            plan.fetch(more, desired + 16, ::open, partial.copy(tags = desired)) { _, _ -> }
+            assertEquals(listOf(9L + map.size to other.size.toLong()), reads)
+            assertTrue(BlobDecoder.reselect(more.absolutePath, stage.resolve("out.wikblb").absolutePath,
+                desired.sectionMask(), (desired + 16).sectionMask()))
+            val withNotes = more.resolve("out.wikblb")
+            assertEquals(desired + 16, sectionTags(BlobDecoder.sectionMask(withNotes.absolutePath)))
+            val fresh = root.resolve("fresh").apply { mkdir() }
+            plan.fetch(fresh, desired + 16, ::open) { _, _ -> }
+            assertTrue(BlobDecoder.assembleNative(fresh.absolutePath))
+            assertArrayEquals(fresh.resolve("out.wikblb").readBytes(), withNotes.readBytes())
         } finally { root.deleteRecursively() }
+    }
+
+    @Test fun retainedLinksFetchOnlyMissingEtymologyLinks() = runBlocking {
+        val plan = SectionDownload.load(item) { _, _, _ -> header.inputStream() }
+        val old = InstalledSections(DictionaryInfo("old", "Hindi", "hi", "language", 1, 900), plan, setOf(15))
+        val tags = setOf(4, 15)
+        assertFalse(plan.available(tags, old))
+        val folder = createTempDirectory().toFile()
+        try {
+            val reads = mutableListOf<Pair<Long, Long>>()
+            fun open(url: String, start: Long, size: Long): java.io.InputStream {
+                reads.add(start to size)
+                return if (url == UpdateIndex.URL) updates.inputStream(start.toInt(), size.toInt()) else origin.inputStream()
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { plan.fetch(folder, tags, ::open, old) { _, _ -> } }
+            }
+            assertTrue(reads.isEmpty())
+            val cache = folder.resolve("cache").apply { mkdir() }
+            fun active() = plan.withUpdates(extras, old.tags, cache)
+            active().fetch(folder, tags, ::open, old) { _, _ -> }
+            assertEquals(setOf("4", "map", "17", "cache"), folder.list().orEmpty().toSet())
+            assertArrayEquals(links, folder.resolve("17").readBytes())
+            val total = (map.size + origin.size + links.size).toLong()
+            assertEquals(total, reads.sumOf { it.second })
+            reads.clear()
+            assertEquals(total - map.size, active().bytes(tags, old))
+            active().fetch(folder, tags, ::open, old) { _, expected -> assertEquals(total - map.size, expected) }
+            assertEquals(total - map.size, reads.sumOf { it.second })
+            assertArrayEquals(map, folder.resolve("map").readBytes())
+            cache.listFiles()!!.single().writeBytes(ByteArray(map.size))
+            reads.clear()
+            active().fetch(folder, tags, ::open, old) { _, expected -> assertEquals(total, expected) }
+            assertEquals(total, reads.sumOf { it.second })
+            assertArrayEquals(map, folder.resolve("map").readBytes())
+        } finally { folder.deleteRecursively() }
     }
 
     @Test fun rejectChangedIndexAndPayload() {

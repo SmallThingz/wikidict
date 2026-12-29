@@ -99,7 +99,15 @@ with TemporaryDirectory() as folder:
     assert native.wd_section_mask(bytes(minimal)) == 0
     out.unlink()
     # Add only examples, then reuse them while adding all remaining fields.
-    (edit/'0').hardlink_to(stage/'0')
+    from struct import pack as binary
+    import zlib
+    def column(raw):
+        payload = zlib.compress(raw)
+        return binary('<II',len(payload),len(raw)) + payload
+    # One section. No titles, glosses or previously downloaded strings.
+    (edit/'map').write_bytes(column(bytes([4,15,2,15,3,9,0])))
+    (stage/'map').hardlink_to(edit/'map')
+    (stage/'0').rename(stage/'backup')
     (edit/'3').hardlink_to(stage/'3')
     minimal.rename(edit/'core')
     assert native.wd_reselect(bytes(edit), bytes(edit/'core'), 0, 8)
@@ -112,6 +120,22 @@ with TemporaryDirectory() as folder:
     assert not out.exists()
     assert native.wd_reselect(bytes(stage), bytes(minimal), 8, mask)
     out.unlink()
+    (stage/'backup').rename(stage/'0')
+    # Attaching Other does not even require the map.
+    minimal = minimal.rename(edit/"with-examples")
+    (edit/'map').unlink()
+    (edit/'3').unlink()
+    (edit/'16').write_bytes(column(binary('<II',1,1)+b'Field notes: extra\0'+binary('<I',0)))
+    assert native.wd_reselect(bytes(edit),bytes(minimal),8,65544)
+    overlay=edit/'out.wikblb'
+    assert native.wd_section_mask(bytes(overlay))==65544
+    overlay.rename(edit/'expanded')
+    assert native.wd_reselect(bytes(edit),bytes(edit/'expanded'),65544,8)
+    assert overlay.read_bytes()==minimal.read_bytes()
+    overlay.unlink()
+    (edit/'16').write_bytes(column(binary('<II',2,1)+b'bad\0'+binary('<I',0)))
+    assert not native.wd_reselect(bytes(edit),bytes(minimal),8,65544)
+    assert not overlay.exists()
     for tag in range(3,16):
         (stage/str(tag)).unlink(missing_ok=True)
     assert assemble(bytes(stage))
