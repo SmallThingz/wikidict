@@ -58,3 +58,5 @@ extern "C" Q_DECL_EXPORT int wikidict_gui_main(int argc, char **argv) noexcept {
     }
     return 2;
 }
+
+int main(int argc, char **argv) { return wikidict_gui_main(argc, argv); }

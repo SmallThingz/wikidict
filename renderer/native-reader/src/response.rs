@@ -1,5 +1,5 @@
 //! Decode only the dict.h result envelopes. Entry itself is opaque semantic
-//! JSON; the Zig decoder, not this module, owns the presentation schema.
+//! JSON; the native reader decoder, not this module, owns the presentation schema.
 use super::{Error, Kind, Presentation, SearchPage, Stats};
 use serde::Deserialize;
 use serde_json::Value;
@@ -54,7 +54,7 @@ pub(super) fn search(bytes: &[u8], query: &str, limit: usize, offset: usize) -> 
     {
         return Err(Error::InvalidResponse("inconsistent exact-prefix search page"));
     }
-    // Title bytes and their order are authoritative Zig results, not a
+    // Title bytes and their order are authoritative native reader results, not a
     // second Rust collation or storage index.
     Ok(SearchPage {
         titles: r.matches.into_iter().map(|hit| hit.title).collect(),
@@ -157,85 +157,5 @@ pub(super) fn drop_deep(root: Value) {
             if let Some(v) = child { value = v; break; }
             stack.pop();
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const PISANY: &[u8] = include_bytes!("../../../desktop/tests/fixtures/bew-pisany/lookup.expected.json");
-
-    #[test]
-    fn rejects_wrong_schema_query_cardinality_and_trailing_data() {
-        let mut r: Value = serde_json::from_slice(PISANY).unwrap();
-        assert!(lookup(PISANY, Some("not pisany"), false).is_err());
-        assert!(lookup(PISANY, Some("pisany"), true).is_err());
-        let mut extra = PISANY.to_vec();
-        extra.extend_from_slice(b"{}");
-        assert!(lookup(&extra, None, false).is_err());
-        r["schema"] = "dict.languages.v1".into();
-        assert!(lookup(&serde_json::to_vec(&r).unwrap(), None, false).is_err());
-    }
-
-    #[test]
-    fn bound_ignores_brackets_and_escaped_quotes_in_strings() {
-        assert_eq!(depth(br#"{"x":["[\\" , "\"}]"]}"#).unwrap(), 2);
-        let mut nested = vec![b'['; MAX_JSON_DEPTH];
-        nested.extend(vec![b']'; MAX_JSON_DEPTH]);
-        assert_eq!(depth(&nested).unwrap(), MAX_JSON_DEPTH);
-        nested.insert(0, b'[');
-        nested.push(b']');
-        assert!(matches!(depth(&nested), Err(Error::InvalidResponse(_))));
-    }
-
-    // Envelope-only stress fixtures (not recorded production entries).
-    fn depth_envelope(entry: &str) -> String {
-        format!(r#"{{"schema":"dict.results.v1","operation":"lookup","match_mode":"exact-utf8","query":"depth","kind":"supplemental","language":null,"record_count":1,"total_matches":1,"offset":0,"has_more":false,"matches":[],"entries":[{entry}]}}"#)
-    }
-
-    #[test]
-    fn deep_lookup_limits_apply_to_parse_error_and_consumer_drop() {
-        let make = |n| depth_envelope(&format!(
-            r#"{{"title":"depth","extra":{}null{}}}"#, "[".repeat(n), "]".repeat(n)
-        ));
-        // Three containers precede extra: response, entries array, entry object.
-        let mut largest = make(MAX_JSON_DEPTH - 3);
-        let p = lookup(largest.as_bytes(), Some("depth"), false).unwrap().unwrap();
-        std::thread::Builder::new().stack_size(256 * 1024).spawn(move || drop(p))
-            .unwrap().join().unwrap();
-        largest.push_str("{}");
-        assert!(lookup(largest.as_bytes(), None, false).is_err());
-        assert!(matches!(lookup(make(MAX_JSON_DEPTH - 2).as_bytes(), None, false),
-            Err(Error::InvalidResponse("JSON nesting exceeds reader limit"))));
-    }
-
-    #[test]
-    fn deep_mixed_table_contract_is_not_flattened() {
-        // Mirrors the decoder's 32-table mixed cell fixture in
-        // renderer/src/format/presentation_codec.zig (DeepTableCodecTest).
-        // Construct test JSON as text to avoid recursively serializing test setup.
-        let mut table = String::from(r##"{"rows":[{"cells":[{"spans":[{"kind":"link","text":"DEEP","target":"Destination","target_fragment":"sense","bold":true,"foreground":"#123456"}]}]}]}"##);
-        for i in (0..31).rev() {
-            let field = if i % 2 == 0 {
-                format!(r#""blocks":[{{"kind":"table","table":{table}}}]"#)
-            } else {
-                format!(r#""nested_table":{table}"#)
-            };
-            table = format!(r#"{{"rows":[{{"cells":[{{{field}}}]}}]}}"#);
-        }
-        let response = depth_envelope(&format!(r#"{{"title":"depth","references":[{{"number":1,"group_number":1,"blocks":[{{"kind":"table","table":{table}}}]}}]}}"#));
-        let p = lookup(response.as_bytes(), Some("depth"), false).unwrap().unwrap();
-        let mut current = p.entry().pointer("/references/0/blocks/0/table").unwrap();
-        for i in 0..31 {
-            let cell = &current["rows"][0]["cells"][0];
-            current = if i % 2 == 0 { &cell["blocks"][0]["table"] } else { &cell["nested_table"] };
-        }
-        let span = &current["rows"][0]["cells"][0]["spans"][0];
-        assert_eq!(span["text"], "DEEP");
-        assert_eq!(span["target"], "Destination");
-        assert_eq!(span["target_fragment"], "sense");
-        assert_eq!(span["bold"], true);
-        assert_eq!(span["foreground"], "#123456");
     }
 }

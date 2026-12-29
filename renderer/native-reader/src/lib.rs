@@ -1,8 +1,8 @@
-//! Thread-confined client of the official WikiDict Zig reader (dict.h ABI 10).
+//! Thread-confined client of the official WikiDict native reader reader (dict.h ABI 10).
 //!
 //! Create, use and drop a `Reader` **inside the app's I/O worker**. Opening,
 //! selecting and reading are synchronous. The root must be an app-controlled,
-//! immutable prepared edition directory; keep its owner alive until drop. Zig
+//! immutable prepared edition directory; keep its owner alive until drop. native reader
 //! may write derived indexes in .dict-cache beside its inputs. Opening a handle
 //! does not select or validate a dictionary. Only Rust-owned data crosses back
 //! to the UI. The caller associates each reply with its selection/request ID.
@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 /// Client-side cap on the serialized response admitted for Rust decoding.
-/// This is not a bound on the preceding Zig allocation or the size of a JSON DOM.
+/// This is not a bound on the preceding native reader allocation or the size of a JSON DOM.
 pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 const TEXT_LIMIT: usize = 4096;
 
@@ -61,7 +61,7 @@ impl From<serde_json::Error> for Error {
     fn from(e: serde_json::Error) -> Self { Self::Json(e) }
 }
 
-/// Public selections only. The internal "alias" collection is overlaid by Zig.
+/// Public selections only. The internal "alias" collection is overlaid by native reader.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind { Language, Thesaurus, Citations, Reconstruction, Rhymes, SignGloss, Supplemental }
@@ -135,7 +135,7 @@ pub struct Stats {
     pub cache_map_bytes: usize,
 }
 
-/// Sole, thread-confined owner of a Zig handle. Never send, share or clone it;
+/// Sole, thread-confined owner of a native reader handle. Never send, share or clone it;
 /// open it on the worker rather than opening on the UI thread and transferring.
 ///
 /// ```compile_fail
@@ -148,7 +148,7 @@ pub struct Reader {
 }
 
 /// Borrows the owner *exclusively*: close, reselect, and another call cannot
-/// race this allocation. Only dict_buffer_free can release a Zig buffer.
+/// race this allocation. Only dict_buffer_free can release a native reader buffer.
 struct Reply<'r> {
     owner: &'r mut Reader,
     raw: ffi::Buffer,
@@ -189,7 +189,7 @@ impl Reader {
 
     /// Override the response limit for this worker without changing the C ABI.
     pub fn open_with_limit(root: &Path, max_response_bytes: usize) -> Result<Self, Error> {
-        // Zig copies the path and resolves it later; never retain a relative
+        // native reader copies the path and resolves it later; never retain a relative
         // path whose meaning could change with the process working directory.
         if root.as_os_str().is_empty() { return Err(Error::InvalidInput("empty edition root")); }
         let absolute;
@@ -209,7 +209,7 @@ impl Reader {
         let actual = unsafe { ffi::dict_abi_version() };
         if actual != ffi::ABI { return Err(Error::Abi { expected: ffi::ABI, actual }); }
         let mut handle = ptr::null_mut();
-        // SAFETY: root bytes are live for this call; Zig copies them. ABI returns
+        // SAFETY: root bytes are live for this call; native reader copies them. ABI returns
         // a sole owned handle on success and sets the output to null on failure.
         let status = unsafe { ffi::dict_open(root.as_ptr().cast(), root.len(), &mut handle) };
         if status != ffi::OK {
@@ -220,7 +220,7 @@ impl Reader {
 
     fn native_error(&self, operation: &'static str, status: i32) -> Error {
         let mut len = 0;
-        // SAFETY: our live handle's error text belongs to Zig until the next call.
+        // SAFETY: our live handle's error text belongs to native reader until the next call.
         let p = unsafe { ffi::dict_last_error(self.handle.as_ptr(), &mut len) };
         let detail = if !p.is_null() && (1..=511).contains(&len) {
             // SAFETY: use the ABI length (not a terminator); copy before release.
@@ -245,7 +245,7 @@ impl Reader {
     pub fn select(&mut self, language: &str, kind: Kind) -> Result<(), Error> {
         if language.len() > TEXT_LIMIT { return Err(Error::InvalidInput("heading exceeds 4096 bytes")); }
         let k = kind.as_str();
-        // SAFETY: the byte slices and handle are live; Zig does not retain them.
+        // SAFETY: the byte slices and handle are live; native reader does not retain them.
         let status = unsafe { ffi::dict_select(self.handle.as_ptr(), language.as_ptr().cast(),
             language.len(), k.as_ptr().cast(), k.len()) };
         if status == ffi::OK { Ok(()) } else { Err(self.native_error("select", status)) }

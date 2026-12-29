@@ -12,7 +12,7 @@
 #include <stdexcept>
 
 // Compiled occurrence data only. Arithmetic follows the retained
-// presentation_image_map.zig reference; no source parsing or asset inference.
+// image map reference; no source parsing or asset inference.
 namespace CompiledImageMap {
 struct GeometryUnavailable final : std::runtime_error {
     GeometryUnavailable() : std::runtime_error("image map geometry unavailable") {}

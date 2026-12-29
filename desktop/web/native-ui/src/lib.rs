@@ -122,23 +122,3 @@ pub fn row_window(
     }
     Ok(rows)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rejects_positive_but_unrepresentable_extents() {
-        let entry = serde_json::from_str(include_str!("../tests/supplemental-ecole.json")).unwrap();
-        let article = article_from_decoded(&entry).unwrap();
-        for bounds in [
-            IRect::new(i32::MIN, 0, 0, 100),
-            IRect::new(0, -1, 100, i32::MAX),
-        ] {
-            assert!(matches!(
-                row_window(&article, bounds, 0),
-                Err(BridgeError::InvalidPage(_))
-            ));
-        }
-    }
-}

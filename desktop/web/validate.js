@@ -697,7 +697,7 @@ function boxTag(v) {
   return keys[0];
 }
 // Blob decoding supplies {kind, ...}; native Reader JSON serializes these
-// two compiled Zig unions as {tag: payload}. Read both without rewriting an
+// two compiled unions as {tag: payload}. Read both without rewriting an
 // entry (lookup, reuse and the native bridge retain the original object).
 export function inlineBoxEdgeFields(edge) {
   if(!boxRecord(edge))invalidInlineBox();

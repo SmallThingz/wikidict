@@ -1,4 +1,4 @@
-//! The acquisition scope in AliasDecoder.kt and the paths in blob_catalog.zig.
+//! The acquisition scope in AliasDecoder.kt and the dictionary layout.
 //! A hash of *stored bytes* identifies an install; a hash of the exact *heading*
 //! names a language file in the reader. They are not interchangeable.
 use sha2::{Digest, Sha256};

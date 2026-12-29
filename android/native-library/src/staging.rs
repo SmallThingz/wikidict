@@ -161,7 +161,7 @@ impl Stage {
     pub(crate) fn account(&mut self, logical: u64) -> io::Result<()> {
         self.remaining = self.remaining.checked_sub(logical)
             .ok_or_else(|| invalid("projection exceeds staging limit"))?;
-        // Even a zero-body record occupies >=3 envelope bytes; Zig saves
+        // Even a zero-body record occupies >=3 envelope bytes; native reader saves
         // 16 bytes per row plus title/header bytes, capped to 128 MiB of
         // rows/titles and 1 MiB of header. Allow cache framing/alignment.
         let stat = rustix::fs::fstatvfs(&self.admission)?;

@@ -3,7 +3,7 @@
 //! directory, **not** a directory selected by a document provider. Discovery
 //! never scans for orphan payloads. Preparation is synchronous worker I/O:
 //! it returns an unpublished-until-complete, disposable projection, not an install.
-//! Hold the result until after the reader closes (Zig places indexes beside blobs).
+//! Hold the result until after the reader closes (native reader places indexes beside blobs).
 #![cfg(any(target_os = "android", target_os = "linux"))]
 
 #[cfg(feature = "import-member-index")]

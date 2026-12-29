@@ -258,7 +258,7 @@ def prepare(ndk, ffi_root, libraries, notices, bridge_dir, optimized):
             raise ValueError(f"unsafe {key} destination: {dst}")
     ids = frozen_sources()
     # The producer stage is immutable throughout this task. Its gate validates
-    # the exact API-31 SDK/DSO closure; it never invokes Zig or target code.
+    # the exact API-31 SDK/DSO closure; it never invokes target code.
     if verify_stage(ndk, ffi_root) != 10:
         raise ValueError("requires reader ABI 10")
     build_dir.mkdir(parents=True, exist_ok=True)

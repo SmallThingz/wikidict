@@ -1,0 +1,121 @@
+// Host services for Blood. JSON values live until the next input line.
+#define _POSIX_C_SOURCE 200809L
+#include <jansson.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct { unsigned char *p; size_t n, cap; } Buffer;
+typedef struct { char *key; size_t ordinal, n; unsigned char *data; } Row;
+static Buffer buf;
+static Row *rows;
+static size_t line, count, capacity;
+static json_t *doc;
+static void fail(const char *s) {
+    fprintf(stderr,"kaikki line %zu: %s\n",line,s);
+    exit(1);
+}
+static void *resize(void *p,size_t n) {
+    p=realloc(p,n);
+    if (!p) fail("out of memory");
+    return p;
+}
+uintptr_t next_json(void) {
+    static char *s;
+    static size_t cap;
+    json_decref(doc);
+    ssize_t n=getline(&s,&cap,stdin);
+    if (n<0) {
+        if (!feof(stdin) || ferror(stdin)) fail("input failure");
+        free(s);
+        return 0;
+    }
+    ++line;
+    if (n>64*1024*1024 || memchr(s,0,n)) fail("invalid line");
+    json_error_t err;
+    doc=json_loadb(s,n,JSON_REJECT_DUPLICATES,&err);
+    if (!doc) fail(err.text);
+    if (!json_is_object(doc)) fail("expected JSON object");
+    return (uintptr_t)doc;
+}
+uintptr_t field(uintptr_t obj,const char *key) {
+    if (!json_is_object((json_t *)obj)) fail("expected object");
+    return (uintptr_t)json_object_get((void *)obj,key);
+}
+int32_t items(uintptr_t arr) {
+    if (!arr) return 0;
+    if (!json_is_array((json_t *)arr)) fail("expected array");
+    return (int32_t)json_array_size((void *)arr);
+}
+uintptr_t item(uintptr_t arr,int32_t i) {
+    return (uintptr_t)json_array_get((void *)arr,i);
+}
+static const char *text(uintptr_t obj) {
+    if (!obj) return "";
+    if (!json_is_string((json_t *)obj)) fail("expected string");
+    const char *s=json_string_value((void *)obj);
+    if (strlen(s)!=(size_t)json_string_length((void *)obj)) fail("embedded NUL");
+    return s;
+}
+int32_t same(uintptr_t obj,const char *s) { return !strcmp(text(obj),s); }
+void emit(const void *p,size_t n) {
+    if (n>64*1024*1024-buf.n) fail("record too large");
+    if (buf.n+n>buf.cap) {
+        buf.cap=2*(buf.n+n)+64;
+        buf.p=resize(buf.p,buf.cap);
+    }
+    memcpy(buf.p+buf.n,p,n);
+    buf.n+=n;
+}
+void literal(const char *s) { emit(s,strlen(s)); }
+void value(uintptr_t obj) { literal(text(obj)); }
+void octet(int32_t x) { unsigned char c=x;emit(&c,1); }
+void decimal(int32_t x) { char s[16];snprintf(s,sizeof s,"%d",x);literal(s); }
+uint32_t mark(void) { return (uint32_t)buf.n; }
+void patch(uint32_t pos,uint32_t x) {
+    if ((size_t)pos+4>buf.n) fail("invalid patch");
+    for (int i=0;i<4;i++) buf.p[pos+i]=x>>(8*i);
+}
+void store_row(uintptr_t key) {
+    const char *word=text(key);
+    if (!*word) fail("missing headword");
+    if (strlen(word)>1048576) fail("headword too long");
+    if (count==capacity) {
+        capacity=capacity?capacity*2:4096;
+        rows=resize(rows,capacity*sizeof *rows);
+    }
+    Row *r=&rows[count++];
+    *r=(Row){strdup(word),line,buf.n,resize(NULL,buf.n)};
+    if (!r->key) fail("out of memory");
+    memcpy(r->data,buf.p,buf.n);
+    buf.n=0;
+}
+static int compare(const void *a,const void *b) {
+    const Row *x=a,*y=b;
+    int order=strcmp(x->key,y->key);
+    return order?order:(x->ordinal>y->ordinal)-(x->ordinal<y->ordinal);
+}
+int32_t sort_rows(void) {
+    if (!count || count>INT32_MAX) fail("invalid entry count");
+    qsort(rows,count,sizeof *rows,compare);
+    return count;
+}
+int32_t same_key(int32_t i,int32_t j) {return !strcmp(rows[i].key,rows[j].key);}
+void emit_key(int32_t i) {literal(rows[i].key);}
+void emit_row(int32_t i) {
+    emit(rows[i].data,rows[i].n);
+    free(rows[i].data);
+    free(rows[i].key);
+}
+void flush_bytes(void) {
+    if (fwrite(buf.p,1,buf.n,stdout)!=buf.n) fail("write failure");
+    buf.n=0;
+}
+void finish(int32_t titles) {
+    if (fflush(stdout)) fail("flush failure");
+    fprintf(stderr,"%zu rows, %zu selected, %d titles\n",line,count,titles);
+    free(rows);
+    free(buf.p);
+}
+uint32_t row_length(int32_t i) { return rows[i].n; }

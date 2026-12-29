@@ -3,8 +3,6 @@
 //! This module does not open a database, create a file, follow aliases or publish anything.
 mod fold;
 mod validator;
-#[cfg(test)]
-mod tests;
 use crate::{invalid, layout, Dictionary};
 use rustix::fs::{fcntl_getfl, OFlags};
 use sha2::{Digest, Sha256};

@@ -1,5 +1,5 @@
 //! Private declarations from renderer/src/ffi/dict.h. Link the
-//! target's official Zig library; never build a second storage implementation.
+//! target's official native reader library; never build a second storage implementation.
 use std::ffi::{c_char, c_int, c_void};
 
 pub(super) type Handle = c_void;

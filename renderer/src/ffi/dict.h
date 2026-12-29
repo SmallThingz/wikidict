@@ -23,11 +23,7 @@ typedef enum dict_status {
     DICT_INTERNAL_ERROR = 5
 } dict_status;
 
-// ABI6 requires font_scale_basis support, including normal-body identity.
-// ABI7 additionally requires authoritative typed reference blocks (DPRC).
-// ABI8 additionally requires typed image border decoration (conditional DPRD).
-// ABI9 additionally requires block text alignment and table floats (DPRE).
-// ABI10 additionally preserves explicit internal target fragment components (DPRF).
+// ABI 10 calling convention. This reader accepts the Kaikki DPR2 subset.
 #define DICT_ABI_VERSION 10u
 
 uint32_t dict_abi_version(void);
