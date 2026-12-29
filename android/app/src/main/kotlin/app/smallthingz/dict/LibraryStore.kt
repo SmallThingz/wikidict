@@ -498,16 +498,45 @@ class LibraryStore private constructor(private val context: Context) {
             }
         }
     }
-    internal fun download(plan: SectionDownload, tags: Set<Int>): Job {
+    internal fun canManage(id: String) = id in indexes
+
+    internal fun installedSections(d: DictionaryInfo, available: List<CatalogItem>): InstalledSections {
+        val hash = d.id.substringBefore('-')
+        val label = "${d.language} (${d.code} → ${d.edition.substringBefore("wiktionary")})"
+        val saved = helper.readableDatabase.rawQuery("SELECT mask,source,header FROM section_choices WHERE id=?", arrayOf(d.id)).use {
+            if (it.moveToFirst()) Triple(it.getInt(0), it.getString(1), it.getBlob(2)) else null
+        }
+        val item = saved?.second?.let { Catalog.parse(it).single() }
+            ?: available.firstOrNull { it.sectionHash != null && it.sha256 == hash }
+            ?: available.firstOrNull { it.sectionHash != null && it.label == label && it.url.endsWith("/${d.edition}.wdb") }
+            ?: CatalogItem("", d.language)
+        val tags = sectionTags(saved?.first ?: BlobDecoder.sectionMask(File(directory, "${d.id}.wikblb").absolutePath))
+        val plan = saved?.third?.let { bytes -> SectionDownload.load(item) { _, _, _ -> bytes.inputStream() } }
+            ?: SectionDownload.local(item, tags)
+        // Index preexisting downloads once. Keep the original source even when the catalog is offline.
+        if (saved == null || saved.second == null && item.sectionHash != null) {
+            helper.writableDatabase.execSQL(
+                "INSERT OR REPLACE INTO section_choices SELECT id,?,?,NULL FROM dictionaries WHERE id=?",
+                arrayOf<Any?>(tags.sectionMask(), plan.source(), d.id))
+        }
+        return InstalledSections(d, plan, tags)
+    }
+
+    internal fun download(plan: SectionDownload, tags: Set<Int>, installed: InstalledSections? = null): Job {
         val item = plan.item
-        if (plan.selected(tags).size == plan.parts.size) return download(item)
-        return operation("Downloading ${item.label}") {
+        if (installed == null && plan.selected(tags).size == plan.parts.size) return downloadWhole(item, plan)
+        val needed = installed?.additions(tags) ?: tags
+        val fetch = installed == null || needed.isNotEmpty()
+        return operation(if (fetch) "Downloading ${item.label}" else "Updating ${item.label}") {
+            val prior = installed?.dictionary
+            if (prior != null) require(canManage(prior.id)) { "Dictionary changed" }
             val stage = File(directory, "${UUID.randomUUID()}.sections.part")
             require(stage.mkdir()) { "Cannot stage dictionary" }
             try {
-                require(plan.bytes(tags) + item.packed + 32L*1024*1024 <= stage.usableSpace) { "Insufficient space" }
+                val output = if (fetch) item.packed else requireNotNull(prior).bytes
+                require(plan.bytes(tags, installed) + output + 32L*1024*1024 <= stage.usableSpace) { "Insufficient space" }
                 var last = 0L
-                plan.fetch(stage, tags) { received, total ->
+                if (fetch) plan.fetch(stage, needed) { received, total ->
                     val now = android.os.SystemClock.elapsedRealtime()
                     if (now - last >= 70 || received == total) {
                         last = now
@@ -516,15 +545,19 @@ class LibraryStore private constructor(private val context: Context) {
                     }
                 }
                 withContext(Dispatchers.Main) { busy = "Indexing ${item.label}"; transfer.value = 0f to null }
-                require(BlobDecoder.assembleNative(stage.absolutePath)) { "Cannot assemble dictionary" }
+                val ok = if (installed == null) BlobDecoder.assembleNative(stage.absolutePath)
+                    else BlobDecoder.reselect(stage.absolutePath, File(directory, "${installed.dictionary.id}.wikblb").absolutePath,
+                        installed.tags.sectionMask(), tags.sectionMask())
+                require(ok) { "Cannot assemble dictionary" }
                 currentCoroutineContext().ensureActive()
                 val file = File(stage, "out.wikblb")
                 val hash = file.inputStream().use { hashImportedDictionary(it) }
-                install(file, hash, item.url.substringAfterLast('/'))
+                install(file, hash, item.url.substringAfterLast('/'), plan, tags, prior)
             } finally { stage.deleteRecursively() }
         }
     }
-    fun download(item: CatalogItem) = operation("Downloading ${item.label}", ownsDownload = item.packed == 0L) {
+    fun download(item: CatalogItem) = downloadWhole(item, null)
+    private fun downloadWhole(item: CatalogItem, plan: SectionDownload?) = operation("Downloading ${item.label}", ownsDownload = item.packed == 0L) {
         if (item.packed == 0L) {
             require(URI(item.url).let { it.scheme == "https" && it.host != null && it.userInfo == null })
             require(item.bytes == null || item.bytes in 1..32L*1024*1024*1024) { "Dictionary is too large" }
@@ -584,7 +617,7 @@ class LibraryStore private constructor(private val context: Context) {
             require(item.bytes == null || item.bytes == size) { "Incomplete download" }
             require(item.sha256 == null || item.sha256 == hash) { "Dictionary checksum does not match" }
             withContext(Dispatchers.Main) { busy = "Indexing ${item.label}"; transfer.value = 0f to null }
-            install(temp, hash, URI(item.url).path.orEmpty().substringAfterLast('/'))
+            install(temp, hash, URI(item.url).path.orEmpty().substringAfterLast('/'), plan)
         } finally { temp.delete() }
     }
     fun importFile(name: () -> String = { "" }, input: () -> InputStream) = operation("Importing dictionary") {
@@ -657,10 +690,11 @@ class LibraryStore private constructor(private val context: Context) {
             helper.writableDatabase.delete("empty_editions", "edition=?", arrayOf(edition))
         }
     }
-    private suspend fun install(temp: File, hash: String, filename: String) {
+    private suspend fun install(temp: File, hash: String, filename: String, plan: SectionDownload? = null,
+                                tags: Set<Int>? = null, prior: DictionaryInfo? = null) {
         val db = helper.writableDatabase
         val index = IndexedBlob.open(temp)
-        val edition = if (index != null && filename.endsWith(".wdb"))
+        val edition = prior?.edition ?: if (index != null && filename.endsWith(".wdb"))
             dictionaryEdition(filename.removeSuffix(".wdb") + "-$hash.wikblb") else dictionaryEdition(filename)
         val id = if (edition.isEmpty()) hash else "$hash-$edition"
         val alreadyInstalled = db.rawQuery("SELECT id FROM dictionaries WHERE id=?", arrayOf(id)).use { it.moveToFirst() }
@@ -670,8 +704,19 @@ class LibraryStore private constructor(private val context: Context) {
         var failure: Throwable? = null
         db.beginTransaction()
         try {
+            if (prior != null) {
+                require(index != null && index.code == prior.code && index.language == prior.language && index.count == prior.count)
+                require(!alreadyInstalled || id == prior.id) { "Dictionary already installed" }
+            }
+            if (plan != null) {
+                val mask = (tags ?: plan.parts.drop(1).map { it.tag }.toSet()).sectionMask()
+                db.execSQL("INSERT OR REPLACE INTO section_choices VALUES(?,?,?,?)", arrayOf<Any?>(id, mask, plan.source(), plan.header))
+            }
             if (index != null) {
-                if (alreadyInstalled && final.isFile) return
+                if (alreadyInstalled && final.isFile) {
+                    db.setTransactionSuccessful()
+                    return
+                }
                 val coroutine = currentCoroutineContext()
                 index.validate { coroutine.ensureActive() }
                 kind = "language"
@@ -714,6 +759,10 @@ class LibraryStore private constructor(private val context: Context) {
             if (alreadyInstalled) require(!final.exists()) { "Dictionary file changed during repair; try importing again" }
             require(temp.renameTo(final)) { "Cannot install dictionary" }
             placedFile = true
+            if (prior != null && id != prior.id) {
+                db.delete("section_choices", "id=?", arrayOf(prior.id))
+                require(db.delete("dictionaries", "id=?", arrayOf(prior.id)) == 1) { "Dictionary changed" }
+            }
             if (!alreadyInstalled) {
                 db.execSQL("INSERT INTO dictionaries VALUES(?,CAST(? AS TEXT),CAST(? AS TEXT),?,?,?,?)", arrayOf<Any>(id,language.toByteArray(Charsets.UTF_8),code.toByteArray(Charsets.UTF_8),kind,count,final.length(),edition))
             }
@@ -726,7 +775,10 @@ class LibraryStore private constructor(private val context: Context) {
             finishDictionaryInstall(
                 failure, final.takeIf { placedFile }, { db.endTransaction() },
                 registered = { committedDictionaryRegistration(db, id) },
-                refresh = { refresh() }
+                refresh = {
+                    if (prior != null && id != prior.id) File(directory, "${prior.id}.wikblb").delete()
+                    refresh()
+                }
             )
         }
     }
@@ -832,6 +884,7 @@ class LibraryStore private constructor(private val context: Context) {
         var failure: Throwable? = null
         db.beginTransaction()
         try {
+            db.delete("section_choices", "id=?", arrayOf(id))
             db.delete("words", "dictionary=?", arrayOf(id))
             db.delete("dictionaries", "id=?", arrayOf(id))
             db.setTransactionSuccessful()

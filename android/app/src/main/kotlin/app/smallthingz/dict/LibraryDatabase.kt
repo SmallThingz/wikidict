@@ -24,6 +24,10 @@ internal fun searchPrefixUpperBound(prefix: String): String? {
 }
 
 internal class LibraryDatabase(context: Context, name: String = "library.db") : SQLiteOpenHelper(context, name, null, 4) {
+    override fun onOpen(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS section_choices(id TEXT PRIMARY KEY,mask INTEGER NOT NULL,source TEXT,header BLOB)")
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE dictionaries(id TEXT PRIMARY KEY,language TEXT,code TEXT,kind TEXT,count INTEGER,bytes INTEGER,edition TEXT NOT NULL DEFAULT '')")
         db.execSQL("CREATE TABLE words(dictionary TEXT,title TEXT,normalized TEXT,payload INTEGER,length INTEGER,record_key TEXT NOT NULL,source_kind TEXT NOT NULL)")

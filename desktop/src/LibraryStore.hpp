@@ -23,6 +23,10 @@ public:
 inline constexpr qint64 MaxDownloadBytes = 32LL * 1024 * 1024 * 1024;
 inline constexpr qint64 SpaceReserve = 32LL * 1024 * 1024;
 
+struct SectionSelection {
+    int mask = -1;
+    QByteArray header;
+};
 struct Dictionary {
     QString heading;
     QString kind;
@@ -32,6 +36,7 @@ struct Dictionary {
     QByteArray sha256;
     QString definitionLanguage = {};
     QByteArray catalogueHash = {};
+    SectionSelection sections = {};
 };
 inline const QString Release = QStringLiteral("https://github.com/SmallThingz/wikidict/releases/download/wiktionaries-kaikki-20261030/");
 inline const QString DefaultCatalog = Release + QStringLiteral("dictionaries-v3.list");
@@ -65,6 +70,7 @@ struct PreparedImport {
     Dictionary dictionary;
     QString stagedFile;
     QString editionGroup;
+    std::optional<Dictionary> replacing;
     ~PreparedImport();
 };
 using Progress = std::function<void(const QString &, qint64, qint64)>;
@@ -90,9 +96,11 @@ bool containsDictionary(const QString &root, const Dictionary &dictionary);
 std::shared_ptr<PreparedImport> prepareImport(const QString &root, const QString &source,
     const QByteArray &expectedHash, qint64 expectedBytes, const std::atomic_bool &cancel,
     const Progress &progress, const QString &sourceName = {});
+void inspectSections(Dictionary &dictionary, const QString &directory, const std::atomic_bool &cancel, const Progress &progress);
 std::shared_ptr<PreparedImport> prepareSections(const QString &root, const QString &directory,
     const QByteArray &catalogueHash, const std::atomic_bool &cancel,
-    const Progress &progress, const QString &sourceName);
+    const Progress &progress, const QString &sourceName, const SectionSelection &selection,
+    const std::optional<Dictionary> &existing);
 void commitImport(const QString &root, PreparedImport &prepared);
 void removeDictionary(const QString &root, const Dictionary &dictionary);
 }

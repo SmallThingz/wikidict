@@ -11,10 +11,27 @@ import kotlinx.coroutines.ensureActive
 
 internal data class DownloadPart(val tag: Int, val offset: Long, val size: Long, val hash: ByteArray)
 
-internal class SectionDownload private constructor(val item: CatalogItem, val parts: List<DownloadPart>) {
+internal fun Set<Int>.sectionMask() = fold(0) { mask, tag -> mask or (1 shl tag) }
+internal fun sectionTags(mask: Int): Set<Int> {
+    require(mask >= 0) { "Cannot read installed sections" }
+    return (3..15).filterTo(mutableSetOf()) { mask and (1 shl it) != 0 }
+}
+
+internal data class InstalledSections(val dictionary: DictionaryInfo, val plan: SectionDownload, val tags: Set<Int>) {
+    fun additions(requested: Set<Int>): Set<Int> {
+        val added = requested - tags
+        // Link positions depend on the set of fields in each sense.
+        return if (added.isNotEmpty() && 15 in requested) added + 15 else added
+    }
+}
+
+internal class SectionDownload private constructor(val item: CatalogItem, val parts: List<DownloadPart>, val header: ByteArray?) {
     companion object {
         private const val HEADER = 14 * (4 + 32)
         private fun url(item: CatalogItem) = item.url.removeSuffix(".wdb") + ".sections"
+
+        fun local(item: CatalogItem, tags: Set<Int>) =
+            SectionDownload(item, (listOf(0) + tags.sorted()).map { DownloadPart(it, 0, 0, byteArrayOf()) }, null)
 
         fun load(item: CatalogItem, open: (String, Long, Long) -> InputStream = Network::open): SectionDownload {
             val offset = requireNotNull(item.sectionOffset)
@@ -37,12 +54,20 @@ internal class SectionDownload private constructor(val item: CatalogItem, val pa
                     start += size
                 }
             }
-            return SectionDownload(item, parts)
+            return SectionDownload(item, parts, bytes)
         }
     }
 
+    fun source(): String? = if (item.sectionHash == null) null else "WikiDict/3\n" +
+        listOf(item.url.substringAfterLast('/'), item.offset, item.packed, item.bytes, item.sha256,
+            item.label, item.sectionOffset, item.sectionHash).joinToString("\t")
+
     fun selected(tags: Set<Int>) = parts.filter { it.tag == 0 || it.tag in tags }
-    fun bytes(tags: Set<Int>): Long {
+    fun bytes(tags: Set<Int>, installed: InstalledSections? = null): Long {
+        if (installed != null) {
+            val added = installed.additions(tags)
+            return if (added.isEmpty()) 0 else selected(added).sumOf { it.size }
+        }
         val chosen = selected(tags)
         return if (chosen.size == parts.size) item.packed else chosen.sumOf { it.size }
     }
@@ -50,6 +75,7 @@ internal class SectionDownload private constructor(val item: CatalogItem, val pa
     // Coalesce adjacent selected streams, never including an unselected byte.
     suspend fun fetch(folder: File, tags: Set<Int>, open: (String, Long, Long) -> InputStream = Network::open,
                       progress: (Long, Long) -> Unit) {
+        require(header != null && tags.all { tag -> parts.any { it.tag == tag } }) { "Unknown section" }
         val selected = selected(tags)
         val total = selected.sumOf { it.size }
         val buffer = ByteArray(256 * 1024)

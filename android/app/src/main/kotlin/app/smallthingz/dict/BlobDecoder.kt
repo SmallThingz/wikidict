@@ -22,6 +22,8 @@ object BlobDecoder {
     @JvmStatic private external fun renderNative(bytes: ByteArray): ByteArray?
     @JvmStatic external fun mergeNative(bytes: ByteArray): ByteArray?
     @JvmStatic external fun assembleNative(folder: String): Boolean
+    @JvmStatic external fun reselect(folder: String, existing: String, oldMask: Int, newMask: Int): Boolean
+    @JvmStatic external fun sectionMask(existing: String): Int
 
     fun validate(bytes: ByteArray) {
         require(renderNative(bytes) != null) { "Invalid WikiBlob entry" }

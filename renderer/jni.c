@@ -35,3 +35,21 @@ JNIEXPORT jboolean JNICALL Java_app_smallthingz_dict_BlobDecoder_assembleNative(
     (*env)->ReleaseStringUTFChars(env,folder,path);
     return ok;
 }
+extern _Bool wd_reselect(const char *, const char *, uint32_t, uint32_t);
+extern uint32_t wd_section_mask(const char *);
+JNIEXPORT jboolean JNICALL Java_app_smallthingz_dict_BlobDecoder_reselect(JNIEnv *env,jclass type,jstring folder,jstring existing,jint oldMask,jint newMask){
+    const char *dir = (*env)->GetStringUTFChars(env,folder,NULL);
+    if (!dir) return JNI_FALSE;
+    const char *path = (*env)->GetStringUTFChars(env,existing,NULL);
+    jboolean ok = path && wd_reselect(dir,path,oldMask,newMask);
+    if (path) (*env)->ReleaseStringUTFChars(env,existing,path);
+    (*env)->ReleaseStringUTFChars(env,folder,dir);
+    return ok;
+}
+JNIEXPORT jint JNICALL Java_app_smallthingz_dict_BlobDecoder_sectionMask(JNIEnv *env,jclass type,jstring existing){
+    const char *path = (*env)->GetStringUTFChars(env,existing,NULL);
+    if (!path) return -1;
+    jint mask = wd_section_mask(path);
+    (*env)->ReleaseStringUTFChars(env,existing,path);
+    return mask;
+}

@@ -30,6 +30,8 @@
 #include <stdexcept>
 
 extern "C" bool wd_assemble(const char *folder);
+extern "C" uint32_t wd_section_mask(const char *existing);
+extern "C" bool wd_reselect(const char *folder, const char *existing, uint32_t oldMask, uint32_t newMask);
 
 namespace LibraryStorage {
 namespace {
@@ -151,16 +153,18 @@ QStringList headings(const QString &root) {
 QByteArray manifest(const QStringList &entries) {
     return QStringLiteral("heading\n").toUtf8() + (entries.isEmpty() ? QByteArray() : entries.join(QLatin1Char('\n')).toUtf8() + '\n');
 }
+constexpr int MetadataLimit = 32 * 1024 * 1024;
+constexpr int JournalLimit = 68 * 1024 * 1024; // base64 metadata plus the language list and journal
 QJsonObject metadata(const QString &root) {
     QFile file(QDir(root).filePath(QStringLiteral(".desktop-library.json")));
-    if (!file.open(QIODevice::ReadOnly) || file.size() > 4 * 1024 * 1024) return {};
+    if (!file.open(QIODevice::ReadOnly) || file.size() > MetadataLimit) return {};
     return QJsonDocument::fromJson(file.readAll()).object();
 }
 void saveMetadata(const QString &root, QJsonObject object) {
     QSaveFile file(QDir(root).filePath(QStringLiteral(".desktop-library.json")));
-    if (!file.open(QIODevice::WriteOnly)) return; // This cache is disposable.
     const QByteArray bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
-    if (file.write(bytes) == bytes.size()) file.commit();
+    if (bytes.size() > MetadataLimit || !file.open(QIODevice::WriteOnly) ||
+        file.write(bytes) != bytes.size() || !file.commit()) fail(QStringLiteral("Cannot save installed dictionary details."));
 }
 void clearDerivedIndex(const QString &path) {
     const QDir folder(QFileInfo(path).absolutePath());
@@ -370,7 +374,7 @@ void recoverMutationLocked(const QString &root) {
     try {
     const QString journalPath = mutationJournal(root);
     if (!QFileInfo::exists(journalPath)) return;
-    const auto document = QJsonDocument::fromJson(readFile(journalPath, 8 * 1024 * 1024));
+    const auto document = QJsonDocument::fromJson(readFile(journalPath, JournalLimit));
     const auto journal = document.object();
     const QString directory = journal.value(QStringLiteral("directory")).toString();
     const QFileInfo folder(directory);
@@ -431,27 +435,31 @@ void recoverMutationLocked(const QString &root) {
 }
 void finishMutationLocked(const QString &root) {
     const QString path = mutationJournal(root);
-    auto journal = QJsonDocument::fromJson(readFile(path, 8 * 1024 * 1024)).object();
+    auto journal = QJsonDocument::fromJson(readFile(path, JournalLimit)).object();
     journal.insert(QStringLiteral("state"), QStringLiteral("committed"));
     atomicBytes(path, QJsonDocument(journal).toJson());
     recoverMutationLocked(root);
 }
 }
-void detail::beginMutation(const QString &root, QTemporaryDir &directory, const QStringList &paths) {
+void detail::beginMutation(const QString &root, QTemporaryDir &directory, const QStringList &paths, const Dictionary *replacing) {
     QJsonArray payloads, metadata;
     for (qsizetype i = 0; i < paths.size(); ++i) {
         const bool existed = QFileInfo::exists(paths[i]);
         if (QFileInfo(paths[i]).isSymLink()) fail(QStringLiteral("Cannot change a dictionary that is a symbolic link."));
+        const auto hash = existed ? payloadHash(paths[i]) : QByteArray();
+        if (replacing && (paths[i] == replacing->path ? hash != replacing->sha256 : existed))
+            fail(QStringLiteral("The installed dictionary changed. Reopen the library and try again."));
         payloads.append(QJsonObject{{QStringLiteral("path"), QDir(root).relativeFilePath(paths[i])},
             {QStringLiteral("backup"), QStringLiteral("previous-%1").arg(i)},
             {QStringLiteral("existed"), existed},
-            {QStringLiteral("sha256"), existed ? QString::fromLatin1(payloadHash(paths[i])) : QString()}});
+            {QStringLiteral("sha256"), QString::fromLatin1(hash)}});
     }
-    for (const auto &name : {QStringLiteral("languages.tsv"), QStringLiteral(".desktop-edition")}) {
+    for (const auto &name : {QStringLiteral("languages.tsv"), QStringLiteral(".desktop-edition"), QStringLiteral(".desktop-library.json")}) {
         const QString path = QDir(root).filePath(name);
         const bool existed = QFileInfo::exists(path);
+        const int limit = name == ".desktop-library.json" ? MetadataLimit : name == "languages.tsv" ? 16 * 1024 * 1024 : 256;
         metadata.append(QJsonObject{{QStringLiteral("path"), name}, {QStringLiteral("existed"), existed},
-            {QStringLiteral("bytes"), existed ? QString::fromLatin1(readFile(path, 2 * 1024 * 1024).toBase64()) : QString()}});
+            {QStringLiteral("bytes"), existed ? QString::fromLatin1(readFile(path, limit).toBase64()) : QString()}});
     }
     if (QFileInfo::exists(mutationJournal(root))) fail(QStringLiteral("A dictionary operation needs recovery first."));
     atomicBytes(mutationJournal(root), QJsonDocument(QJsonObject{{QStringLiteral("version"), 1},
@@ -513,16 +521,61 @@ QList<SectionPart> parseSections(const CatalogItem &item, const QByteArray &head
     return parts;
 }
 
+static QString sectionSource(const Dictionary &dictionary, const QString &directory) {
+    return dictionary.path.endsWith(".xz") ? QDir(directory).filePath("existing") : dictionary.path;
+}
+
+void inspectSections(Dictionary &dictionary, const QString &directory, const std::atomic_bool &cancel, const Progress &progress) {
+    const auto source = sectionSource(dictionary, directory);
+    if (dictionary.sha256.isEmpty()) dictionary.sha256 = payloadHash(dictionary.path);
+    if (source != dictionary.path) decompress(dictionary.path, source, directory, cancel, progress);
+    if (dictionary.catalogueHash.isEmpty())
+        dictionary.catalogueHash = source == dictionary.path ? dictionary.sha256 : payloadHash(source);
+    if (dictionary.sections.mask < 0) {
+        const auto mask = wd_section_mask(QFile::encodeName(source).constData());
+        if (mask & ~0xfff8u) fail(QStringLiteral("This dictionary does not support section changes."));
+        dictionary.sections.mask = int(mask);
+    }
+    checkCancel(cancel);
+}
+
 std::shared_ptr<PreparedImport> prepareSections(const QString &root, const QString &directory,
         const QByteArray &catalogueHash, const std::atomic_bool &cancel,
-        const Progress &progress, const QString &sourceName) {
+        const Progress &progress, const QString &sourceName, const SectionSelection &selection,
+        const std::optional<Dictionary> &existing) {
     checkCancel(cancel);
-    if (!wd_assemble(QFile::encodeName(directory).constData()))
-        fail(QStringLiteral("Cannot assemble dictionary sections"));
-    checkCancel(cancel);
+    const auto folder = QFile::encodeName(directory);
     const auto path = QDir(directory).filePath("out.wikblb");
-    auto prepared = prepareImport(root, path, payloadHash(path), QFileInfo(path).size(), cancel, progress, sourceName);
+    std::shared_ptr<PreparedImport> prepared;
+    if (existing) {
+        const auto &old = *existing;
+        const auto source = QFile::encodeName(sectionSource(old, directory));
+        if (!wd_reselect(folder.constData(), source.constData(), old.sections.mask, selection.mask))
+            fail(QStringLiteral("Cannot update dictionary sections"));
+        checkCancel(cancel);
+        prepared = std::make_shared<PreparedImport>();
+        prepared->directory = std::make_unique<QTemporaryDir>(QDir(root).filePath(".import-XXXXXX"));
+        if (!prepared->directory->isValid()) fail(QStringLiteral("Cannot stage the updated dictionary."));
+        auto &updated = prepared->dictionary;
+        updated = validate(path, cancel, progress, true);
+        updated.definitionLanguage = old.definitionLanguage;
+        if (!old.definitionLanguage.isEmpty()) updated.heading += QStringLiteral(" → ") + old.definitionLanguage;
+        updated.path = dictionaryPath(root, updated);
+        if (updated.heading != old.heading || updated.kind != old.kind || (old.words >= 0 && old.words != updated.words)
+            || (updated.path != old.path && updated.path + ".xz" != old.path))
+            fail(QStringLiteral("The updated dictionary does not match the installed copy."));
+        updated.bytes = QFileInfo(path).size();
+        updated.sha256 = payloadHash(path);
+        prepared->editionGroup = installedEditionGroup(root);
+        prepared->replacing = old;
+        prepared->stagedFile = path;
+    } else {
+        if (!wd_assemble(folder.constData())) fail(QStringLiteral("Cannot assemble dictionary sections"));
+        checkCancel(cancel);
+        prepared = prepareImport(root, path, payloadHash(path), QFileInfo(path).size(), cancel, progress, sourceName);
+    }
     prepared->dictionary.catalogueHash = catalogueHash;
+    prepared->dictionary.sections = selection;
     return prepared;
 }
 
@@ -681,6 +734,9 @@ QList<Dictionary> installed(const QString &root) {
             dictionary.words = qint64(entry.value(QStringLiteral("words")).toDouble(-1));
             dictionary.sha256 = entry.value(QStringLiteral("sha256")).toString().toLatin1();
             dictionary.catalogueHash = entry.value(QStringLiteral("catalogueHash")).toString().toLatin1();
+            const int mask = entry.value("sections").toInt(-1);
+            if (!(mask & ~0xfff8)) dictionary.sections.mask = mask;
+            dictionary.sections.header = QByteArray::fromBase64(entry.value("sectionHeader").toString().toLatin1());
         }
         result.append(dictionary);
     };
@@ -791,7 +847,8 @@ void commitImport(const QString &root, PreparedImport &prepared) {
         const QByteArray bytes = prepared.editionGroup.toUtf8() + '\n';
         if (!marker.open(QIODevice::WriteOnly) || marker.write(bytes) != bytes.size()) fail(QStringLiteral("Cannot save the dictionary edition."));
     }
-    detail::beginMutation(root, *prepared.directory, {raw, raw + QStringLiteral(".xz")});
+    detail::beginMutation(root, *prepared.directory, {raw, raw + QStringLiteral(".xz")},
+                          prepared.replacing ? &*prepared.replacing : nullptr);
     QList<QPair<QString, QString>> backups;
     try {
         qsizetype position = 0;
@@ -808,25 +865,27 @@ void commitImport(const QString &root, PreparedImport &prepared) {
             if (!marker.commit()) fail(QStringLiteral("Cannot finish saving the dictionary edition."));
         }
         if (!index.commit()) fail(QStringLiteral("Cannot finish updating the dictionary list: %1").arg(index.errorString()));
+        auto cache = metadata(root);
+        for (const auto &backup : backups) {
+            cache.remove(QDir(root).relativeFilePath(backup.first));
+            clearDerivedIndex(backup.first);
+        }
+        QJsonObject entry;
+        entry.insert(QStringLiteral("bytes"), double(dictionary.bytes));
+        entry.insert(QStringLiteral("words"), double(dictionary.words));
+        entry.insert(QStringLiteral("sha256"), QString::fromLatin1(dictionary.sha256));
+        if (!dictionary.catalogueHash.isEmpty()) entry.insert(QStringLiteral("catalogueHash"), QString::fromLatin1(dictionary.catalogueHash));
+        if (dictionary.sections.mask >= 0) entry.insert("sections", dictionary.sections.mask);
+        if (!dictionary.sections.header.isEmpty()) entry.insert("sectionHeader", QString::fromLatin1(dictionary.sections.header.toBase64()));
+        entry.insert(QStringLiteral("modified"), QString::number(QFileInfo(dictionary.path).lastModified().toMSecsSinceEpoch()));
+        cache.insert(QDir(root).relativeFilePath(dictionary.path), entry);
+        saveMetadata(root, cache);
         finishMutationLocked(root);
         prepared.directory->setAutoRemove(true);
     } catch (...) {
         recoverMutationLocked(root);
         throw;
     }
-    auto cache = metadata(root);
-    for (const auto &backup : backups) {
-        cache.remove(QDir(root).relativeFilePath(backup.first));
-        clearDerivedIndex(backup.first);
-    }
-    QJsonObject entry;
-    entry.insert(QStringLiteral("bytes"), double(dictionary.bytes));
-    entry.insert(QStringLiteral("words"), double(dictionary.words));
-    entry.insert(QStringLiteral("sha256"), QString::fromLatin1(dictionary.sha256));
-    if (!dictionary.catalogueHash.isEmpty()) entry.insert(QStringLiteral("catalogueHash"), QString::fromLatin1(dictionary.catalogueHash));
-    entry.insert(QStringLiteral("modified"), QString::number(QFileInfo(dictionary.path).lastModified().toMSecsSinceEpoch()));
-    cache.insert(QDir(root).relativeFilePath(dictionary.path), entry);
-    saveMetadata(root, cache);
 }
 void removeDictionary(const QString &root, const Dictionary &dictionary) {
     recoverPendingMutation(root);
@@ -855,17 +914,17 @@ void removeDictionary(const QString &root, const Dictionary &dictionary) {
             backups.append({old, backup});
         }
         if (!index.commit()) fail(QStringLiteral("Cannot finish updating the dictionary list."));
+        auto cache = metadata(root);
+        for (const auto &backup : backups) {
+            cache.remove(QDir(root).relativeFilePath(backup.first));
+            clearDerivedIndex(backup.first);
+        }
+        saveMetadata(root, cache);
         finishMutationLocked(root);
         removed.setAutoRemove(true);
     } catch (...) {
         recoverMutationLocked(root);
         throw;
     }
-    auto cache = metadata(root);
-    for (const auto &backup : backups) {
-        cache.remove(QDir(root).relativeFilePath(backup.first));
-        clearDerivedIndex(backup.first);
-    }
-    saveMetadata(root, cache);
 }
 }

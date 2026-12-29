@@ -53,6 +53,46 @@ class SectionDownloadTest {
         } finally { folder.deleteRecursively() }
     }
 
+    @Test fun updateKeepsExistingStreamsAndRemovesOffline() = runBlocking {
+        val archive = ByteArray(11) + header + core + examples + origin + ipa
+        val reads = mutableListOf<Pair<Long, Long>>()
+        fun open(url: String, start: Long, size: Long): java.io.InputStream {
+            reads.add(start to size)
+            return archive.inputStream(start.toInt(), size.toInt())
+        }
+        val plan = SectionDownload.load(item, ::open)
+        assertEquals(row, plan.source())
+        assertArrayEquals(header, plan.header)
+        val info = DictionaryInfo("old", "Hindi", "hi", "language", 1, 900)
+        val full = InstalledSections(info, plan, setOf(3, 4, 5))
+        val partial = full.copy(tags = setOf(3))
+        val desired = setOf(3, 5)
+        assertEquals(0L, plan.bytes(partial.tags, full))
+        assertEquals((core.size + ipa.size).toLong(), plan.bytes(desired, partial))
+        assertEquals(setOf(5, 15), partial.copy(tags = setOf(3, 15)).additions(desired + 15))
+        val root = createTempDirectory().toFile()
+        try {
+            plan.fetch(root, full.tags, ::open) { _, _ -> }
+            assertTrue(BlobDecoder.assembleNative(root.absolutePath))
+            val source = root.resolve("out.wikblb")
+            assertEquals(full.tags, sectionTags(BlobDecoder.sectionMask(source.absolutePath)))
+            val original = source.readBytes()
+            val local = root.resolve("offline").apply { mkdir() }
+            assertTrue(BlobDecoder.reselect(local.absolutePath, source.absolutePath, full.tags.sectionMask(), partial.tags.sectionMask()))
+            assertArrayEquals(original, source.readBytes())
+            val reduced = local.resolve("out.wikblb")
+            assertEquals(partial.tags, sectionTags(BlobDecoder.sectionMask(reduced.absolutePath)))
+            val stage = root.resolve("add").apply { mkdir() }
+            reads.clear()
+            plan.fetch(stage, partial.additions(desired), ::open) { _, _ -> }
+            assertEquals(listOf(515L to core.size.toLong(), archive.size - ipa.size.toLong() to ipa.size.toLong()), reads)
+            assertTrue(BlobDecoder.reselect(stage.absolutePath, reduced.absolutePath, partial.tags.sectionMask(), desired.sectionMask()))
+            val index = requireNotNull(IndexedBlob.open(stage.resolve("out.wikblb")))
+            index.validate {}
+            assertArrayEquals("KAI1noun\u0000\u0002house\u0000\u0003example\u0000\u0005/ɡʱəɾ/\u0000\u0000".toByteArray(), index.read(0))
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun rejectChangedIndexAndPayload() {
         assertNull(Catalog.parse(row, allowSections = false).single().sectionHash)
         assertThrows(IllegalArgumentException::class.java) {
