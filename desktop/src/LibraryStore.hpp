@@ -66,8 +66,6 @@ struct EmptyRelease {
 std::optional<EmptyRelease> completedEmptyRelease(const QString &root);
 bool isHttpsUrl(const QUrl &url);
 QList<CatalogItem> parseCatalog(const QByteArray &data);
-bool catalogItemInstalled(const CatalogItem &item, const QString &installedEdition,
-    const QSet<QByteArray> &installedHashes);
 QList<Dictionary> installed(const QString &root);
 QString dictionaryPath(const QString &root, const Dictionary &dictionary);
 QString formatBytes(qint64 bytes);
