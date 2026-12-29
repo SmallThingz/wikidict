@@ -264,7 +264,6 @@ fn scan(raw: &mut &[u8], mut put: impl FnMut(usize, &[u8])) -> Result<()> {
                 put(0, &[0]);
                 break;
             }
-            check(tag < 16)?;
             put(tag, field(raw)?);
         }
     }
@@ -351,11 +350,11 @@ fn assemble(
                     if tag != 0 {
                         core.buf.push(tag as u8)
                     }
-                    if tag < 3 {
+                    if !(3..16).contains(&tag) {
                         core.buf.extend_from_slice(v)
                     }
                 }
-                if let Some(col) = &mut streams[tag] {
+                if let Some(Some(col)) = streams.get_mut(tag) {
                     if col.file.is_none() {
                         col.buf.extend_from_slice(v)
                     }
@@ -389,8 +388,7 @@ fn assemble(
                     row.push(0);
                     break;
                 }
-                check(tag < 16)?;
-                if tag < 3 {
+                if !(3..16).contains(&tag) {
                     keep = true;
                     row.push(tag as u8);
                     core.field(&mut row)?;
@@ -398,7 +396,7 @@ fn assemble(
                     if tag != 15 {
                         keep = streams[tag].is_some();
                     }
-                    if let Some(col) = &mut streams[tag] {
+                    if let Some(Some(col)) = streams.get_mut(tag) {
                         let end = row.len();
                         row.push(tag as u8);
                         col.field(&mut row)?;
@@ -505,7 +503,7 @@ pub unsafe extern "C" fn wd_section_mask(existing: *const c_char) -> u32 {
         let mut mask = 0;
         for i in 0..src.count {
             scan(&mut src.read(i, &mut title)?, |tag, _| {
-                if tag >= 3 {
+                if (3..16).contains(&tag) {
                     mask |= 1 << tag
                 }
             })?;

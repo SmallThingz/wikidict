@@ -64,12 +64,10 @@ def transform(data, streams, split=False):
                 tag = data[p]
                 p += 1
                 if tag != 15: parent = tag
-                if tag in (1, 2):
+                if tag not in FIELDS:
                     q = field(data, p)
                     row.extend(data[p-1:q])
                     p = q
-                elif tag not in FIELDS:
-                    raise ValueError('Unknown block type')
                 elif split:
                     q = field(data, p)
                     streams[tag].extend(data[p:q])
@@ -79,7 +77,7 @@ def transform(data, streams, split=False):
                     s = streams[tag]
                     a = cursors[tag]
                     b = field(s, a)
-                    if tag != 15 or parent in (1,2) or (parent if parent is not None else 4) in streams:
+                    if tag != 15 or (parent is not None and parent not in FIELDS) or (parent if parent is not None else 4) in streams:
                         row.append(tag)
                         row.extend(s[a:b])
                     cursors[tag] = b

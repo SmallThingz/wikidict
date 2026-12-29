@@ -1,6 +1,6 @@
 pkgname=smallthingz.wikidict
 pkgver=0.1.0
-pkgrel=15
+pkgrel=16
 pkgdesc='Offline Wiktionary reader for WikiBlob dictionaries'
 arch=(x86_64)
 url=https://github.com/SmallThingz/wikidict

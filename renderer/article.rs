@@ -1,5 +1,5 @@
-mod sections;
 mod learning;
+mod sections;
 use std::{fmt::Write, slice, str};
 type Result<T> = std::result::Result<T, ()>;
 struct Input<'a>(&'a [u8]);
@@ -312,8 +312,8 @@ fn render(data: &[u8], out: &mut String) -> Result<()> {
                 links.push((label, key));
                 continue;
             }
-            if !(1..=14).contains(&tag) {
-                return Err(());
+            if tag > 15 {
+                tag = 16;
             }
             mask |= 1u32 << tag;
             lines.push(Line {
@@ -322,12 +322,24 @@ fn render(data: &[u8], out: &mut String) -> Result<()> {
                 links: vec![],
             });
         }
-        section(out, title, &lines, 0);
+        let heading = if title.trim().is_empty()
+            || title.eq_ignore_ascii_case("unknown")
+            || title.eq_ignore_ascii_case("unclassified")
+            || (title == "Entry" && !lines.iter().any(|line| line.tag == 1))
+        {
+            "Other"
+        } else {
+            title
+        };
+        section(out, heading, &lines, 0);
         for (i, label) in LABELS.iter().enumerate() {
             let tag = (i + 4) as u8;
             if mask & (1u32 << tag) != 0 {
                 section(out, label, &lines, tag)
             }
+        }
+        if mask & (1 << 16) != 0 {
+            section(out, "Other", &lines, 16);
         }
         if out.len() > 256 << 20 {
             return Err(());

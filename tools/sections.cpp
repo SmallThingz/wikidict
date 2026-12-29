@@ -68,8 +68,7 @@ void split(View file,ostream &out,string line,ostream &catalog){
                 row.remove_prefix(1);
                 core.raw.push_back(tag);
                 if(!tag)break;
-                check(tag<16);
-                (tag<3?core:streams[tag]).put(field(row));
+                (tag<3 || tag>=16?core:streams[tag]).put(field(row));
             }
         }
         core.raw.push_back(0);
