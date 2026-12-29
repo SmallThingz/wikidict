@@ -136,10 +136,10 @@ class LearningStore private constructor(context: Context) {
                     syncStatus.value = "Synced"
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: SecurityException) {
-                    syncStatus.value = "Review access"
+                } catch (e: SyncProviderFailure) {
+                    syncStatus.value = e.status
                 } catch (_: SyncAccountChanged) {
-                    syncStatus.value = "Account changed"
+                    syncStatus.value = "Account or device changed"
                 } catch (_: Exception) {
                     syncStatus.value = "Unavailable"
                 }

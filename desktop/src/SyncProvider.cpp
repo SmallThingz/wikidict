@@ -1,120 +1,133 @@
 #include "SyncProvider.hpp"
 
-#include <QDeadlineTimer>
-#include <QDir>
-#include <QFile>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QNetworkProxy>
-#include <QTcpSocket>
-#include <QtEndian>
+#include <QByteArrayView>
 #include <stdexcept>
-#include <sys/stat.h>
-#include <unistd.h>
+#include <string>
 
 namespace {
-const QString app = QStringLiteral("app.smallthingz.dict");
-const QString resource = QStringLiteral("account-only-v1:learning-v1");
-constexpr int maxValue = 32 * 1024; // Same page size as the Android Binder client.
-constexpr int maxFrame = 16 * 1024 * 1024;
+constexpr auto resource = "learning-v1";
+constexpr auto label = "Learning";
+constexpr qsizetype maxValue = 32 * 1024; // Same bound as the Android client.
 
-void require(bool ok) {
-    if (!ok) throw std::runtime_error("Sync provider unavailable or invalid reply");
+mysync_slice slice(QByteArrayView bytes) {
+    return {bytes.isEmpty() ? nullptr : reinterpret_cast<const uint8_t *>(bytes.data()),
+            static_cast<size_t>(bytes.size())};
 }
 
-bool isHexId(const QString &s) {
-    return s.size() == 64 && QByteArray::fromHex(s.toLatin1()).toHex() == s.toLatin1().toLower();
-}
+[[noreturn]] void fail(const char *operation, const char *reason) {
+    throw std::runtime_error(std::string("MySync ") + operation + ": " + reason);
 }
 
-SyncProvider::SyncProvider() {
-    auto base = qEnvironmentVariable("XDG_RUNTIME_DIR");
-    if (!QDir::isAbsolutePath(base)) base = qEnvironmentVariable("XDG_CONFIG_HOME");
-    if (!QDir::isAbsolutePath(base)) base = QDir::homePath() + "/.config";
-    QFile file(base + "/centeral/endpoint.json");
-    struct stat st{};
-    require(file.open(QIODevice::ReadOnly) && fstat(file.handle(), &st) == 0 &&
-            S_ISREG(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 0077) && st.st_size <= 4096);
-    const auto endpoint = QJsonDocument::fromJson(file.read(4096)).object();
-    const int port = endpoint["port"].toInt();
-    token_ = endpoint["token"].toString();
-    require(port > 0 && port <= 65535 && isHexId(token_));
-    port_ = port;
-    account_ = request({{"operation","get_identity"}}, "identity")["public_key"].toString();
-    require(isHexId(account_));
-    const auto roster = request({{"operation","list_app_data_devices"}}, "devices").toArray();
-    for (const QJsonValue member : roster) {
-        const auto id = member["id"].toString();
-        require(isHexId(id) && member["current"].isBool() && member["revoked"].isBool());
-        if (member["current"].toBool()) {
-            require(device_.isEmpty() && !member["revoked"].toBool());
-            device_ = id;
-        }
-        if (!member["revoked"].toBool()) devices_.append(id);
+void check(mysync_status status, const char *operation) {
+    switch (status) {
+    case MYSYNC_OK: return;
+    case MYSYNC_ABSENT: fail(operation, "unexpected absent resource");
+    case MYSYNC_REJECTED: fail(operation, "provider rejected the request");
+    case MYSYNC_UNKNOWN: fail(operation, "operation outcome unknown; not replayed");
+    case MYSYNC_UNAVAILABLE: fail(operation, "compatible provider unavailable");
+    case MYSYNC_INVALID: fail(operation, "invalid request or response");
+    case MYSYNC_CANCELLED: fail(operation, "cancelled");
+    case MYSYNC_ACCOUNT_CHANGED: fail(operation, "provider account or device changed");
+    case MYSYNC_BUSY: fail(operation, "cancellation token already used");
+    case MYSYNC_INTERNAL: fail(operation, "client failure");
+    default: fail(operation, "unrecognized client result");
     }
-    require(!device_.isEmpty() && devices_.size() <= 128 && !devices_.removeDuplicates());
 }
 
-// The caller can check its local account binding before any registration.
+// The ABI's cancellation tokens are one-use. A separate token is needed for every call,
+// including lazy registration; its callback must be retired before freeing the token.
+class CallCancellation {
+    struct Request {
+        mysync_cancel *token;
+        void operator()() const noexcept { if (token) mysync_v1_cancel_request(token); }
+    };
+    std::unique_ptr<mysync_cancel, decltype(&mysync_v1_cancel_free)> token_;
+    std::stop_callback<Request> callback_;
+
+public:
+    explicit CallCancellation(std::stop_token stop)
+        : token_(mysync_v1_cancel_new(), mysync_v1_cancel_free),
+          callback_(stop, Request{token_.get()}) {
+        if (!token_) fail("cancel setup", "could not allocate cancellation token");
+    }
+    mysync_cancel *get() const { return token_.get(); }
+};
+}
+
+SyncProvider::SyncProvider(std::stop_token stop) : stop_(stop) {
+    if (mysync_v1_abi_version() != 1) fail("session", "incompatible client ABI");
+    mysync_identity identity{};
+    mysync_client *raw = nullptr;
+    {
+        CallCancellation cancel(stop_);
+        const auto status = mysync_v1_client_open(cancel.get(), &raw, &identity);
+        client_.reset(raw);
+        check(status, "open session");
+    }
+    if (!client_) fail("open session", "missing client handle");
+    account_ = QString::fromLatin1(reinterpret_cast<const char *>(identity.account), 64);
+    device_ = QString::fromLatin1(reinterpret_cast<const char *>(identity.device), 64);
+
+    mysync_roster *rawRoster = nullptr;
+    CallCancellation cancel(stop_);
+    const auto status = mysync_v1_roster(client_.get(), cancel.get(), &rawRoster);
+    std::unique_ptr<mysync_roster, decltype(&mysync_v1_roster_free)> roster(rawRoster, mysync_v1_roster_free);
+    check(status, "read device roster");
+    if (!roster || mysync_v1_roster_len(roster.get()) < 1 || mysync_v1_roster_len(roster.get()) > 128)
+        fail("read device roster", "invalid device count");
+    const auto count = mysync_v1_roster_len(roster.get());
+    for (size_t i = 0; i < count; ++i) {
+        uint8_t id[64];
+        check(mysync_v1_roster_id(roster.get(), i, id), "read device id");
+        devices_.append(QString::fromLatin1(reinterpret_cast<const char *>(id), 64));
+    }
+    if (devices_.count(device_) != 1 || devices_.removeDuplicates() != 0)
+        fail("read device roster", "invalid current device");
+}
+
+bool SyncProvider::bindLearningIdentity(QString &account, QString &device) const {
+    if ((account.isEmpty() && !device.isEmpty()) ||
+        (!account.isEmpty() && account != account_) ||
+        (!device.isEmpty() && device != device_))
+        fail("learning identity", "provider account or device changed");
+    if (!account.isEmpty() && !device.isEmpty()) return false;
+    account = account_;
+    device = device_;
+    return true;
+}
+
+// Delay resource registration until LearningSync has verified the saved account and device.
 void SyncProvider::ensureRegistered() const {
     if (registered_) return;
-    const auto record = request({{"operation","register_app"}, {"display_name","WikiDict"},
-                                 {"protocols",QJsonArray{}}}, "app");
-    require(record["id"] == app);
-    const QJsonObject scope{{"centeral.access_scope","account_only_v1"}};
-    const auto data = request({{"operation","register_resource"}, {"id",resource}, {"kind","key_value"},
-                               {"display_name","Learning"}, {"metadata",scope}}, "resource");
-    require(data["key"]["app_id"] == app && data["key"]["resource_id"] == resource &&
-            data["kind"] == "key_value" && data["metadata"]["centeral.access_scope"] == scope["centeral.access_scope"]);
+    CallCancellation cancel(stop_);
+    check(mysync_v1_resource_register(client_.get(), cancel.get(), slice(resource), slice(label)),
+          "register learning resource");
     registered_ = true;
-}
-
-QJsonValue SyncProvider::request(QJsonObject operation, const QString &expected) const {
-    // centeral-sdk uses one length-prefixed JSON envelope per loopback connection.
-    const auto body = QJsonDocument(QJsonObject{{"token",token_}, {"app_id",app},
-                                                {"request",operation}}).toJson(QJsonDocument::Compact);
-    require(body.size() <= maxFrame);
-    const auto size = qToBigEndian(quint32(body.size()));
-    QTcpSocket socket;
-    socket.setProxy(QNetworkProxy::NoProxy);
-    socket.setReadBufferSize(maxFrame + 4);
-    QDeadlineTimer deadline(10000);
-    socket.connectToHost(QHostAddress::LocalHost, port_);
-    require(socket.waitForConnected(deadline.remainingTime()));
-    require(socket.write(reinterpret_cast<const char *>(&size), 4) == 4 && socket.write(body) == body.size());
-    while (socket.bytesToWrite()) require(socket.waitForBytesWritten(deadline.remainingTime()));
-    const auto read = [&](quint32 length) {
-        while (socket.bytesAvailable() < length) require(socket.waitForReadyRead(deadline.remainingTime()));
-        return socket.read(length);
-    };
-    const auto length = qFromBigEndian<quint32>(read(4).constData());
-    require(length && length <= maxFrame);
-    const auto reply = QJsonDocument::fromJson(read(length)).object();
-    require(reply["result"] == expected);
-    return reply["data"];
 }
 
 QByteArray SyncProvider::get(const QString &key) const {
     ensureRegistered();
-    const auto data = request({{"operation","kv_get"}, {"resource_id",resource}, {"key",key}}, "value");
-    if (data.isNull()) return {};
-    require(data.isArray());
-    const auto array = data.toArray();
-    require(array.size() <= maxValue);
-    QByteArray value;
-    value.reserve(array.size());
-    for (const auto byte : array) {
-        const int n = byte.toInt(-1);
-        require(n >= 0 && n <= 255);
-        value.append(char(n));
-    }
-    return value;
+    const auto utf8 = key.toUtf8();
+    CallCancellation cancel(stop_);
+    mysync_buffer *raw = nullptr;
+    const auto status = mysync_v1_resource_get(client_.get(), cancel.get(), slice(resource), slice(utf8), &raw);
+    std::unique_ptr<mysync_buffer, decltype(&mysync_v1_buffer_free)> value(raw, mysync_v1_buffer_free);
+    if (status == MYSYNC_ABSENT) return {}; // null; a successfully read empty value is non-null.
+    check(status, "read learning data");
+    if (!value || mysync_v1_buffer_len(value.get()) > static_cast<size_t>(maxValue))
+        fail("read learning data", "invalid value length");
+    const auto size = static_cast<qsizetype>(mysync_v1_buffer_len(value.get()));
+    if (!size) return QByteArray("", 0);
+    const auto *bytes = mysync_v1_buffer_data(value.get());
+    if (!bytes) fail("read learning data", "missing value bytes");
+    return QByteArray(reinterpret_cast<const char *>(bytes), size);
 }
 
 void SyncProvider::put(const QString &key, const QByteArray &value) const {
-    require(value.size() <= maxValue);
+    if (value.size() > maxValue) fail("write learning data", "value exceeds 32 KiB");
     ensureRegistered();
-    QJsonArray bytes;
-    for (unsigned char byte : value) bytes.append(int(byte));
-    request({{"operation","kv_put"}, {"resource_id",resource}, {"key",key}, {"value",bytes}}, "applied");
+    const auto utf8 = key.toUtf8();
+    CallCancellation cancel(stop_);
+    check(mysync_v1_resource_put(client_.get(), cancel.get(), slice(resource), slice(utf8), slice(value)),
+          "write learning data");
 }

@@ -45,7 +45,20 @@ android {
     }
 }
 
+// Shared MIT client artifact, assembled once from MySync clients/android at b46a92b (ORE2).
+def mysyncAar = file(providers.gradleProperty('mysyncAndroidAar')
+    .orElse('libs/mysync-android-client-release.aar').get())
+if (!mysyncAar.isFile()) {
+    throw new GradleException('Supply the qualified MySync Android client AAR with -PmysyncAndroidAar=<path>')
+}
+def mysyncSha = java.security.MessageDigest.getInstance('SHA-256')
+    .digest(mysyncAar.bytes).encodeHex().toString()
+if (mysyncSha != '5121f19b4a75d3ce29b01e3f66291879dc1aaa2d0ce17f0a5ffb7d3910b73159') {
+    throw new GradleException('MySync Android client artifact does not match the qualified release')
+}
+
 dependencies {
+    implementation files(mysyncAar)
     implementation 'androidx.activity:activity-ktx:1.13.0'
     implementation project(':native-ui')
     implementation 'org.tukaani:xz:1.12'

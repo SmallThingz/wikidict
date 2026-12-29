@@ -87,19 +87,23 @@ internal data class LearningSnapshot(
     }
 }
 
-internal class SyncAccountChanged : Exception()
-internal class SyncResult(val state: LearningSnapshot, val publish: (() -> Boolean) -> Unit)
+internal class SyncResult(val state: LearningSnapshot, val publish: suspend (() -> Boolean) -> Unit)
 
 internal class LearningSync(private val context: Context, private val prefs: SharedPreferences) {
     private var heads = emptyMap<String, String>()
     private var applied: LearningSnapshot? = null
 
-    fun merge(state: LearningSnapshot, current: () -> Boolean): SyncResult? {
-        val client = SyncProvider(context)
+    suspend fun merge(state: LearningSnapshot, current: () -> Boolean): SyncResult? {
         val account = prefs.getString("syncAccount", null)
-        if (account != null && account != client.account) throw SyncAccountChanged()
+        val device = prefs.getString("syncDevice", null)
+        val identity = learningIdentity(account, device) { SyncProvider.inspect(context) }
         if (!current()) return null
-        if (account == null) check(prefs.edit().putString("syncAccount", client.account).commit())
+        val client = SyncProvider.connect(context, identity)
+        if (!current()) return null
+        if (account == null || device == null) {
+            check(prefs.edit().putString("syncAccount", identity.account)
+                .putString("syncDevice", identity.local).commit())
+        }
         val own = "v1/${client.device}"
         val remote = mutableMapOf<String, String>()
         for (device in client.devices) {

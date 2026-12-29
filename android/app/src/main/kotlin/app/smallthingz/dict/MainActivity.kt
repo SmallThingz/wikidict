@@ -107,24 +107,6 @@ class ReaderStartup internal constructor(
 class MainActivity : ComponentActivity() {
     private lateinit var startup: ReaderStartup
     private lateinit var reader: ReaderHost
-    private var syncResult: ((Boolean) -> Unit)? = null
-    private val syncPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        val callback = syncResult
-        syncResult = null
-        callback?.invoke(allowed && SyncProvider.granted(this))
-    }
-
-    internal fun requestSyncAccess(onDenied: () -> Unit = {}, onGranted: () -> Unit) {
-        when {
-            SyncProvider.granted(this) -> onGranted()
-            !SyncProvider.installed(this) -> onDenied()
-            syncResult == null -> {
-                syncResult = { if (it) onGranted() else onDenied() }
-                syncPermission.launch(SyncProvider.PERMISSION)
-            }
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { startup.import(it) } }
@@ -134,13 +116,6 @@ class MainActivity : ComponentActivity() {
                 picker.launch(arrayOf("application/octet-stream", "application/x-wikblb", "*/*"))
         }
         if (savedInstanceState == null) handle(intent)
-        if (intent.action == Intent.ACTION_MAIN && SyncProvider.installed(this) && !SyncProvider.granted(this)) {
-            val prefs = getPreferences(MODE_PRIVATE)
-            if (!prefs.getBoolean("requestedSyncAccess", false)) {
-                prefs.edit().putBoolean("requestedSyncAccess", true).apply()
-                requestSyncAccess { startup.stores?.learning?.requestSync() }
-            }
-        }
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)

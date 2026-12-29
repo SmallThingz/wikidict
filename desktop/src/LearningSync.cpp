@@ -154,19 +154,21 @@ struct Snapshot {
 };
 
 struct Pass {
-    QString account;
+    QString account, device;
     Heads heads;
     QByteArray packed;
     Snapshot values;
     qint64 changed;
     bool updated = false;
+    bool bindingCaptured = false;
     std::unique_ptr<SyncProvider> provider{};
 
     void run(std::stop_token stop) {
-        provider = std::make_unique<SyncProvider>();
+        provider = std::make_unique<SyncProvider>(stop);
         auto &sync = *provider;
-        if (account.isEmpty()) { account = sync.account(); return; }
-        check(account == sync.account() && !stop.stop_requested());
+        check(!stop.stop_requested());
+        bindingCaptured = sync.bindLearningIdentity(account, device);
+        if (bindingCaptured) return;
         Heads current;
         for (const auto &id : sync.devices()) {
             check(!stop.stop_requested());
@@ -239,7 +241,7 @@ void LearningStore::syncNow() {
     emit syncStatusChanged(status_);
     stop_ = std::stop_source();
     auto task = std::make_shared<Pass>(Pass{
-        storage_.value("sync/account").toString(), heads_, storage_.value("sync/packed").toByteArray(),
+        storage_.value("sync/account").toString(), storage_.value("sync/device").toString(), heads_, storage_.value("sync/packed").toByteArray(),
         {history_, bookmarks_, study_, settingsValue_, storage_.value("sync/clearHistory").toLongLong(),
          storage_.value("sync/clearScores").toLongLong()}, storage_.value("sync/changed").toLongLong()});
     auto *watch = new QFutureWatcher<bool>(this);
@@ -254,8 +256,9 @@ void LearningStore::syncNow() {
     connect(watch, &QFutureWatcher<bool>::finished, this, [this, watch, task, next] {
         watch->deleteLater();
         if (stop_.stop_requested() || !watch->result()) return next(false);
-        if (task->heads.isEmpty()) {
+        if (task->bindingCaptured) {
             storage_.setValue("sync/account", task->account);
+            storage_.setValue("sync/device", task->device);
             storage_.sync();
             if (storage_.status() != QSettings::NoError) return next(false);
             syncing_ = false;
