@@ -107,9 +107,8 @@ struct Blob {
     View title(size_t i) const { return mapped ? mapped->title(i) : rows[i].title(); }
     Json lookup(size_t i) const {
         if (!mapped) return entry(meta,title(i),{rows[i].payload()});
-        std::string block;
-        mapped->unpack(i,block);
-        return entry(meta,title(i),{mapped->record(i,block)});
+        auto record=mapped->readRecord(i);
+        return entry(meta,title(i),{record});
     }
     template<class Before> size_t boundary(size_t first, Before before) const {
         size_t end=count();

@@ -27,7 +27,12 @@ build/test-sections.so: renderer/sections.rs
 	mkdir -p build
 	rustc --edition 2021 -O --crate-type cdylib $< -l z -o $@
 
-test: all build/sections build/test-sections.so
+build/test-index-read: tools/test_index_read.cpp renderer/src/ffi/index.hpp
+	mkdir -p build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -O2 -Wall -Wextra $< -lz -o $@
+
+test: all build/sections build/test-sections.so build/test-index-read
+	build/test-index-read
 	rustc --edition 2021 -O --test renderer/learning.rs -o build/test-learning
 	build/test-learning
 	python3 tools/test_import.py
