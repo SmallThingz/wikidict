@@ -1,10 +1,13 @@
 """Synthetic multi-edition bounded/whole reconstruction and strict receipts."""
 import json
+import base64
+import gzip
+import zipfile
 from pathlib import Path
 import tempfile
 import unittest
 from canonical_content import build, TAGS
-from canonical_content_edition import prepare, edition, aggregate
+from canonical_content_edition import prepare, edition, aggregate, PROVENANCE_NAME
 from test_canonical_content import word, sha, frame, extent
 
 EN="enwiktionary-20261030"
@@ -56,12 +59,79 @@ def fixture(source,inventory):
         asset(name,(source/name).read_bytes())
     inventory.write_text(json.dumps({"release_id":123,"tag":"wiktionaries-kaikki-20261030","assets":assets}))
 
+def named_fixture(source,inventory,root):
+    prior=json.loads(inventory.read_text())
+    records=[]
+    for ed,headings in ((EN,["English","German"]),(FR,["French"])):
+        path=root/(ed+".zip");raw=("heading\n"+"\n".join(headings)+"\n").encode()
+        with zipfile.ZipFile(path,"w",compression=zipfile.ZIP_DEFLATED) as z:
+            z.writestr("languages.tsv",raw)
+        packed=path.read_bytes()
+        asset={"name":path.name,"id":len(prior["assets"])+1,"size":len(packed),
+               "digest":"sha256:"+sha(packed).hex()}
+        prior["assets"].append(asset)
+        with zipfile.ZipFile(path) as z:
+            info=z.getinfo("languages.tsv")
+            records.append({"asset":path.name,"asset_id":asset["id"],"source_asset_sha256":sha(packed).hex(),
+                            "member":"languages.tsv","local_header_offset":info.header_offset,
+                            "central_entry_offset":z.start_dir,"compressed_size":info.compress_size,
+                            "raw_size":info.file_size,"crc32":f"{info.CRC:08x}","sha256":sha(raw).hex(),
+                            "expected_catalog_rows":len(headings),"heading_rows":len(headings),
+                            "unique_heading_rows":len(headings),"base64":base64.b64encode(raw).decode()})
+    inventory.write_text(json.dumps(prior))
+    return {"schema":"WikiDictOriginalLanguageManifestProvenance/1","release_id":prior["release_id"],
+            "tag":prior["tag"],"manifests":records}
+
+
 class EditionTest(unittest.TestCase):
     def setup(self,root):
         source=root/"source";inventory=root/"inventory.json";fixture(source,inventory)
         prep=root/"prepare";prepare(source,inventory,prep)
         first=root/"en";second=root/"fr"
         return source,inventory,prep,first,second
+
+    def test_verified_named_provenance_published_exactly_and_required_for_raw(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as tmp:
+            root=Path(tmp);source=root/"source";inv=root/"inventory.json";fixture(source,inv)
+            bundle=named_fixture(source,inv,root)
+            prep=root/"prepare";prepare(source,inv,prep)
+            first=root/"en";second=root/"fr";edition(source,inv,prep,EN,first);edition(source,inv,prep,FR,second)
+            with self.assertRaises(ValueError):aggregate(source,inv,prep,[first,second],root/"missing")
+            self.assertFalse((root/"missing").exists())
+            path=root/"provenance.gz";raw=gzip.compress(json.dumps(bundle).encode(),mtime=0)
+            path.write_bytes(raw);final=root/"final"
+            aggregate(source,inv,prep,[first,second],final,None,path,sha(raw).hex())
+            self.assertEqual((final/PROVENANCE_NAME).read_bytes(),raw)
+            result=json.loads((final/"canonical-release.json").read_bytes())
+            self.assertEqual(result["metadata"][PROVENANCE_NAME],{"size":len(raw),"sha256":sha(raw).hex()})
+            self.assertFalse(list(final.glob("*.content")))
+
+    def test_named_provenance_rejects_foreign_duplicate_corrupt_wrong_headings_and_extra_stream(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as tmp:
+            root=Path(tmp);source=root/"source";inv=root/"inventory.json";fixture(source,inv)
+            bundle=named_fixture(source,inv,root)
+            prep=root/"prepare";prepare(source,inv,prep)
+            first=root/"en";second=root/"fr";edition(source,inv,prep,EN,first);edition(source,inv,prep,FR,second)
+            payload=json.dumps(bundle)
+            variants=[]
+            for field,value in (("asset_id",0),("crc32","00000000"),("central_entry_offset",0),("member","other.tsv")):
+                changed=json.loads(payload);changed["manifests"][0][field]=value;variants.append(changed)
+            changed=json.loads(payload);changed["manifests"][1]=changed["manifests"][0];variants.append(changed)
+            changed=json.loads(payload);changed["release_id"]+=1;variants.append(changed)
+            changed=json.loads(payload);m=changed["manifests"][0];new=b"heading\nEnglish\nSpanish\n"
+            import zlib
+            m.update(raw_size=len(new),sha256=sha(new).hex(),crc32=f"{zlib.crc32(new):08x}",
+                     base64=base64.b64encode(new).decode())
+            variants.append(changed)
+            streams=[gzip.compress(json.dumps(v).encode(),mtime=0) for v in variants]
+            original=gzip.compress(payload.encode(),mtime=0)
+            streams.extend((original+gzip.compress(b"extra",mtime=0),gzip.compress(b"x"*(2*(1<<20)+1),mtime=0)))
+            for i,data in enumerate(streams):
+                path=root/"provenance.gz";path.write_bytes(data);target=root/f"bad-provenance-{i}"
+                with self.assertRaises(ValueError):aggregate(source,inv,prep,[first,second],target,None,path,sha(data).hex())
+                self.assertFalse(target.exists())
+            path.write_bytes(original)
+            with self.assertRaises(ValueError):aggregate(source,inv,prep,[first,second],root/"wrong-sha",None,path,"0"*64)
 
     def test_bounded_identical_to_whole_and_interleaved_catalog(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as tmp:

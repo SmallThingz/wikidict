@@ -9,12 +9,15 @@ V4 catalog in original row order, without duplicating canonical content files.
 No command downloads, uploads, deletes source assets or activates the release.
 """
 import argparse
+import base64
+import binascii
 from contextlib import contextmanager
 from hashlib import sha256
 import json
 from pathlib import Path
 import re
 import shutil
+import zlib
 
 from canonical_content import (
     ASSET, DIGEST, MAX_EDITION, CHUNK, require, load_updates, walk_ranges,
@@ -234,9 +237,72 @@ def verify_content(path,content):
             "Canonical content digest mismatch or changed during verification")
 
 
-def aggregate(source,inventory_path,preparation,edition_dirs,destination,remote_inventory=None):
+PROVENANCE_NAME="original-language-manifest-provenance.json.gz"
+RAW_ZIP=re.compile(r"[a-z0-9_-]+wiktionary-[0-9]{8}[.]zip")
+
+
+def verify_named_provenance(path,expected_hash,plan,by_edition,old_assets):
+    """Preserve exact named original metadata, not another dictionary/index.
+
+    The expected gzip SHA is the independent bounded extraction receipt,
+    not a self-asserted field from the supplied bundle.
+    """
+    names={name for name in old_assets if RAW_ZIP.fullmatch(name)}
+    if not names:
+        require(path is None and expected_hash is None,"Unexpected original ZIP provenance")
+        return None
+    require(names=={ed+".zip" for ed in by_edition},"Original raw ZIP edition roster differs")
+    require(path is not None and isinstance(expected_hash,str) and DIGEST.fullmatch(expected_hash),
+            "Required verified original language provenance missing")
+    packed=read_small(path,1<<20)
+    require(sha256(packed).hexdigest()==expected_hash,"Original language provenance digest mismatch")
+    decoder=zlib.decompressobj(16+zlib.MAX_WBITS)
+    raw=decoder.decompress(packed,2*(1<<20)+1)
+    require(len(raw)<=2*(1<<20) and decoder.eof and not decoder.unused_data and not decoder.unconsumed_tail,
+            "Invalid or excessive original language provenance")
+    bundle=json.loads(raw)
+    require(isinstance(bundle,dict) and bundle.get("schema")=="WikiDictOriginalLanguageManifestProvenance/1"
+            and bundle.get("release_id")==plan["release_id"] and bundle.get("tag")==plan["tag"],
+            "Foreign original language provenance release")
+    manifests=bundle.get("manifests")
+    require(isinstance(manifests,list) and len(manifests)==len(names),"Original language provenance roster differs")
+    for value in manifests:
+        require(isinstance(value,dict),"Invalid original language manifest")
+        name=value.get("asset")
+        require(isinstance(name,str) and name in names,"Missing, duplicate or foreign original language manifest")
+        names.remove(name)
+        asset=old_assets[name]
+        require(value.get("asset_id")==asset["id"] and value.get("source_asset_sha256")==asset["sha256"]
+                and value.get("member")=="languages.tsv","Original language manifest asset differs")
+        size=value.get("raw_size");packed_size=value.get("compressed_size")
+        local=value.get("local_header_offset");central=value.get("central_entry_offset")
+        require(all(type(n) is int for n in (size,packed_size,local,central))
+                and 0<size<=1<<20 and 0<packed_size<=1<<20 and 0<=local<central<asset["size"]
+                and packed_size<=central-local-30-len("languages.tsv"),
+                "Invalid original language manifest extent")
+        payload=value.get("base64")
+        require(isinstance(payload,str) and len(payload)==4*((size+2)//3),"Invalid original language manifest encoding")
+        try: data=base64.b64decode(payload,validate=True)
+        except (ValueError,binascii.Error) as e: raise ValueError("Invalid original language manifest base64") from e
+        require(len(data)==size and value.get("sha256")==sha256(data).hexdigest()
+                and value.get("crc32")==f"{zlib.crc32(data):08x}","Original language manifest content differs")
+        lines=data.decode("utf-8").splitlines()
+        expected=[row["fields"][5] for row in by_edition[name.removesuffix(".zip")]]
+        count=len(expected)
+        require(lines and lines[0]=="heading" and len(lines)==count+1
+                and len(set(lines[1:]))==count and set(lines[1:])==set(expected)
+                and value.get("expected_catalog_rows")==count and value.get("heading_rows")==count
+                and value.get("unique_heading_rows")==count,
+                "Original language manifest headings differ from canonical source catalogue")
+    require(not names,"Missing original language manifest")
+    return packed
+
+
+def aggregate(source,inventory_path,preparation,edition_dirs,destination,remote_inventory=None,
+              named_provenance=None,named_provenance_sha256=None):
     plan,rows,by_edition,_,old_assets,plan_hash=prepared(source,inventory_path,preparation)
     descriptions=plan["editions"]
+    provenance=verify_named_provenance(named_provenance,named_provenance_sha256,plan,by_edition,old_assets)
     require(len(edition_dirs)==len(descriptions),"Missing or duplicate edition receipts")
     remotes=None
     if remote_inventory is not None:
@@ -302,6 +368,9 @@ def aggregate(source,inventory_path,preparation,edition_dirs,destination,remote_
                 "assets":canonical_assets,"edition_receipts":receipt_hashes,
                 "catalog_sha256":sha256(read_small(listing)).hexdigest(),
                 "metadata":{name:plan["metadata"][name] for name in ("snapshot.json","languages.tsv")}}
+        if provenance is not None:
+            (stage/PROVENANCE_NAME).write_bytes(provenance)
+            result["metadata"][PROVENANCE_NAME]={"size":len(provenance),"sha256":named_provenance_sha256}
         (stage/"canonical-release.json").write_bytes(json_bytes(result))
 
 
@@ -317,7 +386,10 @@ if __name__=="__main__":
         if command=="aggregate":
             p.add_argument("edition_dirs",nargs="+",type=Path)
             p.add_argument("--remote-inventory",type=Path)
+            p.add_argument("--named-provenance",type=Path)
+            p.add_argument("--named-provenance-sha256")
     args=parser.parse_args()
     if args.command=="prepare":prepare(args.source,args.inventory,args.destination)
     elif args.command=="edition":edition(args.source,args.inventory,args.preparation,args.edition,args.destination)
-    else:aggregate(args.source,args.inventory,args.preparation,args.edition_dirs,args.destination,args.remote_inventory)
+    else:aggregate(args.source,args.inventory,args.preparation,args.edition_dirs,args.destination,args.remote_inventory,
+                   args.named_provenance,args.named_provenance_sha256)
