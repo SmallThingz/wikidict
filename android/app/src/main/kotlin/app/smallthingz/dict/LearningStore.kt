@@ -56,8 +56,7 @@ class LearningStore private constructor(context: Context) {
     val data get() = state.data
 
     fun record(entry: Entry) {
-        val recorded = data.recordEntry(entry, System.currentTimeMillis())
-        if (recorded != data) update(recorded)
+        update(data.recordEntry(entry, System.currentTimeMillis()))
     }
 
     fun toggleBookmark(entry: Entry) {
@@ -82,12 +81,14 @@ class LearningStore private constructor(context: Context) {
     }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        val transformed = transform(data.settings)
+        val before = data
+        val transformed = transform(before.settings)
         val next = transformed.copy(
             historyLimit = transformed.historyLimit.coerceIn(1, 100_000),
             quizLength = transformed.quizLength.coerceIn(3, 50),
         )
-        update(data.copy(settings = next, history = data.history.take(next.historyLimit)))
+        val history = if (before.history.size <= next.historyLimit) before.history else before.history.take(next.historyLimit)
+        update(before.copy(settings = next, history = history))
     }
 
     fun isBookmarked(entry: Entry) = data.bookmarks.any { it.key == entry.key }
@@ -154,9 +155,13 @@ class LearningStore private constructor(context: Context) {
     }
 
     private fun update(value: LearningData, clear: Boolean = false, reset: Boolean = false) {
-        val now = maxOf(System.currentTimeMillis(), state.changed + 1)
-        state = state.copy(data = value, changed = now,
-            cleared = if (clear) now else state.cleared, reset = if (reset) now else state.reset)
+        val before = state
+        // Explicit clear/reset carry a new synchronization tombstone even
+        // when already empty. Ordinary unchanged actions do not write or sync.
+        if (!clear && !reset && before.data == value) return
+        val now = maxOf(System.currentTimeMillis(), before.changed + 1)
+        state = before.copy(data = value, changed = now,
+            cleared = if (clear) now else before.cleared, reset = if (reset) now else before.reset)
         pending.trySend(state)
         requestSync()
     }
@@ -266,11 +271,23 @@ internal object LearningPersistence {
 
 internal fun LearningData.recordEntry(entry: Entry, now: Long): LearningData {
     val word = entry.saved(now)
-    val bookmarks = bookmarks.map { if (it.key == word.key) word.copy(savedAt = it.savedAt) else it }
-    if (!settings.historyEnabled) return copy(bookmarks = bookmarks)
+    val bookmarks = if (bookmarks.any { it.key == word.key })
+        bookmarks.map { if (it.key == word.key) word.copy(savedAt = it.savedAt) else it }
+    else bookmarks
+    if (!settings.historyEnabled) return if (bookmarks === this.bookmarks) this else copy(bookmarks = bookmarks)
+    val limit = settings.historyLimit
+    require(limit >= 0)
+    if (limit == 0) return copy(bookmarks = bookmarks, history = emptyList())
     val views = history.firstOrNull { it.key == word.key }?.views ?: 0
-    return copy(bookmarks = bookmarks, history = (listOf(word.copy(views = views + 1)) +
-        history.filterNot { it.key == word.key }).take(settings.historyLimit))
+    // Build just the retained history once. The former filter, concatenate
+    // and take sequence allocated up to three full-size lists for each lookup.
+    val retained = ArrayList<SavedWord>(minOf(history.size, limit - 1) + 1)
+    retained.add(word.copy(views = views + 1))
+    for (previous in history) {
+        if (retained.size == limit) break
+        if (previous.key != word.key) retained.add(previous)
+    }
+    return copy(bookmarks = bookmarks, history = retained)
 }
 
 private fun Entry.saved(now: Long) = SavedWord(key, origin.title, origin.language, origin.kind, clue,
