@@ -285,14 +285,18 @@ internal class LibraryOperationOwner(private val mutex: Mutex, private val owner
     }
 }
 
-// A committed mutation must become visible before its cancelled owner releases the mutex.
-internal suspend fun publishLibrarySnapshot(db: SQLiteDatabase, publish: (List<DictionaryInfo>) -> Unit) {
-    val values = db.rawQuery("SELECT * FROM dictionaries ORDER BY language", null).use { c -> buildList {
+private fun readDictionarySnapshot(db: SQLiteDatabase): List<DictionaryInfo> =
+    db.rawQuery("SELECT * FROM dictionaries ORDER BY language", null).use { c -> buildList {
         while (c.moveToNext()) add(DictionaryInfo(c.getString(0), c.getString(1), c.getString(2), c.getString(3), c.getInt(4), c.getLong(5), c.getString(6)))
     } }
-    withContext(NonCancellable + Dispatchers.Main) { publish(values) }
+
+// A committed mutation must become visible before its cancelled owner releases the mutex.
+private suspend fun <T> publishCommittedSnapshot(value: T, publish: (T) -> Unit) {
+    withContext(NonCancellable + Dispatchers.Main) { publish(value) }
     currentCoroutineContext().ensureActive()
 }
+internal suspend fun publishLibrarySnapshot(db: SQLiteDatabase, publish: (List<DictionaryInfo>) -> Unit) =
+    publishCommittedSnapshot(readDictionarySnapshot(db), publish)
 
 class LibraryStore private constructor(private val context: Context) {
     companion object {
@@ -300,7 +304,7 @@ class LibraryStore private constructor(private val context: Context) {
         fun get(context: Context) = instance ?: synchronized(this) { instance ?: LibraryStore(context.applicationContext).also { instance = it } }
     }
     private val directory = File(context.filesDir, "dictionaries").apply { mkdirs() }
-    @Volatile private var indexes = emptyMap<String, IndexedBlob>()
+    @Volatile private var snapshot = LibraryIndexSnapshot<IndexedBlob>(emptyList(), emptyMap())
     private val helper = LibraryDatabase(context).apply { setWriteAheadLoggingEnabled(true) }
     private val mutex = Mutex()
     private val downloadLock = Any()
@@ -310,7 +314,7 @@ class LibraryStore private constructor(private val context: Context) {
     private fun <T> observed(value: T) = kotlin.properties.Delegates.observable(value) { _, old, next ->
         if (old != next) changes.value++
     }
-    var dictionaries by observed<List<DictionaryInfo>>(emptyList()); private set
+    val dictionaries: List<DictionaryInfo> get() = snapshot.dictionaries
     var emptyEditions by observed<List<EmptyEditionInfo>>(emptyList()); private set
     var busy by observed<String?>(null); private set
     val transfer = kotlinx.coroutines.flow.MutableStateFlow(0f to (null as String?))
@@ -344,18 +348,17 @@ class LibraryStore private constructor(private val context: Context) {
         if (opened) resumeDownload()
     } }
     private suspend fun refresh() {
-        val empty = readEmptyEditions(helper.readableDatabase)
-        indexes = helper.readableDatabase.rawQuery("SELECT id FROM dictionaries", null).use { cursor ->
-            buildMap {
-                while (cursor.moveToNext()) {
-                    val id = cursor.getString(0)
-                    val file = File(directory, "$id.wikblb")
-                    (indexes[id] ?: if (file.isFile) IndexedBlob.open(file) else null)?.let { put(id, it) }
-                }
-            }
+        val db = helper.readableDatabase
+        val empty = readEmptyEditions(db)
+        val values = readDictionarySnapshot(db)
+        val next = libraryIndexSnapshot(values, snapshot.indexes) { id ->
+            val file = File(directory, "$id.wikblb")
+            if (file.isFile) IndexedBlob.open(file) else null
         }
-        publishLibrarySnapshot(helper.readableDatabase) { values ->
-            dictionaries = values; emptyEditions = empty; revision++
+        // Publish matching dictionary metadata and mapped indexes in one
+        // volatile assignment before notifying any reader of the revision.
+        publishCommittedSnapshot(next) { value ->
+            snapshot = value; emptyEditions = empty; revision++
         }
     }
     fun addSource(url: String) {
@@ -535,7 +538,7 @@ class LibraryStore private constructor(private val context: Context) {
             }
         }
     }
-    internal fun canManage(id: String) = id in indexes
+    internal fun canManage(id: String) = id in snapshot.indexes
 
     internal fun installedSections(d: DictionaryInfo, available: List<CatalogItem>): InstalledSections {
         val hash = d.id.substringBefore('-')
@@ -831,8 +834,9 @@ class LibraryStore private constructor(private val context: Context) {
     // Resume the same ordered merge for each page. No open SQLite cursor between pages.
     internal fun matching(query: String): Sequence<WordHit> = sequence {
         val text = query.trim()
-        val index = indexes
-        val active = dictionaries
+        val current = snapshot
+        val index = current.indexes
+        val active = current.dictionaries
         class Range(var head: WordHit, val rest: Iterator<WordHit>)
         val order = compareBy<Range>({ it.head.title != text }, { it.head.title.length != text.length }, { it.head.title }, { it.head.language })
         val queue = java.util.PriorityQueue(order)
@@ -874,11 +878,12 @@ class LibraryStore private constructor(private val context: Context) {
         } }
     }
     suspend fun random(): WordHit? = withContext(Dispatchers.IO) {
-        val choices=dictionaries.toList(); val total=choices.sumOf{it.count.toLong()}
+        val current=snapshot
+        val choices=current.dictionaries; val total=choices.sumOf{it.count.toLong()}
         if(total==0L) return@withContext null
         var pick=kotlin.random.Random.nextLong(total)
         val dictionary=choices.first { if(pick<it.count) true else {pick-=it.count;false} }
-        indexes[dictionary.id]?.let { return@withContext it.hit(pick.toInt(), dictionary) }
+        current.indexes[dictionary.id]?.let { return@withContext it.hit(pick.toInt(), dictionary) }
         val db=helper.readableDatabase
         val first=db.rawQuery("SELECT MIN(rowid) FROM words WHERE dictionary=?",arrayOf(dictionary.id)).use{it.moveToFirst();it.getLong(0)}
         db.rawQuery("SELECT $hitColumns FROM word_choices WHERE wordid=? AND dictionary=? ORDER BY language LIMIT 1",arrayOf((first+pick).toString(),dictionary.id)).use{c ->
@@ -886,8 +891,9 @@ class LibraryStore private constructor(private val context: Context) {
         }
     }
     suspend fun exact(title: String, language: String? = null, edition: String? = null): WordHit? = withContext(Dispatchers.IO) {
-        val index = indexes
-        val active = dictionaries
+        val current = snapshot
+        val index = current.indexes
+        val active = current.dictionaries
         val candidates = active.filter { edition == null || it.edition == edition }.sortedBy { it.language != language }
         val keys = variants(title)
         for (dict in candidates) {
@@ -903,13 +909,14 @@ class LibraryStore private constructor(private val context: Context) {
     private fun hit(c: Cursor) = WordHit(c.getString(0),c.getString(1),c.getString(2),c.getString(3),c.getLong(4),c.getInt(5),c.getString(6),if(c.isNull(7)) null else c.getString(7),c.getString(8))
     private fun payload(hit: WordHit): ByteArray = BlobSource(File(directory,"${hit.dictionary}.wikblb")).use { it.read(hit.offset,hit.length) }
     suspend fun read(hit: WordHit): Entry = withContext(Dispatchers.IO) {
-        val raw = if (hit.length == 0) indexes.getValue(hit.dictionary).read(hit.offset.toInt()) else payload(hit)
+        val raw = if (hit.length == 0) snapshot.indexes.getValue(hit.dictionary).read(hit.offset.toInt()) else payload(hit)
         BlobDecoder.decode(raw, hit)
     }
     suspend fun savedWord(word: SavedWord): WordHit? = withContext(Dispatchers.IO) {
         if (word.dictionary == null) return@withContext null
-        indexes[word.dictionary]?.let { blob ->
-            val dict = dictionaries.firstOrNull { it.id == word.dictionary } ?: return@withContext null
+        val current = snapshot
+        current.indexes[word.dictionary]?.let { blob ->
+            val dict = current.dictionaries.firstOrNull { it.id == word.dictionary } ?: return@withContext null
             return@withContext blob.matches(word.recordKey ?: word.title, dict, true).firstOrNull()
         }
         helper.readableDatabase.rawQuery("SELECT $hitColumns FROM word_choices WHERE dictionary=? AND record_key=substr(?,2) AND COALESCE(context_dictionary,'')=? LIMIT 1",
