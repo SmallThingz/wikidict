@@ -44,13 +44,15 @@ def at(file, offset, size):
     return exact(file, size)
 
 
-def walk_ranges(file, start, size, digest, output=None):
+def walk_ranges(file, start, size, digest, output=None, aggregate=None):
     require(0 <= start <= file.seek(0, 2) - size and size >= 0, "Invalid source extent")
     file.seek(start)
     h = sha256()
     while size:
         data = exact(file, min(CHUNK, size))
         h.update(data)
+        if aggregate is not None:
+            aggregate.update(data)
         if output is not None:
             output.write(data)
         size -= len(data)
@@ -235,6 +237,42 @@ def verify_derived(section_path, parts, updates_path, update_parts):
                 reader.close()
 
 
+def emit_content_member(path,start,header_digest,update_path,update,output,source_hash=None):
+    """Validate one original content pair and emit the byte-exact V4 member.
+
+    Both whole-corpus and bounded-edition acquisitions share this operation.
+    source_hash, if supplied, sees old header+parts in exact original order.
+    """
+    with path.open("rb") as section:
+        header=at(section,start,504)
+        require(sha256(header).hexdigest()==header_digest,"Source header checksum mismatch")
+        parts=[]
+        offset=start+504
+        for i in range(14):
+            n=number(header[i*36:i*36+4])
+            digest=header[i*36+4:(i+1)*36]
+            require(n<=(1<<31)-1 and (n or digest==EMPTY) and (i or n) and
+                    0<=offset<=MAX_EDITION-n,"Invalid source part")
+            parts.append((offset,n,digest))
+            offset+=n
+        # Exact logical verification and independently hashed sequential copy.
+        verify_derived(path,parts,update_path,update)
+        ext=update[1]
+        canonical_header=header+struct.pack("<I",ext[1])+ext[2]
+        size=len(canonical_header)+sum(part[1] for part in parts)+ext[1]
+        pos=output.tell()
+        require(pos+size<=MAX_EDITION,"Canonical edition too large")
+        output.write(canonical_header)
+        if source_hash is not None:
+            source_hash.update(header)
+        for part in parts:
+            walk_ranges(section,*part,output,source_hash)
+        with update_path.open("rb") as upd:
+            walk_ranges(upd,*ext,output)
+        require(output.tell()==pos+size,"Canonical extent differs")
+    return offset,size,sha256(canonical_header).hexdigest()
+
+
 def publish_directory(stage,destination):
     # Linux renameat2 with NOREPLACE preserves atomic whole-directory publication
     # without clobbering a destination created while a large corpus was processed.
@@ -282,40 +320,13 @@ def build(source, destination):
                 require(f[4] in updates, "Missing unique content update")
                 update = updates[f[4]]
                 seen.add(f[4])
-                with path.open("rb") as section:
-                    header = at(section,start,504)
-                    require(sha256(header).hexdigest()==f[7], "Source header checksum mismatch")
-                    parts = []
-                    offset = start+504
-                    for i in range(14):
-                        n = number(header[i*36:i*36+4])
-                        digest = header[i*36+4:(i+1)*36]
-                        require(n <= (1<<31)-1 and (n or digest==EMPTY) and (i or n) and
-                                0 <= offset <= MAX_EDITION-n, "Invalid source part")
-                        parts.append((offset,n,digest))
-                        offset += n
-                    coverage[asset] = offset
-                    # Logical verification hashes the exact compressed frames it
-                    # parses. The copy below independently checks their published
-                    # digest; do not reread every source column a third time.
-                    for _,n,digest in parts:
-                        require(n or digest==EMPTY,"Invalid empty column digest")
-                    verify_derived(path,parts,updates_path,update)
-                    ext = update[1]
-                    canonical_header = header+struct.pack("<I",ext[1])+ext[2]
-                    size = len(canonical_header)+sum(part[1] for part in parts)+ext[1]
-                    name = asset+".content"
-                    with (stage/name).open("ab") as output, updates_path.open("rb") as upd:
-                        pos = output.tell()
-                        require(pos+size <= MAX_EDITION, "Canonical edition too large")
-                        output.write(canonical_header)
-                        for part in parts:
-                            walk_ranges(section,*part,output)
-                        walk_ranges(upd,*ext,output)
-                        require(output.tell()==pos+size, "Canonical extent differs")
-                    listing.write("\t".join((name,str(pos),str(size),
-                            sha256(canonical_header).hexdigest(),f[5]))+"\n")
-                    assets[name] = pos+size
+                name=asset+".content"
+                with (stage/name).open("ab") as output:
+                    pos=output.tell()
+                    offset,size,digest=emit_content_member(path,start,f[7],updates_path,update,output)
+                coverage[asset]=offset
+                listing.write("\t".join((name,str(pos),str(size),digest,f[5]))+"\n")
+                assets[name]=pos+size
         require(seen == set(updates), "Uncatalogued unique content update")
         require(assets, "No canonical content")
         require({p.name for p in source.glob("*.sections")} == {asset+".sections" for asset in coverage},
