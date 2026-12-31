@@ -317,6 +317,10 @@ static size_t closest(dict_handle *h, View query, size_t limit, size_t offset, J
     for (int j=0;j<=n;++j) dp[0][j]=j;
     using Match=std::tuple<int,View,View>;
     std::priority_queue<Match> best;
+    const size_t records=h->dataset->records;
+    // No page can exist beyond the dataset. Bound the mathematical
+    // offset+limit sum without overflow, and count-only queries retain none.
+    const size_t retain=limit && offset<records ? offset+std::min(limit,records-offset) : 0;
     size_t count=0;
     for (const auto &b : h->dataset->selected) {
         cancel.check();
@@ -355,8 +359,10 @@ static size_t closest(dict_handle *h, View query, size_t limit, size_t offset, J
             const int score=dp[path.size()][n];
             if (score<=radius) {
                 ++count;
-                best.emplace(score,title,b->meta.language);
-                if (best.size()>limit+offset) best.pop();
+                if (retain) {
+                    best.emplace(score,title,b->meta.language);
+                    if (best.size()>retain) best.pop();
+                }
             }
         }
     }

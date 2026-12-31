@@ -114,6 +114,14 @@ def test(lib,root):
         fuzzy=query(lib,h,b'cta',100)
         assert fuzzy['match_mode']=='edit-distance' and any(x['title']=='cat' for x in fuzzy['matches'])
         assert query(lib,clone,b'cta',1,0)['matches']+query(lib,clone,b'cta',99,1)['matches']==fuzzy['matches']
+        # ABI uses size_t. An overflowing limit+offset must not suppress a
+        # valid fuzzy page, and count-only/out-of-range pages retain no rows.
+        largest=(1 << (8*c.sizeof(c.c_size_t)))-1
+        for limit,offset in ((largest,1),(largest,2),(largest,largest),(0,1),(0,largest)):
+            page=query(lib,clone,b'cta',limit,offset)
+            assert page['matches']==fuzzy['matches'][offset:offset+limit]
+            assert page['total_matches']==fuzzy['total_matches']
+            assert page['has_more']==(offset<fuzzy['total_matches'] and fuzzy['total_matches']-offset>limit)
         assert query(lib,clone,'café'.encode(),10)['total_matches']==2
         null_callback=Cancel()
         assert query(lib,clone,b'word000',20,25,null_callback)==query(lib,h,b'word000',20,25)
