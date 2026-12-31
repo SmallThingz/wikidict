@@ -11,6 +11,7 @@ No command downloads, uploads, deletes source assets or activates the release.
 import argparse
 import base64
 import binascii
+from collections import deque
 from contextlib import contextmanager
 from hashlib import sha256
 import json
@@ -241,6 +242,51 @@ PROVENANCE_NAME="original-language-manifest-provenance.json.gz"
 RAW_ZIP=re.compile(r"[a-z0-9_-]+wiktionary-[0-9]{8}[.]zip")
 
 
+def validate_catalogue_headings(labels,edition,headings):
+    """Invert the original producer without changing any stored labels.
+
+    tools/catalogue.py emits f"{name} ({code} → {edition})". Both
+    name and code can themselves contain " (", so neither first nor
+    last delimiter is reliable. Match exact recorded names and require
+    a unique one-to-one assignment, not a lossy normalization.
+    """
+    raw=set(headings)
+    require(len(raw)==len(headings)==len(labels),"Original language manifest heading count differs")
+    suffix=f" → {edition})"
+    choices=[];owners={heading:set() for heading in raw}
+    for i,label in enumerate(labels):
+        require(label.endswith(suffix),"Original catalogue language edition suffix differs")
+        prefix=label[:-len(suffix)]
+        candidates=set();pos=prefix.find(" (")
+        while pos>=0:
+            if pos+2<len(prefix) and prefix[:pos] in raw:
+                candidates.add(prefix[:pos])
+            pos=prefix.find(" (",pos+2)
+        require(candidates,"Original catalogue language label has no exact manifest heading")
+        choices.append(candidates)
+        for heading in candidates:owners[heading].add(i)
+    # Every uniquely matchable finite bipartite graph contains a
+    # degree-one row: otherwise following alternate edges from a
+    # perfect matching gives a cycle, yielding another matching.
+    # Remove singleton rows and their selected headings; if a cycle
+    # or impossible assignment remains, fail closed.
+    pending=deque(i for i,options in enumerate(choices) if len(options)==1)
+    assigned=0
+    while pending:
+        i=pending.popleft();options=choices[i]
+        if options is None:continue
+        require(len(options)==1,"Invalid original language manifest assignment")
+        heading=next(iter(options));choices[i]=None;assigned+=1
+        for other in owners.pop(heading):
+            if other==i:continue
+            remaining=choices[other]
+            require(remaining is not None and heading in remaining,"Invalid original language manifest relation")
+            remaining.remove(heading)
+            require(remaining,"Original catalogue language heading assigned more than once")
+            if len(remaining)==1:pending.append(other)
+    require(assigned==len(labels) and not owners,"Ambiguous original catalogue language heading assignment")
+
+
 def verify_named_provenance(path,expected_hash,plan,by_edition,old_assets):
     """Preserve exact named original metadata, not another dictionary/index.
 
@@ -287,13 +333,16 @@ def verify_named_provenance(path,expected_hash,plan,by_edition,old_assets):
         require(len(data)==size and value.get("sha256")==sha256(data).hexdigest()
                 and value.get("crc32")==f"{zlib.crc32(data):08x}","Original language manifest content differs")
         lines=data.decode("utf-8").splitlines()
-        expected=[row["fields"][5] for row in by_edition[name.removesuffix(".zip")]]
-        count=len(expected)
+        ed=name.removesuffix(".zip")
+        edition=ed.split("wiktionary-",1)[0]
+        labels=[row["fields"][5] for row in by_edition[ed]]
+        count=len(labels)
         require(lines and lines[0]=="heading" and len(lines)==count+1
-                and len(set(lines[1:]))==count and set(lines[1:])==set(expected)
+                and len(set(lines[1:]))==count
                 and value.get("expected_catalog_rows")==count and value.get("heading_rows")==count
                 and value.get("unique_heading_rows")==count,
                 "Original language manifest headings differ from canonical source catalogue")
+        validate_catalogue_headings(labels,edition,lines[1:])
     require(not names,"Missing original language manifest")
     return packed
 

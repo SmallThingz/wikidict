@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from canonical_content import build, TAGS
-from canonical_content_edition import prepare, edition, aggregate, PROVENANCE_NAME
+from canonical_content_edition import prepare, edition, aggregate, PROVENANCE_NAME, validate_catalogue_headings
 from test_canonical_content import word, sha, frame, extent
 
 EN="enwiktionary-20261030"
@@ -37,13 +37,14 @@ def fixture(source,inventory):
     wdb[EN]+=old_raw[b"gamma"]+old_raw[b"alpha"];wdb[FR]+=old_raw[b"beta"]
     # Interleave editions in global list; their per-edition extents remain
     # ordered, so aggregate must not concatenate per-edition catalogs blindly.
-    for ed,title,label in ((EN,b"alpha",b"English"),(FR,b"beta",b"French"),(EN,b"gamma",b"German")):
+    for ed,title,label in ((EN,b"alpha",b"English"),(FR,b"beta",b"French"),(EN,b"gamma",b"German (dialect)")):
         data,header_hash,parts=pair(title,label)
         raw=old_raw[title]
         key=sha(raw).hex();prior=len(old_raw[b"gamma"]) if title==b"alpha" else 0
         path=source/(ed+".sections");pos=path.stat().st_size if path.exists() else 0
         with path.open("ab") as file:file.write(data)
-        catalog.append(f"{ed}.wdb\t{prior}\t{len(raw)}\t{len(raw)}\t{key}\t{label.decode()}\t{pos}\t{header_hash}")
+        decorated=f"{label.decode()} (test code → {ed.split('wiktionary-')[0]})"
+        catalog.append(f"{ed}.wdb\t{prior}\t{len(raw)}\t{len(raw)}\t{key}\t{decorated}\t{pos}\t{header_hash}")
         members.append((key,parts))
     # Different update bundle order must not alter original catalog order.
     for key,parts in reversed(members):
@@ -62,7 +63,7 @@ def fixture(source,inventory):
 def named_fixture(source,inventory,root):
     prior=json.loads(inventory.read_text())
     records=[]
-    for ed,headings in ((EN,["English","German"]),(FR,["French"])):
+    for ed,headings in ((EN,["English","German (dialect)"]),(FR,["French"])):
         path=root/(ed+".zip");raw=("heading\n"+"\n".join(headings)+"\n").encode()
         with zipfile.ZipFile(path,"w",compression=zipfile.ZIP_DEFLATED) as z:
             z.writestr("languages.tsv",raw)
@@ -89,6 +90,27 @@ class EditionTest(unittest.TestCase):
         prep=root/"prepare";prepare(source,inventory,prep)
         first=root/"en";second=root/"fr"
         return source,inventory,prep,first,second
+
+    def test_exact_catalogue_producer_decoration_not_raw_label_normalization(self):
+        validate_catalogue_headings(["English (en → simple)"],"simple",["English"])
+        validate_catalogue_headings(["German (dialect) (test code → en)"],"en",["German (dialect)"])
+        validate_catalogue_headings(["(베트남어) (unknown → ko)"],"ko",["(베트남어)"])
+        # Actual source names AND codes contain parentheses. Lala has
+        # two possible exact prefixes; its other row fixes the unique
+        # assignment, regardless of catalogue order.
+        labels=["Lala (Afrique du Sud) (lala (Afrique du Sud) → fr)",
+                "Tep (Nigeria) (tep (Nigeria) → fr)","Lala (lala → fr)"]
+        headings=["Lala","Tep (Nigeria)","Lala (Afrique du Sud)"]
+        validate_catalogue_headings(labels,"fr",headings)
+        validate_catalogue_headings(list(reversed(labels)),"fr",headings)
+        for label in ("English","English (en → fr)","English ( → en)","English (en → en) "):
+            with self.assertRaises(ValueError):validate_catalogue_headings([label],"en",["English"])
+        # Two possible complete assignments are unqualified, not
+        # silently resolved by whichever delimiter comes first/last.
+        with self.assertRaises(ValueError):
+            validate_catalogue_headings(["A (B) (x → en)","A (B) (y → en)"],"en",["A","A (B)"])
+        with self.assertRaises(ValueError):
+            validate_catalogue_headings(["A (x → en)","A (y → en)"],"en",["A","B"])
 
     def test_verified_named_provenance_published_exactly_and_required_for_raw(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as tmp:
