@@ -160,17 +160,32 @@ struct Blob {
         require(!rows.empty());
     }
 };
+// Dataset selection is built privately, then shared immutably by cloned
+// handles. The per-handle error buffer and selection pointer remain local.
+struct Dataset {
+    std::vector<std::unique_ptr<const Blob>> selected;
+    size_t records = 0;
+};
 struct dict_handle {
     fs::path root;
-    std::vector<std::unique_ptr<Blob>> selected;
-    size_t records = 0;
+    std::shared_ptr<const Dataset> dataset;
     char error[256]{};
+};
+
+struct SearchCanceled {};
+struct CancelCheck {
+    dict_cancel_fn callback = nullptr;
+    void *context = nullptr;
+    void check() const {
+        if (callback && callback(context)) throw SearchCanceled{};
+    }
 };
 
 template<class F> static dict_status run(dict_handle *h, F f) {
     if (!h) return DICT_INVALID_ARGUMENT;
     h->error[0]=0;
     try { return f(); }
+    catch (const SearchCanceled&) { return DICT_CANCELED; }
     catch (const std::bad_alloc&) { return DICT_OUT_OF_MEMORY; }
     catch (const std::exception &e) {
         snprintf(h->error,sizeof h->error,"%s",e.what());
@@ -195,6 +210,19 @@ dict_status dict_open(const char *root,size_t n,dict_handle **out) {
         *out=h.release();
         return DICT_OK;
     } catch (...) { return DICT_IO_ERROR; }
+}
+dict_status dict_clone(const dict_handle *source,dict_handle **out) {
+    if (!out) return DICT_INVALID_ARGUMENT;
+    *out=nullptr;
+    if (!source) return DICT_INVALID_ARGUMENT;
+    try {
+        auto h=std::make_unique<dict_handle>();
+        h->root=source->root;
+        h->dataset=source->dataset;
+        *out=h.release();
+        return DICT_OK;
+    } catch (const std::bad_alloc&) { return DICT_OUT_OF_MEMORY; }
+      catch (...) { return DICT_INTERNAL_ERROR; }
 }
 void dict_close(dict_handle *h) { delete h; }
 dict_status dict_validate_record(dict_handle *h,const uint8_t *p,size_t n,const char *t,size_t m,const uint8_t *b,size_t l) {
@@ -224,8 +252,7 @@ dict_status dict_select(dict_handle *h,const char *lang,size_t n,const char *kin
         require(lang && kind);
         bool all = View(kind,k) == "library";
         require(all || View(kind,k) == "language");
-        std::vector<std::unique_ptr<Blob>> selected;
-        size_t records = 0;
+        auto dataset=std::make_shared<Dataset>();
         for (auto &d : fs::directory_iterator(h->root)) {
             if (d.path().extension() != ".wikblb") continue;
             auto b = std::make_unique<Blob>(d.path());
@@ -234,30 +261,29 @@ dict_status dict_select(dict_handle *h,const char *lang,size_t n,const char *kin
                 if (b->meta.language != View(lang,n)) continue;
             }
             b->index();
-            records += b->count();
-            selected.push_back(std::move(b));
+            dataset->records += b->count();
+            dataset->selected.push_back(std::move(b));
             if (!all) break;
         }
-        if (selected.empty()) return DICT_NOT_FOUND;
-        h->selected = std::move(selected);
-        h->records = records;
+        if (dataset->selected.empty()) return DICT_NOT_FOUND;
+        h->dataset = std::move(dataset);
         return DICT_OK;
     });
 }
 static View language(const dict_handle *h) {
-    return h->selected.size()==1 ? h->selected.front()->meta.language : View{};
+    return h->dataset && h->dataset->selected.size()==1 ? h->dataset->selected.front()->meta.language : View{};
 }
 dict_status dict_stats_json(dict_handle *h,dict_buffer *out) {
     return run(h,[&] {
-        require(!h->selected.empty());
+        require(h->dataset && !h->dataset->selected.empty());
         size_t capacity=0, bytes=0, indexBytes=0;
-        for (const auto &b : h->selected) {
+        for (const auto &b : h->dataset->selected) {
             capacity+=b->rows.capacity();
             indexBytes+=b->mapped ? b->mapped->bytes() : b->count()*sizeof(Row);
             bytes+=b->size;
         }
         return output(out,{{"schema","dict.stats.v1"},{"language",language(h)},{"kind","language"},
-            {"records",h->records},{"index_bytes",indexBytes},
+            {"records",h->dataset->records},{"index_bytes",indexBytes},
             {"index_heap_bytes",capacity*sizeof(Row)},{"cache_map_bytes",bytes}});
     });
 }
@@ -275,7 +301,7 @@ struct PrefixRange {
 
 // Search the sorted titles as a trie. Reuse edit rows for shared UTF-8 prefixes
 // and skip a whole range when no suffix can bring it back within two edits.
-static size_t closest(dict_handle *h, View query, size_t limit, size_t offset, Json &matches) {
+static size_t closest(dict_handle *h, View query, size_t limit, size_t offset, Json &matches, CancelCheck cancel) {
     auto letter = [](View &text) {
         size_t end=1;
         while (end<text.size() && (text[end]&0xc0)==0x80) ++end;
@@ -292,9 +318,11 @@ static size_t closest(dict_handle *h, View query, size_t limit, size_t offset, J
     using Match=std::tuple<int,View,View>;
     std::priority_queue<Match> best;
     size_t count=0;
-    for (const auto &b : h->selected) {
+    for (const auto &b : h->dataset->selected) {
+        cancel.check();
         std::vector<View> path;
         for (size_t i=0;i<b->count();) {
+            cancel.check();
             auto title=b->title(i++);
             View rest=title;
             size_t shared=0;
@@ -333,6 +361,7 @@ static size_t closest(dict_handle *h, View query, size_t limit, size_t offset, J
         }
     }
     while (best.size()>offset) {
+        cancel.check();
         auto [score,title,language]=best.top();
         matches.push_back({{"title",title},{"language",language},{"distance",score}});
         best.pop();
@@ -342,14 +371,16 @@ static size_t closest(dict_handle *h, View query, size_t limit, size_t offset, J
 }
 
 static dict_status results(dict_handle *h,const char *q,size_t n,bool search,size_t limit,size_t offset,
-                           dict_buffer *out, const Blob *only=nullptr) {
+                           dict_buffer *out, const Blob *only=nullptr, CancelCheck cancel={}) {
     return run(h,[&] {
-        require(!h->selected.empty() && q && (search || n));
+        require(h->dataset && !h->dataset->selected.empty() && q && (search || n) && out);
+        cancel.check();
         View query(q,n);
         size_t count=0;
         Json matches=Json::array(), entries=Json::array();
         std::priority_queue<PrefixRange> ranges;
-        for (const auto &b : h->selected) {
+        for (const auto &b : h->dataset->selected) {
+            cancel.check();
             if (only && b.get()!=only) continue;
             size_t first=n ? b->boundary(0,[&](View key){return key<query;}) : 0;
             if (first==b->count()) continue;
@@ -367,6 +398,7 @@ static dict_status results(dict_handle *h,const char *q,size_t n,bool search,siz
         }
         size_t skip=offset;
         while (!ranges.empty() && matches.size()<limit) {
+            cancel.check();
             auto range=ranges.top();
             ranges.pop();
             if (skip) --skip;
@@ -377,10 +409,11 @@ static dict_status results(dict_handle *h,const char *q,size_t n,bool search,siz
             }
         }
         const bool suggest = search && count==0 && n;
-        if (suggest) count=closest(h,query,limit,offset,matches);
+        if (suggest) count=closest(h,query,limit,offset,matches,cancel);
+        cancel.check();
         output(out,{{"schema","dict.results.v1"},{"operation",search?"search":"lookup"},
             {"match_mode",suggest?"edit-distance":search?"exact-utf8-prefix":"exact-utf8"},{"query",query},{"kind","language"},
-            {"language",language(h)},{"record_count",h->records},{"total_matches",count},{"offset",offset},
+            {"language",language(h)},{"record_count",h->dataset->records},{"total_matches",count},{"offset",offset},
             {"has_more",search && offset<count && count-offset>limit},{"matches",std::move(matches)},{"entries",std::move(entries)}});
         return !search && !count ? DICT_NOT_FOUND : DICT_OK;
     });
@@ -388,15 +421,19 @@ static dict_status results(dict_handle *h,const char *q,size_t n,bool search,siz
 dict_status dict_search_json(dict_handle *h,const char *q,size_t n,size_t limit,size_t offset,dict_buffer *out) {
     return results(h,q,n,true,limit,offset,out);
 }
+dict_status dict_search_cancelable_json(dict_handle *h,const char *q,size_t n,size_t limit,size_t offset,
+                                        dict_cancel_fn callback,void *context,dict_buffer *out) {
+    return results(h,q,n,true,limit,offset,out,nullptr,{callback,context});
+}
 dict_status dict_lookup_json(dict_handle *h,const char *q,size_t n,dict_buffer *out) {
     return results(h,q,n,false,1,0,out);
 }
 dict_status dict_random_json(dict_handle *h,dict_buffer *out) {
     return run(h,[&] {
-        require(h->records!=0);
+        require(h->dataset && h->dataset->records!=0);
         std::random_device rng;
-        auto index=std::uniform_int_distribution<size_t>(0,h->records-1)(rng);
-        for (const auto &b : h->selected) {
+        auto index=std::uniform_int_distribution<size_t>(0,h->dataset->records-1)(rng);
+        for (const auto &b : h->dataset->selected) {
             if (index<b->count()) {
                 auto title=b->title(index);
                 return results(h,title.data(),title.size(),false,1,0,out,b.get());
@@ -415,6 +452,6 @@ const char *dict_last_error(const dict_handle *h,size_t *len) {
     return s;
 }
 const char *dict_status_name(dict_status status) {
-    static const char *names[]={"ok","not_found","invalid_argument","io_error","out_of_memory","internal_error"};
-    return unsigned(status)<6?names[status]:"unknown";
+    static const char *names[]={"ok","not_found","invalid_argument","io_error","out_of_memory","internal_error","canceled"};
+    return unsigned(status)<7?names[status]:"unknown";
 }

@@ -20,7 +20,8 @@ typedef enum dict_status {
     DICT_INVALID_ARGUMENT = 2,
     DICT_IO_ERROR = 3,
     DICT_OUT_OF_MEMORY = 4,
-    DICT_INTERNAL_ERROR = 5
+    DICT_INTERNAL_ERROR = 5,
+    DICT_CANCELED = 6
 } dict_status;
 
 // ABI 10 calling convention. This reader accepts KAI1 and the published Kaikki DPR2 subset.
@@ -31,6 +32,11 @@ uint32_t dict_abi_version(void);
 dict_status dict_open(
     const char *root, size_t root_len,
     dict_handle **out_handle);
+/* Clone a handle's current immutable dataset, without reopening or duplicating
+ * its mapped title indexes. Call from the source handle's owning thread while
+ * no call is using it. Each resulting handle has a separate error buffer and
+ * selection; distinct handles may be used on different threads. */
+dict_status dict_clone(const dict_handle *source, dict_handle **out_handle);
 void dict_close(dict_handle *handle);
 
 /* Additive ABI 2 operation: full semantic validation, no target resolution or I/O.
@@ -53,6 +59,16 @@ dict_status dict_search_json(
     dict_handle *handle,
     const char *query, size_t query_len,
     size_t limit, size_t offset,
+    dict_buffer *out);
+/* Cooperative cancellation. The optional callback is invoked on the search
+ * thread and returns nonzero to cancel. It must not reenter the handle.
+ * Canceled calls return DICT_CANCELED and do not modify the output buffer. */
+typedef int (*dict_cancel_fn)(void *context);
+dict_status dict_search_cancelable_json(
+    dict_handle *handle,
+    const char *query, size_t query_len,
+    size_t limit, size_t offset,
+    dict_cancel_fn callback, void *context,
     dict_buffer *out);
 dict_status dict_lookup_json(
     dict_handle *handle,

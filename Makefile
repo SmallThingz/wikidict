@@ -35,5 +35,6 @@ test: all build/sections build/test-sections.so build/test-index-read
 	build/test-index-read
 	rustc --edition 2021 -O --test renderer/learning.rs -o build/test-learning
 	build/test-learning
+	python3 tools/test_search_api.py
 	python3 tools/test_import.py
 	python3 tools/test_selective.py
