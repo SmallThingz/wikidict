@@ -96,28 +96,75 @@ internal class IndexedBlob private constructor(private val data: ByteBuffer) {
     fun read(index: Int): ByteArray {
         require(index in 0 until count)
         val b = block(index)
+        require(b in 0 until blocks)
         val start = blockStart(b)
-        val size = blockStart(b + 1) - start
+        val end = blockStart(b + 1)
+        require(start > pool && end <= data.limit() && start < end)
+        val size = end - start
         require(size in 1..MAX + 65536)
+        val first = record(index)
+        val next = if (index + 1 < count && block(index + 1) == b) record(index + 1) else null
+        require(first in 0 until MAX && (next == null || next in first + 1..MAX))
+
+        // Bound input staging even for an incompressible block. Inflater's
+        // ByteBuffer overload is Android API 35, while this app supports 31.
+        val input = data.asReadOnlyBuffer().apply { limit(end); position(start) }
+        val chunkSize = 65536
+        val compressed = ByteArray(minOf(chunkSize, size))
+        val scratch = ByteArray(chunkSize)
         val stream = Inflater()
         try {
-            stream.setInput(bytes(start, size))
-            var decoded = ByteArray(65536)
+            var result: ByteArray? = null
             var used = 0
             while (!stream.finished()) {
-                if (used == decoded.size) {
-                    require(used < MAX)
-                    decoded = decoded.copyOf(minOf(MAX, used * 2))
+                if (stream.needsInput() && input.hasRemaining()) {
+                    val n = minOf(compressed.size, input.remaining())
+                    input.get(compressed, 0, n)
+                    stream.setInput(compressed, 0, n)
                 }
-                val n = stream.inflate(decoded, used, decoded.size - used)
-                require(n > 0 || stream.finished()) { "Truncated dictionary block" }
+                val output: ByteArray
+                val offset: Int
+                val length: Int
+                if (used >= first && used < MAX && (next == null || used < next)) {
+                    // Known ordinary records inflate directly into their
+                    // exact final array. Do not trust a huge record offset to
+                    // allocate far more than its entire compressed block
+                    // until actual decoded bytes establish that capacity.
+                    val written = used - first
+                    val capacity = (next ?: MAX) - first
+                    val retained = result
+                    val buffer = when {
+                        retained == null -> ByteArray(minOf(capacity,
+                            if (next == null) 4096 else maxOf(chunkSize, size)))
+                        written == retained.size ->
+                            retained.copyOf(minOf(capacity, retained.size * 2))
+                        else -> retained
+                    }
+                    result = buffer
+                    output = buffer
+                    offset = written
+                    length = minOf(chunkSize, buffer.size - written)
+                } else {
+                    // Keep the rest only long enough to validate the entire
+                    // zlib stream. Stop exactly at the requested record start.
+                    output = scratch
+                    offset = 0
+                    length = if (used < first) minOf(chunkSize, first - used) else chunkSize
+                }
+                val n = stream.inflate(output, offset, length)
+                require(n > 0 || stream.finished() ||
+                    (stream.needsInput() && input.hasRemaining())) { "Truncated dictionary block" }
+                require(n <= MAX - used)
                 used += n
             }
-            require(stream.remaining == 0)
-            val first = record(index)
-            val next = if (index+1 < count && block(index+1) == b) record(index+1) else used
-            require(first >= 0 && first < next && next <= used)
-            return decoded.copyOfRange(first, next)
+            // A valid selected record does not excuse a corrupt suffix or
+            // trailing compressed bytes, including bytes not yet staged.
+            require(stream.remaining == 0 && !input.hasRemaining())
+            val last = next ?: used
+            require(first < last && last <= used)
+            val retained = requireNotNull(result)
+            val length = last - first
+            return if (retained.size == length) retained else retained.copyOf(length)
         } finally { stream.end() }
     }
 }

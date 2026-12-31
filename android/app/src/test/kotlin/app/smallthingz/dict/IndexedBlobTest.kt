@@ -49,4 +49,112 @@ class IndexedBlobTest {
             assertThrows(java.util.zip.DataFormatException::class.java) { index.read(2) }
         } finally { file.delete() }
     }
+    /** Entirely synthetic one-block dictionaries; no installed dictionary data. */
+    private fun withBlock(offsets: IntArray, encoded: ByteArray, action: (IndexedBlob) -> Unit) {
+        val header = "WIKBLB09\u0001en\u0000Synthetic\u0000".toByteArray()
+        val titles = offsets.indices.map { "word%05d".format(java.util.Locale.ROOT, it).toByteArray() }
+        val poolSize = titles.sumOf { it.size + 1 }
+        val start = header.size + 8 + offsets.size * 12 + 8 + poolSize
+        val b = ByteBuffer.allocate(start + encoded.size).order(ByteOrder.LITTLE_ENDIAN)
+        b.put(header).putInt(offsets.size).putInt(1)
+        var titleOffset = 0
+        offsets.forEachIndexed { i, record ->
+            b.putInt(titleOffset).putInt(0).putInt(record)
+            titleOffset += titles[i].size + 1
+        }
+        b.putInt(start).putInt(start + encoded.size)
+        titles.forEach { b.put(it).put(0.toByte()) }
+        b.put(encoded)
+        val file = File.createTempFile("indexed-stream", ".wikblb")
+        try {
+            file.writeBytes(b.array())
+            val index = requireNotNull(IndexedBlob.open(file))
+            index.validate {}
+            action(index)
+        } finally { file.delete() }
+    }
+
+    private fun encode(vararg records: ByteArray): ByteArray = ByteArrayOutputStream().also { out ->
+        DeflaterOutputStream(out).use { stream -> records.forEach { stream.write(it) } }
+    }.toByteArray()
+
+    @Test fun streamedKnownAndLastRecordsCrossInputAndOutputChunks() {
+        val random = java.util.Random(27)
+        fun bytes(n: Int) = ByteArray(n).also { random.nextBytes(it) }
+        val records = arrayOf(bytes(65535), bytes(7), bytes(180123), bytes(130579))
+        val offsets = records.indices.map { i -> records.take(i).sumOf { it.size } }.toIntArray()
+        val encoded = encode(*records)
+        assertTrue(encoded.size > 4 * 65536)
+        withBlock(offsets, encoded) { index ->
+            for (i in listOf(1, 3, 0, 2, 1)) assertArrayEquals(records[i], index.read(i))
+        }
+    }
+
+    @Test fun streamedReadRejectsDamagedSuffixTruncationAndTrailingInput() {
+        val first = byteArrayOf(1, 2, 3)
+        val tail = ByteArray(200000).also { java.util.Random(8).nextBytes(it) }
+        val valid = encode(first, tail)
+        val offsets = intArrayOf(0, first.size)
+        val badChecksum = valid.copyOf().apply { this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte() }
+        withBlock(offsets, badChecksum) { index ->
+            assertThrows(java.util.zip.DataFormatException::class.java) { index.read(0) }
+        }
+        withBlock(offsets, valid.copyOf(valid.size - 1)) { index ->
+            assertThrows(IllegalArgumentException::class.java) { index.read(0) }
+        }
+        for (extra in listOf(1, 131073)) withBlock(offsets, valid + ByteArray(extra)) { index ->
+            assertThrows(IllegalArgumentException::class.java) { index.read(0) }
+        }
+        withBlock(intArrayOf(0, first.size + tail.size + 1), valid) { index ->
+            assertThrows(IllegalArgumentException::class.java) { index.read(0) }
+            assertThrows(IllegalArgumentException::class.java) { index.read(1) }
+        }
+    }
+
+    @Test fun largeKnownRecordGrowsOnlyWithDecodedBytes() {
+        val record = ByteArray(1048589) { 7 }
+        val tail = byteArrayOf(9)
+        val encoded = encode(record, tail)
+        assertTrue(encoded.size < 65536)
+        withBlock(intArrayOf(0, record.size), encoded) { index ->
+            assertArrayEquals(record, index.read(0))
+            assertArrayEquals(tail, index.read(1))
+        }
+        // Structurally valid metadata, but actually a tiny decoded block.
+        withBlock(intArrayOf(0, 64 * 1024 * 1024 - 1), encode(byteArrayOf(7))) { index ->
+            assertThrows(IllegalArgumentException::class.java) { index.read(0) }
+        }
+    }
+
+    @Test fun streamedReadRejectsEmptyAndPresetDictionaryBlocks() {
+        withBlock(intArrayOf(0), encode(byteArrayOf())) { index ->
+            assertThrows(IllegalArgumentException::class.java) { index.read(0) }
+        }
+        val dict = "synthetic reversible prefix".toByteArray()
+        val deflater = java.util.zip.Deflater().apply { setDictionary(dict) }
+        val out = ByteArrayOutputStream()
+        try { DeflaterOutputStream(out, deflater).use { it.write(dict) } }
+        finally { deflater.end() }
+        withBlock(intArrayOf(0), out.toByteArray()) { index ->
+            assertThrows(IllegalArgumentException::class.java) { index.read(0) }
+        }
+    }
+
+    @Test fun streamedReadValidatesDecodedBlockLimitEvenAfterSelectedRecord() {
+        val max = 64 * 1024 * 1024
+        fun compressed(size: Int): ByteArray = ByteArrayOutputStream().also { out ->
+            DeflaterOutputStream(out).use { stream ->
+                val chunk = ByteArray(65536) { 7 }
+                repeat(size / chunk.size) { stream.write(chunk) }
+                stream.write(chunk, 0, size % chunk.size)
+            }
+        }.toByteArray()
+        withBlock(intArrayOf(0, 1), compressed(max)) { index ->
+            assertArrayEquals(byteArrayOf(7), index.read(0))
+        }
+        withBlock(intArrayOf(0, 1), compressed(max + 1)) { index ->
+            assertThrows(IllegalArgumentException::class.java) { index.read(0) }
+        }
+    }
+
 }
