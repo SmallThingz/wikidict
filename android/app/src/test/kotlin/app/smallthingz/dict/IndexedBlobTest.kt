@@ -40,10 +40,14 @@ class IndexedBlobTest {
             val index = requireNotNull(IndexedBlob.open(file))
             index.validate {}
             val dictionary = DictionaryInfo("test", index.language, index.code, "language", index.count, file.length())
-            assertEquals(listOf("cat","cats"), index.matches("cat", dictionary).map { it.title }.toList())
-            assertEquals("घर", index.matches("घ", dictionary).single().title)
-            assertEquals("cat", index.matches("cat", dictionary, exact = true).single().title)
-            assertTrue(index.matches("dog", dictionary).none())
+            assertEquals(listOf("cat","cats"), index.matches("cat".toByteArray(), dictionary).map { it.title }.toList())
+            assertEquals("घर", index.matches("घ".toByteArray(), dictionary).single().title)
+            assertEquals("cat", index.exact("cat".toByteArray(), dictionary)?.title)
+            assertNull(index.exact("ca".toByteArray(), dictionary))
+            assertNull(index.exact("zzz".toByteArray(), dictionary))
+            assertEquals("घर", index.exact("घर".toByteArray(), dictionary)?.title)
+            assertEquals(3, index.matches(ByteArray(0), dictionary).count())
+            assertTrue(index.matches("dog".toByteArray(), dictionary).none())
             assertArrayEquals(c, index.read(1))
             assertArrayEquals(a, index.read(0))
             assertThrows(java.util.zip.DataFormatException::class.java) { index.read(2) }

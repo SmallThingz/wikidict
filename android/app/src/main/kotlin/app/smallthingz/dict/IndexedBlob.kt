@@ -72,18 +72,29 @@ internal class IndexedBlob private constructor(private val data: ByteBuffer) {
         return if (length < query.size) -1 else 0
     }
 
-    fun matches(key: String, dictionary: DictionaryInfo, exact: Boolean = false): Sequence<WordHit> = sequence {
-        val prefix = key.toByteArray()
+    private fun lowerBound(prefix: ByteArray): Int {
         var lo = 0
         var hi = count
         while (lo < hi) {
             val mid = (lo + hi) ushr 1
             if (compare(mid, prefix) < 0) lo = mid + 1 else hi = mid
         }
-        while (lo < count && compare(lo, prefix) == 0) {
-            if (exact && titleStart(lo + 1) - titleStart(lo) != prefix.size + 1) break
-            yield(hit(lo++, dictionary))
+        return lo
+    }
+
+    fun matches(prefix: ByteArray, dictionary: DictionaryInfo): Sequence<WordHit> {
+        val first = lowerBound(prefix)
+        if (first == count || compare(first, prefix) != 0) return emptySequence()
+        return sequence {
+            var i = first
+            do { yield(hit(i++, dictionary)) } while (i < count && compare(i, prefix) == 0)
         }
+    }
+
+    fun exact(key: ByteArray, dictionary: DictionaryInfo): WordHit? {
+        val i = lowerBound(key)
+        if (i == count || titleStart(i + 1) - titleStart(i) != key.size + 1 || compare(i, key) != 0) return null
+        return hit(i, dictionary)
     }
 
     fun hit(i: Int, dictionary: DictionaryInfo): WordHit {

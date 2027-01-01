@@ -821,10 +821,10 @@ class LibraryStore private constructor(private val context: Context) {
             )
         }
     }
-    private fun variants(query: String): Set<String> {
-        if (query.isEmpty()) return setOf("")
+    private fun variants(query: String): List<ByteArray> {
+        if (query.isEmpty()) return listOf(ByteArray(0))
         val lower = query.lowercase()
-        return linkedSetOf(query, lower, lower.replaceFirstChar { it.titlecase() }, query.uppercase())
+        return linkedSetOf(query, lower, lower.replaceFirstChar { it.titlecase() }, query.uppercase()).map { it.toByteArray() }
     }
 
     suspend fun search(query: String, limit: Int = 80): List<WordHit> = withContext(Dispatchers.IO) {
@@ -898,7 +898,7 @@ class LibraryStore private constructor(private val context: Context) {
         val keys = variants(title)
         for (dict in candidates) {
             val blob = index[dict.id] ?: continue
-            for (key in keys) blob.matches(key, dict, true).firstOrNull()?.let { return@withContext it }
+            for (key in keys) blob.exact(key, dict)?.let { return@withContext it }
         }
         if (active.all { it.id in index }) return@withContext null
         helper.readableDatabase.rawQuery("SELECT $hitColumns FROM word_choices WHERE normalized=substr(?,2) AND (?='0' OR edition=?) ORDER BY CASE WHEN language=substr(?,2) THEN 0 ELSE 1 END, CASE WHEN title=substr(?,2) THEN 0 ELSE 1 END, dictionary LIMIT 1",arrayOf(sqlText(foldSearchKey(title)),if(edition==null) "0" else "1",edition.orEmpty(),sqlText(language.orEmpty()),sqlText(title))).use{c ->
@@ -917,7 +917,7 @@ class LibraryStore private constructor(private val context: Context) {
         val current = snapshot
         current.indexes[word.dictionary]?.let { blob ->
             val dict = current.dictionaries.firstOrNull { it.id == word.dictionary } ?: return@withContext null
-            return@withContext blob.matches(word.recordKey ?: word.title, dict, true).firstOrNull()
+            return@withContext blob.exact((word.recordKey ?: word.title).toByteArray(), dict)
         }
         helper.readableDatabase.rawQuery("SELECT $hitColumns FROM word_choices WHERE dictionary=? AND record_key=substr(?,2) AND COALESCE(context_dictionary,'')=? LIMIT 1",
             arrayOf(word.dictionary,sqlText(word.recordKey.orEmpty()),word.contextDictionary.orEmpty())).use { c -> if(c.moveToFirst()) hit(c) else null }
