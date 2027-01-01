@@ -57,7 +57,7 @@ if (!mysyncAar.isFile()) {
 }
 def mysyncSha = java.security.MessageDigest.getInstance('SHA-256')
     .digest(mysyncAar.bytes).encodeHex().toString()
-if (mysyncSha != '8e410f990198b633acfd8081ee01bd49aa2843f2d190b39a60fbcda2e9c04647') {
+if (mysyncSha != '1eae643f9b98e828d4c9c848461d114b45a0154ffb92d026926cf02fba7b8d1e') {
     throw new GradleException('MySync Android client artifact does not match the qualified release')
 }
 

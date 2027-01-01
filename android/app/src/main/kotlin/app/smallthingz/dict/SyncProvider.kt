@@ -63,7 +63,7 @@ internal class SyncProvider private constructor(
     val devices: List<String>,
 ) {
     companion object {
-        private const val PROVIDER = "com.smallthingz.centeral"
+        private const val PROVIDER = "app.itsmesamey.mysync"
         private const val RESOURCE = "learning-v1"
         private val trust = ProviderTrust(PROVIDER,
             "3866bc43d3dd58bc0cfa9c716a93aaa6f34abdfaa7315a3b924079397d1decfe")
