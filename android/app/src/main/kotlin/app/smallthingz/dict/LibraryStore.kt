@@ -515,7 +515,10 @@ class LibraryStore private constructor(private val context: Context) {
 
     internal suspend fun sectionUpdates(plan: SectionDownload, tags: Set<Int>, retry: Boolean = false): SectionDownload {
         val hash = plan.item.sha256 ?: return plan
-        if (retry) loadCatalog(Network.read(Catalog.DEFAULT, Catalog.LIMIT))
+        if (retry) try { loadCatalog(Network.read(Catalog.DEFAULT, Catalog.LIMIT)) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { // Keep the last verified index when offline.
+        }
         val index = try { updates.inputStream().use { UpdateIndex.read(it, hash) } }
             catch (_: Exception) { null }
         return plan.withUpdates(index, tags, context.cacheDir)
