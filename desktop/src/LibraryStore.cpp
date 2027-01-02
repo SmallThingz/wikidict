@@ -506,14 +506,26 @@ void unpackMember(const QString &path, QFile &output, qint64 size, const std::at
     if (status != Z_STREAM_END || qint64(z.total_out) != size || qint64(z.total_in) != input.size() || !output.flush())
         fail(QStringLiteral("Incomplete dictionary"));
 }
+static QByteArray unpackCatalog(const QByteArray &data) {
+    QByteArray rows(16 * 1024 * 1024, Qt::Uninitialized);
+    uLongf size = rows.size();
+    const auto payload = data.sliced(qstrlen(UpdateHeader));
+    if (uncompress(reinterpret_cast<Bytef *>(rows.data()), &size,
+                   reinterpret_cast<const Bytef *>(payload.constData()), payload.size()) != Z_OK)
+        return {};
+    rows.resize(size);
+    return rows;
+}
+
 SectionUpdates sectionUpdates(const QByteArray &index, const QByteArray &sha256) {
     // Keep the small catalogue as bytes. Decode just the selected pair.
     if (sha256.size() != 64 || !index.startsWith(UpdateHeader) || index.size() > CatalogLimit) return {};
-    const auto start = index.indexOf('\n' + sha256 + '\t');
+    const auto rows = '\n' + unpackCatalog(index);
+    const auto start = rows.indexOf('\n' + sha256 + '\t');
     if (start < 0) return {};
-    const auto end = index.indexOf('\n', start + 1);
-    const auto row = index.mid(start + 1, end < 0 ? -1 : end - start - 1).trimmed().split('\t');
-    if (row.size() != 8) return {};
+    const auto end = rows.indexOf('\n', start + 1);
+    const auto row = rows.mid(start + 1, end < 0 ? -1 : end - start - 1).trimmed().split('\t');
+    if (row.size() != 14) return {};
     bool ok;
     auto offset = row.at(1).toLongLong(&ok);
     if (!ok || offset < 0) return {};
@@ -604,22 +616,29 @@ std::shared_ptr<PreparedImport> prepareSections(const QString &root, const QStri
     return prepared;
 }
 
-QList<CatalogItem> parseCatalog(const QByteArray &data) {
-    if (data.size() > CatalogLimit || !data.isValidUtf8())
+QList<CatalogItem> parseCatalog(const QByteArray &input) {
+    const bool combined = input.startsWith(UpdateHeader);
+    if (input.size() > CatalogLimit) fail(QStringLiteral("Catalogue too large"));
+    const auto data = combined ? unpackCatalog(input) : input;
+    if ((combined && data.isEmpty()) || !data.isValidUtf8())
         fail(QStringLiteral("The catalogue is too large or is not valid UTF-8."));
     QList<CatalogItem> result;
     QSet<QUrl> seen;
     const auto lines = QString::fromUtf8(data).split(QLatin1Char('\n'));
-    const bool selective = data.startsWith("WikiDict/3\n");
+    const bool selective = combined || data.startsWith("WikiDict/3\n");
     const bool indexed = selective || data.startsWith("WikiDict/2\n");
     const bool release = indexed || data.startsWith("WikiDict/1\n");
     static const QRegularExpression archive(QStringLiteral("^[a-z_]+wiktionary-[0-9]{8}[.](?:zip|wdb)$"));
     static const QRegularExpression checksum(QStringLiteral("^[a-f0-9]{64}$"));
     for (const auto &raw : lines) {
         const QString line = raw.trimmed();
-        if (release && line == lines.first()) continue;
+        if (release && !combined && line == lines.first()) continue;
         if (line.isEmpty() || line.startsWith(QLatin1Char('#'))) continue;
-        const auto fields = line.split(QLatin1Char('\t'));
+        auto fields = line.split(QLatin1Char('\t'));
+        if (combined) {
+            if (fields.size() != 14) fail(QStringLiteral("Invalid catalogue row"));
+            fields = QStringList{fields[8], fields[9], fields[10], fields[10], fields[0], fields[11], fields[12], fields[13]};
+        }
         if (release) {
             if (fields.size() != (selective ? 8 : 6) || !archive.match(fields[0]).hasMatch() || !checksum.match(fields[4]).hasMatch()
                     || indexed != fields[0].endsWith(".wdb") || result.size() >= 50000)

@@ -17,8 +17,8 @@ internal data class DownloadPart(val tag: Int, val offset: Long, val size: Long,
 }
 
 internal object UpdateIndex {
-    const val FILE = "updates-v1.list"
-    const val URL = Catalog.ROOT + "updates-v1.bin"
+    const val FILE = "updates.cache"
+    const val URL = Catalog.ROOT + "updates.bin"
     private val digest = Regex("[0-9a-f]{64}")
     private val tags = intArrayOf(0, 16, 17)
 

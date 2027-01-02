@@ -63,7 +63,9 @@ Dictionary data comes from [Wiktionary](https://www.wiktionary.org/) contributor
 
 ## Publishing dictionary updates
 
-The pinned rebuild uses the original pair hashes in `dictionaries-v3.list`. Each row in `updates-v1.list` identifies a matching pair and three verified byte ranges in `updates-v1.bin`. They contain field positions, additional headings and links needed when restoring etymology. Keep the matching base assets available.
+Run `python tools/release_catalog.py BUILD_DIR` to join the pair and update indexes by SHA-256. Publish only `dictionaries.list`, the matching `.wdb` and `.sections` files, `updates.bin`, and source metadata. Keep intermediate lists and ZIPs out of the release.
+
+The catalog starts with `WikiDict\n` followed by zlib-compressed UTF-8 rows. Each row stores the eight update fields followed by archive name, offset, size, label, section offset and section hash, separated by tabs.
 
 For a new version with changed definitions or titles, create a patch between two indexed files for the same pair and selection. The tool verifies the reconstructed file before upload. It requires Python 3.11 and the GitHub CLI. Omit `--publish` for a local build.
 

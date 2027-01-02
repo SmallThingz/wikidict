@@ -39,9 +39,9 @@ struct Dictionary {
     SectionSelection sections = {};
 };
 inline const QString Release = QStringLiteral("https://github.com/SmallThingz/wikidict/releases/download/wiktionaries-kaikki-20261030/");
-inline const QString DefaultCatalog = Release + QStringLiteral("dictionaries-v3.list");
-inline const QString UpdateIndex = Release + QStringLiteral("updates-v1.list");
-inline const QUrl UpdateData{Release + QStringLiteral("updates-v1.bin")};
+inline const QString DefaultCatalog = Release + QStringLiteral("dictionaries.list");
+inline const QString UpdateIndex = DefaultCatalog;
+inline const QUrl UpdateData{Release + QStringLiteral("updates.bin")};
 inline constexpr int CatalogLimit = 12 * 1024 * 1024;
 inline constexpr int SectionHeaderBytes = 14 * 36;
 struct CatalogItem {
@@ -68,7 +68,7 @@ struct SectionPart {
 struct SectionUpdates {
     SectionPart map{-1, 0, 0, {}}, other{16, 0, 0, {}}, links{17, 0, 0, {}};
 };
-inline constexpr auto UpdateHeader = "WikiDictUpdates/1\n";
+inline constexpr auto UpdateHeader = "WikiDict\n";
 SectionUpdates sectionUpdates(const QByteArray &index, const QByteArray &sha256);
 QList<SectionPart> parseSections(const CatalogItem &item, const QByteArray &header);
 void unpackMember(const QString &path, QFile &output, qint64 size, const std::atomic_bool &cancelled);

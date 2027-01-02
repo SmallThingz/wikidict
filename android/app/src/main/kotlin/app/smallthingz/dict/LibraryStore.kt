@@ -63,7 +63,7 @@ data class CatalogItem(val url: String, val label: String, val bytes: Long? = nu
                        val sectionOffset: Long? = null, val sectionHash: String? = null)
 object Catalog {
     const val ROOT = "https://github.com/SmallThingz/wikidict/releases/download/wiktionaries-kaikki-20261030/"
-    const val DEFAULT = ROOT + "dictionaries-v3.list"
+    const val DEFAULT = ROOT + "dictionaries.list"
     const val LIMIT = 12*1024*1024
     private val archive = Regex("[a-z0-9_-]+wiktionary-[0-9]{8}[.](zip|wdb)")
     private val checksum = Regex("[a-f0-9]{64}")
@@ -335,7 +335,7 @@ class LibraryStore private constructor(private val context: Context) {
     private val downloadRecordKeys = listOf("downloadId", "downloadUrl", "downloadLabel", "downloadBytes", "downloadHash")
     private val downloadClear = DownloadClearOwner()
     var hasRetainedDownload by observed(downloadId() >= 0); private set
-    var sources by observed((setOf(Catalog.DEFAULT) + (prefs.getStringSet("sources", emptySet()).orEmpty() - (Catalog.ROOT + "dictionaries-v2.list"))).toList()); private set
+    var sources by observed((setOf(Catalog.DEFAULT) + (prefs.getStringSet("sources", emptySet()).orEmpty() - setOf(Catalog.ROOT + "dictionaries-v2.list", Catalog.ROOT + "dictionaries-v3.list"))).toList()); private set
     init { scope.launch {
         val opened = mutex.withLock {
             failures.initialize(open = {
@@ -480,32 +480,42 @@ class LibraryStore private constructor(private val context: Context) {
     private val updates = File(context.filesDir, UpdateIndex.FILE)
     @Volatile private var refreshing: Job? = null
 
-    // The optional index must never hold up normal dictionary downloads.
-    @Synchronized private fun refreshUpdates(force: Boolean = false): Job {
-        refreshing?.takeIf { it.isActive }?.let { return it }
-        return scope.launch {
-            val stage = File(context.filesDir, UpdateIndex.FILE + ".part")
-            try {
-                // The update file is immutable within a pinned release.
-                val key = Catalog.ROOT + UpdateIndex.FILE
-                fun checksum(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
-                    .joinToString("") { "%02x".format(it) }
-                if (!force && updates.length() in 1L..16L*1024*1024 &&
-                    checksum(updates.readBytes()) == prefs.getString(key, null)) return@launch
-                val raw = Network.read(key, 16*1024*1024)
-                UpdateIndex.read(raw.inputStream())
-                stage.writeBytes(raw)
-                check(stage.renameTo(updates))
-                prefs.edit().putString(key, checksum(raw)).apply()
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { /* Keep the last verified index. The chooser offers retry. */ }
-            finally { stage.delete() }
-        }.also { refreshing = it }
+    private fun loadCatalog(data: ByteArray): List<CatalogItem> {
+        val magic = "WikiDict\n".encodeToByteArray()
+        require(data.take(magic.size).toByteArray().contentEquals(magic))
+        val pairs = StringBuilder("WikiDict/3\n")
+        val stage = File.createTempFile("updates", ".part", context.filesDir)
+        try {
+            val raw = ByteArray(16 * 1024 * 1024)
+            val size = java.util.zip.InflaterInputStream(data.inputStream(magic.size, data.size - magic.size)).use { input ->
+                var n = 0
+                while (n < raw.size) {
+                    val count = input.read(raw, n, raw.size - n)
+                    if (count < 0) break
+                    n += count
+                }
+                require(input.read() == -1)
+                n
+            }
+            stage.bufferedWriter().use { index ->
+                index.appendLine("WikiDictUpdates/1")
+                raw.inputStream(0, size).bufferedReader().forEachLine { line ->
+                    val f = line.split('\t', limit = 15)
+                    require(f.size == 14)
+                    pairs.appendLine(listOf(f[8], f[9], f[10], f[10], f[0], f[11], f[12], f[13]).joinToString("\t"))
+                    index.appendLine(f.take(8).joinToString("\t"))
+                }
+            }
+            val items = Catalog.parse(pairs.toString())
+            stage.inputStream().use { UpdateIndex.read(it) }
+            check(stage.renameTo(updates))
+            return items
+        } finally { stage.delete() }
     }
 
     internal suspend fun sectionUpdates(plan: SectionDownload, tags: Set<Int>, retry: Boolean = false): SectionDownload {
         val hash = plan.item.sha256 ?: return plan
-        if (retry) refreshUpdates(true).join()
+        if (retry) loadCatalog(Network.read(Catalog.DEFAULT, Catalog.LIMIT))
         val index = try { updates.inputStream().use { UpdateIndex.read(it, hash) } }
             catch (_: Exception) { null }
         return plan.withUpdates(index, tags, context.cacheDir)
@@ -521,12 +531,13 @@ class LibraryStore private constructor(private val context: Context) {
             return Job().apply { complete() }
         }
         return operation("Reading catalogues", stillCurrent = { sources === requestedSources }) {
-            if (Catalog.DEFAULT in requestedSources) refreshUpdates()
             val entries = ArrayList<CatalogItem>()
             val failures = ArrayList<String>()
             for(source in requestedSources) {
                 try {
-                    entries += Catalog.parse(Network.read(source, Catalog.LIMIT).decodeToString(throwOnInvalidSequence=true), source == Catalog.DEFAULT)
+                    val raw = Network.read(source, Catalog.LIMIT)
+                    entries += if (source == Catalog.DEFAULT) loadCatalog(raw)
+                        else Catalog.parse(raw.decodeToString(throwOnInvalidSequence=true), false)
                 } catch(e:CancellationException) { throw e }
                 catch(e:Exception) { failures += "${URI(source).host}: ${e.message ?: "Unavailable"}" }
             }
@@ -536,7 +547,7 @@ class LibraryStore private constructor(private val context: Context) {
                     this@LibraryStore.failures.publishCatalogueError(failures.takeIf{it.isNotEmpty()}?.joinToString("\n"))
                 }
             }
-        }
+        }.also { refreshing = it }
     }
     internal fun canManage(id: String) = id in snapshot.indexes
 
